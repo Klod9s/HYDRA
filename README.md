@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K1.2 / 0.1.1-dev.** Early development, not a production kernel manager yet.
+**Status: K1.3 / 0.1.2-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -14,7 +14,7 @@ Modern, lightweight Android kernel manager — an independent companion project 
 - Read-only connection test, disconnect, bounded output, command timeouts and fresh reconnect after a failure.
 - Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, kernel writes, boot receivers, background services or polling.
 
-CPU, GPU and System control pages intentionally show unimplemented states rather than fake telemetry.
+CPU, GPU and System show an on-demand, cached read-only snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. GPU frequencies are displayed in raw kernel units until vendor-specific normalization is validated.
 
 ## Build
 
@@ -34,7 +34,11 @@ Install: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
 ## K1.2 testing
 
-On Home, press Connect to root and grant access in your root manager. Test connection should show UID 0 and the kernel release. Repeat the test, switch themes, disconnect, reconnect, and deny root once (revoke the existing grant first). CPU/GPU/System remain read-only placeholders. A root prompt times out after approximately 30 seconds; normal shell commands time out after 3 seconds each.
+On Home, press Connect to root and grant access in your root manager. Test connection should show UID 0 and the kernel release. Repeat the test, switch themes, disconnect, reconnect, and deny root once (revoke the existing grant first). CPU/GPU/System remain read-only. A root prompt times out after approximately 30 seconds; normal shell commands time out after 3 seconds each.
+
+## K1.3 testing
+
+Connect to root, press Scan hardware and inspect the CPU, GPU and System tabs. Rescan to refresh; switching tabs does not poll. Disconnect clears the snapshot. GPU discovery is best-effort (KGSL and recognizable devfreq paths); additional vendor interfaces will require device evidence.
 
 ## Roadmap
 

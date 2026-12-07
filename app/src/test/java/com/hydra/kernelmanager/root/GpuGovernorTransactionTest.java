@@ -58,11 +58,11 @@ public class GpuGovernorTransactionTest {
         assertEquals(REJECTED, changed.apply("msm-adreno-tz", "performance").status);
         assertEquals(0, changed.writes);
     }
-    @Test public void rejectsFailedAndUnchangedWrites() {
+    @Test public void distinguishesRejectedAndAcceptedButUnchangedWrites() {
         Fake io = new Fake(); io.rejected = true;
         assertEquals(REJECTED, io.apply("msm-adreno-tz", "performance").status);
         Fake unchanged = new Fake(); unchanged.unchanged = true;
-        assertEquals(REJECTED, unchanged.apply("msm-adreno-tz", "performance").status);
+        assertEquals(UNCERTAIN, unchanged.apply("msm-adreno-tz", "performance").status);
         assertEquals(1, unchanged.writes);
     }
     @Test public void uncertainWritesNeverRetryOrRollback() {

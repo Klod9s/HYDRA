@@ -14,12 +14,15 @@ public class GpuLimitTransactionTest {
     private static class Fake implements GpuLimitTransaction.Io {
         long min = 264000000, max = 644000000;
         String table = "1150000000 644000000 510000000 362000000 264000000";
-        int writes;
-        boolean denied, rejected, lost, clamp, otherChanged, ineffective;
+        int writes, tableReads;
+        boolean denied, rejected, lost, clamp, otherChanged, ineffective, tableChanged;
         @Override public String read(String path) throws IOException {
             if (path.equals(PATH + "/min_freq")) return Long.toString(min);
             if (path.equals(PATH + "/max_freq")) return Long.toString(max);
-            if (path.equals(PATH + "/available_frequencies")) return table;
+            if (path.equals(PATH + "/available_frequencies")) {
+                if (tableChanged && ++tableReads == 2) return "264000000 362000000 644000000";
+                return table;
+            }
             throw new IOException("Unexpected node");
         }
         @Override public boolean writable(String path) { return !denied; }
@@ -74,6 +77,13 @@ public class GpuLimitTransactionTest {
         io.denied = false; io.rejected = true;
         assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
         assertEquals(1, io.writes);
+    }
+
+    @Test public void changedFrequencyTablePreventsWrite() {
+        Fake io = new Fake(); io.tableChanged = true;
+        assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
+        assertEquals(0, io.writes);
+        assertEquals(644000000L, io.max);
     }
 
     @Test public void acceptedButIneffectiveWriteIsUncertain() {

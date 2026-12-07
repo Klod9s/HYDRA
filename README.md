@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K3.1 / 0.3.0-dev.** Early development, not a production kernel manager yet.
+**Status: K3.2 / 0.3.1-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -91,6 +91,14 @@ Repeat a normal frequency change and restoration, a governor change and restorat
 K2.5 passed all seven device tests. K3.1 adds a fixed-path Qualcomm KGSL devfreq min/max transaction in Hz, with dynamic listed steps, fresh bounds checks, advisory writability probes and verified read-back. Other GPU interfaces, including bandwidth monitors, remain read-only. Zero/default or unlisted limits are not supported for editing yet. An unexpected GPU read-back produces an uncertain outcome without blindly overwriting a possible thermal/QoS or external change.
 
 The GPU dashboard reports table compatibility and read-only node access probes. No GPU writes are exposed in the UI yet. Build and run the six new fake-kernel tests; connect, scan and verify the GPU compatibility rows. A passed access probe is not a guarantee of a successful real write. Actual GPU modifications are reserved for K3.2. No permission changes or thermal overrides are performed.
+
+## K3.2: manual GPU frequency selectors
+
+K3.1 passed all eight device checks. K3.2 exposes minimum and maximum controls for the Qualcomm KGSL core devfreq interface. Only valid listed frequencies that respect the opposite limit are offered, in MHz; writes use the original Hz values. The current limit is preselected, and changes require Apply. Read-only or unsupported nodes have disabled controls.
+
+The serialized root worker rejects stale snapshots, revalidates live limits and permissions, performs the typed transaction, and refreshes hardware after every attempt. Uncertain outcomes require a manual scan. A post-write change is reported rather than enforced. Other GPU interfaces and bandwidth monitors remain read-only. No permission or thermal protection changes, governor writes, persistent profiles, or automatic GPU restoration are introduced.
+
+Record the actual original GPU limits, change one limit by a nearby supported step, verify with ADB, and manually restore it before testing the other limit. Logs: `adb logcat -d -s HydraGpuWrite`. Automatic original-value history for GPU is planned for K3.4.
 
 ## Roadmap
 

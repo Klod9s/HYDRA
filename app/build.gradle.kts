@@ -8,8 +8,8 @@ android {
         applicationId = "com.hydra.kernelmanager"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
-        versionName = "0.3.0-dev"
+        versionCode = 12
+        versionName = "0.3.1-dev"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

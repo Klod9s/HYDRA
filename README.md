@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K3.2 / 0.3.1-dev.** Early development, not a production kernel manager yet.
+**Status: K3.2a / 0.3.2-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -99,6 +99,12 @@ K3.1 passed all eight device checks. K3.2 exposes minimum and maximum controls f
 The serialized root worker rejects stale snapshots, revalidates live limits and permissions, performs the typed transaction, and refreshes hardware after every attempt. Uncertain outcomes require a manual scan. A post-write change is reported rather than enforced. Other GPU interfaces and bandwidth monitors remain read-only. No permission or thermal protection changes, governor writes, persistent profiles, or automatic GPU restoration are introduced.
 
 Record the actual original GPU limits, change one limit by a nearby supported step, verify with ADB, and manually restore it before testing the other limit. Logs: `adb logcat -d -s HydraGpuWrite`. Automatic original-value history for GPU is planned for K3.4.
+
+## K3.2a: GPU constraint awareness
+
+K3.2 device checks passed for normal min/max edits, but follow-up logs showed an accepted request to increase the effective GPU maximum from 873 to 1150 MHz left the observed limit unchanged. The device reported KGSL max 873 MHz and thermal power level 4, even at a low reported temperature and with throttling flag 0. The source of the constraint is not established.
+
+Discovery now includes read-only KGSL thermal and power levels, frequency table, temperature and throttling fields when present. The dashboard distinguishes the highest listed step from the reported KGSL maximum and flags choices above the latter. Such choices require additional confirmation because a request could become effective later. The reported maximum is advisory, not a guaranteed independent thermal ceiling; it never filters the valid devfreq choices. An accepted write with unchanged effective read-back is explicitly explained. No thermal or power-level nodes are written. A new regression test checks advisory ceiling detection without preventing restoration to higher listed steps.
 
 ## Roadmap
 

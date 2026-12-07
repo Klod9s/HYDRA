@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import org.junit.Test;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.root.CpuLimitTransaction.Limit.*;
+import static com.hydra.kernelmanager.root.CpuLimitTransaction.Status.*;
+
+public class CpuLimitTransactionTest {
+    private static final String BASE = "/sys/devices/system/cpu/cpufreq/policy7/";
+    private static class Fake implements CpuLimitTransaction.Io {
+        final Map<String, String> nodes = new HashMap<>();
+        int writes;
+        boolean clamp, loseReply, failRollback, reject, otherChanges;
+        Fake() {
+            nodes.put("cpuinfo_min_freq", "480000");
+            nodes.put("cpuinfo_max_freq", "3206400");
+            nodes.put("scaling_available_frequencies", "480000 633600 787200 1920000 2054400 2169600 2956800");
+            nodes.put("scaling_min_freq", "633600");
+            nodes.put("scaling_max_freq", "2054400");
+        }
+        private String key(String path) throws IOException {
+            if (!path.startsWith(BASE)) throw new IOException("invalid policy");
+            String key = path.substring(BASE.length());
+            if (!nodes.containsKey(key)) throw new IOException("missing node");
+            return key;
+        }
+        @Override public String read(String path) throws IOException { return nodes.get(key(path)); }
+        @Override public boolean write(String path, long value) throws IOException {
+            String k = key(path);
+            writes++;
+            if (reject || (failRollback && writes == 2)) return false;
+            nodes.put(k, Long.toString(clamp && writes == 1 ? 1920000 : value));
+            if (otherChanges) nodes.put("scaling_min_freq", "787200");
+            if (loseReply) throw new IOException("transport lost");
+            return true;
+        }
+        CpuLimitTransaction.Result max(long expected, long requested, boolean dryRun) {
+            return CpuLimitTransaction.run(this, 7, MAX, expected, requested, dryRun);
+        }
+    }
+
+    @Test public void dryRunDoesNotWriteAndValidWriteIsVerified() {
+        Fake io = new Fake();
+        assertEquals(READY, io.max(2054400, 2169600, true).status);
+        assertEquals(0, io.writes);
+        assertEquals(APPLIED, io.max(2054400, 2169600, false).status);
+        assertEquals("2169600", io.nodes.get("scaling_max_freq"));
+        assertEquals(1, io.writes);
+    }
+    @Test public void rejectsUnsupportedHardwareMaximumAndStaleValues() {
+        Fake io = new Fake();
+        assertEquals(REJECTED, io.max(2054400, 3206400, false).status);
+        assertEquals(REJECTED, io.max(1920000, 2169600, false).status);
+        assertEquals(REJECTED, io.max(2054400, 480000, false).status);
+        assertEquals(REJECTED, CpuLimitTransaction.run(io, 7, MIN, 633600, 2169600, false).status);
+        assertEquals(REJECTED, CpuLimitTransaction.run(io, -1, MAX, 2054400, 2169600, false).status);
+        assertEquals(UNCHANGED, io.max(2054400, 2054400, false).status);
+        assertEquals(0, io.writes);
+    }
+    @Test public void missingTableDisablesWrite() {
+        Fake io = new Fake();
+        io.nodes.remove("scaling_available_frequencies");
+        assertEquals(REJECTED, io.max(2054400, 2169600, false).status);
+        assertEquals(0, io.writes);
+    }
+    @Test public void clampTriggersVerifiedRollback() {
+        Fake io = new Fake(); io.clamp = true;
+        assertEquals(ROLLED_BACK, io.max(2054400, 2169600, false).status);
+        assertEquals("2054400", io.nodes.get("scaling_max_freq"));
+        assertEquals(2, io.writes);
+    }
+    @Test public void rejectedWriteDoesNotTriggerUnnecessaryRollback() {
+        Fake io = new Fake(); io.reject = true;
+        assertEquals(REJECTED, io.max(2054400, 2169600, false).status);
+        assertEquals(1, io.writes);
+    }
+    @Test public void failedRollbackOrLostReplyIsUncertain() {
+        Fake io = new Fake(); io.clamp = true; io.failRollback = true;
+        assertEquals(UNCERTAIN, io.max(2054400, 2169600, false).status);
+        Fake lost = new Fake(); lost.loseReply = true;
+        assertEquals(UNCERTAIN, lost.max(2054400, 2169600, false).status);
+        assertEquals(1, lost.writes);
+    }
+    @Test public void concurrentOtherLimitChangePreventsBlindRollback() {
+        Fake io = new Fake(); io.clamp = true; io.otherChanges = true;
+        assertEquals(UNCERTAIN, io.max(2054400, 2169600, false).status);
+        assertEquals(1, io.writes);
+    }
+}

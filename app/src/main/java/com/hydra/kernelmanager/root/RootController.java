@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
+import androidx.lifecycle.ViewModel;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** UI-scoped owner; survives Activity recreation but not final Activity destruction. */
+public final class RootController extends ViewModel {
+    public static final class State {
+        public final String title, detail;
+        public final boolean busy, connected;
+        State(String title, String detail, boolean busy, boolean connected) {
+            this.title = title; this.detail = detail; this.busy = busy; this.connected = connected;
+        }
+    }
+
+    private final RootSession session = new RootSession();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "HydraRootWorker");
+        t.setDaemon(true);
+        return t;
+    });
+    private final MutableLiveData<State> state = new MutableLiveData<>(
+            new State("Not connected", "Root is requested only when you press Connect.", false, false));
+
+    public LiveData<State> state() { return state; }
+
+    // UI thread only: the busy state prevents duplicate queued commands.
+    public void connect() { submit("Connecting…", session::connect); }
+    public void test() { submit("Testing…", session::test); }
+    public void disconnect() {
+        submit("Disconnecting…", () -> {
+            session.close();
+            return new RootSession.Result(RootSession.Status.DISCONNECTED, "Root session closed.");
+        });
+    }
+
+    private void submit(String title, Operation operation) {
+        State current = state.getValue();
+        if (current == null || current.busy || worker.isShutdown()) return;
+        state.setValue(new State(title, "Working on the root worker.", true, current.connected));
+        worker.execute(() -> {
+            try {
+                RootSession.Result result = operation.run();
+                state.postValue(toState(result));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error", e.getClass().getSimpleName(), false, false));
+            }
+        });
+    }
+
+    private static State toState(RootSession.Result result) {
+        String title;
+        switch (result.status) {
+            case CONNECTED: title = "Connected"; break;
+            case UNAVAILABLE: title = "Root unavailable"; break;
+            case DENIED_OR_EXITED: title = "Root not granted / shell closed"; break;
+            case TIMEOUT: title = "Timed out"; break;
+            case ERROR: title = "Root error"; break;
+            default: title = "Not connected";
+        }
+        return new State(title, result.detail, false, result.status == RootSession.Status.CONNECTED);
+    }
+
+    @Override protected void onCleared() {
+        worker.shutdownNow();
+        // Never wait for a root permission prompt or process teardown on the UI thread.
+        Thread cleanup = new Thread(session::close, "HydraRootCleanup");
+        cleanup.setDaemon(true);
+        cleanup.start();
+    }
+
+    private interface Operation { RootSession.Result run(); }
+}

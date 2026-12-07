@@ -121,7 +121,7 @@ public final class RootSession implements AutoCloseable {
     }
 
     /**
-     * K2.1 backend only. No UI calls this method with dryRun=false yet.
+     * Manual CPU frequency transaction; callers must explicitly request a write.
      * The caller must run this on the same serialized root worker as scans.
      */
     public synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,

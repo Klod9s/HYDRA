@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K1.1 / 0.1.0-dev.** Early development, not a production kernel manager yet.
+**Status: K1.2 / 0.1.1-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -10,7 +10,9 @@ Modern, lightweight Android kernel manager — an independent companion project 
 - Material 3 and Classic interface styles, system/light/dark modes.
 - Home, CPU, GPU, System and Settings navigation.
 - Read-only Android device and kernel version information.
-- No root prompts, kernel writes, boot receivers, background services or polling in K1.1.
+- Explicit root connection using a persistent `su` process, verified with `id -u`.
+- Read-only connection test, disconnect, bounded output, command timeouts and fresh reconnect after a failure.
+- Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, kernel writes, boot receivers, background services or polling.
 
 CPU, GPU and System control pages intentionally show unimplemented states rather than fake telemetry.
 
@@ -18,9 +20,9 @@ CPU, GPU and System control pages intentionally show unimplemented states rather
 
 Use Android Studio with Android SDK 37, JDK 17+ compatible with the pinned Gradle/AGP versions, and the included Gradle wrapper.
 
-Windows:
-```bat
-gradlew.bat :app:assembleDebug
+Windows PowerShell:
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 ```
 
 Linux/macOS:
@@ -29,6 +31,10 @@ Linux/macOS:
 ```
 
 Install: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+
+## K1.2 testing
+
+On Home, press Connect to root and grant access in your root manager. Test connection should show UID 0 and the kernel release. Repeat the test, switch themes, disconnect, reconnect, and deny root once (revoke the existing grant first). CPU/GPU/System remain read-only placeholders. A root prompt times out after approximately 30 seconds; normal shell commands time out after 3 seconds each.
 
 ## Roadmap
 

@@ -64,7 +64,7 @@ public final class RootController extends ViewModel {
     // UI thread only: the busy state prevents duplicate queued commands.
     public void connect() { submit("Connecting…", session::connect); }
     public void test() { submit("Testing…", session::test); }
-    public void scan() { submit("Scanning…", session::scan); }
+    public void scan() { submit("Scanning…", session::scan, false); }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {
@@ -86,6 +86,7 @@ public final class RootController extends ViewModel {
                 RootSession.Result refreshed = session.scan();
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
+                reconcileHistory(snapshot);
                 if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
                 if (snapshot != null) {
                     for (HardwareSnapshot.Device d : snapshot.cpu) {
@@ -93,6 +94,11 @@ public final class RootController extends ViewModel {
                             android.util.Log.i("HydraCpuWrite", "After scan: policy" + policy
                                     + " min=" + d.value("scaling_min_freq")
                                     + " max=" + d.value("scaling_max_freq"));
+                            String after = d.value(limit == CpuLimitTransaction.Limit.MIN ?
+                                    "scaling_min_freq" : "scaling_max_freq");
+                            if (result.status == CpuLimitTransaction.Status.APPLIED &&
+                                    !Long.toString(requested).equals(after))
+                                detail += "\nFrequency limit changed again after verification: " + after + " kHz.";
                         }
                     }
                 }
@@ -130,6 +136,7 @@ public final class RootController extends ViewModel {
                 RootSession.Result refreshed = session.scan();
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
+                reconcileHistory(snapshot);
                 if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
                 if (snapshot != null) {
                     for (HardwareSnapshot.Device d : snapshot.cpu) {
@@ -166,14 +173,35 @@ public final class RootController extends ViewModel {
         });
     }
 
+    private void reconcileHistory(HardwareSnapshot snapshot) {
+        if (snapshot == null) return;
+        String prefix = "/sys/devices/system/cpu/cpufreq/policy";
+        for (HardwareSnapshot.Device d : snapshot.cpu) {
+            if (!d.path.startsWith(prefix)) continue;
+            String suffix = d.path.substring(prefix.length());
+            if (!suffix.matches("0|[1-9][0-9]*")) continue;
+            try {
+                int policy = Integer.parseInt(suffix);
+                restoreHistory.observe(policy, CpuRestoreHistory.Field.MIN, d.value("scaling_min_freq"));
+                restoreHistory.observe(policy, CpuRestoreHistory.Field.MAX, d.value("scaling_max_freq"));
+                restoreHistory.observe(policy, CpuRestoreHistory.Field.GOVERNOR, d.value("scaling_governor"));
+            } catch (NumberFormatException ignored) {}
+        }
+    }
+
     private void submit(String title, Operation operation) {
+        submit(title, operation, true);
+    }
+
+    private void submit(String title, Operation operation, boolean retainPreviousSnapshot) {
         State current = state.getValue();
         if (current == null || current.busy || worker.isShutdown()) return;
         state.setValue(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
         worker.execute(() -> {
             try {
                 RootSession.Result result = operation.run();
-                state.postValue(toState(result, current.snapshot));
+                reconcileHistory(result.snapshot);
+                state.postValue(toState(result, retainPreviousSnapshot ? current.snapshot : null));
             } catch (RuntimeException e) {
                 session.close();
                 state.postValue(new State("Root error", e.getClass().getSimpleName(), false, false));

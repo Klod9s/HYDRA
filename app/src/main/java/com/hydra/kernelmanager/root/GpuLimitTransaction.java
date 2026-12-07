@@ -123,7 +123,7 @@ public final class GpuLimitTransaction {
             if (written && actual == requested)
                 return result(CpuLimitTransaction.Status.APPLIED, "GPU frequency write verified.", original, requested, actual);
             if (actual == original)
-                return result(CpuLimitTransaction.Status.REJECTED, written ?
+                return result(written ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED, written ?
                         "Shell accepted the request, but the effective limit is unchanged. A kernel/vendor constraint may be active; a stored request could take effect later." : "Shell rejected GPU frequency write.",
                         original, requested, actual);
             // GPU thermal/QoS constraints or external services can affect read-back.

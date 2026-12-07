@@ -150,7 +150,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K1.4 / 0.1.3-dev", "Read-only root session. No kernel writes, boot service or background polling.");
+                card("Development", "K1.5 / 0.1.4-dev", "Read-only root session. No kernel writes, boot service or background polling.");
         }
     }
 
@@ -227,6 +227,12 @@ public final class MainActivity extends AppCompatActivity {
             metric(body, "Hardware maximum", freq(d, "cpuinfo_max_freq", 1000));
             metric(body, "Governor", d.value("scaling_governor"));
             metric(body, "Driver", d.value("scaling_driver"));
+            List<Long> steps = HardwarePresentation.availableCpuSteps(d);
+            metric(body, "Listed frequency steps", steps.isEmpty() ? "Unavailable" : String.valueOf(steps.size()));
+            if (!steps.isEmpty()) {
+                metric(body, "Highest listed step", HardwarePresentation.frequency(
+                        String.valueOf(steps.get(steps.size() - 1)), 1000));
+            }
             details(body, java.util.Collections.singletonList(d));
         }
     }
@@ -239,6 +245,16 @@ public final class MainActivity extends AppCompatActivity {
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
                 HardwarePresentation.group(devices, "/devfreq").entrySet()) {
             List<HardwareSnapshot.Device> list = group.getValue();
+            boolean bandwidth = false;
+            for (HardwareSnapshot.Device d : list) {
+                if (HardwarePresentation.isGpuBandwidthMonitor(d)) bandwidth = true;
+            }
+            if (bandwidth) {
+                LinearLayout body = panel("GPU bandwidth / " + basename(group.getKey()));
+                body.addView(label("Auxiliary bandwidth monitor, not a GPU core clock controller.", 14, R.color.hydra_muted, false));
+                details(body, list);
+                continue;
+            }
             HardwareSnapshot.Device kgsl = null, devfreq = null;
             for (HardwareSnapshot.Device d : list) {
                 if ("kgsl".equals(d.value("interface"))) kgsl = d;
@@ -256,8 +272,8 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body, "Governor", devfreq.value("governor"));
                 // Linux devfreq normally uses Hz, but vendor nodes remain raw until validated.
                 if (kgsl != null) {
-                    metric(body, "Devfreq minimum (raw)", devfreq.value("min_freq"));
-                    metric(body, "Devfreq maximum (raw)", devfreq.value("max_freq"));
+                    metric(body, "Devfreq minimum", freq(devfreq, "min_freq", 1000000));
+                    metric(body, "Devfreq maximum", freq(devfreq, "max_freq", 1000000));
                 } else {
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
                     metric(body, "Minimum (raw)", devfreq.value("min_freq"));
@@ -287,6 +303,7 @@ public final class MainActivity extends AppCompatActivity {
                 body = panel("ZRAM / " + basename(d.path));
                 metric(body, "Disk size", HardwarePresentation.bytes(d.value("disksize")));
                 metric(body, "Compression", d.value("comp_algorithm"));
+                if ("0".equals(d.value("disksize"))) metric(body, "State", "Unconfigured");
             }
             details(body, java.util.Collections.singletonList(d));
         }
@@ -342,7 +359,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.1.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.1.4-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -407,7 +424,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.1.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.1.4-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

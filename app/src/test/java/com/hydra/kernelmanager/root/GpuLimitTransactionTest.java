@@ -87,6 +87,22 @@ public class GpuLimitTransactionTest {
         assertEquals(1, other.writes);
     }
 
+    @Test public void kgslCeilingIsAdvisoryAndDoesNotPreventRestoringHigherCap() {
+        String base = "/sys/class/kgsl/kgsl-3d0";
+        HardwareSnapshot snapshot = HardwareSnapshot.parse(
+                "GPU\t" + base + "\tmax_gpuclk\t873000000\n" +
+                "GPU\t" + PATH + "\tmin_freq\t264000000\n" +
+                "GPU\t" + PATH + "\tmax_freq\t644000000\n" +
+                "GPU\t" + PATH + "\tavailable_frequencies\t264000000 644000000 873000000 1150000000\n" +
+                "GPU\t" + PATH + "\tmax_freq_writable\tyes\n");
+        GpuLimitTransaction.Capabilities caps = GpuLimitTransaction.inspect(snapshot.gpu.get(1));
+        assertEquals(873000000L, GpuLimitTransaction.reportedCeiling(snapshot.gpu.get(0), caps));
+        assertTrue(caps.choices(MAX).contains(873000000L));
+        assertTrue(caps.choices(MAX).contains(1150000000L));
+        assertEquals(-1L, GpuLimitTransaction.reportedCeiling(snapshot.gpu.get(1), caps));
+        assertEquals(-1L, GpuLimitTransaction.reportedCeiling(null, caps));
+    }
+
     @Test public void onlyExactKgslPathIsSupported() {
         HardwareSnapshot s = HardwareSnapshot.parse(
                 "GPU\t" + PATH + "\tmin_freq\t264000000\n" +

@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.root;
 
 import androidx.lifecycle.LiveData;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import java.util.concurrent.ExecutorService;
@@ -12,8 +13,13 @@ public final class RootController extends ViewModel {
     public static final class State {
         public final String title, detail;
         public final boolean busy, connected;
+        public final HardwareSnapshot snapshot;
         State(String title, String detail, boolean busy, boolean connected) {
+            this(title, detail, busy, connected, null);
+        }
+        State(String title, String detail, boolean busy, boolean connected, HardwareSnapshot snapshot) {
             this.title = title; this.detail = detail; this.busy = busy; this.connected = connected;
+            this.snapshot = snapshot;
         }
     }
 
@@ -31,6 +37,7 @@ public final class RootController extends ViewModel {
     // UI thread only: the busy state prevents duplicate queued commands.
     public void connect() { submit("Connecting…", session::connect); }
     public void test() { submit("Testing…", session::test); }
+    public void scan() { submit("Scanning…", session::scan); }
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();
@@ -41,11 +48,11 @@ public final class RootController extends ViewModel {
     private void submit(String title, Operation operation) {
         State current = state.getValue();
         if (current == null || current.busy || worker.isShutdown()) return;
-        state.setValue(new State(title, "Working on the root worker.", true, current.connected));
+        state.setValue(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
         worker.execute(() -> {
             try {
                 RootSession.Result result = operation.run();
-                state.postValue(toState(result));
+                state.postValue(toState(result, current.snapshot));
             } catch (RuntimeException e) {
                 session.close();
                 state.postValue(new State("Root error", e.getClass().getSimpleName(), false, false));
@@ -53,7 +60,7 @@ public final class RootController extends ViewModel {
         });
     }
 
-    private static State toState(RootSession.Result result) {
+    private static State toState(RootSession.Result result, HardwareSnapshot previous) {
         String title;
         switch (result.status) {
             case CONNECTED: title = "Connected"; break;
@@ -63,7 +70,9 @@ public final class RootController extends ViewModel {
             case ERROR: title = "Root error"; break;
             default: title = "Not connected";
         }
-        return new State(title, result.detail, false, result.status == RootSession.Status.CONNECTED);
+        boolean connected = result.status == RootSession.Status.CONNECTED;
+        return new State(title, result.detail, false, connected,
+                connected ? (result.snapshot != null ? result.snapshot : previous) : null);
     }
 
     @Override protected void onCleared() {

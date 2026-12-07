@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+
+/** Bounded, typed VM and whole-disk queue edits. No arbitrary sysfs writes. */
+public final class SystemTuningTransaction {
+    public static final String VM = "/proc/sys/vm";
+    public enum Setting {
+        SWAPPINESS("swappiness", false, 0, 100),
+        DIRTY_RATIO("dirty_ratio", false, 1, 100),
+        DIRTY_BACKGROUND_RATIO("dirty_background_ratio", false, 1, 100),
+        SCHEDULER("scheduler", true, 0, 0),
+        READ_AHEAD("read_ahead_kb", true, 0, 4096);
+        public final String node;
+        final boolean storage;
+        final int min, max;
+        Setting(String node, boolean storage, int min, int max) {
+            this.node = node; this.storage = storage; this.min = min; this.max = max;
+        }
+        boolean dirty() { return this == DIRTY_RATIO || this == DIRTY_BACKGROUND_RATIO; }
+    }
+    public static final class Scheduler {
+        public final String current;
+        public final List<String> choices;
+        Scheduler(String current, List<String> choices) {
+            this.current = current; this.choices = Collections.unmodifiableList(new ArrayList<>(choices));
+        }
+    }
+    public static final class Result {
+        public final CpuLimitTransaction.Status status;
+        public final String detail, original, requested, observed;
+        Result(CpuLimitTransaction.Status status, String detail, String original, String requested, String observed) {
+            this.status = status; this.detail = detail; this.original = original;
+            this.requested = requested; this.observed = observed;
+        }
+    }
+    interface Io {
+        String read(String path) throws IOException;
+        boolean writable(String path) throws IOException;
+        boolean write(String path, String value) throws IOException;
+    }
+    private SystemTuningTransaction() {}
+
+    public static boolean supportedQueue(String path) {
+        return path != null && path.matches("/sys/block/(sd[a-z]+|mmcblk[0-9]+|nvme[0-9]+n[0-9]+|vd[a-z]+)/queue");
+    }
+    static boolean validBase(Setting setting, String base) {
+        return setting != null && (setting.storage ? supportedQueue(base) : VM.equals(base));
+    }
+    private static long number(String raw) {
+        if (raw == null || !raw.trim().matches("[0-9]{1,19}")) return -1;
+        try { return Long.parseLong(raw.trim()); }
+        catch (NumberFormatException e) { return -1; }
+    }
+    public static boolean validValue(Setting setting, String value) {
+        if (setting == null) return false;
+        if (setting == Setting.SCHEDULER)
+            return CpuGovernorTransaction.validName(value) && !"Unavailable".equals(value);
+        long n = number(value);
+        return n >= setting.min && n <= setting.max && Long.toString(n).equals(value);
+    }
+    public static Scheduler scheduler(String raw) {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        String active = null;
+        if (raw == null || raw.trim().isEmpty() || "Unavailable".equals(raw))
+            return new Scheduler(null, Collections.emptyList());
+        for (String token : raw.trim().split("\\s+")) {
+            boolean selected = token.startsWith("[") && token.endsWith("]");
+            String name = selected ? token.substring(1, token.length()-1) : token;
+            if (!validValue(Setting.SCHEDULER, name) || !names.add(name) || (selected && active != null))
+                return new Scheduler(null, Collections.emptyList());
+            if (selected) active = name;
+        }
+        return active == null ? new Scheduler(null, Collections.emptyList()) : new Scheduler(active, new ArrayList<>(names));
+    }
+    private static boolean ratiosValid(String ratio, String background, String bytes, String backgroundBytes) {
+        return validValue(Setting.DIRTY_RATIO, ratio) && validValue(Setting.DIRTY_BACKGROUND_RATIO, background)
+                && number(bytes) == 0 && number(backgroundBytes) == 0 && number(background) < number(ratio);
+    }
+    public static boolean canEdit(HardwareSnapshot.Device d, Setting setting) {
+        if (d == null || !validBase(setting, d.path) || !"yes".equals(d.value(setting.node + "_writable")))
+            return false;
+        if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices.size() > 1;
+        if (!validValue(setting, d.value(setting.node))) return false;
+        if (setting.dirty())
+            return ratiosValid(d.value("dirty_ratio"), d.value("dirty_background_ratio"),
+                    d.value("dirty_bytes"), d.value("dirty_background_bytes"));
+        return true;
+    }
+
+    private static final class Live {
+        String current, ratio, background, bytes, backgroundBytes;
+        Scheduler scheduler;
+        Live(Io io, String base, Setting setting) throws IOException {
+            String raw = io.read(base + "/" + setting.node).trim();
+            if (setting == Setting.SCHEDULER) {
+                scheduler = scheduler(raw); current = scheduler.current;
+            } else {
+                long n = number(raw); current = n < 0 ? null : Long.toString(n);
+            }
+            if (setting.dirty()) {
+                ratio = setting == Setting.DIRTY_RATIO ? current : io.read(VM + "/dirty_ratio").trim();
+                background = setting == Setting.DIRTY_BACKGROUND_RATIO ? current : io.read(VM + "/dirty_background_ratio").trim();
+                bytes = io.read(VM + "/dirty_bytes").trim();
+                backgroundBytes = io.read(VM + "/dirty_background_bytes").trim();
+            }
+        }
+        boolean permits(Setting s, String expected, String requested) {
+            if (!validValue(s,current) || !expected.equals(current) || !validValue(s,requested)) return false;
+            if (s == Setting.SCHEDULER) return scheduler.choices.contains(requested);
+            if (s.dirty()) return ratiosValid(ratio, background, bytes, backgroundBytes)
+                    && ratiosValid(s == Setting.DIRTY_RATIO ? requested : ratio,
+                            s == Setting.DIRTY_BACKGROUND_RATIO ? requested : background, bytes, backgroundBytes);
+            return true;
+        }
+        boolean sameCompanions(Live other, Setting s) {
+            if (!s.dirty()) return true;
+            return (s == Setting.DIRTY_RATIO ? background.equals(other.background) : ratio.equals(other.ratio))
+                    && bytes.equals(other.bytes) && backgroundBytes.equals(other.backgroundBytes);
+        }
+    }
+    static Result run(Io io, String base, Setting setting, String expected, String requested, boolean dryRun) {
+        if (!validBase(setting,base) || !validValue(setting,expected) || !validValue(setting,requested))
+            return new Result(CpuLimitTransaction.Status.REJECTED,"Unsupported path or value.",null,requested,null);
+        String path = base + "/" + setting.node, original = null;
+        boolean attempted = false;
+        try {
+            Live first = new Live(io,base,setting); original = first.current;
+            if (!first.permits(setting,expected,requested))
+                return new Result(CpuLimitTransaction.Status.REJECTED,"Stale value, unavailable choice or incompatible VM mode.",original,requested,original);
+            if (expected.equals(requested))
+                return new Result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
+            if (!io.writable(path))
+                return new Result(CpuLimitTransaction.Status.REJECTED,"Node is not writable.",original,requested,original);
+            Live fresh = new Live(io,base,setting);
+            if (!fresh.permits(setting,expected,requested) || !first.sameCompanions(fresh,setting))
+                return new Result(CpuLimitTransaction.Status.REJECTED,"Kernel state changed during validation. Rescan.",original,requested,fresh.current);
+            if (dryRun)
+                return new Result(CpuLimitTransaction.Status.READY,"Validated; no write performed.",original,requested,original);
+            attempted = true;
+            boolean written = io.write(path,requested);
+            Live after = new Live(io,base,setting);
+            if (written && requested.equals(after.current) && fresh.sameCompanions(after,setting)
+                    && after.permits(setting,requested,requested))
+                return new Result(CpuLimitTransaction.Status.APPLIED,"Write verified.",original,requested,after.current);
+            if (!written && original.equals(after.current) && fresh.sameCompanions(after,setting))
+                return new Result(CpuLimitTransaction.Status.REJECTED,"Shell rejected write.",original,requested,after.current);
+            return new Result(CpuLimitTransaction.Status.UNCERTAIN,
+                    "Effective value or companion state differs from the request. Rescan; no automatic rollback.",
+                    original,requested,after.current);
+        } catch (IOException | RuntimeException e) {
+            return new Result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
+                    attempted ? "Write outcome unknown; rescan." : "Unable to validate kernel state.",original,requested,null);
+        }
+    }
+}

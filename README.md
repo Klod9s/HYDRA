@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K3.5 / 0.3.5-dev.** Early development, not a production kernel manager yet.
+**Status: K4.1 / 0.4.0-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -125,6 +125,12 @@ Five new restoration tests and one additional transaction regression test cover 
 K3.4 passed all thirteen device validation checks. K3.5 rechecks the listed GPU frequency table and both limits before writing. Missing or invalid individual GPU values invalidate existing restoration history, even if the value later reappears. Drift observed during a rejected transaction also invalidates history rather than relying only on the subsequent scan. Accepted but unchanged GPU governor writes now use the same uncertain outcome handling as GPU frequency writes. The discovery batch explicitly selects the KGSL devfreq path before probing writable nodes.
 
 Three regression tests cover a changing frequency table, temporary missing fields, and transient transaction drift; the governor test now checks the uncertain outcome. Run the full unit suite, repeat normal min/max restoration, and verify diagnostics and CPU controls. Non-KGSL editing and real multi-governor device validation remain future compatibility work. No automatic enforcement, background polling, or thermal protection changes.
+
+## K4.1: memory and storage compatibility backend
+
+K3.5 passed all nine device checks. K4.1 adds read-only access probes for VM and whole-disk queue nodes and a typed root transaction backend for swappiness, dirty ratios, I/O scheduler and read-ahead. The initial HYDRA policy allows swappiness 0–100, positive dirty percentages with background strictly below foreground, and read-ahead 0–4096 KiB. These are conservative application bounds, not universal kernel limits. Dirty-ratio editing requires both byte-based limits to be zero; byte-mode configurations remain read-only. Only explicitly recognized whole-disk queue names (sd, mmcblk, nvme and vd) are eligible; MTD, partitions and other interfaces remain read-only. Scheduler selection requires a valid bracketed current value and listed alternatives.
+
+Every transaction checks the original value, availability, writability, and relevant companion state before writing and verifies the read-back afterward. An uncertain outcome never triggers a retry or blind rollback. Nine fake-kernel tests cover the supported paths, invalid input, dry runs, byte mode, races, and verification. K4.1 does not expose writes through the UI. ZRAM and swap remain read-only.
 
 ## Roadmap
 

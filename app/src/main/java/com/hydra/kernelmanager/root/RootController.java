@@ -221,6 +221,61 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean applyGpuGovernor(HardwareSnapshot expectedSnapshot, String expected, String requested) {
+        State current = state.getValue();
+        if (current == null || !current.connected || current.busy || worker.isShutdown()
+                || current.snapshot == null || current.snapshot != expectedSnapshot
+                || !CpuGovernorTransaction.validName(expected) || !CpuGovernorTransaction.validName(requested)
+                || expected.equals(requested)) return false;
+        boolean eligible = false;
+        for (HardwareSnapshot.Device d : current.snapshot.gpu) {
+            if (GpuGovernorTransaction.canEdit(d) && expected.equals(d.value("governor"))
+                    && GpuGovernorTransaction.choices(d).contains(requested)) {
+                eligible = true;
+                break;
+            }
+        }
+        if (!eligible) return false;
+        String prefix = "GPU KGSL / Governor: ";
+        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        worker.execute(() -> {
+            try {
+                CpuGovernorTransaction.Result result = session.gpuGovernor(expected, requested);
+                String detail = prefix + result.status + " — " + result.detail;
+                android.util.Log.i("HydraGpuGovernor", detail);
+                RootSession.Result refreshed = session.scan();
+                boolean connected = refreshed.status == RootSession.Status.CONNECTED;
+                HardwareSnapshot snapshot = refreshed.snapshot;
+                reconcileHistory(snapshot);
+                if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (snapshot != null) {
+                    boolean found = false;
+                    for (HardwareSnapshot.Device d : snapshot.gpu) {
+                        if (!GpuLimitTransaction.PATH.equals(d.path)) continue;
+                        found = true;
+                        String after = d.value("governor");
+                        android.util.Log.i("HydraGpuGovernor", "After scan: governor=" + after
+                                + " min=" + d.value("min_freq") + " max=" + d.value("max_freq"));
+                        if (result.status == CpuLimitTransaction.Status.APPLIED && !requested.equals(after))
+                            detail += "\nGovernor changed or became unavailable after verification: " + after;
+                    }
+                    if (!found) detail += "\nGPU interface no longer present in refreshed snapshot.";
+                }
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                    snapshot = null;
+                    detail += "\nScan hardware manually before making another change.";
+                }
+                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                        detail, false, connected, snapshot));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                        + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

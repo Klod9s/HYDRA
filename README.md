@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K3.2a / 0.3.2-dev.** Early development, not a production kernel manager yet.
+**Status: K3.3 / 0.3.3-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -105,6 +105,12 @@ Record the actual original GPU limits, change one limit by a nearby supported st
 K3.2 device checks passed for normal min/max edits, but follow-up logs showed an accepted request to increase the effective GPU maximum from 873 to 1150 MHz left the observed limit unchanged. The device reported KGSL max 873 MHz and thermal power level 4, even at a low reported temperature and with throttling flag 0. The source of the constraint is not established.
 
 Discovery now includes read-only KGSL thermal and power levels, frequency table, temperature and throttling fields when present. The dashboard distinguishes the highest listed step from the reported KGSL maximum and flags choices above the latter. Such choices require additional confirmation because a request could become effective later. The reported maximum is advisory, not a guaranteed independent thermal ceiling; it never filters the valid devfreq choices. An accepted write with unchanged effective read-back is explicitly explained. No thermal or power-level nodes are written. A new regression test checks advisory ceiling detection without preventing restoration to higher listed steps.
+
+## K3.3: GPU governor selection
+
+K3.2a passed the device validation checks, including export of the new KGSL constraint fields. K3.3 adds a governor access probe and a manual selector for the exact KGSL core devfreq interface. Only kernel-listed governors are offered. The current governor must be listed, the node must pass the writable probe, and at least two choices must exist. The test device exposes only msm-adreno-tz, so its selector is intentionally disabled.
+
+The root worker validates the snapshot, rechecks live choices and access, verifies the write, and refreshes the hardware snapshot. Unexpected results require a manual rescan; no blind retry or rollback is performed. Bandwidth and other GPU interfaces remain read-only. Six new fake-kernel tests cover switching and restoration, unsupported choices, permissions and uncertain outcomes. Real governor switching requires a compatible device with multiple choices. Logs: `adb logcat -d -s HydraGpuGovernor`.
 
 ## Roadmap
 

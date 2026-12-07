@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.hydra.kernelmanager.root;
 
+import com.hydra.kernelmanager.hardware.DiscoveryCommands;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -13,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * One persistent su process, used serially by a background worker.
- * K1.2 deliberately exposes only fixed, read-only operations.
+ * K1 deliberately exposes only fixed, read-only operations.
  */
 public final class RootSession implements AutoCloseable {
     interface ProcessFactory { Process start() throws IOException; }
@@ -21,7 +23,11 @@ public final class RootSession implements AutoCloseable {
     public static final class Result {
         public final Status status;
         public final String detail;
-        Result(Status status, String detail) { this.status = status; this.detail = detail; }
+        public final HardwareSnapshot snapshot;
+        Result(Status status, String detail) { this(status, detail, null); }
+        Result(Status status, String detail, HardwareSnapshot snapshot) {
+            this.status = status; this.detail = detail; this.snapshot = snapshot;
+        }
     }
 
     private static final int MAX_LINES = 128, MAX_CHARS = 16384;
@@ -89,6 +95,26 @@ public final class RootSession implements AutoCloseable {
                 return new Result(Status.ERROR, "Kernel release query failed.");
             }
             return new Result(Status.CONNECTED, "UID: 0\nKernel: " + reply.output.trim());
+        } catch (Failure e) {
+            return fail(e);
+        }
+    }
+
+    public synchronized Result scan() {
+        if (process == null || !process.isAlive()) {
+            close();
+            return new Result(Status.DISCONNECTED, "Connect to root first.");
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED) return verified;
+        try {
+            Reply cpu = execute(DiscoveryCommands.CPU, 5000);
+            Reply gpu = execute(DiscoveryCommands.GPU, 5000);
+            Reply system = execute(DiscoveryCommands.SYSTEM, 5000);
+            if (cpu.code != 0 || gpu.code != 0 || system.code != 0)
+                return new Result(Status.CONNECTED, "Scan failed; previous snapshot may be stale.");
+            HardwareSnapshot snapshot = HardwareSnapshot.parse(cpu.output, gpu.output, system.output);
+            return new Result(Status.CONNECTED, "Hardware scan complete.", snapshot);
         } catch (Failure e) {
             return fail(e);
         }

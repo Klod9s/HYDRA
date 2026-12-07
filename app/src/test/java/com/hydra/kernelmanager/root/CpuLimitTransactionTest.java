@@ -14,7 +14,7 @@ public class CpuLimitTransactionTest {
     private static class Fake implements CpuLimitTransaction.Io {
         final Map<String, String> nodes = new HashMap<>();
         int writes;
-        boolean clamp, loseReply, failRollback, reject, otherChanges;
+        boolean clamp, loseReply, failRollback, reject, otherChanges, rejectWithDrift;
         Fake() {
             nodes.put("cpuinfo_min_freq", "480000");
             nodes.put("cpuinfo_max_freq", "3206400");
@@ -32,6 +32,10 @@ public class CpuLimitTransactionTest {
         @Override public boolean write(String path, long value) throws IOException {
             String k = key(path);
             writes++;
+            if (rejectWithDrift) {
+                nodes.put(k, "1920000");
+                return false;
+            }
             if (reject || (failRollback && writes == 2)) return false;
             nodes.put(k, Long.toString(clamp && writes == 1 ? 1920000 : value));
             if (otherChanges) nodes.put("scaling_min_freq", "787200");
@@ -78,6 +82,13 @@ public class CpuLimitTransactionTest {
         assertEquals(REJECTED, io.max(2054400, 2169600, false).status);
         assertEquals(1, io.writes);
     }
+    @Test public void rejectedWriteWithChangedValueDoesNotRollback() {
+        Fake io = new Fake(); io.rejectWithDrift = true;
+        assertEquals(UNCERTAIN, io.max(2054400, 2169600, false).status);
+        assertEquals("1920000", io.nodes.get("scaling_max_freq"));
+        assertEquals(1, io.writes);
+    }
+
     @Test public void failedRollbackOrLostReplyIsUncertain() {
         Fake io = new Fake(); io.clamp = true; io.failRollback = true;
         assertEquals(UNCERTAIN, io.max(2054400, 2169600, false).status);

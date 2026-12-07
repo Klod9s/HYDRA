@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import org.junit.Test;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import static org.junit.Assert.*;
+
+public class RootSessionTest {
+    @Test public void verifiesUidAndReusesProcess() throws Exception {
+        AtomicInteger starts = new AtomicInteger();
+        FakeShell shell = new FakeShell("0", false);
+        try (RootSession session = new RootSession(() -> {
+            starts.incrementAndGet();
+            return shell;
+        }, 1000, 1000)) {
+            assertEquals(RootSession.Status.CONNECTED, session.connect().status);
+            RootSession.Result first = session.test();
+            assertEquals(RootSession.Status.CONNECTED, first.status);
+            assertEquals("UID: 0\nKernel: 6.12-test", first.detail);
+            assertEquals(RootSession.Status.CONNECTED, session.test().status);
+            assertEquals(1, starts.get());
+            assertEquals(5, shell.commands);
+        }
+        assertFalse(shell.isAlive());
+    }
+
+    @Test public void refusesNonRootShell() throws Exception {
+        FakeShell shell = new FakeShell("2000", false);
+        try (RootSession session = new RootSession(() -> shell, 1000, 1000)) {
+            assertEquals(RootSession.Status.DENIED_OR_EXITED, session.connect().status);
+            assertFalse(shell.isAlive());
+            assertEquals(RootSession.Status.DISCONNECTED, session.test().status);
+        }
+    }
+
+    @Test public void timeoutClosesAndAllowsFreshReconnect() throws Exception {
+        FakeShell stalled = new FakeShell("0", true);
+        FakeShell working = new FakeShell("0", false);
+        AtomicInteger starts = new AtomicInteger();
+        try (RootSession session = new RootSession(
+                () -> starts.getAndIncrement() == 0 ? stalled : working, 250, 1000)) {
+            assertEquals(RootSession.Status.TIMEOUT, session.connect().status);
+            assertFalse(stalled.isAlive());
+            assertEquals(RootSession.Status.DISCONNECTED, session.test().status);
+            assertEquals(RootSession.Status.CONNECTED, session.connect().status);
+            assertEquals(2, starts.get());
+        }
+    }
+
+    @Test public void missingSuDoesNotCrash() {
+        try (RootSession session = new RootSession(() -> {
+            throw new IOException("su missing");
+        }, 1000, 1000)) {
+            assertEquals(RootSession.Status.UNAVAILABLE, session.connect().status);
+        }
+    }
+
+    @Test public void disconnectAndDeadShellAreNotReused() throws Exception {
+        FakeShell first = new FakeShell("0", false);
+        FakeShell second = new FakeShell("0", false);
+        AtomicInteger starts = new AtomicInteger();
+        try (RootSession session = new RootSession(
+                () -> starts.getAndIncrement() == 0 ? first : second, 1000, 1000)) {
+            assertEquals(RootSession.Status.CONNECTED, session.connect().status);
+            first.destroy();
+            assertEquals(RootSession.Status.DISCONNECTED, session.test().status);
+            assertEquals(RootSession.Status.CONNECTED, session.connect().status);
+            session.close();
+            assertFalse(second.isAlive());
+            assertEquals(RootSession.Status.DISCONNECTED, session.test().status);
+        }
+    }
+
+    private static final class FakeShell extends Process {
+        private static final Pattern MARKER = Pattern.compile("__HYDRA_[a-f0-9]+__:");
+        private final PipedInputStream input = new PipedInputStream(8192);
+        private final PipedOutputStream output;
+        private final ByteArrayOutputStream commandInput;
+        private volatile boolean alive = true;
+        int commands;
+
+        FakeShell(String uid, boolean stall) throws IOException {
+            output = new PipedOutputStream(input);
+            commandInput = new ByteArrayOutputStream() {
+                @Override public synchronized void flush() throws IOException {
+                    String request = new String(toByteArray(), StandardCharsets.UTF_8);
+                    reset();
+                    if (request.isEmpty()) return;
+                    commands++;
+                    if (stall) return;
+                    Matcher marker = MARKER.matcher(request);
+                    if (!marker.find()) throw new IOException("missing marker");
+                    String reply;
+                    if (request.startsWith("id -u\n")) reply = uid;
+                    else if (request.startsWith("uname -r\n")) reply = "6.12-test";
+                    else throw new IOException("unexpected command");
+                    output.write((reply + "\n\n" + marker.group() + "0\n").getBytes(StandardCharsets.UTF_8));
+                    output.flush();
+                }
+            };
+        }
+
+        @Override public OutputStream getOutputStream() { return commandInput; }
+        @Override public InputStream getInputStream() { return input; }
+        @Override public InputStream getErrorStream() {
+            return new java.io.ByteArrayInputStream(new byte[0]);
+        }
+        @Override public boolean isAlive() { return alive; }
+        @Override public int waitFor() throws InterruptedException {
+            while (alive) Thread.sleep(1);
+            return 0;
+        }
+        @Override public int exitValue() {
+            if (alive) throw new IllegalThreadStateException();
+            return 0;
+        }
+        @Override public void destroy() {
+            alive = false;
+            try { output.close(); } catch (IOException ignored) {}
+        }
+        @Override public Process destroyForcibly() { destroy(); return this; }
+    }
+}

@@ -25,11 +25,22 @@ public final class GpuRestoreHistory {
     }
 
     public void record(GpuLimitTransaction.Limit limit, GpuLimitTransaction.Result result) {
-        entries.record(CORE, field(limit), result.status, Long.toString(result.original),
+        CpuRestoreHistory.Field field = field(limit);
+        if (result.status != CpuLimitTransaction.Status.APPLIED) {
+            if (result.original > 0) entries.observe(CORE, field, Long.toString(result.original));
+            if (result.observed > 0) entries.observe(CORE, field, Long.toString(result.observed));
+        }
+        entries.record(CORE, field, result.status, Long.toString(result.original),
                 Long.toString(result.requested), Long.toString(result.observed));
     }
 
     public void recordGovernor(CpuGovernorTransaction.Result result) {
+        if (result.status != CpuLimitTransaction.Status.APPLIED) {
+            if (CpuGovernorTransaction.validName(result.original))
+                entries.observe(CORE, CpuRestoreHistory.Field.GOVERNOR, result.original);
+            if (CpuGovernorTransaction.validName(result.observed))
+                entries.observe(CORE, CpuRestoreHistory.Field.GOVERNOR, result.observed);
+        }
         entries.record(CORE, CpuRestoreHistory.Field.GOVERNOR, result.status,
                 result.original, result.requested, result.observed);
     }
@@ -45,9 +56,16 @@ public final class GpuRestoreHistory {
             if (GpuLimitTransaction.PATH.equals(d.path)) { core = d; break; }
         }
         for (CpuRestoreHistory.Field field : CpuRestoreHistory.Field.values()) {
-            if (core == null) invalidate(field);
+            if (core == null || !validValue(field, core.value(node(field)))) invalidate(field);
             else entries.observe(CORE, field, core.value(node(field)));
         }
+    }
+
+    private static boolean validValue(CpuRestoreHistory.Field field, String value) {
+        if (field == CpuRestoreHistory.Field.GOVERNOR)
+            return !"Unavailable".equals(value) && CpuGovernorTransaction.validName(value);
+        try { return Long.parseLong(value) > 0; }
+        catch (NumberFormatException e) { return false; }
     }
 
     public static boolean eligible(HardwareSnapshot.Device device, CpuRestoreHistory.Field field,

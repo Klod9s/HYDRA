@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * One persistent su process, used serially by a background worker.
- * K1 deliberately exposes only fixed, read-only operations.
+ * Fixed discovery commands and a typed CPU limit transaction; no arbitrary shell API.
  */
 public final class RootSession implements AutoCloseable {
     interface ProcessFactory { Process start() throws IOException; }
@@ -117,6 +117,43 @@ public final class RootSession implements AutoCloseable {
             return new Result(Status.CONNECTED, "Hardware scan complete.", snapshot);
         } catch (Failure e) {
             return fail(e);
+        }
+    }
+
+    /**
+     * K2.1 backend only. No UI calls this method with dryRun=false yet.
+     * The caller must run this on the same serialized root worker as scans.
+     */
+    public synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,
+            long expected, long requested, boolean dryRun) {
+        if (process == null || !process.isAlive()) {
+            close();
+            return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Connect to root first.", -1, requested, -1);
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED)
+            return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    verified.detail, -1, requested, -1);
+        return CpuLimitTransaction.run(new CpuLimitTransaction.Io() {
+            @Override public String read(String path) throws IOException {
+                Reply reply = transactionCommand("cat '" + path + "'");
+                if (reply.code != 0) throw new IOException("Kernel read rejected.");
+                return reply.output.trim();
+            }
+
+            @Override public boolean write(String path, long value) throws IOException {
+                return transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'").code == 0;
+            }
+        }, policy, limit, expected, requested, dryRun);
+    }
+
+    private Reply transactionCommand(String command) throws IOException {
+        try {
+            return execute(command, commandMs);
+        } catch (Failure e) {
+            close();
+            throw new IOException(e.getMessage(), e);
         }
     }
 

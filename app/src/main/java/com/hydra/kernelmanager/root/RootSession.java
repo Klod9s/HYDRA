@@ -135,17 +135,42 @@ public final class RootSession implements AutoCloseable {
         if (verified.status != Status.CONNECTED)
             return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,
                     verified.detail, -1, requested, -1);
-        return CpuLimitTransaction.run(new CpuLimitTransaction.Io() {
+        StringBuilder trace = new StringBuilder();
+        CpuLimitTransaction.Result result = CpuLimitTransaction.run(new CpuLimitTransaction.Io() {
             @Override public String read(String path) throws IOException {
                 Reply reply = transactionCommand("cat '" + path + "'");
-                if (reply.code != 0) throw new IOException("Kernel read rejected.");
+                if (reply.code != 0) {
+                    trace.append("\nRead failed: ").append(path).append(" exit=")
+                            .append(reply.code).append(" output=").append(shortOutput(reply.output));
+                    throw new IOException("Kernel read rejected.");
+                }
                 return reply.output.trim();
             }
 
             @Override public boolean write(String path, long value) throws IOException {
-                return transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'").code == 0;
+                trace.append("\nWrite ").append(path).append(" = ").append(value);
+                try {
+                    Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
+                    trace.append("\nShell exit=").append(reply.code)
+                            .append(" output=").append(shortOutput(reply.output));
+                    return reply.code == 0;
+                } catch (IOException e) {
+                    trace.append("\nTransport failure: ").append(shortOutput(e.getMessage()));
+                    throw e;
+                }
             }
         }, policy, limit, expected, requested, dryRun);
+        trace.append("\nOriginal=").append(result.original)
+                .append(" requested=").append(result.requested)
+                .append(" observed=").append(result.observed).append(" kHz");
+        return new CpuLimitTransaction.Result(result.status, result.detail + trace,
+                result.original, result.requested, result.observed);
+    }
+
+    private static String shortOutput(String text) {
+        if (text == null || text.trim().isEmpty()) return "(empty)";
+        String clean = text.trim();
+        return clean.length() <= 800 ? clean : clean.substring(0, 800) + "…";
     }
 
     private Reply transactionCommand(String command) throws IOException {

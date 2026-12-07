@@ -14,6 +14,7 @@ import com.hydra.kernelmanager.hardware.HardwarePresentation;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
 import com.hydra.kernelmanager.root.CpuGovernorTransaction;
+import com.hydra.kernelmanager.root.CpuRestoreHistory;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -159,7 +160,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K2.3 / 0.2.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K2.4 / 0.2.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -255,11 +256,69 @@ public final class MainActivity extends AppCompatActivity {
         addFrequencyButton(body, state, min, CpuLimitTransaction.Limit.MIN);
         addFrequencyButton(body, state, max, CpuLimitTransaction.Limit.MAX);
         addGovernorButton(body, state, d);
+        addRestoreControls(body, state, d);
         if (min.values.isEmpty() || max.values.isEmpty())
             body.addView(label("Some limits cannot be edited: a valid frequency table and current listed value are required.",
                     13, R.color.hydra_muted, false));
         if (state.detail.startsWith("CPU " + basename(d.path) + " / "))
             body.addView(label(state.detail, 13, R.color.hydra_muted, false));
+    }
+
+    private void addRestoreControls(LinearLayout body, RootController.State state, HardwareSnapshot.Device d) {
+        String prefix = "/sys/devices/system/cpu/cpufreq/policy";
+        if (!d.path.startsWith(prefix)) return;
+        String suffix = d.path.substring(prefix.length());
+        if (!suffix.matches("0|[1-9][0-9]*")) return;
+        final int policy;
+        try { policy = Integer.parseInt(suffix); } catch (NumberFormatException e) { return; }
+        boolean headingAdded = false;
+        for (CpuRestoreHistory.Field field : CpuRestoreHistory.Field.values()) {
+            CpuRestoreHistory.Entry entry = rootController.originalCpuValue(policy, field);
+            if (entry == null) continue;
+            if (!headingAdded) {
+                TextView heading = label("Restore original values", 14, R.color.hydra_primary, true);
+                heading.setPadding(0, dp(10), 0, dp(4));
+                body.addView(heading);
+                headingAdded = true;
+            }
+            String node = field == CpuRestoreHistory.Field.MIN ? "scaling_min_freq" :
+                    field == CpuRestoreHistory.Field.MAX ? "scaling_max_freq" : "scaling_governor";
+            String name = field == CpuRestoreHistory.Field.MIN ? "Minimum" :
+                    field == CpuRestoreHistory.Field.MAX ? "Maximum" : "Governor";
+            String original = field == CpuRestoreHistory.Field.GOVERNOR ? entry.original :
+                    HardwarePresentation.frequency(entry.original, 1000);
+            String actual = d.value(node);
+            boolean allowed = entry.canRestore(actual);
+            boolean supported = false;
+            if (field == CpuRestoreHistory.Field.GOVERNOR) {
+                supported = CpuGovernorTransaction.available(d.value("scaling_available_governors")).contains(entry.original);
+            } else {
+                CpuFrequencyChoices choices = CpuFrequencyChoices.from(d,
+                        field == CpuRestoreHistory.Field.MIN ? CpuLimitTransaction.Limit.MIN : CpuLimitTransaction.Limit.MAX);
+                try { supported = choices.values.contains(Long.parseLong(entry.original)); }
+                catch (NumberFormatException ignored) {}
+            }
+            MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () ->
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Restore " + name.toLowerCase(java.util.Locale.ROOT) + "?")
+                            .setMessage("Policy " + policy + " will be restored to " + original
+                                    + ". Only this setting will be written; other settings are not automatically reset.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Restore", (dialog, which) -> {
+                                if (!rootController.restoreCpuValue(state.snapshot, policy, field, entry))
+                                    Toast.makeText(this, "State changed. Scan and check the current value.", Toast.LENGTH_SHORT).show();
+                            }).show());
+            restore.setEnabled(state.connected && !state.busy && allowed && supported);
+            if (!allowed || !supported) {
+                String reason = entry.uncertain ? "Previous write outcome uncertain; automatic restoration is unavailable." :
+                        entry.original.equals(actual) ? "Original value is already active." :
+                        !allowed ? "Value differs from the last verified HYDRA write; restore blocked." :
+                        "Original is outside the current valid choices. Adjust the other limit first if needed.";
+                body.addView(label(reason, 13, R.color.hydra_muted, false));
+            }
+        }
+        if (headingAdded)
+            body.addView(label("Originals are kept in memory for this app session only.", 12, R.color.hydra_muted, false));
     }
 
     private void addGovernorButton(LinearLayout body, RootController.State state, HardwareSnapshot.Device d) {
@@ -465,7 +524,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.2.2-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.2.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -530,7 +589,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.2.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.2.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

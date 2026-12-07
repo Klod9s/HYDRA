@@ -1,0 +1,18 @@
+<resources>
+    <style name="Theme.Hydra" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hydra_primary</item>
+        <item name="colorOnPrimary">@color/hydra_on_primary</item>
+        <item name="colorSecondary">@color/hydra_primary</item>
+        <item name="colorSurface">@color/hydra_surface</item>
+        <item name="colorOnSurface">@color/hydra_on_surface</item>
+        <item name="android:windowBackground">@color/hydra_surface</item>
+    </style>
+    <style name="Theme.Hydra.Classic" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hydra_primary</item>
+        <item name="colorOnPrimary">@color/hydra_on_primary</item>
+        <item name="colorSecondary">@color/hydra_primary</item>
+        <item name="colorSurface">@color/hydra_surface</item>
+        <item name="colorOnSurface">@color/hydra_on_surface</item>
+        <item name="android:windowBackground">@color/hydra_surface</item>
+    </style>
+</resources>

@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager;
+
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.navigation.NavigationBarView;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.hydra.kernelmanager.model.DeviceInfo;
+import com.hydra.kernelmanager.settings.Appearance;
+
+public final class MainActivity extends AppCompatActivity {
+    private static final int HOME = 1, CPU = 2, GPU = 3, SYSTEM = 4, SETTINGS = 5;
+    private int selected = HOME;
+    private boolean classic;
+    private LinearLayout content;
+    private ScrollView scroll;
+    private DeviceInfo device;
+
+    @Override protected void onCreate(Bundle state) {
+        classic = Appearance.CLASSIC.equals(Appearance.style(this));
+        setTheme(classic ? R.style.Theme_Hydra_Classic : R.style.Theme_Hydra);
+        getDelegate().setLocalNightMode(Appearance.nightMode(this));
+        super.onCreate(state);
+        if (state != null) selected = state.getInt("section", HOME);
+        device = DeviceInfo.read();
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        boolean light = (getResources().getConfiguration().uiMode &
+                Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightStatusBars(light);
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+                .setAppearanceLightNavigationBars(light);
+
+        LinearLayout root = vertical();
+        root.setBackgroundColor(color(R.color.hydra_surface));
+        LinearLayout header = vertical();
+        header.setPadding(dp(20), dp(14), dp(20), dp(12));
+        header.addView(label("HYDRA", 26, R.color.hydra_primary, true));
+        header.addView(label("KERNEL MANAGER  /  DEV BUILD", 11, R.color.hydra_muted, true));
+        root.addView(header);
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        content = vertical();
+        content.setPadding(dp(16), dp(8), dp(16), dp(20));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        BottomNavigationView nav = new BottomNavigationView(this);
+        nav.setBackgroundColor(color(R.color.hydra_card));
+        ColorStateList tint = ContextCompat.getColorStateList(this, R.color.nav_item);
+        nav.setItemIconTintList(tint);
+        nav.setItemTextColor(tint);
+        nav.setLabelVisibilityMode(NavigationBarView.LABEL_VISIBILITY_LABELED);
+        nav.setItemActiveIndicatorEnabled(!classic);
+        nav.getMenu().add(Menu.NONE, HOME, 0, "Home").setIcon(R.drawable.ic_home);
+        nav.getMenu().add(Menu.NONE, CPU, 1, "CPU").setIcon(R.drawable.ic_cpu);
+        nav.getMenu().add(Menu.NONE, GPU, 2, "GPU").setIcon(R.drawable.ic_gpu);
+        nav.getMenu().add(Menu.NONE, SYSTEM, 3, "System").setIcon(R.drawable.ic_system);
+        nav.getMenu().add(Menu.NONE, SETTINGS, 4, "Settings").setIcon(R.drawable.ic_settings);
+        root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
+        nav.setOnItemSelectedListener(item -> {
+            selected = item.getItemId();
+            render();
+            return true;
+        });
+        nav.setSelectedItemId(selected);
+        setContentView(root);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() |
+                    WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(root);
+        render();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putInt("section", selected);
+        super.onSaveInstanceState(out);
+    }
+
+    private void render() {
+        content.removeAllViews();
+        scroll.scrollTo(0, 0);
+        switch (selected) {
+            case CPU:
+                heading("CPU", "Processor and frequency policies");
+                card("CPU policies", "Not scanned", "Dynamic policy discovery is planned for K1.3. No frequency or governor controls are active.");
+                break;
+            case GPU:
+                heading("GPU", "Graphics device and frequency policies");
+                card("GPU device", "Not scanned", "GPU discovery is planned for K1.3. No vendor or frequency is assumed.");
+                break;
+            case SYSTEM:
+                heading("System", "Memory, storage and scheduling");
+                card("Memory & storage", "Not scanned", "ZRAM, swap and I/O discovery will be added in a later milestone.");
+                card("Kernel", device.kernel, "Read-only system property");
+                break;
+            case SETTINGS:
+                renderSettings();
+                break;
+            default:
+                heading("Overview", "Device information and access");
+                card("Root access", "Not checked", "K1.1 does not request root. The root backend is planned for K1.2.");
+                card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
+                card("Kernel", device.kernel, "Read-only system property");
+                card("Development", "K1.1 / 0.1.0-dev", "No kernel writes, boot service, background monitoring or root commands.");
+        }
+    }
+
+    private void renderSettings() {
+        heading("Settings", "Personalize HYDRA");
+        LinearLayout style = panel("Interface style");
+        choice(style, "Material 3", !classic, () -> changeStyle(Appearance.MATERIAL));
+        choice(style, "Classic", classic, () -> changeStyle(Appearance.CLASSIC));
+        LinearLayout night = panel("Color mode");
+        int mode = Appearance.nightMode(this);
+        choice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+                () -> changeNight(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM));
+        choice(night, "Light", mode == AppCompatDelegate.MODE_NIGHT_NO,
+                () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
+        choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
+                () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
+        card("About HYDRA", "0.1.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+    }
+
+    private void changeStyle(String value) {
+        if (value.equals(Appearance.style(this))) return;
+        Appearance.setStyle(this, value);
+        recreate();
+    }
+
+    private void changeNight(int value) {
+        if (value == Appearance.nightMode(this)) return;
+        Appearance.setNightMode(this, value);
+        getDelegate().setLocalNightMode(value);
+    }
+
+    private void choice(LinearLayout parent, String text, boolean checked, Runnable action) {
+        MaterialButton button = new MaterialButton(this, null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        button.setText(checked ? text + "  •  Selected" : text);
+        button.setAllCaps(false);
+        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        button.setTextColor(color(checked ? R.color.hydra_primary : R.color.hydra_on_surface));
+        button.setStrokeColor(ColorStateList.valueOf(color(checked ? R.color.hydra_primary : R.color.hydra_outline)));
+        button.setCornerRadius(dp(classic ? 8 : 18));
+        button.setOnClickListener(v -> action.run());
+        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void heading(String title, String subtitle) {
+        content.addView(label(title, 27, R.color.hydra_on_surface, true));
+        TextView description = label(subtitle, 14, R.color.hydra_muted, false);
+        description.setPadding(0, dp(4), 0, dp(16));
+        content.addView(description);
+    }
+
+    private LinearLayout panel(String title) {
+        MaterialCardView card = new MaterialCardView(this);
+        card.setRadius(dp(classic ? 8 : 22));
+        card.setCardElevation(0);
+        card.setCardBackgroundColor(color(R.color.hydra_card));
+        card.setStrokeWidth(dp(classic ? 1 : 0));
+        card.setStrokeColor(color(R.color.hydra_outline));
+        LinearLayout body = vertical();
+        body.setPadding(dp(16), dp(14), dp(16), dp(14));
+        body.addView(label(title, 15, R.color.hydra_primary, true));
+        card.addView(body);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(12);
+        content.addView(card, lp);
+        return body;
+    }
+
+    private void card(String title, String value, String description) {
+        LinearLayout body = panel(title);
+        TextView metric = label(value, 21, R.color.hydra_on_surface, true);
+        metric.setPadding(0, dp(8), 0, dp(5));
+        body.addView(metric);
+        body.addView(label(description, 14, R.color.hydra_muted, false));
+    }
+
+    private LinearLayout vertical() {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+
+    private TextView label(String text, int size, int tint, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(color(tint));
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
+    private int color(int res) { return ContextCompat.getColor(this, res); }
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+}

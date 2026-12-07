@@ -55,9 +55,13 @@ public final class CpuLimitTransaction {
                 return result(Status.READY, "Validated; no write performed.", original, requested, original);
 
             // Check both limits again immediately before attempting a write.
-            if (positive(io.read(base + Limit.MIN.node)) != min ||
-                    positive(io.read(base + Limit.MAX.node)) != max)
-                return result(Status.REJECTED, "Limits changed during validation. Rescan.", original, requested, -1);
+            long checkedMin = positive(io.read(base + Limit.MIN.node));
+            long checkedMax = positive(io.read(base + Limit.MAX.node));
+            if (checkedMin != min || checkedMax != max)
+                return result(Status.REJECTED, "Limits changed during validation. Rescan. "
+                        + "Initial min/max=" + min + "/" + max
+                        + ", rechecked min/max=" + checkedMin + "/" + checkedMax + " kHz.",
+                        original, requested, limit == Limit.MIN ? checkedMin : checkedMax);
 
             attempted = true;
             boolean written = io.write(target, requested);

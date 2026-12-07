@@ -211,7 +211,7 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed);
     }
 
-    /** K3.1 backend only; no UI invokes GPU writes until K3.2. */
+    /** Manual GPU frequency transaction, called on the serialized root worker. */
     public synchronized GpuLimitTransaction.Result gpuLimit(GpuLimitTransaction.Limit limit,
             long expected, long requested, boolean dryRun) {
         if (process == null || !process.isAlive()) {

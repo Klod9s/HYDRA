@@ -112,7 +112,7 @@ public final class RootSession implements AutoCloseable {
             Reply gpu = execute(DiscoveryCommands.GPU, 5000);
             Reply system = execute(DiscoveryCommands.SYSTEM, 5000);
             if (cpu.code != 0 || gpu.code != 0 || system.code != 0)
-                return new Result(Status.CONNECTED, "Scan failed; previous snapshot may be stale.");
+                return new Result(Status.CONNECTED, "Scan failed; scan again before editing.");
             HardwareSnapshot snapshot = HardwareSnapshot.parse(cpu.output, gpu.output, system.output);
             return new Result(Status.CONNECTED, "Hardware scan complete.", snapshot);
         } catch (Failure e) {

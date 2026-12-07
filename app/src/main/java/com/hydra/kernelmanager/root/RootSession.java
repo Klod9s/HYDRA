@@ -153,6 +153,15 @@ public final class RootSession implements AutoCloseable {
                     Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                     trace.append("\nShell exit=").append(reply.code)
                             .append(" output=").append(shortOutput(reply.output));
+                    if (reply.code != 0) {
+                        try {
+                            Reply access = transactionCommand("id; id -Z; getenforce; ls -lZ '" + path
+                                    + "'; if [ -w '" + path + "' ]; then echo writable=yes; else echo writable=no; fi");
+                            trace.append("\nAccess context: ").append(shortOutput(access.output));
+                        } catch (IOException e) {
+                            trace.append("\nAccess probe failed: ").append(shortOutput(e.getMessage()));
+                        }
+                    }
                     return reply.code == 0;
                 } catch (IOException e) {
                     trace.append("\nTransport failure: ").append(shortOutput(e.getMessage()));

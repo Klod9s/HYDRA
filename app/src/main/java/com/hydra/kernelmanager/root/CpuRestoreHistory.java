@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/** In-memory history of verified manual writes, scoped to the controller lifetime. */
+public final class CpuRestoreHistory {
+    public enum Field { MIN, MAX, GOVERNOR }
+    public static final class Entry {
+        public final String original, lastApplied;
+        public final boolean uncertain;
+        Entry(String original, String lastApplied, boolean uncertain) {
+            this.original = original;
+            this.lastApplied = lastApplied;
+            this.uncertain = uncertain;
+        }
+        public boolean canRestore(String current) {
+            return !uncertain && lastApplied.equals(current) && !original.equals(current);
+        }
+    }
+
+    private final Map<String, Entry> entries = new HashMap<>();
+
+    private String key(int policy, Field field) { return policy + ":" + field.name(); }
+
+    public synchronized Entry get(int policy, Field field) {
+        return entries.get(key(policy, field));
+    }
+
+    public synchronized void record(int policy, Field field, CpuLimitTransaction.Status status,
+            String before, String requested, String observed) {
+        String key = key(policy, field);
+        Entry previous = entries.get(key);
+        if (status == CpuLimitTransaction.Status.UNCERTAIN) {
+            if (previous != null) entries.put(key, new Entry(previous.original, previous.lastApplied, true));
+            return;
+        }
+        if (status != CpuLimitTransaction.Status.APPLIED || before == null ||
+                requested == null || !requested.equals(observed) || before.equals(observed)) return;
+
+        // Preserve the first baseline across our own verified writes. After an
+        // outside change or uncertain result, a new explicit edit starts a new chain.
+        String original = previous != null && !previous.uncertain && previous.lastApplied.equals(before)
+                ? previous.original : before;
+        if (original.equals(observed)) entries.remove(key);
+        else entries.put(key, new Entry(original, observed, false));
+    }
+
+    public synchronized void invalidate(int policy, Field field) {
+        Entry previous = entries.get(key(policy, field));
+        if (previous != null) entries.put(key(policy, field),
+                new Entry(previous.original, previous.lastApplied, true));
+    }
+}

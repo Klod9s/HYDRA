@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+
+/** Separate history namespace for the single supported KGSL core device. */
+public final class GpuRestoreHistory {
+    private final CpuRestoreHistory entries = new CpuRestoreHistory();
+    private static final int CORE = 0;
+
+    public static CpuRestoreHistory.Field field(GpuLimitTransaction.Limit limit) {
+        return limit == GpuLimitTransaction.Limit.MIN ? CpuRestoreHistory.Field.MIN : CpuRestoreHistory.Field.MAX;
+    }
+
+    public static String node(CpuRestoreHistory.Field field) {
+        switch (field) {
+            case MIN: return "min_freq";
+            case MAX: return "max_freq";
+            default: return "governor";
+        }
+    }
+
+    public CpuRestoreHistory.Entry get(CpuRestoreHistory.Field field) {
+        return entries.get(CORE, field);
+    }
+
+    public void record(GpuLimitTransaction.Limit limit, GpuLimitTransaction.Result result) {
+        entries.record(CORE, field(limit), result.status, Long.toString(result.original),
+                Long.toString(result.requested), Long.toString(result.observed));
+    }
+
+    public void recordGovernor(CpuGovernorTransaction.Result result) {
+        entries.record(CORE, CpuRestoreHistory.Field.GOVERNOR, result.status,
+                result.original, result.requested, result.observed);
+    }
+
+    public void invalidate(CpuRestoreHistory.Field field) {
+        entries.invalidate(CORE, field);
+    }
+
+    public void observe(HardwareSnapshot snapshot) {
+        if (snapshot == null) return;
+        HardwareSnapshot.Device core = null;
+        for (HardwareSnapshot.Device d : snapshot.gpu) {
+            if (GpuLimitTransaction.PATH.equals(d.path)) { core = d; break; }
+        }
+        for (CpuRestoreHistory.Field field : CpuRestoreHistory.Field.values()) {
+            if (core == null) invalidate(field);
+            else entries.observe(CORE, field, core.value(node(field)));
+        }
+    }
+
+    public static boolean eligible(HardwareSnapshot.Device device, CpuRestoreHistory.Field field,
+            CpuRestoreHistory.Entry entry) {
+        if (device == null || field == null || entry == null || !GpuLimitTransaction.PATH.equals(device.path)
+                || !entry.canRestore(device.value(node(field)))) return false;
+        if (field == CpuRestoreHistory.Field.GOVERNOR)
+            return GpuGovernorTransaction.canEdit(device) && GpuGovernorTransaction.choices(device).contains(entry.original);
+        GpuLimitTransaction.Limit limit = field == CpuRestoreHistory.Field.MIN ?
+                GpuLimitTransaction.Limit.MIN : GpuLimitTransaction.Limit.MAX;
+        GpuLimitTransaction.Capabilities caps = GpuLimitTransaction.inspect(device);
+        try { return caps.canEdit(limit) && caps.choices(limit).contains(Long.parseLong(entry.original)); }
+        catch (NumberFormatException e) { return false; }
+    }
+}

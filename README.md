@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K2.2 / 0.2.1-dev.** Early development, not a production kernel manager yet.
+**Status: K2.3 / 0.2.2-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -12,7 +12,7 @@ Modern, lightweight Android kernel manager — an independent companion project 
 - Read-only Android device and kernel version information.
 - Explicit root connection using a persistent `su` process, verified with `id -u`.
 - Read-only connection test, disconnect, bounded output, command timeouts and fresh reconnect after a failure.
-- Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, boot receivers, background services or polling. Manual CPU limit writes are available in K2.2.
+- Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, boot receivers, background services or polling. Manual CPU limit and governor writes are available.
 
 CPU, GPU and System show an on-demand, cached read-only snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. CPU and Qualcomm KGSL frequency summaries use MHz; other GPU frequency nodes remain raw until their units are validated. Memory summaries use GiB. Raw values are available under expandable details.
 
@@ -63,6 +63,14 @@ Connect to root, scan hardware, then open CPU. Each discovered policy has indepe
 Each attempt uses the K2.1 transaction, displays its outcome and refreshes the snapshot from the kernel. An uncertain result requires a manual scan before another change. Verification is point-in-time; vendor services or other kernel managers can override a value afterward. No automatic reapplication, saved profiles, apply-on-boot or governor writes.
 
 For the first real-device test, record the current limits, select a nearby supported lower maximum on a single policy, verify it with an independent read, then restore the original maximum manually. Test minimum changes separately without crossing the maximum. Do not change multiple policies at once during initial validation.
+
+## K2.3: CPU governor selectors
+
+K2.2 passed all 12 functional tests, including independent ADB verification. Boot scripts that lock sysfs nodes can prevent writes; HYDRA does not alter their permissions.
+
+Select a governor for one CPU policy, then explicitly Apply. The current governor is preselected; candidates come from the kernel's available governor list. The backend validates names and live state before writing and verifies the result. Unexpected third-party changes are not overwritten by a blind rollback. The hardware snapshot is refreshed after each attempt; uncertain outcomes require a manual scan. No governor tunable writes, automatic enforcement, or apply-on-boot.
+
+Test one policy at a time and restore the original governor afterward. Check the frequency limits again because switching governors can affect kernel behavior. Logs: `adb logcat -d -s HydraCpuGovernor`.
 
 ## Roadmap
 

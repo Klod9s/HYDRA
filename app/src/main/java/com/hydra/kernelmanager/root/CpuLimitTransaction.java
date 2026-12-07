@@ -70,7 +70,9 @@ public final class CpuLimitTransaction {
             if (written && actual == requested)
                 return result(Status.APPLIED, "Write verified.", original, requested, actual);
             if (actual == original)
-                return result(Status.REJECTED, "Write not applied; original value still verified.", original, requested, actual);
+                return result(Status.REJECTED, written
+                        ? "Shell accepted the write, but read-back stayed at the original value."
+                        : "Shell rejected the write; original value still verified.", original, requested, actual);
 
             // Restore only if both values still match our last observations.
             if (positive(io.read(target)) != actual || positive(io.read(other)) != otherOriginal)

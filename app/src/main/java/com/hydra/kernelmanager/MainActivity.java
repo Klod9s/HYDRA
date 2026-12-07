@@ -13,6 +13,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
+import androidx.lifecycle.ViewModelProvider;
+import com.hydra.kernelmanager.root.RootController;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -32,6 +34,7 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout content;
     private ScrollView scroll;
     private DeviceInfo device;
+    private RootController rootController;
 
     @Override protected void onCreate(Bundle state) {
         classic = Appearance.CLASSIC.equals(Appearance.style(this));
@@ -40,6 +43,7 @@ public final class MainActivity extends AppCompatActivity {
         super.onCreate(state);
         if (state != null) selected = state.getInt("section", HOME);
         device = DeviceInfo.read();
+        rootController = new ViewModelProvider(this).get(RootController.class);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         boolean light = (getResources().getConfiguration().uiMode &
                 Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
@@ -89,6 +93,9 @@ public final class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);
+        rootController.state().observe(this, stateValue -> {
+            if (selected == HOME) render();
+        });
         render();
     }
 
@@ -119,10 +126,31 @@ public final class MainActivity extends AppCompatActivity {
                 break;
             default:
                 heading("Overview", "Device information and access");
-                card("Root access", "Not checked", "K1.1 does not request root. The root backend is planned for K1.2.");
+                renderRoot();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K1.1 / 0.1.0-dev", "No kernel writes, boot service, background monitoring or root commands.");
+                card("Development", "K1.2 / 0.1.1-dev", "Read-only root session. No kernel writes, boot service or background polling.");
+        }
+    }
+
+    private void renderRoot() {
+        RootController.State state = rootController.state().getValue();
+        if (state == null) return;
+        LinearLayout body = panel("Root access");
+        TextView status = label(state.title, 21, R.color.hydra_on_surface, true);
+        status.setPadding(0, dp(8), 0, dp(5));
+        body.addView(status);
+        TextView detail = label(state.detail, 14, R.color.hydra_muted, false);
+        detail.setPadding(0, 0, 0, dp(8));
+        body.addView(detail);
+        if (!state.connected) {
+            choice(body, "Connect to root", false, rootController::connect)
+                    .setEnabled(!state.busy);
+        } else {
+            choice(body, "Test connection", false, rootController::test)
+                    .setEnabled(!state.busy);
+            choice(body, "Disconnect", false, rootController::disconnect)
+                    .setEnabled(!state.busy);
         }
     }
 
@@ -139,7 +167,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.1.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.1.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {
@@ -156,7 +184,7 @@ public final class MainActivity extends AppCompatActivity {
         render();
     }
 
-    private void choice(LinearLayout parent, String text, boolean checked, Runnable action) {
+    private MaterialButton choice(LinearLayout parent, String text, boolean checked, Runnable action) {
         MaterialButton button = new MaterialButton(this, null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle);
         button.setText(checked ? text + "  •  Selected" : text);
@@ -167,6 +195,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setCornerRadius(dp(classic ? 8 : 18));
         button.setOnClickListener(v -> action.run());
         parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        return button;
     }
 
     private void heading(String title, String subtitle) {

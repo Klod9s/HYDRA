@@ -19,6 +19,21 @@ public class HardwarePresentationTest {
         assertEquals("1.00 GiB", HardwarePresentation.bytes("1073741824"));
     }
 
+    @Test public void distinguishesBusMonitorAndActualCpuSteps() {
+        HardwareSnapshot snapshot = HardwareSnapshot.parse(
+            "CPU\t/sys/policy7\tcpuinfo_max_freq\t3206400\n" +
+            "CPU\t/sys/policy7\tscaling_available_frequencies\t2956800 480000 2956800 bad -1\n" +
+            "GPU\t/sys/class/kgsl/kgsl-3d0\tinterface\tkgsl\n" +
+            "GPU\t/sys/class/devfreq/kgsl-busmon\tgovernor\tgpubw_mon\n");
+        assertEquals(java.util.Arrays.asList(480000L, 2956800L),
+                HardwarePresentation.availableCpuSteps(snapshot.cpu.get(0)));
+        assertFalse(HardwarePresentation.isGpuBandwidthMonitor(snapshot.gpu.get(0)));
+        assertTrue(HardwarePresentation.isGpuBandwidthMonitor(snapshot.gpu.get(1)));
+        assertTrue(HardwarePresentation.diagnostic(snapshot).contains("gpubw_mon"));
+        assertTrue(HardwarePresentation.availableCpuSteps(
+                HardwareSnapshot.parse("CPU\t/sys/policy0\tinterface\tcpufreq\n").cpu.get(0)).isEmpty());
+    }
+
     @Test public void groupsRelatedPathsWithoutMergingUnrelatedDevices() {
         HardwareSnapshot data = HardwareSnapshot.parse(
             "GPU\t/sys/class/kgsl/kgsl-3d0\tinterface\tkgsl\n" +

@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.TreeSet;
+
+/** K3.1: only the known Qualcomm GPU core devfreq interface is eligible. */
+public final class GpuLimitTransaction {
+    public static final String PATH = "/sys/class/kgsl/kgsl-3d0/devfreq";
+    public enum Limit {
+        MIN("min_freq"), MAX("max_freq");
+        final String node;
+        Limit(String node) { this.node = node; }
+    }
+    public static final class Capabilities {
+        public final long min, max;
+        public final List<Long> steps;
+        public final boolean minWritable, maxWritable;
+        private Capabilities(long min, long max, List<Long> steps, boolean minWritable, boolean maxWritable) {
+            this.min = min; this.max = max;
+            this.steps = Collections.unmodifiableList(new ArrayList<>(steps));
+            this.minWritable = minWritable; this.maxWritable = maxWritable;
+        }
+
+        public boolean supported() {
+            return min > 0 && max >= min && steps.contains(min) && steps.contains(max);
+        }
+
+        public List<Long> choices(Limit limit) {
+            if (!supported() || limit == null) return Collections.emptyList();
+            List<Long> result = new ArrayList<>();
+            for (long step : steps) {
+                if (limit == Limit.MIN ? step <= max : step >= min) result.add(step);
+            }
+            return Collections.unmodifiableList(result);
+        }
+
+        public boolean canEdit(Limit limit) {
+            return supported() && limit != null && (limit == Limit.MIN ? minWritable : maxWritable)
+                    && choices(limit).size() > 1;
+        }
+    }
+
+    public static final class Result {
+        public final CpuLimitTransaction.Status status;
+        public final String detail;
+        public final long original, requested, observed;
+        Result(CpuLimitTransaction.Status status, String detail, long original, long requested, long observed) {
+            this.status = status; this.detail = detail;
+            this.original = original; this.requested = requested; this.observed = observed;
+        }
+    }
+
+    interface Io {
+        String read(String path) throws IOException;
+        boolean writable(String path) throws IOException;
+        boolean write(String path, long value) throws IOException;
+    }
+
+    private GpuLimitTransaction() {}
+
+    public static Capabilities inspect(HardwareSnapshot.Device device) {
+        if (device == null || !PATH.equals(device.path))
+            return capabilities("", "", "", false, false);
+        return capabilities(device.value("min_freq"), device.value("max_freq"),
+                device.value("available_frequencies"), "yes".equals(device.value("min_freq_writable")),
+                "yes".equals(device.value("max_freq_writable")));
+    }
+
+    private static Capabilities capabilities(String min, String max, String table, boolean minWritable, boolean maxWritable) {
+        TreeSet<Long> steps = new TreeSet<>();
+        for (String token : table.trim().split("\\s+")) {
+            long value = number(token);
+            if (value > 0) steps.add(value);
+        }
+        return new Capabilities(number(min), number(max), new ArrayList<>(steps), minWritable, maxWritable);
+    }
+
+    static Result run(Io io, Limit limit, long expected, long requested, boolean dryRun) {
+        if (limit == null || expected <= 0 || requested <= 0)
+            return result(CpuLimitTransaction.Status.REJECTED, "Invalid GPU frequency request.", -1, requested, -1);
+        String target = PATH + "/" + limit.node;
+        String other = PATH + "/" + (limit == Limit.MIN ? Limit.MAX.node : Limit.MIN.node);
+        long original = -1;
+        boolean attempted = false;
+        try {
+            Capabilities live = capabilities(io.read(PATH + "/min_freq"), io.read(PATH + "/max_freq"),
+                    io.read(PATH + "/available_frequencies"), false, false);
+            original = limit == Limit.MIN ? live.min : live.max;
+            long opposite = limit == Limit.MIN ? live.max : live.min;
+            if (!live.supported() || original != expected || !live.choices(limit).contains(requested))
+                return result(CpuLimitTransaction.Status.REJECTED,
+                        "Stale value, unavailable frequency table or invalid bounds. Rescan.", original, requested, original);
+            if (original == requested)
+                return result(CpuLimitTransaction.Status.UNCHANGED, "Already selected.", original, requested, original);
+            if (!io.writable(target))
+                return result(CpuLimitTransaction.Status.REJECTED, "GPU limit node is not writable.", original, requested, original);
+            if (number(io.read(target)) != original || number(io.read(other)) != opposite)
+                return result(CpuLimitTransaction.Status.REJECTED, "GPU limits changed during validation. Rescan.",
+                        original, requested, -1);
+            if (dryRun)
+                return result(CpuLimitTransaction.Status.READY, "Validated; no write performed.", original, requested, original);
+            attempted = true;
+            boolean written = io.write(target, requested);
+            long actual = number(io.read(target));
+            long otherActual = number(io.read(other));
+            if (actual <= 0 || otherActual != opposite)
+                return result(CpuLimitTransaction.Status.UNCERTAIN,
+                        "GPU limit read-back incomplete or opposite limit changed. Rescan.", original, requested, actual);
+            if (written && actual == requested)
+                return result(CpuLimitTransaction.Status.APPLIED, "GPU frequency write verified.", original, requested, actual);
+            if (actual == original)
+                return result(CpuLimitTransaction.Status.REJECTED, written ?
+                        "Write accepted but limit did not change." : "Shell rejected GPU frequency write.",
+                        original, requested, actual);
+            // GPU thermal/QoS constraints or external services can affect read-back.
+            // Do not guess ownership of an unexpected value or automatically overwrite it.
+            return result(CpuLimitTransaction.Status.UNCERTAIN,
+                    "Unexpected GPU frequency after write. No automatic rollback; rescan.", original, requested, actual);
+        } catch (IOException | RuntimeException e) {
+            return result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
+                    attempted ? "GPU write outcome unknown; rescan." : "Unable to validate GPU limits.",
+                    original, requested, -1);
+        }
+    }
+
+    private static long number(String raw) {
+        try { return Long.parseLong(raw.trim()); }
+        catch (NumberFormatException | NullPointerException e) { return -1; }
+    }
+
+    private static Result result(CpuLimitTransaction.Status status, String detail, long original, long requested, long observed) {
+        return new Result(status, detail, original, requested, observed);
+    }
+}

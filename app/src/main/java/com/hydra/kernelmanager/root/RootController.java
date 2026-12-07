@@ -24,6 +24,7 @@ public final class RootController extends ViewModel {
     }
 
     private final RootSession session = new RootSession();
+    private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "HydraRootWorker");
         t.setDaemon(true);
@@ -33,6 +34,32 @@ public final class RootController extends ViewModel {
             new State("Not connected", "Root is requested only when you press Connect.", false, false));
 
     public LiveData<State> state() { return state; }
+
+    public CpuRestoreHistory.Entry originalCpuValue(int policy, CpuRestoreHistory.Field field) {
+        return restoreHistory.get(policy, field);
+    }
+
+    public boolean restoreCpuValue(HardwareSnapshot snapshot, int policy, CpuRestoreHistory.Field field,
+            CpuRestoreHistory.Entry expectedEntry) {
+        State current = state.getValue();
+        CpuRestoreHistory.Entry entry = restoreHistory.get(policy, field);
+        if (entry == null || entry != expectedEntry || entry.uncertain || current == null ||
+                current.snapshot != snapshot || snapshot == null || !current.connected || current.busy) return false;
+        String node = field == CpuRestoreHistory.Field.MIN ? "scaling_min_freq" :
+                field == CpuRestoreHistory.Field.MAX ? "scaling_max_freq" : "scaling_governor";
+        String path = "/sys/devices/system/cpu/cpufreq/policy" + policy;
+        for (HardwareSnapshot.Device d : snapshot.cpu) {
+            if (!path.equals(d.path) || !entry.canRestore(d.value(node))) continue;
+            if (field == CpuRestoreHistory.Field.GOVERNOR)
+                return applyCpuGovernor(snapshot, policy, entry.lastApplied, entry.original);
+            try {
+                return applyCpuLimit(snapshot, policy, field == CpuRestoreHistory.Field.MIN ?
+                        CpuLimitTransaction.Limit.MIN : CpuLimitTransaction.Limit.MAX,
+                        Long.parseLong(entry.lastApplied), Long.parseLong(entry.original));
+            } catch (NumberFormatException e) { return false; }
+        }
+        return false;
+    }
 
     // UI thread only: the busy state prevents duplicate queued commands.
     public void connect() { submit("Connecting…", session::connect); }
@@ -44,11 +71,15 @@ public final class RootController extends ViewModel {
         State current = state.getValue();
         if (current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
+        CpuRestoreHistory.Field field = limit == CpuLimitTransaction.Limit.MIN ?
+                CpuRestoreHistory.Field.MIN : CpuRestoreHistory.Field.MAX;
         String prefix = "CPU policy" + policy + " / " + limit.name() + ": ";
         state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
+                restoreHistory.record(policy, field, result.status, Long.toString(result.original),
+                        Long.toString(result.requested), Long.toString(result.observed));
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpuWrite", detail);
                 // Read actual kernel state after every attempt, never update from the requested value.
@@ -73,6 +104,7 @@ public final class RootController extends ViewModel {
                 state.postValue(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                restoreHistory.invalidate(policy, field);
                 session.close();
                 state.postValue(new State("Root error", prefix +
                         "Outcome unknown: " + e.getClass().getSimpleName() +
@@ -91,6 +123,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 CpuGovernorTransaction.Result result = session.cpuGovernor(policy, expected, requested);
+                restoreHistory.record(policy, CpuRestoreHistory.Field.GOVERNOR, result.status,
+                        result.original, result.requested, result.observed);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpuGovernor", detail);
                 RootSession.Result refreshed = session.scan();
@@ -116,6 +150,7 @@ public final class RootController extends ViewModel {
                 state.postValue(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                restoreHistory.invalidate(policy, CpuRestoreHistory.Field.GOVERNOR);
                 session.close();
                 state.postValue(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));

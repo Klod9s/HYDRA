@@ -11,6 +11,9 @@ import android.widget.Toast;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import com.hydra.kernelmanager.hardware.HardwarePresentation;
+import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
+import com.hydra.kernelmanager.root.CpuLimitTransaction;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -113,7 +116,12 @@ public final class MainActivity extends AppCompatActivity {
         });
         ViewCompat.requestApplyInsets(root);
         rootController.state().observe(this, stateValue -> {
-            if (selected != SETTINGS) render();
+            if (selected != SETTINGS) {
+                int tab = selected;
+                int position = scroll.getScrollY();
+                render();
+                scroll.post(() -> { if (selected == tab) scroll.scrollTo(0, position); });
+            }
         });
         render();
     }
@@ -150,7 +158,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K2.1 / 0.2.0-dev", "Read-only root session. No kernel writes, boot service or background polling.");
+                card("Development", "K2.2 / 0.2.1-dev", "Manual CPU frequency tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -233,8 +241,61 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body, "Highest listed step", HardwarePresentation.frequency(
                         String.valueOf(steps.get(steps.size() - 1)), 1000));
             }
+            addCpuControls(body, d);
             details(body, java.util.Collections.singletonList(d));
         }
+    }
+
+    private void addCpuControls(LinearLayout body, HardwareSnapshot.Device d) {
+        RootController.State state = rootController.state().getValue();
+        if (state == null || state.snapshot == null) return;
+        CpuFrequencyChoices min = CpuFrequencyChoices.from(d, CpuLimitTransaction.Limit.MIN);
+        CpuFrequencyChoices max = CpuFrequencyChoices.from(d, CpuLimitTransaction.Limit.MAX);
+        addFrequencyButton(body, state, min, CpuLimitTransaction.Limit.MIN);
+        addFrequencyButton(body, state, max, CpuLimitTransaction.Limit.MAX);
+        if (min.values.isEmpty() || max.values.isEmpty())
+            body.addView(label("Some limits cannot be edited: a valid frequency table and current listed value are required.",
+                    13, R.color.hydra_muted, false));
+        if (state.detail.startsWith("CPU " + basename(d.path) + " / "))
+            body.addView(label(state.detail, 13, R.color.hydra_muted, false));
+    }
+
+    private void addFrequencyButton(LinearLayout body, RootController.State state,
+            CpuFrequencyChoices choices, CpuLimitTransaction.Limit limit) {
+        String name = limit == CpuLimitTransaction.Limit.MIN ? "Minimum frequency" : "Maximum frequency";
+        String current = HardwarePresentation.frequency(Long.toString(choices.current), 1000);
+        MaterialButton button = choice(body, name + "  •  " + current, false,
+                () -> selectFrequency(state.snapshot, choices, limit, name));
+        button.setEnabled(state.connected && !state.busy && choices.values.size() > 1);
+    }
+
+    private void selectFrequency(HardwareSnapshot snapshot, CpuFrequencyChoices choices,
+            CpuLimitTransaction.Limit limit, String name) {
+        String[] options = new String[choices.values.size()];
+        for (int i = 0; i < options.length; i++)
+            options[i] = HardwarePresentation.frequency(Long.toString(choices.values.get(i)), 1000);
+        int currentIndex = choices.values.indexOf(choices.current);
+        if (currentIndex < 0) return;
+        final int[] selectedIndex = {currentIndex};
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("Policy " + choices.policy + " — " + name)
+                .setSingleChoiceItems(options, currentIndex, (d, which) -> {
+                    selectedIndex[0] = which;
+                    ((androidx.appcompat.app.AlertDialog) d)
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which != currentIndex);
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> {
+                    long requested = choices.values.get(selectedIndex[0]);
+                    if (requested == choices.current) return;
+                    boolean accepted = rootController.applyCpuLimit(snapshot, choices.policy,
+                            limit, choices.current, requested);
+                    if (!accepted) Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                })
+                .create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private void showGpu(List<HardwareSnapshot.Device> devices) {
@@ -359,7 +420,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.2.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.2.1-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -424,7 +485,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.2.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.2.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

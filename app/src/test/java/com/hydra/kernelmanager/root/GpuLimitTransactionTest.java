@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import org.junit.Test;
+import java.io.IOException;
+import java.util.Arrays;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.root.CpuLimitTransaction.Status.*;
+import static com.hydra.kernelmanager.root.GpuLimitTransaction.Limit.*;
+
+public class GpuLimitTransactionTest {
+    private static final String PATH = GpuLimitTransaction.PATH;
+    private static class Fake implements GpuLimitTransaction.Io {
+        long min = 264000000, max = 644000000;
+        String table = "1150000000 644000000 510000000 362000000 264000000";
+        int writes;
+        boolean denied, rejected, lost, clamp, otherChanged;
+        @Override public String read(String path) throws IOException {
+            if (path.equals(PATH + "/min_freq")) return Long.toString(min);
+            if (path.equals(PATH + "/max_freq")) return Long.toString(max);
+            if (path.equals(PATH + "/available_frequencies")) return table;
+            throw new IOException("Unexpected node");
+        }
+        @Override public boolean writable(String path) { return !denied; }
+        @Override public boolean write(String path, long value) throws IOException {
+            writes++;
+            if (rejected) return false;
+            if (path.equals(PATH + "/max_freq")) max = clamp ? 362000000 : value;
+            else if (path.equals(PATH + "/min_freq")) min = value;
+            else throw new IOException("Unexpected write");
+            if (otherChanged) min = 362000000;
+            if (lost) throw new IOException("lost");
+            return true;
+        }
+        GpuLimitTransaction.Result max(long expected, long value, boolean dry) {
+            return GpuLimitTransaction.run(this, MAX, expected, value, dry);
+        }
+    }
+
+    @Test public void supportedLimitsAndDryRun() {
+        Fake io = new Fake();
+        assertEquals(READY, io.max(644000000, 510000000, true).status);
+        assertEquals(0, io.writes);
+        assertEquals(APPLIED, io.max(644000000, 510000000, false).status);
+        assertEquals(510000000L, io.max);
+        assertEquals(APPLIED, GpuLimitTransaction.run(io, MIN, 264000000, 362000000, false).status);
+        assertEquals(362000000L, io.min);
+    }
+
+    @Test public void staleInvalidAndCrossedLimitsAreRejected() {
+        Fake io = new Fake();
+        assertEquals(REJECTED, io.max(510000000, 362000000, false).status);
+        assertEquals(REJECTED, io.max(644000000, 600000000, false).status);
+        assertEquals(REJECTED, GpuLimitTransaction.run(io, MIN, 264000000, 1150000000, false).status);
+        assertEquals(UNCHANGED, io.max(644000000, 644000000, false).status);
+        assertEquals(0, io.writes);
+    }
+
+    @Test public void missingTableOrZeroDefaultIsReadOnly() {
+        Fake io = new Fake(); io.table = "";
+        assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
+        io.table = "264000000 510000000 644000000";
+        io.min = 0;
+        assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
+        assertEquals(0, io.writes);
+    }
+
+    @Test public void deniedAndRejectedWrites() {
+        Fake io = new Fake(); io.denied = true;
+        assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
+        assertEquals(0, io.writes);
+        io.denied = false; io.rejected = true;
+        assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
+        assertEquals(1, io.writes);
+    }
+
+    @Test public void unexpectedReadbackNeverBlindlyRollsBack() {
+        Fake io = new Fake(); io.clamp = true;
+        assertEquals(UNCERTAIN, io.max(644000000, 510000000, false).status);
+        assertEquals(1, io.writes);
+        Fake lost = new Fake(); lost.lost = true;
+        assertEquals(UNCERTAIN, lost.max(644000000, 510000000, false).status);
+        assertEquals(1, lost.writes);
+        Fake other = new Fake(); other.otherChanged = true;
+        assertEquals(UNCERTAIN, other.max(644000000, 510000000, false).status);
+        assertEquals(1, other.writes);
+    }
+
+    @Test public void onlyExactKgslPathIsSupported() {
+        HardwareSnapshot s = HardwareSnapshot.parse(
+                "GPU\t" + PATH + "\tmin_freq\t264000000\n" +
+                "GPU\t" + PATH + "\tmax_freq\t644000000\n" +
+                "GPU\t" + PATH + "\tavailable_frequencies\t644000000 264000000 362000000 1150000000\n" +
+                "GPU\t" + PATH + "\tmin_freq_writable\tyes\n" +
+                "GPU\t" + PATH + "\tmax_freq_writable\tno\n" +
+                "GPU\t/sys/class/devfreq/kgsl-busmon\tmin_freq\t264000000\n" +
+                "GPU\t/sys/class/devfreq/kgsl-busmon\tmax_freq\t644000000\n" +
+                "GPU\t/sys/class/devfreq/kgsl-busmon\tavailable_frequencies\t264000000 644000000\n");
+        GpuLimitTransaction.Capabilities c = GpuLimitTransaction.inspect(s.gpu.get(0));
+        assertTrue(c.supported());
+        assertTrue(c.canEdit(MIN));
+        assertFalse(c.canEdit(MAX));
+        assertEquals(Arrays.asList(264000000L, 362000000L, 644000000L), c.choices(MIN));
+        assertFalse(GpuLimitTransaction.inspect(s.gpu.get(1)).supported());
+    }
+}

@@ -32,10 +32,14 @@ public final class DiscoveryCommands {
     public static final String SYSTEM = HELPERS +
             "while read -r k v unit rest; do case \"$k\" in " +
             "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done < /proc/meminfo; " +
-            "fields MEM /proc/sys/vm swappiness dirty_ratio dirty_background_ratio; " +
+            "fields MEM /proc/sys/vm swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; " +
+            "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"/proc/sys/vm/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " +
             "for p in /sys/block/zram[0-9]*; do [ -d \"$p\" ] || continue; " +
             "emit MEM \"$p\" interface zram; fields MEM \"$p\" disksize comp_algorithm mm_stat; done; " +
             "for p in /sys/block/*; do [ -d \"$p/queue\" ] || continue; case \"$p\" in " +
             "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
-            "emit IO \"$p\" interface block; fields IO \"$p/queue\" scheduler read_ahead_kb rotational; done; :";
+            "emit IO \"$p\" interface block; p=\"$p/queue\"; fields IO \"$p\" scheduler read_ahead_kb rotational; " +
+            "for k in scheduler read_ahead_kb; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit IO \"$p\" \"$k\"_writable \"$v\"; done; done; :";
 }

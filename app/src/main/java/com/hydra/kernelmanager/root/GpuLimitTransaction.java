@@ -71,6 +71,15 @@ public final class GpuLimitTransaction {
                 "yes".equals(device.value("max_freq_writable")));
     }
 
+    /** Advisory only: vendor KGSL maximum can reflect a separate constraint or the user limit. */
+    public static long reportedCeiling(HardwareSnapshot.Device kgsl, Capabilities caps) {
+        if (kgsl == null || caps == null || !"/sys/class/kgsl/kgsl-3d0".equals(kgsl.path)
+                || caps.steps.isEmpty()) return -1;
+        long reported = number(kgsl.value("max_gpuclk"));
+        return caps.steps.contains(reported) && reported < caps.steps.get(caps.steps.size() - 1)
+                ? reported : -1;
+    }
+
     private static Capabilities capabilities(String min, String max, String table, boolean minWritable, boolean maxWritable) {
         TreeSet<Long> steps = new TreeSet<>();
         for (String token : table.trim().split("\\s+")) {
@@ -115,7 +124,7 @@ public final class GpuLimitTransaction {
                 return result(CpuLimitTransaction.Status.APPLIED, "GPU frequency write verified.", original, requested, actual);
             if (actual == original)
                 return result(CpuLimitTransaction.Status.REJECTED, written ?
-                        "Write accepted but limit did not change." : "Shell rejected GPU frequency write.",
+                        "Shell accepted the request, but the effective limit is unchanged. A kernel/vendor constraint may be active; a stored request could take effect later." : "Shell rejected GPU frequency write.",
                         original, requested, actual);
             // GPU thermal/QoS constraints or external services can affect read-back.
             // Do not guess ownership of an unexpected value or automatically overwrite it.

@@ -253,6 +253,46 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed);
     }
 
+    public synchronized CpuGovernorTransaction.Result gpuGovernor(String expected, String requested) {
+        if (process == null || !process.isAlive()) {
+            close();
+            return new CpuGovernorTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Connect to root first.", null, requested, null);
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED)
+            return new CpuGovernorTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    verified.detail, null, requested, null);
+        StringBuilder trace = new StringBuilder();
+        CpuGovernorTransaction.Result result = GpuGovernorTransaction.run(new GpuGovernorTransaction.Io() {
+            @Override public String read(String path) throws IOException {
+                Reply reply = transactionCommand("cat '" + path + "'");
+                if (reply.code != 0) {
+                    trace.append("\nRead exit=").append(reply.code).append(" ").append(shortOutput(reply.output));
+                    throw new IOException("GPU governor read rejected.");
+                }
+                return reply.output.trim();
+            }
+            @Override public boolean writable(String path) throws IOException {
+                Reply reply = transactionCommand("test -w '" + path + "'");
+                trace.append("\nWritable probe exit=").append(reply.code);
+                return reply.code == 0;
+            }
+            @Override public boolean write(String path, String value) throws IOException {
+                if (!GpuGovernorTransaction.TARGET.equals(path) || !CpuGovernorTransaction.validName(value))
+                    throw new IOException("Invalid GPU governor request.");
+                trace.append("\nWrite ").append(path).append(" = ").append(value);
+                Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
+                trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
+                return reply.code == 0;
+            }
+        }, expected, requested);
+        trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
+                .append(" observed=").append(result.observed);
+        return new CpuGovernorTransaction.Result(result.status, result.detail + trace,
+                result.original, result.requested, result.observed);
+    }
+
     private static String shortOutput(String text) {
         if (text == null || text.trim().isEmpty()) return "(empty)";
         String clean = text.trim();

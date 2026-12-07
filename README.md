@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K3.4 / 0.3.4-dev.** Early development, not a production kernel manager yet.
+**Status: K3.5 / 0.3.5-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -119,6 +119,12 @@ K3.3 passed all ten device checks, including simulated governor transaction test
 An accepted GPU frequency write with unchanged effective read-back is now uncertain, rather than rejected, because a hidden request might take effect later. Existing history for that setting is invalidated; a manual scan is required before further changes. A new verified explicit edit can establish a new baseline. No thermal nodes are written, no automatic rollback or enforcement is introduced.
 
 Five new restoration tests and one additional transaction regression test cover repeated edits, CPU/GPU isolation, eligibility, drift, missing interfaces and ineffective writes. Real GPU governor restoration remains untested on hardware exposing multiple governors.
+
+## K3.5: GPU validation and hardening
+
+K3.4 passed all thirteen device validation checks. K3.5 rechecks the listed GPU frequency table and both limits before writing. Missing or invalid individual GPU values invalidate existing restoration history, even if the value later reappears. Drift observed during a rejected transaction also invalidates history rather than relying only on the subsequent scan. Accepted but unchanged GPU governor writes now use the same uncertain outcome handling as GPU frequency writes. The discovery batch explicitly selects the KGSL devfreq path before probing writable nodes.
+
+Three regression tests cover a changing frequency table, temporary missing fields, and transient transaction drift; the governor test now checks the uncertain outcome. Run the full unit suite, repeat normal min/max restoration, and verify diagnostics and CPU controls. Non-KGSL editing and real multi-governor device validation remain future compatibility work. No automatic enforcement, background polling, or thermal protection changes.
 
 ## Roadmap
 

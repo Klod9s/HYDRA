@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.hardware;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Presentation only: never changes raw snapshot values or accesses the kernel. */
+public final class HardwarePresentation {
+    private HardwarePresentation() {}
+
+    public static String frequency(String raw, long divisor) {
+        try {
+            long value = Long.parseLong(raw);
+            if (value < 0 || divisor <= 0) return "Unavailable";
+            return String.format(Locale.US, "%.3f", value / (double) divisor)
+                    .replaceFirst("\\.?0+$", "") + " MHz";
+        } catch (NumberFormatException e) { return "Unavailable"; }
+    }
+
+    public static String frequencyList(String raw, long divisor) {
+        if ("Unavailable".equals(raw)) return raw;
+        List<String> values = new ArrayList<>();
+        for (String token : raw.trim().split("\\s+")) {
+            String formatted = frequency(token, divisor);
+            if (!"Unavailable".equals(formatted)) values.add(formatted.replace(" MHz", ""));
+        }
+        return values.isEmpty() ? "Unavailable" : String.join(", ", values) + " MHz";
+    }
+
+    public static String memoryKiB(String raw) {
+        try {
+            String[] parts = raw.trim().split("\\s+");
+            if (parts.length != 2 || !"kB".equals(parts[1])) return "Unavailable";
+            long value = Long.parseLong(parts[0]);
+            if (value < 0) return "Unavailable";
+            return String.format(Locale.US, "%.2f GiB", value / 1048576.0);
+        } catch (NumberFormatException e) { return "Unavailable"; }
+    }
+
+    public static String bytes(String raw) {
+        try {
+            long value = Long.parseLong(raw);
+            if (value < 0) return "Unavailable";
+            return String.format(Locale.US, "%.2f GiB", value / 1073741824.0);
+        } catch (NumberFormatException e) { return "Unavailable"; }
+    }
+
+    public static Map<String, List<HardwareSnapshot.Device>> group(
+            List<HardwareSnapshot.Device> devices, String childSuffix) {
+        Map<String, List<HardwareSnapshot.Device>> result = new LinkedHashMap<>();
+        for (HardwareSnapshot.Device device : devices) {
+            String path = device.path;
+            if (path.endsWith(childSuffix)) path = path.substring(0, path.length() - childSuffix.length());
+            result.computeIfAbsent(path, k -> new ArrayList<>()).add(device);
+        }
+        return result;
+    }
+
+    public static String diagnostic(HardwareSnapshot snapshot) {
+        StringBuilder out = new StringBuilder();
+        out.append("Captured (epoch ms): ").append(snapshot.capturedAtMillis).append('\n');
+        append(out, "CPU", snapshot.cpu);
+        append(out, "GPU", snapshot.gpu);
+        append(out, "MEMORY", snapshot.memory);
+        append(out, "STORAGE", snapshot.storage);
+        return out.toString();
+    }
+
+    private static void append(StringBuilder out, String title, List<HardwareSnapshot.Device> devices) {
+        out.append("\n[").append(title).append("]\n");
+        if (devices.isEmpty()) out.append("No matching readable interface discovered.\n");
+        for (HardwareSnapshot.Device device : devices) {
+            out.append(device.path).append('\n');
+            device.fields.forEach((key, value) -> out.append("  ").append(key).append(": ").append(value).append('\n'));
+        }
+    }
+}

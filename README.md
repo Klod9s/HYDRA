@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K1.4 / 0.1.3-dev.** Early development, not a production kernel manager yet.
+**Status: K1.5 / 0.1.4-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -43,6 +43,10 @@ Connect to root, press Scan hardware and inspect the CPU, GPU and System tabs. R
 ## K1.4 testing
 
 After connecting and scanning, inspect formatted CPU/GPU/System cards and expand raw details to compare with the previous build. On Home, copy diagnostics or export TXT via Android's document picker. The report contains the captured raw hardware snapshot and basic device details, not identifiers such as serial numbers. No new kernel reads occur on export. No kernel writes are enabled.
+
+## K1.5 validation
+
+On the Xiaomi 25053RT47C (Android 15 / kernel 6.6), the user confirmed the K1.4 functional checklist and exported a snapshot of four CPU policies, KGSL/devfreq and the auxiliary kgsl-busmon interface, memory, ZRAM and seven block devices. K1.5 separates bandwidth monitors from GPU clock summaries, shows the actual listed CPU frequency steps (which can differ from the hardware maximum), and labels zero-capacity ZRAM as unconfigured. KernelSU Next root connection worked; real-device permission prompt/denial and other vendor interfaces remain unverified. No kernel writes are enabled.
 
 ## Roadmap
 

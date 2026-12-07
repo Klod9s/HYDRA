@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.hardware;
+
+/** Constant read-only shell batches; no user input is interpolated. */
+public final class DiscoveryCommands {
+    private DiscoveryCommands() {}
+    private static final String HELPERS =
+            "emit() { printf '%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$2\" \"$3\" \"$4\"; }; " +
+            "fields() { g=\"$1\"; p=\"$2\"; shift 2; for k in \"$@\"; do " +
+            "if [ -r \"$p/$k\" ]; then v=; IFS= read -r v < \"$p/$k\" 2>/dev/null; " +
+            "[ -n \"$v\" ] && emit \"$g\" \"$p\" \"$k\" \"$v\"; fi; done; }; ";
+    public static final String CPU = HELPERS +
+            "for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do " +
+            "[ -d \"$p\" ] || continue; emit CPU \"$p\" interface cpufreq; " +
+            "fields CPU \"$p\" related_cpus affected_cpus scaling_driver scaling_governor " +
+            "scaling_available_governors scaling_available_frequencies cpuinfo_min_freq cpuinfo_max_freq " +
+            "scaling_min_freq scaling_max_freq scaling_cur_freq; done; :";
+    public static final String GPU = HELPERS +
+            "p=/sys/class/kgsl/kgsl-3d0; if [ -d \"$p\" ]; then " +
+            "emit GPU \"$p\" interface kgsl; fields GPU \"$p\" gpuclk min_gpuclk max_gpuclk gpu_available_frequencies; " +
+            "if [ -d \"$p/devfreq\" ]; then fields GPU \"$p/devfreq\" governor available_governors " +
+            "available_frequencies min_freq max_freq cur_freq; fi; fi; " +
+            "for p in /sys/class/devfreq/*; do [ -d \"$p\" ] || continue; " +
+            "n=\"$(readlink -f \"$p\" 2>/dev/null) $p\"; case \"$n\" in " +
+            "*gpu*|*GPU*|*mali*|*Mali*|*kgsl*|*adreno*|*3d0*) " +
+            "if [ -d /sys/class/kgsl/kgsl-3d0/devfreq ] && " +
+            "[ \"$(readlink -f \"$p\")\" = \"$(readlink -f /sys/class/kgsl/kgsl-3d0/devfreq)\" ]; then continue; fi; " +
+            "emit GPU \"$p\" interface devfreq; fields GPU \"$p\" name governor available_governors " +
+            "available_frequencies min_freq max_freq cur_freq;; esac; done; :";
+    public static final String SYSTEM = HELPERS +
+            "while read -r k v unit rest; do case \"$k\" in " +
+            "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done < /proc/meminfo; " +
+            "fields MEM /proc/sys/vm swappiness dirty_ratio dirty_background_ratio; " +
+            "for p in /sys/block/zram[0-9]*; do [ -d \"$p\" ] || continue; " +
+            "emit MEM \"$p\" interface zram; fields MEM \"$p\" disksize comp_algorithm mm_stat; done; " +
+            "for p in /sys/block/*; do [ -d \"$p/queue\" ] || continue; case \"$p\" in " +
+            "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
+            "emit IO \"$p\" interface block; fields IO \"$p/queue\" scheduler read_ahead_kb rotational; done; :";
+}

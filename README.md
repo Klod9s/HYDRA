@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K2.3 / 0.2.2-dev.** Early development, not a production kernel manager yet.
+**Status: K2.4 / 0.2.3-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -71,6 +71,14 @@ K2.2 passed all 12 functional tests, including independent ADB verification. Boo
 Select a governor for one CPU policy, then explicitly Apply. The current governor is preselected; candidates come from the kernel's available governor list. The backend validates names and live state before writing and verifies the result. Unexpected third-party changes are not overwritten by a blind rollback. The hardware snapshot is refreshed after each attempt; uncertain outcomes require a manual scan. No governor tunable writes, automatic enforcement, or apply-on-boot.
 
 Test one policy at a time and restore the original governor afterward. Check the frequency limits again because switching governors can affect kernel behavior. Logs: `adb logcat -d -s HydraCpuGovernor`.
+
+## K2.4: original CPU value restoration
+
+K2.3 passed all 10 functional tests on the test device. K2.4 records the live value before each setting's first verified modification, separately for each policy and for minimum, maximum and governor. Subsequent verified edits preserve the first original while the edit chain is intact. A manual edit after detected drift or an uncertain result starts a new chain from the newly verified pre-write value.
+
+Restore buttons appear only for tracked settings. Restoration requires confirmation, a matching current snapshot and the usual live kernel validation and read-back. It is blocked if the current value differs from the last verified write, the original is outside the currently valid choices, or the previous write outcome is uncertain. Successful restoration removes that entry. Values are held in memory across scans, theme changes and disconnect/reconnect within the same controller lifetime; they do not survive app process termination and are not factory defaults. Nothing is restored automatically on exit or boot. Other settings are not automatically reset.
+
+Test repeated changes to one limit, restore the first original, and repeat for the governor and another policy. Cancel a restore to verify it does not write. If both frequency limits have been changed, restore them in an order that keeps minimum <= maximum. Stop and rescan if a write is uncertain. Apply-on-boot and persistent recovery remain future work.
 
 ## Roadmap
 

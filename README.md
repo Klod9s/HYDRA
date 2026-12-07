@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K3.3 / 0.3.3-dev.** Early development, not a production kernel manager yet.
+**Status: K3.4 / 0.3.4-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -111,6 +111,14 @@ Discovery now includes read-only KGSL thermal and power levels, frequency table,
 K3.2a passed the device validation checks, including export of the new KGSL constraint fields. K3.3 adds a governor access probe and a manual selector for the exact KGSL core devfreq interface. Only kernel-listed governors are offered. The current governor must be listed, the node must pass the writable probe, and at least two choices must exist. The test device exposes only msm-adreno-tz, so its selector is intentionally disabled.
 
 The root worker validates the snapshot, rechecks live choices and access, verifies the write, and refreshes the hardware snapshot. Unexpected results require a manual rescan; no blind retry or rollback is performed. Bandwidth and other GPU interfaces remain read-only. Six new fake-kernel tests cover switching and restoration, unsupported choices, permissions and uncertain outcomes. Real governor switching requires a compatible device with multiple choices. Logs: `adb logcat -d -s HydraGpuGovernor`.
+
+## K3.4: GPU original-value restoration
+
+K3.3 passed all ten device checks, including simulated governor transaction tests. K3.4 tracks verified GPU minimum, maximum and governor changes independently of CPU history. Original values survive rescans, theme changes and root disconnect/reconnect within the controller lifetime, but not process termination. Restore requires confirmation, matching snapshot and last verified value, available choices, writability and live transaction verification. Original frequencies above the reported KGSL maximum receive a specific confirmation warning. Successful restoration clears the tracked entry. Detected drift or disappearance of the supported GPU interface invalidates history.
+
+An accepted GPU frequency write with unchanged effective read-back is now uncertain, rather than rejected, because a hidden request might take effect later. Existing history for that setting is invalidated; a manual scan is required before further changes. A new verified explicit edit can establish a new baseline. No thermal nodes are written, no automatic rollback or enforcement is introduced.
+
+Five new restoration tests and one additional transaction regression test cover repeated edits, CPU/GPU isolation, eligibility, drift, missing interfaces and ineffective writes. Real GPU governor restoration remains untested on hardware exposing multiple governors.
 
 ## Roadmap
 

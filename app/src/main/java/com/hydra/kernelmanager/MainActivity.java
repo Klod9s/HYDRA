@@ -152,6 +152,8 @@ public final class MainActivity extends AppCompatActivity {
         if (value == Appearance.nightMode(this)) return;
         Appearance.setNightMode(this, value);
         getDelegate().setLocalNightMode(value);
+        // A mode change matching the current configuration may not recreate the Activity.
+        render();
     }
 
     private void choice(LinearLayout parent, String text, boolean checked, Runnable action) {

@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K2.5 / 0.2.4-dev.** Early development, not a production kernel manager yet.
+**Status: K3.1 / 0.3.0-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -85,6 +85,12 @@ Test repeated changes to one limit, restore the first original, and repeat for t
 K2.4 passed all 12 device tests. Failed scans now discard the old editable snapshot; a new successful scan is required. Observed external drift invalidates the affected restoration entry even if its value later matches again. Rejected frequency writes with changed read-back values are treated as uncertain, rather than rolling back a possible external writer. Post-write scans also report if a verified frequency limit subsequently changes. Two new regression tests cover observed drift and a rejected write with changed read-back.
 
 Repeat a normal frequency change and restoration, a governor change and restoration, and a scan/reconnect. Verify actual values with ADB. Cross-device support and real-device failure injection remain unverified; no automatic enforcement, permission changes or apply-on-boot are introduced.
+
+## K3.1: GPU compatibility and write backend
+
+K2.5 passed all seven device tests. K3.1 adds a fixed-path Qualcomm KGSL devfreq min/max transaction in Hz, with dynamic listed steps, fresh bounds checks, advisory writability probes and verified read-back. Other GPU interfaces, including bandwidth monitors, remain read-only. Zero/default or unlisted limits are not supported for editing yet. An unexpected GPU read-back produces an uncertain outcome without blindly overwriting a possible thermal/QoS or external change.
+
+The GPU dashboard reports table compatibility and read-only node access probes. No GPU writes are exposed in the UI yet. Build and run the six new fake-kernel tests; connect, scan and verify the GPU compatibility rows. A passed access probe is not a guarantee of a successful real write. Actual GPU modifications are reserved for K3.2. No permission changes or thermal overrides are performed.
 
 ## Roadmap
 

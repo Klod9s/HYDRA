@@ -51,6 +51,19 @@ public class CpuRestoreHistoryTest {
         assertTrue(h.get(0, MAX).canRestore("300"));
     }
 
+    @Test public void observedDriftCannotReenableRestoreByCoincidentalMatch() {
+        CpuRestoreHistory h = new CpuRestoreHistory();
+        h.record(0, MAX, APPLIED, "100", "200", "200");
+        h.observe(0, MAX, "Unavailable");
+        assertTrue(h.get(0, MAX).canRestore("200"));
+        h.observe(0, MAX, "150");
+        h.observe(0, MAX, "200");
+        assertFalse(h.get(0, MAX).canRestore("200"));
+        h.record(0, MAX, APPLIED, "200", "300", "300");
+        assertEquals("200", h.get(0, MAX).original);
+        assertTrue(h.get(0, MAX).canRestore("300"));
+    }
+
     @Test public void uncertainWriteBlocksExistingHistoryUntilNewVerifiedEdit() {
         CpuRestoreHistory h = new CpuRestoreHistory();
         h.record(0, GOVERNOR, APPLIED, "walt", "schedutil", "schedutil");

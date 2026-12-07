@@ -15,7 +15,7 @@ public class GpuLimitTransactionTest {
         long min = 264000000, max = 644000000;
         String table = "1150000000 644000000 510000000 362000000 264000000";
         int writes;
-        boolean denied, rejected, lost, clamp, otherChanged;
+        boolean denied, rejected, lost, clamp, otherChanged, ineffective;
         @Override public String read(String path) throws IOException {
             if (path.equals(PATH + "/min_freq")) return Long.toString(min);
             if (path.equals(PATH + "/max_freq")) return Long.toString(max);
@@ -26,6 +26,7 @@ public class GpuLimitTransactionTest {
         @Override public boolean write(String path, long value) throws IOException {
             writes++;
             if (rejected) return false;
+            if (ineffective) return true;
             if (path.equals(PATH + "/max_freq")) max = clamp ? 362000000 : value;
             else if (path.equals(PATH + "/min_freq")) min = value;
             else throw new IOException("Unexpected write");
@@ -72,6 +73,13 @@ public class GpuLimitTransactionTest {
         assertEquals(0, io.writes);
         io.denied = false; io.rejected = true;
         assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
+        assertEquals(1, io.writes);
+    }
+
+    @Test public void acceptedButIneffectiveWriteIsUncertain() {
+        Fake io = new Fake(); io.ineffective = true;
+        assertEquals(UNCERTAIN, io.max(644000000, 1150000000, false).status);
+        assertEquals(644000000L, io.max);
         assertEquals(1, io.writes);
     }
 

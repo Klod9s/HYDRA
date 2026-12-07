@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K2.4 / 0.2.3-dev.** Early development, not a production kernel manager yet.
+**Status: K2.5 / 0.2.4-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -79,6 +79,12 @@ K2.3 passed all 10 functional tests on the test device. K2.4 records the live va
 Restore buttons appear only for tracked settings. Restoration requires confirmation, a matching current snapshot and the usual live kernel validation and read-back. It is blocked if the current value differs from the last verified write, the original is outside the currently valid choices, or the previous write outcome is uncertain. Successful restoration removes that entry. Values are held in memory across scans, theme changes and disconnect/reconnect within the same controller lifetime; they do not survive app process termination and are not factory defaults. Nothing is restored automatically on exit or boot. Other settings are not automatically reset.
 
 Test repeated changes to one limit, restore the first original, and repeat for the governor and another policy. Cancel a restore to verify it does not write. If both frequency limits have been changed, restore them in an order that keeps minimum <= maximum. Stop and rescan if a write is uncertain. Apply-on-boot and persistent recovery remain future work.
+
+## K2.5: final CPU validation and hardening
+
+K2.4 passed all 12 device tests. Failed scans now discard the old editable snapshot; a new successful scan is required. Observed external drift invalidates the affected restoration entry even if its value later matches again. Rejected frequency writes with changed read-back values are treated as uncertain, rather than rolling back a possible external writer. Post-write scans also report if a verified frequency limit subsequently changes. Two new regression tests cover observed drift and a rejected write with changed read-back.
+
+Repeat a normal frequency change and restoration, a governor change and restoration, and a scan/reconnect. Verify actual values with ADB. Cross-device support and real-device failure injection remain unverified; no automatic enforcement, permission changes or apply-on-boot are introduced.
 
 ## Roadmap
 

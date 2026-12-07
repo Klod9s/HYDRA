@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K1.5 / 0.1.4-dev.** Early development, not a production kernel manager yet.
+**Status: K2.1 / 0.2.0-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -47,6 +47,14 @@ After connecting and scanning, inspect formatted CPU/GPU/System cards and expand
 ## K1.5 validation
 
 On the Xiaomi 25053RT47C (Android 15 / kernel 6.6), the user confirmed the K1.4 functional checklist and exported a snapshot of four CPU policies, KGSL/devfreq and the auxiliary kgsl-busmon interface, memory, ZRAM and seven block devices. K1.5 separates bandwidth monitors from GPU clock summaries, shows the actual listed CPU frequency steps (which can differ from the hardware maximum), and labels zero-capacity ZRAM as unconfigured. KernelSU Next root connection worked; real-device permission prompt/denial and other vendor interfaces remain unverified. No kernel writes are enabled.
+
+## K2.1: CPU limit transaction backend
+
+K1.5 passed the six functional checks on the test Xiaomi device. K2.1 adds a typed CPU min/max limit transaction to the persistent root transport, but no UI invokes it yet. The app remains read-only during normal operation.
+
+The backend validates the policy and numeric request, reads fresh hardware bounds, current limits and listed frequency steps, rejects stale requests and crossed bounds, and verifies both limits immediately before and after a write. A mismatched write may trigger a best-effort verified rollback if the observed limits have not changed again. Transport loss or concurrent changes return an uncertain outcome rather than retrying blindly. External kernel writers cannot be locked out by this transaction, so verification is point-in-time. No frequency table means no write. No arbitrary path or shell command input is exposed.
+
+Run the JVM tests (including seven fake-kernel transaction tests) with ` .\gradlew.bat :app:testDebugUnitTest ` in PowerShell. No real kernel writes or apply-on-boot tests are required in K2.1. Real-device write verification is reserved for K2.2.
 
 ## Roadmap
 

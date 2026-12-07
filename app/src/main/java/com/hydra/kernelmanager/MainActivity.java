@@ -161,7 +161,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K3.1 / 0.3.0-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K3.2 / 0.3.1-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -446,8 +446,7 @@ public final class MainActivity extends AppCompatActivity {
                         metric(body, "Minimum node access", accessLabel(devfreq, "min_freq_writable"));
                         metric(body, "Maximum node access", accessLabel(devfreq, "max_freq_writable"));
                         metric(body, "Listed frequency steps", String.valueOf(capability.steps.size()));
-                        body.addView(label("Access checks are advisory. GPU editing is not enabled in K3.1.",
-                                13, R.color.hydra_muted, false));
+                        addGpuFrequencyControls(body, capability);
                     }
                 } else {
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
@@ -457,6 +456,57 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, list);
         }
+    }
+
+    private void addGpuFrequencyControls(LinearLayout body, GpuLimitTransaction.Capabilities caps) {
+        RootController.State state = rootController.state().getValue();
+        if (state == null || state.snapshot == null) return;
+        for (GpuLimitTransaction.Limit limit : GpuLimitTransaction.Limit.values()) {
+            long current = limit == GpuLimitTransaction.Limit.MIN ? caps.min : caps.max;
+            String name = limit == GpuLimitTransaction.Limit.MIN ? "Minimum frequency" : "Maximum frequency";
+            String display = current > 0 ? HardwarePresentation.frequency(Long.toString(current), 1000000) : "Unavailable";
+            MaterialButton button = choice(body, name + "  •  " + display, false,
+                    () -> selectGpuFrequency(state.snapshot, caps, limit, name));
+            button.setEnabled(state.connected && !state.busy && caps.canEdit(limit));
+        }
+        if (!caps.supported())
+            body.addView(label("GPU tuning requires both current limits to be valid listed frequencies.",
+                    13, R.color.hydra_muted, false));
+        else if (!caps.minWritable || !caps.maxWritable)
+            body.addView(label("A GPU limit node is not writable. HYDRA does not change node permissions.",
+                    13, R.color.hydra_muted, false));
+        if (state.detail.startsWith("GPU KGSL / "))
+            body.addView(label(state.detail, 13, R.color.hydra_muted, false));
+    }
+
+    private void selectGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Capabilities caps,
+            GpuLimitTransaction.Limit limit, String name) {
+        List<Long> choices = caps.choices(limit);
+        long current = limit == GpuLimitTransaction.Limit.MIN ? caps.min : caps.max;
+        int currentIndex = choices.indexOf(current);
+        if (currentIndex < 0 || !caps.canEdit(limit)) return;
+        String[] options = new String[choices.size()];
+        for (int i = 0; i < options.length; i++)
+            options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000);
+        final int[] selectedIndex = {currentIndex};
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("GPU — " + name)
+                .setSingleChoiceItems(options, currentIndex, (d, which) -> {
+                    selectedIndex[0] = which;
+                    ((androidx.appcompat.app.AlertDialog) d)
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which != currentIndex);
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> {
+                    long requested = choices.get(selectedIndex[0]);
+                    if (requested == current) return;
+                    if (!rootController.applyGpuLimit(snapshot, limit, current, requested))
+                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                })
+                .create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private String accessLabel(HardwareSnapshot.Device d, String key) {
@@ -540,7 +590,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.3.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.3.1-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -605,7 +655,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.3.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.3.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

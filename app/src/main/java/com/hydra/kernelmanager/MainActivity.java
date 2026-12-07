@@ -161,7 +161,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K3.2 / 0.3.1-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K3.2a / 0.3.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -429,7 +429,12 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout body = panel(kgsl != null ? "GPU / Qualcomm KGSL" : "GPU / " + basename(group.getKey()));
             if (kgsl != null) {
                 metric(body, "Current", freq(kgsl, "gpuclk", 1000000));
-                metric(body, "KGSL maximum", freq(kgsl, "max_gpuclk", 1000000));
+                metric(body, "KGSL reported maximum", freq(kgsl, "max_gpuclk", 1000000));
+                metric(body, "Thermal power level", kgsl.value("thermal_pwrlevel"));
+                metric(body, "Maximum power level", kgsl.value("max_pwrlevel"));
+                metric(body, "Minimum power level", kgsl.value("min_pwrlevel"));
+                metric(body, "Throttling (raw)", kgsl.value("throttling"));
+                metric(body, "Temperature (raw)", kgsl.value("temp"));
                 metric(body, "KGSL minimum", freq(kgsl, "min_gpuclk", 1000000));
                 String available = HardwarePresentation.frequencyList(kgsl.value("gpu_available_frequencies"), 1000000);
                 body.addView(label("Available frequencies: " + available, 13, R.color.hydra_muted, false));
@@ -446,7 +451,14 @@ public final class MainActivity extends AppCompatActivity {
                         metric(body, "Minimum node access", accessLabel(devfreq, "min_freq_writable"));
                         metric(body, "Maximum node access", accessLabel(devfreq, "max_freq_writable"));
                         metric(body, "Listed frequency steps", String.valueOf(capability.steps.size()));
-                        addGpuFrequencyControls(body, capability);
+                        long ceiling = GpuLimitTransaction.reportedCeiling(kgsl, capability);
+                        if (!capability.steps.isEmpty())
+                            metric(body, "Highest listed frequency", HardwarePresentation.frequency(
+                                    Long.toString(capability.steps.get(capability.steps.size() - 1)), 1000000));
+                        if (ceiling > 0)
+                            body.addView(label("KGSL reports a maximum below the highest listed frequency. Higher requests may be constrained; this is not proof of overheating.",
+                                    13, R.color.hydra_muted, false));
+                        addGpuFrequencyControls(body, capability, ceiling);
                     }
                 } else {
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
@@ -458,7 +470,7 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void addGpuFrequencyControls(LinearLayout body, GpuLimitTransaction.Capabilities caps) {
+    private void addGpuFrequencyControls(LinearLayout body, GpuLimitTransaction.Capabilities caps, long ceiling) {
         RootController.State state = rootController.state().getValue();
         if (state == null || state.snapshot == null) return;
         for (GpuLimitTransaction.Limit limit : GpuLimitTransaction.Limit.values()) {
@@ -466,7 +478,7 @@ public final class MainActivity extends AppCompatActivity {
             String name = limit == GpuLimitTransaction.Limit.MIN ? "Minimum frequency" : "Maximum frequency";
             String display = current > 0 ? HardwarePresentation.frequency(Long.toString(current), 1000000) : "Unavailable";
             MaterialButton button = choice(body, name + "  •  " + display, false,
-                    () -> selectGpuFrequency(state.snapshot, caps, limit, name));
+                    () -> selectGpuFrequency(state.snapshot, caps, limit, name, ceiling));
             button.setEnabled(state.connected && !state.busy && caps.canEdit(limit));
         }
         if (!caps.supported())
@@ -480,14 +492,15 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void selectGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Capabilities caps,
-            GpuLimitTransaction.Limit limit, String name) {
+            GpuLimitTransaction.Limit limit, String name, long ceiling) {
         List<Long> choices = caps.choices(limit);
         long current = limit == GpuLimitTransaction.Limit.MIN ? caps.min : caps.max;
         int currentIndex = choices.indexOf(current);
         if (currentIndex < 0 || !caps.canEdit(limit)) return;
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++)
-            options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000);
+            options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000)
+                    + (ceiling > 0 && choices.get(i) > ceiling ? " • Above KGSL max" : "");
         final int[] selectedIndex = {currentIndex};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("GPU — " + name)
@@ -501,12 +514,27 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton("Apply", (d, which) -> {
                     long requested = choices.get(selectedIndex[0]);
                     if (requested == current) return;
-                    if (!rootController.applyGpuLimit(snapshot, limit, current, requested))
-                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                    if (ceiling > 0 && requested > ceiling) {
+                        new MaterialAlertDialogBuilder(this)
+                                .setTitle("Above reported KGSL maximum")
+                                .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
+                                        + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
+                                        + "HYDRA will not modify thermal or power-level controls.")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Apply", (confirm, button) ->
+                                        submitGpuFrequency(snapshot, limit, current, requested))
+                                .show();
+                    } else submitGpuFrequency(snapshot, limit, current, requested);
                 })
                 .create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+    }
+
+    private void submitGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Limit limit,
+            long current, long requested) {
+        if (!rootController.applyGpuLimit(snapshot, limit, current, requested))
+            Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
     }
 
     private String accessLabel(HardwareSnapshot.Device d, String key) {
@@ -590,7 +618,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.3.1-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.3.2-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -655,7 +683,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.3.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.3.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -46,17 +46,18 @@ public final class GpuGovernorTransaction {
                 return result(CpuLimitTransaction.Status.REJECTED, "GPU governor node is not writable.",
                         original, requested, original);
             List<String> fresh = CpuGovernorTransaction.available(io.read(AVAILABLE));
-            if (!fresh.contains(original) || !fresh.contains(requested) || !original.equals(io.read(TARGET).trim()))
+            String freshGovernor = io.read(TARGET).trim();
+            if (!fresh.contains(original) || !fresh.contains(requested) || !original.equals(freshGovernor))
                 return result(CpuLimitTransaction.Status.REJECTED, "GPU governor changed during validation. Rescan.",
-                        original, requested, null);
+                        original, requested, freshGovernor);
             attempted = true;
             boolean written = io.write(TARGET, requested);
             String observed = io.read(TARGET).trim();
             if (written && requested.equals(observed))
                 return result(CpuLimitTransaction.Status.APPLIED, "GPU governor write verified.", original, requested, observed);
             if (original.equals(observed))
-                return result(CpuLimitTransaction.Status.REJECTED, written
-                        ? "Write accepted but original GPU governor still active."
+                return result(written ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED, written
+                        ? "Write accepted but original GPU governor still active; rescan."
                         : "Shell rejected GPU governor write.", original, requested, observed);
             return result(CpuLimitTransaction.Status.UNCERTAIN,
                     "Unexpected GPU governor after write. No automatic rollback; rescan.", original, requested, observed);

@@ -108,9 +108,16 @@ public final class GpuLimitTransaction {
                 return result(CpuLimitTransaction.Status.UNCHANGED, "Already selected.", original, requested, original);
             if (!io.writable(target))
                 return result(CpuLimitTransaction.Status.REJECTED, "GPU limit node is not writable.", original, requested, original);
-            if (number(io.read(target)) != original || number(io.read(other)) != opposite)
-                return result(CpuLimitTransaction.Status.REJECTED, "GPU limits changed during validation. Rescan.",
-                        original, requested, -1);
+            Capabilities fresh = capabilities(
+                    io.read(PATH + "/min_freq"), io.read(PATH + "/max_freq"),
+                    io.read(PATH + "/available_frequencies"), false, false);
+            long freshTarget = limit == Limit.MIN ? fresh.min : fresh.max;
+            long freshOther = limit == Limit.MIN ? fresh.max : fresh.min;
+            if (!fresh.supported() || freshTarget != original || freshOther != opposite
+                    || !fresh.choices(limit).contains(requested))
+                return result(CpuLimitTransaction.Status.REJECTED,
+                        "GPU limits or frequency table changed during validation. Rescan.",
+                        original, requested, freshTarget);
             if (dryRun)
                 return result(CpuLimitTransaction.Status.READY, "Validated; no write performed.", original, requested, original);
             attempted = true;

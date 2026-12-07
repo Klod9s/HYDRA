@@ -16,6 +16,7 @@ import com.hydra.kernelmanager.root.CpuLimitTransaction;
 import com.hydra.kernelmanager.root.CpuGovernorTransaction;
 import com.hydra.kernelmanager.root.CpuRestoreHistory;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
+import com.hydra.kernelmanager.root.GpuGovernorTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -161,7 +162,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K3.2a / 0.3.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K3.3 / 0.3.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -459,6 +460,7 @@ public final class MainActivity extends AppCompatActivity {
                             body.addView(label("KGSL reports a maximum below the highest listed frequency. Higher requests may be constrained; this is not proof of overheating.",
                                     13, R.color.hydra_muted, false));
                         addGpuFrequencyControls(body, capability, ceiling);
+                        addGpuGovernorControl(body, devfreq);
                     }
                 } else {
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
@@ -468,6 +470,46 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, list);
         }
+    }
+
+    private void addGpuGovernorControl(LinearLayout body, HardwareSnapshot.Device device) {
+        RootController.State state = rootController.state().getValue();
+        if (state == null || state.snapshot == null) return;
+        List<String> governors = GpuGovernorTransaction.choices(device);
+        String current = device.value("governor");
+        metric(body, "Governor node access", accessLabel(device, "governor_writable"));
+        metric(body, "Available governors", governors.isEmpty() ? "Unavailable" : String.valueOf(governors.size()));
+        MaterialButton button = choice(body, "Governor  •  " + current, false,
+                () -> selectGpuGovernor(state.snapshot, current, governors));
+        button.setEnabled(state.connected && !state.busy && GpuGovernorTransaction.canEdit(device));
+        String reason = governors.isEmpty() || !governors.contains(current)
+                ? "No valid governor list or current governor."
+                : governors.size() == 1 ? "Only one GPU governor is exposed by this kernel."
+                : !"yes".equals(device.value("governor_writable")) ? "GPU governor node is not writable." : null;
+        if (reason != null) body.addView(label(reason, 13, R.color.hydra_muted, false));
+    }
+
+    private void selectGpuGovernor(HardwareSnapshot snapshot, String current, List<String> choices) {
+        int currentIndex = choices.indexOf(current);
+        if (currentIndex < 0 || choices.size() < 2) return;
+        final int[] selectedIndex = {currentIndex};
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle("GPU — Governor")
+                .setSingleChoiceItems(choices.toArray(new String[0]), currentIndex, (d, which) -> {
+                    selectedIndex[0] = which;
+                    ((androidx.appcompat.app.AlertDialog) d)
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which != currentIndex);
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> {
+                    String requested = choices.get(selectedIndex[0]);
+                    if (requested.equals(current)) return;
+                    if (!rootController.applyGpuGovernor(snapshot, current, requested))
+                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private void addGpuFrequencyControls(LinearLayout body, GpuLimitTransaction.Capabilities caps, long ceiling) {
@@ -618,7 +660,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.3.2-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.3.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -683,7 +725,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.3.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.3.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -82,6 +82,48 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean applyCpuGovernor(HardwareSnapshot expectedSnapshot, int policy, String expected, String requested) {
+        State current = state.getValue();
+        if (current == null || !current.connected || current.busy || worker.isShutdown()
+                || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
+        String prefix = "CPU policy" + policy + " / Governor: ";
+        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        worker.execute(() -> {
+            try {
+                CpuGovernorTransaction.Result result = session.cpuGovernor(policy, expected, requested);
+                String detail = prefix + result.status + " — " + result.detail;
+                android.util.Log.i("HydraCpuGovernor", detail);
+                RootSession.Result refreshed = session.scan();
+                boolean connected = refreshed.status == RootSession.Status.CONNECTED;
+                HardwareSnapshot snapshot = refreshed.snapshot;
+                if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (snapshot != null) {
+                    for (HardwareSnapshot.Device d : snapshot.cpu) {
+                        if (d.path.endsWith("/policy" + policy)) {
+                            String after = d.value("scaling_governor");
+                            android.util.Log.i("HydraCpuGovernor", "After scan: policy" + policy
+                                    + " governor=" + after + " min=" + d.value("scaling_min_freq")
+                                    + " max=" + d.value("scaling_max_freq"));
+                            if (result.status == CpuLimitTransaction.Status.APPLIED && !requested.equals(after))
+                                detail += "\nGovernor changed again after verification: " + after;
+                        }
+                    }
+                }
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                    snapshot = null;
+                    detail += "\nScan hardware manually before making another change.";
+                }
+                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                        detail, false, connected, snapshot));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                        + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

@@ -17,6 +17,7 @@ import com.hydra.kernelmanager.root.CpuGovernorTransaction;
 import com.hydra.kernelmanager.root.CpuRestoreHistory;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.GpuGovernorTransaction;
+import com.hydra.kernelmanager.root.GpuRestoreHistory;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -162,7 +163,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K3.3 / 0.3.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K3.4 / 0.3.4-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -461,6 +462,7 @@ public final class MainActivity extends AppCompatActivity {
                                     13, R.color.hydra_muted, false));
                         addGpuFrequencyControls(body, capability, ceiling);
                         addGpuGovernorControl(body, devfreq);
+                        addGpuRestoreControls(body, devfreq, ceiling);
                     }
                 } else {
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
@@ -470,6 +472,62 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, list);
         }
+    }
+
+    private void addGpuRestoreControls(LinearLayout body, HardwareSnapshot.Device device, long ceiling) {
+        RootController.State state = rootController.state().getValue();
+        if (state == null || state.snapshot == null) return;
+        boolean headingAdded = false;
+        for (CpuRestoreHistory.Field field : CpuRestoreHistory.Field.values()) {
+            CpuRestoreHistory.Entry entry = rootController.originalGpuValue(field);
+            if (entry == null) continue;
+            if (!headingAdded) {
+                TextView heading = label("Restore original values", 14, R.color.hydra_primary, true);
+                heading.setPadding(0, dp(10), 0, dp(4));
+                body.addView(heading);
+                headingAdded = true;
+            }
+            String name = field == CpuRestoreHistory.Field.MIN ? "Minimum" :
+                    field == CpuRestoreHistory.Field.MAX ? "Maximum" : "Governor";
+            String original = field == CpuRestoreHistory.Field.GOVERNOR ? entry.original :
+                    HardwarePresentation.frequency(entry.original, 1000000);
+            boolean above = false;
+            if (field != CpuRestoreHistory.Field.GOVERNOR && ceiling > 0) {
+                try { above = Long.parseLong(entry.original) > ceiling; }
+                catch (NumberFormatException ignored) {}
+            }
+            final boolean aboveCeiling = above;
+            boolean allowed = GpuRestoreHistory.eligible(device, field, entry);
+            MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () -> {
+                String message = "Restore the original GPU " + name.toLowerCase(java.util.Locale.ROOT)
+                        + " to " + original + "? Only this setting will be written.";
+                if (aboveCeiling) message += "\n\nThis is above the reported KGSL maximum. The request may "
+                        + "remain ineffective now and take effect later if constraints change. "
+                        + "HYDRA will not modify thermal or power-level controls.";
+                new MaterialAlertDialogBuilder(this)
+                        .setTitle(aboveCeiling ? "Restore above reported KGSL maximum?" : "Restore " + name + "?")
+                        .setMessage(message)
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton(aboveCeiling ? "Restore anyway" : "Restore", (dialog, which) -> {
+                            if (!rootController.restoreGpuValue(state.snapshot, field, entry))
+                                Toast.makeText(this, "State changed. Scan and check the current value.", Toast.LENGTH_SHORT).show();
+                        }).show();
+            });
+            restore.setEnabled(state.connected && !state.busy && allowed);
+            if (!allowed) {
+                String actual = device.value(GpuRestoreHistory.node(field));
+                String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked." :
+                        entry.original.equals(actual) ? "Original value is already active." :
+                        !entry.canRestore(actual) ? "Current value differs from the last verified HYDRA write." :
+                        "Original value is not currently available or the node is not writable. Check the other limit.";
+                body.addView(label(reason, 13, R.color.hydra_muted, false));
+            } else if (aboveCeiling) {
+                body.addView(label("Original frequency is above the reported KGSL maximum.",
+                        13, R.color.hydra_muted, false));
+            }
+        }
+        if (headingAdded)
+            body.addView(label("Originals are kept in memory for this app session only.", 12, R.color.hydra_muted, false));
     }
 
     private void addGpuGovernorControl(LinearLayout body, HardwareSnapshot.Device device) {
@@ -660,7 +718,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.3.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.3.4-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -725,7 +783,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.3.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.3.4-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

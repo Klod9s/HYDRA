@@ -20,7 +20,7 @@ public final class DiscoveryCommands {
             "emit GPU \"$p\" interface kgsl; fields GPU \"$p\" gpuclk min_gpuclk max_gpuclk gpu_available_frequencies thermal_pwrlevel max_pwrlevel min_pwrlevel freq_table_mhz throttling temp; " +
             "if [ -d \"$p/devfreq\" ]; then fields GPU \"$p/devfreq\" governor available_governors " +
             "available_frequencies min_freq max_freq cur_freq; " +
-            "for k in min_freq max_freq; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+            "for k in min_freq max_freq governor; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit GPU \"$p\" \"$k\"_writable \"$v\"; done; fi; fi; " +
             "for p in /sys/class/devfreq/*; do [ -d \"$p\" ] || continue; " +
             "n=\"$(readlink -f \"$p\" 2>/dev/null) $p\"; case \"$n\" in " +

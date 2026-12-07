@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * One persistent su process, used serially by a background worker.
+ * K1.2 deliberately exposes only fixed, read-only operations.
+ */
+public final class RootSession implements AutoCloseable {
+    interface ProcessFactory { Process start() throws IOException; }
+    public enum Status { CONNECTED, UNAVAILABLE, DENIED_OR_EXITED, TIMEOUT, ERROR, DISCONNECTED }
+    public static final class Result {
+        public final Status status;
+        public final String detail;
+        Result(Status status, String detail) { this.status = status; this.detail = detail; }
+    }
+
+    private static final int MAX_LINES = 128, MAX_CHARS = 16384;
+    private final ProcessFactory factory;
+    private final long connectMs, commandMs;
+    private Process process;
+    private BufferedWriter writer;
+    private Thread reader;
+    private ArrayBlockingQueue<Event> events;
+
+    public RootSession() {
+        this(() -> new ProcessBuilder("su").redirectErrorStream(true).start(), 30000, 3000);
+    }
+
+    RootSession(ProcessFactory factory, long connectMs, long commandMs) {
+        this.factory = factory;
+        this.connectMs = connectMs;
+        this.commandMs = commandMs;
+    }
+
+    public synchronized Result connect() {
+        if (process != null && process.isAlive()) return verify(commandMs);
+        close();
+        try {
+            process = factory.start();
+            writer = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+            events = new ArrayBlockingQueue<>(MAX_LINES);
+            final Process current = process;
+            final ArrayBlockingQueue<Event> queue = events;
+            reader = new Thread(() -> readOutput(current, queue), "HydraRootReader");
+            reader.setDaemon(true);
+            reader.start();
+            return verify(connectMs);
+        } catch (IOException | RuntimeException e) {
+            close();
+            return new Result(Status.UNAVAILABLE, "Unable to start su: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private Result verify(long timeout) {
+        try {
+            Reply reply = execute("id -u", timeout);
+            if (reply.code == 0 && "0".equals(reply.output.trim())) {
+                return new Result(Status.CONNECTED, "Verified UID 0");
+            }
+            close();
+            return new Result(Status.DENIED_OR_EXITED, "su did not return UID 0.");
+        } catch (Failure e) {
+            return fail(e);
+        }
+    }
+
+    /** Verify identity again and read the kernel release; never launches su implicitly. */
+    public synchronized Result test() {
+        if (process == null || !process.isAlive()) {
+            close();
+            return new Result(Status.DISCONNECTED, "Connect to root first.");
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED) return verified;
+        try {
+            Reply reply = execute("uname -r", commandMs);
+            if (reply.code != 0 || reply.output.trim().isEmpty()) {
+                close();
+                return new Result(Status.ERROR, "Kernel release query failed.");
+            }
+            return new Result(Status.CONNECTED, "UID: 0\nKernel: " + reply.output.trim());
+        } catch (Failure e) {
+            return fail(e);
+        }
+    }
+
+    private Result fail(Failure e) {
+        close(); // Never reuse a timed-out or desynchronized stream.
+        return new Result(e.status, e.getMessage());
+    }
+
+    private Reply execute(String fixedCommand, long timeout) throws Failure {
+        final String marker = "__HYDRA_" + UUID.randomUUID().toString().replace("-", "") + "__:";
+        final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+        try {
+            writer.write(fixedCommand + "\nprintf '\\n%s%s\\n' '" + marker + "' \"$?\"\n");
+            writer.flush();
+            StringBuilder output = new StringBuilder();
+            for (;;) {
+                long remaining = deadline - System.nanoTime();
+                Event event = remaining > 0 ? events.poll(remaining, TimeUnit.NANOSECONDS) : null;
+                if (event == null) throw new Failure(Status.TIMEOUT, "Root command timed out. Reconnect to retry.");
+                if (event.line == null) throw new Failure(Status.DENIED_OR_EXITED, "Root shell closed. Permission may have been denied or revoked.");
+                String line = event.line;
+                if (line.startsWith(marker)) {
+                    try {
+                        return new Reply(Integer.parseInt(line.substring(marker.length())), output.toString());
+                    } catch (NumberFormatException e) {
+                        throw new Failure(Status.ERROR, "Invalid shell response.");
+                    }
+                }
+                if (output.length() + line.length() + 1 > MAX_CHARS)
+                    throw new Failure(Status.ERROR, "Root response exceeded the output limit.");
+                output.append(line).append('\n');
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Failure(Status.DISCONNECTED, "Root operation cancelled.");
+        } catch (IOException e) {
+            throw new Failure(Status.DENIED_OR_EXITED, "Root shell I/O failed. Reconnect to retry.");
+        }
+    }
+
+    private static void readOutput(Process process, ArrayBlockingQueue<Event> queue) {
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(
+                process.getInputStream(), StandardCharsets.UTF_8))) {
+            StringBuilder line = new StringBuilder();
+            int ch;
+            while ((ch = input.read()) != -1) {
+                if (ch == '\n') {
+                    int end = line.length();
+                    if (end > 0 && line.charAt(end - 1) == '\r') line.setLength(end - 1);
+                    queue.put(new Event(line.toString()));
+                    line.setLength(0);
+                } else {
+                    if (line.length() >= MAX_CHARS) break;
+                    line.append((char) ch);
+                }
+            }
+        } catch (IOException ignored) {
+            // EOF/error is surfaced to the command worker below.
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        try { queue.put(new Event(null)); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    @Override public synchronized void close() {
+        Process old = process;
+        Thread oldReader = reader;
+        process = null;
+        writer = null;
+        reader = null;
+        events = null;
+        if (oldReader != null) oldReader.interrupt();
+        if (old != null) {
+            // Terminate before closing pipes so a blocked reader cannot hold cleanup.
+            old.destroyForcibly();
+            try { old.getOutputStream().close(); } catch (IOException ignored) {}
+        }
+    }
+
+    private static final class Event {
+        final String line;
+        Event(String line) { this.line = line; }
+    }
+
+    private static final class Reply {
+        final int code;
+        final String output;
+        Reply(int code, String output) { this.code = code; this.output = output; }
+    }
+
+    private static final class Failure extends Exception {
+        final Status status;
+        Failure(Status status, String message) { super(message); this.status = status; }
+    }
+}

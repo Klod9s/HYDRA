@@ -50,11 +50,21 @@ public final class RootController extends ViewModel {
             try {
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
                 String detail = prefix + result.status + " — " + result.detail;
+                android.util.Log.i("HydraCpuWrite", detail);
                 // Read actual kernel state after every attempt, never update from the requested value.
                 RootSession.Result refreshed = session.scan();
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (snapshot != null) {
+                    for (HardwareSnapshot.Device d : snapshot.cpu) {
+                        if (d.path.endsWith("/policy" + policy)) {
+                            android.util.Log.i("HydraCpuWrite", "After scan: policy" + policy
+                                    + " min=" + d.value("scaling_min_freq")
+                                    + " max=" + d.value("scaling_max_freq"));
+                        }
+                    }
+                }
                 if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
                     // Require a separate explicit scan before another write.
                     snapshot = null;

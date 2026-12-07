@@ -47,6 +47,14 @@ public final class CpuRestoreHistory {
         else entries.put(key, new Entry(original, observed, false));
     }
 
+    /** Once drift has been observed, a later coincidental match is not proof of ownership. */
+    public synchronized void observe(int policy, Field field, String current) {
+        Entry entry = entries.get(key(policy, field));
+        if (entry != null && !entry.uncertain && current != null &&
+                !"Unavailable".equals(current) && !entry.lastApplied.equals(current))
+            invalidate(policy, field);
+    }
+
     public synchronized void invalidate(int policy, Field field) {
         Entry previous = entries.get(key(policy, field));
         if (previous != null) entries.put(key(policy, field),

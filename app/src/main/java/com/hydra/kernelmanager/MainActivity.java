@@ -15,6 +15,7 @@ import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
 import com.hydra.kernelmanager.root.CpuGovernorTransaction;
 import com.hydra.kernelmanager.root.CpuRestoreHistory;
+import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -160,7 +161,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K2.5 / 0.2.4-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K3.1 / 0.3.0-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -439,6 +440,15 @@ public final class MainActivity extends AppCompatActivity {
                 if (kgsl != null) {
                     metric(body, "Devfreq minimum", freq(devfreq, "min_freq", 1000000));
                     metric(body, "Devfreq maximum", freq(devfreq, "max_freq", 1000000));
+                    if (GpuLimitTransaction.PATH.equals(devfreq.path)) {
+                        GpuLimitTransaction.Capabilities capability = GpuLimitTransaction.inspect(devfreq);
+                        metric(body, "GPU tuning compatibility", capability.supported() ? "Supported table" : "Read-only");
+                        metric(body, "Minimum node access", accessLabel(devfreq, "min_freq_writable"));
+                        metric(body, "Maximum node access", accessLabel(devfreq, "max_freq_writable"));
+                        metric(body, "Listed frequency steps", String.valueOf(capability.steps.size()));
+                        body.addView(label("Access checks are advisory. GPU editing is not enabled in K3.1.",
+                                13, R.color.hydra_muted, false));
+                    }
                 } else {
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
                     metric(body, "Minimum (raw)", devfreq.value("min_freq"));
@@ -447,6 +457,12 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, list);
         }
+    }
+
+    private String accessLabel(HardwareSnapshot.Device d, String key) {
+        String value = d.value(key);
+        return "yes".equals(value) ? "Writable probe passed" :
+                "no".equals(value) ? "Not writable" : "Unavailable";
     }
 
     private void showSystem(HardwareSnapshot data) {
@@ -524,7 +540,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.2.4-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.3.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -589,7 +605,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.2.4-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.3.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -15,6 +15,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.lifecycle.ViewModelProvider;
 import com.hydra.kernelmanager.root.RootController;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.util.List;
+import java.util.Map;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -94,7 +97,7 @@ public final class MainActivity extends AppCompatActivity {
         });
         ViewCompat.requestApplyInsets(root);
         rootController.state().observe(this, stateValue -> {
-            if (selected == HOME) render();
+            if (selected != SETTINGS) render();
         });
         render();
     }
@@ -110,15 +113,15 @@ public final class MainActivity extends AppCompatActivity {
         switch (selected) {
             case CPU:
                 heading("CPU", "Processor and frequency policies");
-                card("CPU policies", "Not scanned", "Dynamic policy discovery is planned for K1.3. No frequency or governor controls are active.");
+                renderDiscovery(CPU);
                 break;
             case GPU:
                 heading("GPU", "Graphics device and frequency policies");
-                card("GPU device", "Not scanned", "GPU discovery is planned for K1.3. No vendor or frequency is assumed.");
+                renderDiscovery(GPU);
                 break;
             case SYSTEM:
                 heading("System", "Memory, storage and scheduling");
-                card("Memory & storage", "Not scanned", "ZRAM, swap and I/O discovery will be added in a later milestone.");
+                renderDiscovery(SYSTEM);
                 card("Kernel", device.kernel, "Read-only system property");
                 break;
             case SETTINGS:
@@ -129,7 +132,50 @@ public final class MainActivity extends AppCompatActivity {
                 renderRoot();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K1.2 / 0.1.1-dev", "Read-only root session. No kernel writes, boot service or background polling.");
+                card("Development", "K1.3 / 0.1.2-dev", "Read-only root session. No kernel writes, boot service or background polling.");
+        }
+    }
+
+    private void renderDiscovery(int section) {
+        RootController.State state = rootController.state().getValue();
+        if (state == null) return;
+        LinearLayout actions = panel("Hardware discovery");
+        actions.addView(label(state.detail, 14, R.color.hydra_muted, false));
+        if (state.connected) {
+            choice(actions, state.busy ? "Working…" : "Scan hardware", false, rootController::scan)
+                    .setEnabled(!state.busy);
+        } else {
+            choice(actions, "Connect to root", false, rootController::connect)
+                    .setEnabled(!state.busy);
+        }
+        HardwareSnapshot data = state.snapshot;
+        if (data == null) {
+            card("Snapshot", "Not scanned", "Connect and scan to discover exposed interfaces.");
+            return;
+        }
+        actions.addView(label("Captured: " + java.text.DateFormat.getDateTimeInstance()
+                .format(new java.util.Date(data.capturedAtMillis)), 12, R.color.hydra_muted, false));
+        if (section == CPU) showDevices("CPU policies (kHz)", data.cpu);
+        else if (section == GPU) showDevices("GPU interfaces (raw kernel units)", data.gpu);
+        else {
+            showDevices("Memory & ZRAM", data.memory);
+            showDevices("Block devices & I/O", data.storage);
+        }
+    }
+
+    private void showDevices(String title, List<HardwareSnapshot.Device> devices) {
+        if (devices.isEmpty()) {
+            card(title, "Not exposed", "No matching readable interface discovered.");
+            return;
+        }
+        for (HardwareSnapshot.Device device : devices) {
+            LinearLayout body = panel(title);
+            body.addView(label(device.path, 13, R.color.hydra_on_surface, true));
+            for (Map.Entry<String, String> field : device.fields.entrySet()) {
+                TextView row = label(field.getKey() + ": " + field.getValue(), 14, R.color.hydra_muted, false);
+                row.setPadding(0, dp(4), 0, dp(2));
+                body.addView(row);
+            }
         }
     }
 
@@ -149,6 +195,8 @@ public final class MainActivity extends AppCompatActivity {
         } else {
             choice(body, "Test connection", false, rootController::test)
                     .setEnabled(!state.busy);
+            choice(body, "Scan hardware", false, rootController::scan)
+                    .setEnabled(!state.busy);
             choice(body, "Disconnect", false, rootController::disconnect)
                     .setEnabled(!state.busy);
         }
@@ -167,7 +215,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.1.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.1.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K2.1 / 0.2.0-dev.** Early development, not a production kernel manager yet.
+**Status: K2.2 / 0.2.1-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -12,7 +12,7 @@ Modern, lightweight Android kernel manager — an independent companion project 
 - Read-only Android device and kernel version information.
 - Explicit root connection using a persistent `su` process, verified with `id -u`.
 - Read-only connection test, disconnect, bounded output, command timeouts and fresh reconnect after a failure.
-- Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, kernel writes, boot receivers, background services or polling.
+- Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, boot receivers, background services or polling. Manual CPU limit writes are available in K2.2.
 
 CPU, GPU and System show an on-demand, cached read-only snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. CPU and Qualcomm KGSL frequency summaries use MHz; other GPU frequency nodes remain raw until their units are validated. Memory summaries use GiB. Raw values are available under expandable details.
 
@@ -55,6 +55,14 @@ K1.5 passed the six functional checks on the test Xiaomi device. K2.1 adds a typ
 The backend validates the policy and numeric request, reads fresh hardware bounds, current limits and listed frequency steps, rejects stale requests and crossed bounds, and verifies both limits immediately before and after a write. A mismatched write may trigger a best-effort verified rollback if the observed limits have not changed again. Transport loss or concurrent changes return an uncertain outcome rather than retrying blindly. External kernel writers cannot be locked out by this transaction, so verification is point-in-time. No frequency table means no write. No arbitrary path or shell command input is exposed.
 
 Run the JVM tests (including seven fake-kernel transaction tests) with ` .\gradlew.bat :app:testDebugUnitTest ` in PowerShell. No real kernel writes or apply-on-boot tests are required in K2.1. Real-device write verification is reserved for K2.2.
+
+## K2.2: manual CPU frequency selectors
+
+Connect to root, scan hardware, then open CPU. Each discovered policy has independent minimum and maximum frequency selectors. Choices are filtered by the listed steps, hardware bounds and the other configured limit. Select a different value and explicitly press Apply; Cancel never writes. Controls are disabled during a root operation and when the required data is unavailable. A stale dialog cannot submit against a replaced snapshot.
+
+Each attempt uses the K2.1 transaction, displays its outcome and refreshes the snapshot from the kernel. An uncertain result requires a manual scan before another change. Verification is point-in-time; vendor services or other kernel managers can override a value afterward. No automatic reapplication, saved profiles, apply-on-boot or governor writes.
+
+For the first real-device test, record the current limits, select a nearby supported lower maximum on a single policy, verify it with an independent read, then restore the original maximum manually. Test minimum changes separately without crossing the maximum. Do not change multiple policies at once during initial validation.
 
 ## Roadmap
 

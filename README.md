@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K1.3 / 0.1.2-dev.** Early development, not a production kernel manager yet.
+**Status: K1.4 / 0.1.3-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -14,7 +14,7 @@ Modern, lightweight Android kernel manager — an independent companion project 
 - Read-only connection test, disconnect, bounded output, command timeouts and fresh reconnect after a failure.
 - Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, kernel writes, boot receivers, background services or polling.
 
-CPU, GPU and System show an on-demand, cached read-only snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. GPU frequencies are displayed in raw kernel units until vendor-specific normalization is validated.
+CPU, GPU and System show an on-demand, cached read-only snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. CPU and Qualcomm KGSL frequency summaries use MHz; other GPU frequency nodes remain raw until their units are validated. Memory summaries use GiB. Raw values are available under expandable details.
 
 ## Build
 
@@ -39,6 +39,10 @@ On Home, press Connect to root and grant access in your root manager. Test conne
 ## K1.3 testing
 
 Connect to root, press Scan hardware and inspect the CPU, GPU and System tabs. Rescan to refresh; switching tabs does not poll. Disconnect clears the snapshot. GPU discovery is best-effort (KGSL and recognizable devfreq paths); additional vendor interfaces will require device evidence.
+
+## K1.4 testing
+
+After connecting and scanning, inspect formatted CPU/GPU/System cards and expand raw details to compare with the previous build. On Home, copy diagnostics or export TXT via Android's document picker. The report contains the captured raw hardware snapshot and basic device details, not identifiers such as serial numbers. No new kernel reads occur on export. No kernel writes are enabled.
 
 ## Roadmap
 

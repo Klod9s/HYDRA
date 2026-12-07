@@ -166,6 +166,61 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean applyGpuLimit(HardwareSnapshot expectedSnapshot, GpuLimitTransaction.Limit limit,
+            long expected, long requested) {
+        State current = state.getValue();
+        if (limit == null || current == null || !current.connected || current.busy || worker.isShutdown()
+                || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
+        boolean eligible = false;
+        for (HardwareSnapshot.Device device : current.snapshot.gpu) {
+            GpuLimitTransaction.Capabilities caps = GpuLimitTransaction.inspect(device);
+            if (caps.canEdit(limit) && (limit == GpuLimitTransaction.Limit.MIN ? caps.min : caps.max) == expected
+                    && requested != expected && caps.choices(limit).contains(requested)) {
+                eligible = true;
+                break;
+            }
+        }
+        if (!eligible) return false;
+        String prefix = "GPU KGSL / " + limit.name() + ": ";
+        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        worker.execute(() -> {
+            try {
+                GpuLimitTransaction.Result result = session.gpuLimit(limit, expected, requested, false);
+                String detail = prefix + result.status + " — " + result.detail;
+                android.util.Log.i("HydraGpuWrite", detail);
+                RootSession.Result refreshed = session.scan();
+                boolean connected = refreshed.status == RootSession.Status.CONNECTED;
+                HardwareSnapshot snapshot = refreshed.snapshot;
+                reconcileHistory(snapshot);
+                if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (snapshot != null) {
+                    boolean found = false;
+                    for (HardwareSnapshot.Device device : snapshot.gpu) {
+                        if (!GpuLimitTransaction.PATH.equals(device.path)) continue;
+                        found = true;
+                        String after = device.value(limit == GpuLimitTransaction.Limit.MIN ? "min_freq" : "max_freq");
+                        android.util.Log.i("HydraGpuWrite", "After scan: min=" + device.value("min_freq")
+                                + " max=" + device.value("max_freq"));
+                        if (result.status == CpuLimitTransaction.Status.APPLIED && !Long.toString(requested).equals(after))
+                            detail += "\nGPU limit changed or became unavailable after verification: " + after;
+                    }
+                    if (!found) detail += "\nGPU interface no longer present in refreshed snapshot.";
+                }
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                    snapshot = null;
+                    detail += "\nScan hardware manually before making another change.";
+                }
+                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                        detail, false, connected, snapshot));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                        + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

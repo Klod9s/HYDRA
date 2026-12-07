@@ -78,6 +78,11 @@ public final class CpuLimitTransaction {
                         ? "Shell accepted the write, but read-back stayed at the original value."
                         : "Shell rejected the write; original value still verified.", original, requested, actual);
 
+            // A rejected shell write followed by a different value may be an external
+            // writer. We have no evidence that our command caused that change.
+            if (!written)
+                return result(Status.UNCERTAIN, "Shell rejected the write, but the value changed. No blind rollback.", original, requested, actual);
+
             // Restore only if both values still match our last observations.
             if (positive(io.read(target)) != actual || positive(io.read(other)) != otherOriginal)
                 return result(Status.UNCERTAIN, "Concurrent change detected. Rescan.", original, requested, actual);

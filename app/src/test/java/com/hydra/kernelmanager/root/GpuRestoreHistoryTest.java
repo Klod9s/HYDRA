@@ -67,6 +67,29 @@ public class GpuRestoreHistoryTest {
         h.observe(snapshot("/sys/class/devfreq/kgsl-busmon",264000000,510000000,"msm-adreno-tz"));
         assertTrue(h.get(MAX).uncertain);
     }
+    @Test public void missingFieldDoesNotReenableHistoryAfterReappearance() {
+        GpuRestoreHistory h = new GpuRestoreHistory();
+        h.record(GpuLimitTransaction.Limit.MAX, applied(873000000,644000000));
+        h.record(GpuLimitTransaction.Limit.MIN, applied(264000000,362000000));
+        h.observe(HardwareSnapshot.parse("GPU\t" + PATH + "\tmin_freq\t362000000\n"));
+        h.observe(snapshot(PATH,362000000,644000000,"msm-adreno-tz"));
+        assertTrue(h.get(MAX).uncertain);
+        assertFalse(h.get(MIN).uncertain);
+    }
+
+    @Test public void driftSeenDuringRejectedTransactionRemainsInvalidated() {
+        GpuRestoreHistory h = new GpuRestoreHistory();
+        h.record(GpuLimitTransaction.Limit.MAX, applied(873000000,644000000));
+        h.record(GpuLimitTransaction.Limit.MAX,
+                new GpuLimitTransaction.Result(REJECTED,"",644000000,510000000,763000000));
+        h.observe(snapshot(PATH,264000000,644000000,"msm-adreno-tz"));
+        assertTrue(h.get(MAX).uncertain);
+        h.recordGovernor(new CpuGovernorTransaction.Result(APPLIED,"","msm-adreno-tz","performance","performance"));
+        h.recordGovernor(new CpuGovernorTransaction.Result(REJECTED,"","performance","msm-adreno-tz","powersave"));
+        h.observe(snapshot(PATH,264000000,644000000,"performance"));
+        assertTrue(h.get(GOVERNOR).uncertain);
+    }
+
     @Test public void crossedLimitsAndAuxiliaryDevicesAreNotEligible() {
         GpuRestoreHistory h = new GpuRestoreHistory();
         h.record(GpuLimitTransaction.Limit.MAX,applied(510000000,873000000));

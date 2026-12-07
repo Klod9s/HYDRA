@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import org.junit.Test;
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.root.CpuLimitTransaction.Status.*;
+import static com.hydra.kernelmanager.root.SystemTuningTransaction.Setting.*;
+
+public class SystemTuningTransactionTest {
+    private static final String VM = SystemTuningTransaction.VM;
+    private static final String QUEUE = "/sys/block/sda/queue";
+    private static class Fake implements SystemTuningTransaction.Io {
+        final Map<String,String> nodes = new HashMap<>();
+        int writes;
+        boolean denied, reject, ineffective, lost, changeCompanion, changeBefore;
+        Fake() {
+            nodes.put(VM+"/swappiness","1");
+            nodes.put(VM+"/dirty_ratio","20");
+            nodes.put(VM+"/dirty_background_ratio","10");
+            nodes.put(VM+"/dirty_bytes","0");
+            nodes.put(VM+"/dirty_background_bytes","0");
+            nodes.put(QUEUE+"/scheduler","none [mq-deadline] bfq");
+            nodes.put(QUEUE+"/read_ahead_kb","512");
+        }
+        @Override public String read(String path) throws IOException {
+            if (!nodes.containsKey(path)) throw new IOException("Missing node");
+            return nodes.get(path);
+        }
+        @Override public boolean writable(String path) {
+            if (changeBefore) nodes.put(VM+"/dirty_background_ratio","15");
+            return !denied;
+        }
+        @Override public boolean write(String path,String value) throws IOException {
+            writes++;
+            if (reject) return false;
+            if (!ineffective) nodes.put(path,path.endsWith("/scheduler") ?
+                    (value.equals("bfq") ? "none mq-deadline [bfq]" : "none [mq-deadline] bfq") : value);
+            if (changeCompanion) nodes.put(VM+"/dirty_background_ratio","5");
+            if (lost) throw new IOException("Lost response");
+            return true;
+        }
+        SystemTuningTransaction.Result run(String base,SystemTuningTransaction.Setting s,String from,String to,boolean dry) {
+            return SystemTuningTransaction.run(this,base,s,from,to,dry);
+        }
+    }
+    @Test public void swappinessDryRunAndVerifiedWrite() {
+        Fake f = new Fake();
+        assertEquals(READY,f.run(VM,SWAPPINESS,"1","60",true).status);
+        assertEquals(0,f.writes);
+        assertEquals(APPLIED,f.run(VM,SWAPPINESS,"1","60",false).status);
+        assertEquals("60",f.nodes.get(VM+"/swappiness"));
+        assertEquals(APPLIED,f.run(VM,SWAPPINESS,"60","1",false).status);
+    }
+    @Test public void invalidPathsAndValuesNeverWrite() {
+        Fake f = new Fake();
+        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","101",false).status);
+        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","1;id",false).status);
+        assertEquals(REJECTED,f.run("/sys/block/dm-0/queue",READ_AHEAD,"512","1024",false).status);
+        assertEquals(REJECTED,f.run("/sys/block/sda1/queue",READ_AHEAD,"512","1024",false).status);
+        assertEquals(REJECTED,f.run(QUEUE+"/../queue",READ_AHEAD,"512","1024",false).status);
+        assertEquals(REJECTED,f.run(QUEUE,READ_AHEAD,"512","4097",false).status);
+        assertEquals(REJECTED,f.run(QUEUE,SWAPPINESS,"1","60",false).status);
+        assertEquals(0,f.writes);
+    }
+    @Test public void ratioChangesPreserveOrderAndByteMode() {
+        Fake f = new Fake();
+        assertEquals(APPLIED,f.run(VM,DIRTY_RATIO,"20","30",false).status);
+        assertEquals(APPLIED,f.run(VM,DIRTY_BACKGROUND_RATIO,"10","15",false).status);
+        assertEquals(REJECTED,f.run(VM,DIRTY_RATIO,"30","15",false).status);
+        f.nodes.put(VM+"/dirty_bytes","8192");
+        assertEquals(REJECTED,f.run(VM,DIRTY_RATIO,"30","40",false).status);
+        assertEquals(2,f.writes);
+    }
+    @Test public void companionChangesDuringValidationPreventWrite() {
+        Fake f = new Fake(); f.changeBefore=true;
+        assertEquals(REJECTED,f.run(VM,DIRTY_RATIO,"20","30",false).status);
+        assertEquals(0,f.writes);
+    }
+    @Test public void schedulersUseBracketedCurrentAndListedChoices() {
+        Fake f = new Fake();
+        assertEquals("mq-deadline",SystemTuningTransaction.scheduler("none [mq-deadline] bfq").current);
+        assertNull(SystemTuningTransaction.scheduler("[none] [bfq]").current);
+        assertNull(SystemTuningTransaction.scheduler("none bfq").current);
+        assertEquals(REJECTED,f.run(QUEUE,SCHEDULER,"mq-deadline","cfq",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,SCHEDULER,"mq-deadline","bfq",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,SCHEDULER,"bfq","mq-deadline",false).status);
+    }
+    @Test public void readAheadAndStaleValues() {
+        Fake f = new Fake();
+        assertEquals(REJECTED,f.run(QUEUE,READ_AHEAD,"256","1024",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,READ_AHEAD,"512","1024",false).status);
+        assertEquals(UNCHANGED,f.run(QUEUE,READ_AHEAD,"1024","1024",false).status);
+        assertEquals(1,f.writes);
+    }
+    @Test public void uncertainOutcomesDoNotRetryOrRollback() {
+        Fake f = new Fake(); f.ineffective=true;
+        assertEquals(UNCERTAIN,f.run(VM,SWAPPINESS,"1","60",false).status);
+        assertEquals(1,f.writes);
+        Fake g = new Fake(); g.changeCompanion=true;
+        assertEquals(UNCERTAIN,g.run(VM,DIRTY_RATIO,"20","30",false).status);
+        assertEquals(1,g.writes);
+        Fake h = new Fake(); h.lost=true;
+        assertEquals(UNCERTAIN,h.run(QUEUE,READ_AHEAD,"512","1024",false).status);
+        assertEquals(1,h.writes);
+    }
+    @Test public void deniedAndRejectedWrites() {
+        Fake f = new Fake(); f.denied=true;
+        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","60",false).status);
+        assertEquals(0,f.writes);
+        f.denied=false; f.reject=true;
+        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","60",false).status);
+        assertEquals(1,f.writes);
+    }
+    @Test public void discoveryCapabilitiesRequireKnownPathsAndValidData() {
+        HardwareSnapshot s = HardwareSnapshot.parse(
+                "MEM\t"+VM+"\tswappiness\t1\n"+
+                "MEM\t"+VM+"\tswappiness_writable\tyes\n"+
+                "MEM\t"+VM+"\tdirty_ratio\t20\n"+
+                "MEM\t"+VM+"\tdirty_background_ratio\t10\n"+
+                "MEM\t"+VM+"\tdirty_ratio_writable\tyes\n"+
+                "IO\t"+QUEUE+"\tscheduler\tnone [mq-deadline] bfq\n"+
+                "IO\t"+QUEUE+"\tscheduler_writable\tyes\n"+
+                "IO\t/sys/block/mtdblock0/queue\tread_ahead_kb\t128\n"+
+                "IO\t/sys/block/mtdblock0/queue\tread_ahead_kb_writable\tyes\n");
+        assertTrue(SystemTuningTransaction.canEdit(s.memory.get(0),SWAPPINESS));
+        assertFalse(SystemTuningTransaction.canEdit(s.memory.get(0),DIRTY_RATIO));
+        assertTrue(SystemTuningTransaction.canEdit(s.storage.get(0),SCHEDULER));
+        assertFalse(SystemTuningTransaction.canEdit(s.storage.get(1),READ_AHEAD));
+    }
+}

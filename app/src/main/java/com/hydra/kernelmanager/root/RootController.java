@@ -25,6 +25,7 @@ public final class RootController extends ViewModel {
 
     private final RootSession session = new RootSession();
     private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
+    private final GpuRestoreHistory gpuRestoreHistory = new GpuRestoreHistory();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "HydraRootWorker");
         t.setDaemon(true);
@@ -166,6 +167,30 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public CpuRestoreHistory.Entry originalGpuValue(CpuRestoreHistory.Field field) {
+        return gpuRestoreHistory.get(field);
+    }
+
+    public boolean restoreGpuValue(HardwareSnapshot snapshot, CpuRestoreHistory.Field field,
+            CpuRestoreHistory.Entry expectedEntry) {
+        State current = state.getValue();
+        if (field == null || current == null || !current.connected || current.busy ||
+                snapshot == null || current.snapshot != snapshot || worker.isShutdown()) return false;
+        CpuRestoreHistory.Entry entry = gpuRestoreHistory.get(field);
+        if (entry == null || entry != expectedEntry) return false;
+        for (HardwareSnapshot.Device d : snapshot.gpu) {
+            if (!GpuRestoreHistory.eligible(d, field, entry)) continue;
+            if (field == CpuRestoreHistory.Field.GOVERNOR)
+                return applyGpuGovernor(snapshot, entry.lastApplied, entry.original);
+            try {
+                return applyGpuLimit(snapshot, field == CpuRestoreHistory.Field.MIN ?
+                        GpuLimitTransaction.Limit.MIN : GpuLimitTransaction.Limit.MAX,
+                        Long.parseLong(entry.lastApplied), Long.parseLong(entry.original));
+            } catch (NumberFormatException e) { return false; }
+        }
+        return false;
+    }
+
     public boolean applyGpuLimit(HardwareSnapshot expectedSnapshot, GpuLimitTransaction.Limit limit,
             long expected, long requested) {
         State current = state.getValue();
@@ -186,6 +211,7 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 GpuLimitTransaction.Result result = session.gpuLimit(limit, expected, requested, false);
+                gpuRestoreHistory.record(limit, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraGpuWrite", detail);
                 RootSession.Result refreshed = session.scan();
@@ -213,6 +239,7 @@ public final class RootController extends ViewModel {
                 state.postValue(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                gpuRestoreHistory.invalidate(GpuRestoreHistory.field(limit));
                 session.close();
                 state.postValue(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
@@ -241,6 +268,7 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 CpuGovernorTransaction.Result result = session.gpuGovernor(expected, requested);
+                gpuRestoreHistory.recordGovernor(result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraGpuGovernor", detail);
                 RootSession.Result refreshed = session.scan();
@@ -268,6 +296,7 @@ public final class RootController extends ViewModel {
                 state.postValue(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                gpuRestoreHistory.invalidate(CpuRestoreHistory.Field.GOVERNOR);
                 session.close();
                 state.postValue(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
@@ -285,6 +314,7 @@ public final class RootController extends ViewModel {
 
     private void reconcileHistory(HardwareSnapshot snapshot) {
         if (snapshot == null) return;
+        gpuRestoreHistory.observe(snapshot);
         String prefix = "/sys/devices/system/cpu/cpufreq/policy";
         for (HardwareSnapshot.Device d : snapshot.cpu) {
             if (!d.path.startsWith(prefix)) continue;

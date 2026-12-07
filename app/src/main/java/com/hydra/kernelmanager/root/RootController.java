@@ -38,6 +38,40 @@ public final class RootController extends ViewModel {
     public void connect() { submit("Connecting…", session::connect); }
     public void test() { submit("Testing…", session::test); }
     public void scan() { submit("Scanning…", session::scan); }
+    /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
+    public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
+            CpuLimitTransaction.Limit limit, long expected, long requested) {
+        State current = state.getValue();
+        if (current == null || !current.connected || current.busy || worker.isShutdown()
+                || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
+        String prefix = "CPU policy" + policy + " / " + limit.name() + ": ";
+        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        worker.execute(() -> {
+            try {
+                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
+                String detail = prefix + result.status + " — " + result.detail;
+                // Read actual kernel state after every attempt, never update from the requested value.
+                RootSession.Result refreshed = session.scan();
+                boolean connected = refreshed.status == RootSession.Status.CONNECTED;
+                HardwareSnapshot snapshot = refreshed.snapshot;
+                if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                    // Require a separate explicit scan before another write.
+                    snapshot = null;
+                    detail += "\nScan hardware manually before making another change.";
+                }
+                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                        detail, false, connected, snapshot));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error", prefix +
+                        "Outcome unknown: " + e.getClass().getSimpleName() +
+                        ". Reconnect and scan before further changes.", false, false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

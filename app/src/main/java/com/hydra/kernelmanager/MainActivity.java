@@ -18,6 +18,7 @@ import com.hydra.kernelmanager.root.CpuRestoreHistory;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.GpuGovernorTransaction;
 import com.hydra.kernelmanager.root.GpuRestoreHistory;
+import com.hydra.kernelmanager.root.SystemTuningTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -163,7 +164,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K3.5 / 0.3.5-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K4.1 / 0.4.0-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -658,6 +659,13 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body, "Swappiness", d.value("swappiness"));
                 metric(body, "Dirty ratio", percent(d.value("dirty_ratio")));
                 metric(body, "Dirty background ratio", percent(d.value("dirty_background_ratio")));
+                metric(body, "Dirty bytes", d.value("dirty_bytes"));
+                metric(body, "Dirty background bytes", d.value("dirty_background_bytes"));
+                systemCompatibility(body, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS);
+                systemCompatibility(body, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO);
+                systemCompatibility(body, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO);
+                body.addView(label("Compatibility checks only. Memory editing is not enabled in K4.1.",
+                        13, R.color.hydra_muted, false));
             } else {
                 body = panel("ZRAM / " + basename(d.path));
                 metric(body, "Disk size", HardwarePresentation.bytes(d.value("disksize")));
@@ -676,9 +684,24 @@ public final class MainActivity extends AppCompatActivity {
                 String readAhead = d.value("read_ahead_kb");
                 metric(body, "Read-ahead", "Unavailable".equals(readAhead) ? readAhead : readAhead + " KiB");
                 metric(body, "Rotational", d.value("rotational"));
+                SystemTuningTransaction.Scheduler scheduler = SystemTuningTransaction.scheduler(d.value("scheduler"));
+                metric(body, "Active scheduler", scheduler.current == null ? "Unavailable" : scheduler.current);
+                systemCompatibility(body, d, "Scheduler", SystemTuningTransaction.Setting.SCHEDULER);
+                systemCompatibility(body, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD);
+                if (!SystemTuningTransaction.supportedQueue(d.path))
+                    body.addView(label("This block device type remains read-only.", 13, R.color.hydra_muted, false));
+                else body.addView(label("Compatibility checks only. Storage editing is not enabled in K4.1.",
+                        13, R.color.hydra_muted, false));
             }
             details(body, group.getValue());
         }
+    }
+
+    private void systemCompatibility(LinearLayout body, HardwareSnapshot.Device device, String name,
+            SystemTuningTransaction.Setting setting) {
+        metric(body, name + " node access", accessLabel(device, setting.node + "_writable"));
+        metric(body, name + " tuning compatibility",
+                SystemTuningTransaction.canEdit(device, setting) ? "Supported" : "Read-only");
     }
 
     private String freq(HardwareSnapshot.Device device, String key, long divisor) {
@@ -718,7 +741,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.3.5-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.4.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -783,7 +806,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.3.5-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.4.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -2,6 +2,15 @@
 package com.hydra.kernelmanager;
 
 import android.content.res.ColorStateList;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
+import android.widget.Toast;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import com.hydra.kernelmanager.hardware.HardwarePresentation;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -38,13 +47,18 @@ public final class MainActivity extends AppCompatActivity {
     private ScrollView scroll;
     private DeviceInfo device;
     private RootController rootController;
+    private static final int SAVE_DIAGNOSTIC = 301;
+    private String pendingDiagnostic;
 
     @Override protected void onCreate(Bundle state) {
         classic = Appearance.CLASSIC.equals(Appearance.style(this));
         setTheme(classic ? R.style.Theme_Hydra_Classic : R.style.Theme_Hydra);
         getDelegate().setLocalNightMode(Appearance.nightMode(this));
         super.onCreate(state);
-        if (state != null) selected = state.getInt("section", HOME);
+        if (state != null) {
+            selected = state.getInt("section", HOME);
+            pendingDiagnostic = state.getString("pendingDiagnostic");
+        }
         device = DeviceInfo.read();
         rootController = new ViewModelProvider(this).get(RootController.class);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -76,6 +90,7 @@ public final class MainActivity extends AppCompatActivity {
         nav.setItemTextColor(tint);
         nav.setLabelVisibilityMode(NavigationBarView.LABEL_VISIBILITY_LABELED);
         nav.setItemActiveIndicatorEnabled(!classic);
+        nav.setItemActiveIndicatorColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
         nav.getMenu().add(Menu.NONE, HOME, 0, "Home").setIcon(R.drawable.ic_home);
         nav.getMenu().add(Menu.NONE, CPU, 1, "CPU").setIcon(R.drawable.ic_cpu);
         nav.getMenu().add(Menu.NONE, GPU, 2, "GPU").setIcon(R.drawable.ic_gpu);
@@ -85,6 +100,7 @@ public final class MainActivity extends AppCompatActivity {
         nav.setOnItemSelectedListener(item -> {
             selected = item.getItemId();
             render();
+            scroll.post(() -> scroll.scrollTo(0, 0));
             return true;
         });
         nav.setSelectedItemId(selected);
@@ -104,6 +120,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
+        out.putString("pendingDiagnostic", pendingDiagnostic);
         super.onSaveInstanceState(out);
     }
 
@@ -130,9 +147,10 @@ public final class MainActivity extends AppCompatActivity {
             default:
                 heading("Overview", "Device information and access");
                 renderRoot();
+                renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K1.3 / 0.1.2-dev", "Read-only root session. No kernel writes, boot service or background polling.");
+                card("Development", "K1.4 / 0.1.3-dev", "Read-only root session. No kernel writes, boot service or background polling.");
         }
     }
 
@@ -155,28 +173,202 @@ public final class MainActivity extends AppCompatActivity {
         }
         actions.addView(label("Captured: " + java.text.DateFormat.getDateTimeInstance()
                 .format(new java.util.Date(data.capturedAtMillis)), 12, R.color.hydra_muted, false));
-        if (section == CPU) showDevices("CPU policies (kHz)", data.cpu);
-        else if (section == GPU) showDevices("GPU interfaces (raw kernel units)", data.gpu);
-        else {
-            showDevices("Memory & ZRAM", data.memory);
-            showDevices("Block devices & I/O", data.storage);
+        if (section == CPU) showCpu(data.cpu);
+        else if (section == GPU) showGpu(data.gpu);
+        else showSystem(data);
+    }
+
+    private void metric(LinearLayout body, String name, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(5), 0, dp(5));
+        TextView key = label(name, 14, R.color.hydra_muted, false);
+        TextView val = label(value, 15, R.color.hydra_on_surface, true);
+        val.setGravity(Gravity.END);
+        row.addView(key, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(val, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        body.addView(row);
+    }
+
+    private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
+        LinearLayout raw = vertical();
+        raw.setVisibility(View.GONE);
+        for (HardwareSnapshot.Device device : devices) {
+            TextView path = label(device.path, 13, R.color.hydra_primary, true);
+            path.setPadding(0, dp(8), 0, dp(4));
+            raw.addView(path);
+            for (Map.Entry<String, String> field : device.fields.entrySet()) {
+                TextView line = label(field.getKey() + ": " + field.getValue(), 13, R.color.hydra_muted, false);
+                line.setPadding(0, dp(3), 0, dp(3));
+                raw.addView(line);
+            }
+        }
+        MaterialButton toggle = choice(body, "Show raw details", false, () -> {});
+        toggle.setOnClickListener(v -> {
+            boolean open = raw.getVisibility() == View.VISIBLE;
+            raw.setVisibility(open ? View.GONE : View.VISIBLE);
+            toggle.setText(open ? "Show raw details" : "Hide raw details");
+        });
+        body.addView(raw);
+    }
+
+    private void showCpu(List<HardwareSnapshot.Device> devices) {
+        if (devices.isEmpty()) {
+            card("CPU", "Not exposed", "No matching readable CPU policy.");
+            return;
+        }
+        for (HardwareSnapshot.Device d : devices) {
+            LinearLayout body = panel("CPU / " + basename(d.path));
+            metric(body, "Cores", d.value("related_cpus"));
+            metric(body, "Current", freq(d, "scaling_cur_freq", 1000));
+            metric(body, "Configured minimum", freq(d, "scaling_min_freq", 1000));
+            metric(body, "Configured maximum", freq(d, "scaling_max_freq", 1000));
+            metric(body, "Hardware minimum", freq(d, "cpuinfo_min_freq", 1000));
+            metric(body, "Hardware maximum", freq(d, "cpuinfo_max_freq", 1000));
+            metric(body, "Governor", d.value("scaling_governor"));
+            metric(body, "Driver", d.value("scaling_driver"));
+            details(body, java.util.Collections.singletonList(d));
         }
     }
 
-    private void showDevices(String title, List<HardwareSnapshot.Device> devices) {
+    private void showGpu(List<HardwareSnapshot.Device> devices) {
         if (devices.isEmpty()) {
-            card(title, "Not exposed", "No matching readable interface discovered.");
+            card("GPU", "Not exposed", "No matching readable GPU interface.");
             return;
         }
-        for (HardwareSnapshot.Device device : devices) {
-            LinearLayout body = panel(title);
-            body.addView(label(device.path, 13, R.color.hydra_on_surface, true));
-            for (Map.Entry<String, String> field : device.fields.entrySet()) {
-                TextView row = label(field.getKey() + ": " + field.getValue(), 14, R.color.hydra_muted, false);
-                row.setPadding(0, dp(4), 0, dp(2));
-                body.addView(row);
+        for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
+                HardwarePresentation.group(devices, "/devfreq").entrySet()) {
+            List<HardwareSnapshot.Device> list = group.getValue();
+            HardwareSnapshot.Device kgsl = null, devfreq = null;
+            for (HardwareSnapshot.Device d : list) {
+                if ("kgsl".equals(d.value("interface"))) kgsl = d;
+                else devfreq = d;
             }
+            LinearLayout body = panel(kgsl != null ? "GPU / Qualcomm KGSL" : "GPU / " + basename(group.getKey()));
+            if (kgsl != null) {
+                metric(body, "Current", freq(kgsl, "gpuclk", 1000000));
+                metric(body, "KGSL maximum", freq(kgsl, "max_gpuclk", 1000000));
+                metric(body, "KGSL minimum", freq(kgsl, "min_gpuclk", 1000000));
+                String available = HardwarePresentation.frequencyList(kgsl.value("gpu_available_frequencies"), 1000000);
+                body.addView(label("Available frequencies: " + available, 13, R.color.hydra_muted, false));
+            }
+            if (devfreq != null) {
+                metric(body, "Governor", devfreq.value("governor"));
+                // Linux devfreq normally uses Hz, but vendor nodes remain raw until validated.
+                if (kgsl != null) {
+                    metric(body, "Devfreq minimum (raw)", devfreq.value("min_freq"));
+                    metric(body, "Devfreq maximum (raw)", devfreq.value("max_freq"));
+                } else {
+                    metric(body, "Current (raw)", devfreq.value("cur_freq"));
+                    metric(body, "Minimum (raw)", devfreq.value("min_freq"));
+                    metric(body, "Maximum (raw)", devfreq.value("max_freq"));
+                }
+            }
+            details(body, list);
         }
+    }
+
+    private void showSystem(HardwareSnapshot data) {
+        if (data.memory.isEmpty()) card("Memory", "Not exposed", "No matching readable memory interface.");
+        for (HardwareSnapshot.Device d : data.memory) {
+            LinearLayout body;
+            if ("/proc/meminfo".equals(d.path)) {
+                body = panel("Memory & swap");
+                metric(body, "Total RAM", HardwarePresentation.memoryKiB(d.value("MemTotal")));
+                metric(body, "Available RAM", HardwarePresentation.memoryKiB(d.value("MemAvailable")));
+                metric(body, "Total swap", HardwarePresentation.memoryKiB(d.value("SwapTotal")));
+                metric(body, "Free swap", HardwarePresentation.memoryKiB(d.value("SwapFree")));
+            } else if ("/proc/sys/vm".equals(d.path)) {
+                body = panel("Virtual memory");
+                metric(body, "Swappiness", d.value("swappiness"));
+                metric(body, "Dirty ratio", percent(d.value("dirty_ratio")));
+                metric(body, "Dirty background ratio", percent(d.value("dirty_background_ratio")));
+            } else {
+                body = panel("ZRAM / " + basename(d.path));
+                metric(body, "Disk size", HardwarePresentation.bytes(d.value("disksize")));
+                metric(body, "Compression", d.value("comp_algorithm"));
+            }
+            details(body, java.util.Collections.singletonList(d));
+        }
+        if (data.storage.isEmpty()) card("Storage", "Not exposed", "No matching readable block devices.");
+        for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
+                HardwarePresentation.group(data.storage, "/queue").entrySet()) {
+            LinearLayout body = panel("Storage / " + basename(group.getKey()));
+            for (HardwareSnapshot.Device d : group.getValue()) {
+                if (!d.path.endsWith("/queue")) continue;
+                metric(body, "Schedulers", d.value("scheduler"));
+                String readAhead = d.value("read_ahead_kb");
+                metric(body, "Read-ahead", "Unavailable".equals(readAhead) ? readAhead : readAhead + " KiB");
+                metric(body, "Rotational", d.value("rotational"));
+            }
+            details(body, group.getValue());
+        }
+    }
+
+    private String freq(HardwareSnapshot.Device device, String key, long divisor) {
+        return HardwarePresentation.frequency(device.value(key), divisor);
+    }
+
+    private String percent(String value) {
+        return "Unavailable".equals(value) ? value : value + "%";
+    }
+
+    private String basename(String path) { return path.substring(path.lastIndexOf('/') + 1); }
+
+    private void renderDiagnostic() {
+        RootController.State state = rootController.state().getValue();
+        if (state == null || state.snapshot == null) return;
+        LinearLayout body = panel("Hardware diagnostics");
+        body.addView(label("Export the last captured snapshot, including raw kernel paths and values.", 14, R.color.hydra_muted, false));
+        choice(body, "Copy diagnostics", false, () -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("HYDRA diagnostics", diagnostic(state.snapshot)));
+                Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show();
+            }
+        });
+        choice(body, "Export TXT", false, () -> {
+            pendingDiagnostic = diagnostic(state.snapshot);
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_TITLE, "hydra-diagnostics.txt");
+            try { startActivityForResult(intent, SAVE_DIAGNOSTIC); }
+            catch (android.content.ActivityNotFoundException e) {
+                pendingDiagnostic = null;
+                Toast.makeText(this, "No document picker available", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private String diagnostic(HardwareSnapshot snapshot) {
+        return "HYDRA 0.1.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+                + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
+                + HardwarePresentation.diagnostic(snapshot);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SAVE_DIAGNOSTIC) return;
+        String report = pendingDiagnostic;
+        pendingDiagnostic = null;
+        if (result != RESULT_OK || data == null || data.getData() == null || report == null) return;
+        Uri uri = data.getData();
+        android.content.ContentResolver resolver = getContentResolver();
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            boolean success = false;
+            try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+                if (out != null) {
+                    out.write(report.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    success = true;
+                }
+            } catch (Exception ignored) { success = false; }
+            final boolean saved = success;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
+                    Toast.makeText(app, saved ? "Diagnostics saved" : "Could not save diagnostics", Toast.LENGTH_SHORT).show());
+        }, "HydraDiagnosticExport").start();
     }
 
     private void renderRoot() {
@@ -215,7 +407,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.1.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.1.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.hardware;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +58,27 @@ public final class HardwarePresentation {
             result.computeIfAbsent(path, k -> new ArrayList<>()).add(device);
         }
         return result;
+    }
+
+    /** Bus/bandwidth monitors must never be offered as GPU core clock controls. */
+    public static boolean isGpuBandwidthMonitor(HardwareSnapshot.Device device) {
+        String identity = (device.path + " " + device.value("name") + " " +
+                device.value("governor")).toLowerCase(Locale.ROOT);
+        return identity.contains("busmon") || identity.contains("gpubw") ||
+                identity.contains("gpu_bw") || identity.contains("gpu-bw") ||
+                identity.contains("bwmon") || identity.contains("bandwidth");
+    }
+
+    /** Only the kernel's actual listed steps are candidates, never an invented hardware max. */
+    public static List<Long> availableCpuSteps(HardwareSnapshot.Device device) {
+        java.util.TreeSet<Long> steps = new java.util.TreeSet<>();
+        for (String token : device.value("scaling_available_frequencies").split("\\s+")) {
+            try {
+                long value = Long.parseLong(token);
+                if (value > 0) steps.add(value);
+            } catch (NumberFormatException ignored) {}
+        }
+        return Collections.unmodifiableList(new ArrayList<>(steps));
     }
 
     public static String diagnostic(HardwareSnapshot snapshot) {

@@ -55,9 +55,30 @@ public class SystemTuningTransactionTest {
         assertEquals("60",f.nodes.get(VM+"/swappiness"));
         assertEquals(APPLIED,f.run(VM,SWAPPINESS,"60","1",false).status);
     }
+    @Test public void fullWidthVmValuesAllowVerifiedEditsAndRestoration() {
+        HardwareSnapshot.Device d = HardwareSnapshot.parse(
+                "MEM\t"+VM+"\tswappiness\t150\n"+
+                "MEM\t"+VM+"\tswappiness_writable\tyes\n"+
+                "MEM\t"+VM+"\tdirty_ratio\t20\n"+
+                "MEM\t"+VM+"\tdirty_background_ratio\t10\n"+
+                "MEM\t"+VM+"\tdirty_bytes\t0\n"+
+                "MEM\t"+VM+"\tdirty_background_bytes\t0\n"+
+                "MEM\t"+VM+"\tdirty_ratio_writable\tyes\n").memory.get(0);
+        assertEquals("150",d.value("swappiness"));
+        assertEquals("20",d.value("dirty_ratio"));
+        assertTrue(SystemTuningTransaction.memoryChoices(d,SWAPPINESS).contains("150"));
+        assertTrue(SystemTuningTransaction.memoryChoices(d,SWAPPINESS).contains("200"));
+        assertEquals("11",SystemTuningTransaction.memoryChoices(d,DIRTY_RATIO).get(0));
+        Fake f = new Fake(); f.nodes.put(VM+"/swappiness","150");
+        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","140",false).status);
+        assertEquals(0,f.writes);
+        assertEquals(APPLIED,f.run(VM,SWAPPINESS,"150","140",false).status);
+        assertEquals(APPLIED,f.run(VM,SWAPPINESS,"140","150",false).status);
+    }
+
     @Test public void invalidPathsAndValuesNeverWrite() {
         Fake f = new Fake();
-        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","101",false).status);
+        assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","201",false).status);
         assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","1;id",false).status);
         assertEquals(REJECTED,f.run("/sys/block/dm-0/queue",READ_AHEAD,"512","1024",false).status);
         assertEquals(REJECTED,f.run("/sys/block/sda1/queue",READ_AHEAD,"512","1024",false).status);
@@ -125,7 +146,7 @@ public class SystemTuningTransactionTest {
                 "MEM\t"+VM+"\tswappiness_writable\tyes\n"+
                 "MEM\t"+VM+"\tdirty_ratio_writable\tyes\n"+
                 "MEM\t"+VM+"\tdirty_background_ratio_writable\tyes\n").memory.get(0);
-        assertEquals(101,SystemTuningTransaction.memoryChoices(d,SWAPPINESS).size());
+        assertEquals(201,SystemTuningTransaction.memoryChoices(d,SWAPPINESS).size());
         assertEquals("0",SystemTuningTransaction.memoryChoices(d,SWAPPINESS).get(0));
         assertEquals("2",SystemTuningTransaction.memoryChoices(d,DIRTY_RATIO).get(0));
         assertEquals(java.util.Collections.singletonList("1"),

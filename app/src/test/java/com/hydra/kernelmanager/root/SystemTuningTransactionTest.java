@@ -167,6 +167,36 @@ public class SystemTuningTransactionTest {
         assertTrue(SystemTuningTransaction.memoryChoices(d,SWAPPINESS).isEmpty());
     }
 
+    @Test public void storageChoicesPreserveCurrentAndRejectUnsupportedQueues() {
+        HardwareSnapshot snapshot = HardwareSnapshot.parse(
+                "IO\t"+QUEUE+"\tscheduler\tnone [mq-deadline] bfq\n"+
+                "IO\t"+QUEUE+"\tscheduler_writable\tyes\n"+
+                "IO\t"+QUEUE+"\tread_ahead_kb\t384\n"+
+                "IO\t"+QUEUE+"\tread_ahead_kb_writable\tyes\n"+
+                "IO\t/sys/block/mtdblock0/queue\tread_ahead_kb\t128\n"+
+                "IO\t/sys/block/mtdblock0/queue\tread_ahead_kb_writable\tyes\n");
+        HardwareSnapshot.Device d = snapshot.storage.get(0);
+        assertEquals("mq-deadline",SystemTuningTransaction.currentValue(d,SCHEDULER));
+        assertEquals(java.util.Arrays.asList("none","mq-deadline","bfq"),
+                SystemTuningTransaction.storageChoices(d,SCHEDULER));
+        assertTrue(SystemTuningTransaction.storageChoices(d,READ_AHEAD).contains("384"));
+        assertTrue(SystemTuningTransaction.storageChoices(d,READ_AHEAD).contains("1024"));
+        assertTrue(SystemTuningTransaction.storageChoices(d,SWAPPINESS).isEmpty());
+        assertTrue(SystemTuningTransaction.storageChoices(snapshot.storage.get(1),READ_AHEAD).isEmpty());
+    }
+
+    @Test public void storageWritesTargetOnlySelectedQueue() {
+        Fake f = new Fake();
+        String other = "/sys/block/sdb/queue";
+        f.nodes.put(other+"/read_ahead_kb","256");
+        f.nodes.put(other+"/scheduler","[none] bfq");
+        assertEquals(APPLIED,f.run(QUEUE,READ_AHEAD,"512","1024",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,SCHEDULER,"mq-deadline","bfq",false).status);
+        assertEquals("256",f.nodes.get(other+"/read_ahead_kb"));
+        assertEquals("[none] bfq",f.nodes.get(other+"/scheduler"));
+        assertEquals(2,f.writes);
+    }
+
     @Test public void discoveryCapabilitiesRequireKnownPathsAndValidData() {
         HardwareSnapshot s = HardwareSnapshot.parse(
                 "MEM\t"+VM+"\tswappiness\t1\n"+

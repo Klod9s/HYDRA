@@ -38,8 +38,17 @@ public final class DiscoveryCommands {
             "[ -n \"$v\" ] && emit MEM /proc/sys/vm \"$k\" \"$v\"; fi; done; " +
             "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"/proc/sys/vm/$k\" ]; then v=yes; else v=no; fi; " +
             "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " +
+            "if swaps=$(/system/bin/cat /proc/swaps 2>/dev/null); then " +
+            "printf '%s\\n' \"$swaps\" | (i=0; while IFS= read -r row; do " +
+            "emit MEM /proc/swaps row_$i \"$row\"; i=$((i+1)); done); " +
+            "emit MEM /proc/swaps complete yes; fi; " +
             "for p in /sys/block/zram[0-9]*; do [ -d \"$p\" ] || continue; " +
-            "emit MEM \"$p\" interface zram; fields MEM \"$p\" disksize comp_algorithm mm_stat; done; " +
+            "emit MEM \"$p\" interface zram; " +
+            "for k in disksize initstate comp_algorithm mm_stat; do " +
+            "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
+            "[ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
+            "for k in disksize comp_algorithm; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; done; " +
             "for p in /sys/block/*; do [ -d \"$p/queue\" ] || continue; case \"$p\" in " +
             "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
             "emit IO \"$p\" interface block; p=\"$p/queue\"; " +

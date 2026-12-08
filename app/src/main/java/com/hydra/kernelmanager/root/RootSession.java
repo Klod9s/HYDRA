@@ -314,25 +314,13 @@ public final class RootSession implements AutoCloseable {
         trace.append("\nSnapshot expected=").append(expected);
         SystemTuningTransaction.Result result = SystemTuningTransaction.run(new SystemTuningTransaction.Io() {
             @Override public String read(String path) throws IOException {
-                Reply reply = transactionCommand("cat '" + path + "'");
+                Reply reply = transactionCommand("/system/bin/cat '" + path + "'");
                 if (reply.code != 0) {
                     trace.append("\nRead exit=").append(reply.code).append(" ").append(shortOutput(reply.output));
                     throw new IOException("System node read rejected.");
                 }
                 String value = reply.output.trim();
                 trace.append("\nRead ").append(path).append(" = ").append(shortOutput(value));
-                if (SystemTuningTransaction.VM.equals(base)) {
-                    Reply comparison = transactionCommand(
-                            "hydra_v=; IFS= read -r hydra_v < '" + path + "'; hydra_rc=$?; "
-                            + "printf 'builtin=%s (exit=%s)\\n' \"$hydra_v\" \"$hydra_rc\"; "
-                            + "printf 'absolute_cat='; /system/bin/cat '" + path + "'; "
-                            + "printf 'cat_resolution='; command -v cat");
-                    trace.append("\nRead comparison: ").append(shortOutput(comparison.output));
-                    // Do not permit a write when the discovery and transaction readers disagree.
-                    String firstLine = comparison.output.trim().split("\\r?\\n", 2)[0];
-                    if (comparison.code != 0 || !firstLine.equals("builtin=" + value + " (exit=0)"))
-                        throw new IOException("VM read methods disagree.");
-                }
                 return value;
             }
             @Override public boolean writable(String path) throws IOException {

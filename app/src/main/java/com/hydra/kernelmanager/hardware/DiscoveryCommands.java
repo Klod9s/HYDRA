@@ -32,7 +32,10 @@ public final class DiscoveryCommands {
     public static final String SYSTEM = HELPERS +
             "while read -r k v unit rest; do case \"$k\" in " +
             "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done < /proc/meminfo; " +
-            "fields MEM /proc/sys/vm swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; " +
+            // Integer proc sysctls can return EOF after the first short read.
+            "for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; do " +
+            "if v=$(/system/bin/cat \"/proc/sys/vm/$k\" 2>/dev/null); then " +
+            "[ -n \"$v\" ] && emit MEM /proc/sys/vm \"$k\" \"$v\"; fi; done; " +
             "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"/proc/sys/vm/$k\" ]; then v=yes; else v=no; fi; " +
             "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " +
             "for p in /sys/block/zram[0-9]*; do [ -d \"$p\" ] || continue; " +

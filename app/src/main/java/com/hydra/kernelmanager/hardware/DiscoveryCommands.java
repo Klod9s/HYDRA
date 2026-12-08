@@ -42,7 +42,10 @@ public final class DiscoveryCommands {
             "emit MEM \"$p\" interface zram; fields MEM \"$p\" disksize comp_algorithm mm_stat; done; " +
             "for p in /sys/block/*; do [ -d \"$p/queue\" ] || continue; case \"$p\" in " +
             "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
-            "emit IO \"$p\" interface block; p=\"$p/queue\"; fields IO \"$p\" scheduler read_ahead_kb rotational; " +
+            "emit IO \"$p\" interface block; p=\"$p/queue\"; " +
+            "for k in scheduler read_ahead_kb rotational; do " +
+            "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
+            "[ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in scheduler read_ahead_kb; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit IO \"$p\" \"$k\"_writable \"$v\"; done; done; :";
 }

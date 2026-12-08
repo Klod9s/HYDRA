@@ -12,7 +12,7 @@ import java.util.List;
 public final class SystemTuningTransaction {
     public static final String VM = "/proc/sys/vm";
     public enum Setting {
-        SWAPPINESS("swappiness", false, 0, 100),
+        SWAPPINESS("swappiness", false, 0, 200),
         DIRTY_RATIO("dirty_ratio", false, 1, 100),
         DIRTY_BACKGROUND_RATIO("dirty_background_ratio", false, 1, 100),
         SCHEDULER("scheduler", true, 0, 0),
@@ -175,8 +175,7 @@ public final class SystemTuningTransaction {
                     original,requested,after.current);
         } catch (IOException | RuntimeException e) {
             return new Result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
-                    (attempted ? "Write outcome unknown; rescan." : "Unable to validate kernel state.")
-                            + ("VM read methods disagree.".equals(e.getMessage()) ? " VM read methods disagree; no further write attempted." : ""),
+                    attempted ? "Write outcome unknown; rescan." : "Unable to validate kernel state.",
                     original,requested,null);
         }
     }

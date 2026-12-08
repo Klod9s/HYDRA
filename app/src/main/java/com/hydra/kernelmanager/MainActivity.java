@@ -164,7 +164,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K4.2 / 0.4.1-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K4.3 / 0.4.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -696,11 +696,57 @@ public final class MainActivity extends AppCompatActivity {
                 systemCompatibility(body, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD);
                 if (!SystemTuningTransaction.supportedQueue(d.path))
                     body.addView(label("This block device type remains read-only.", 13, R.color.hydra_muted, false));
-                else body.addView(label("Compatibility checks only. Storage editing is not enabled in K4.1.",
-                        13, R.color.hydra_muted, false));
+                else {
+                    addStorageControl(body, data, d, "I/O scheduler", SystemTuningTransaction.Setting.SCHEDULER, "");
+                    addStorageControl(body, data, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD, " KiB");
+                    body.addView(label("Changes apply only to this queue. Record original values before editing.",
+                            13, R.color.hydra_muted, false));
+                    RootController.State storageState = rootController.state().getValue();
+                    if (storageState != null && storageState.detail.startsWith("Storage / " + d.path + " / "))
+                        body.addView(label(storageState.detail, 13, R.color.hydra_muted, false));
+                }
             }
             details(body, group.getValue());
         }
+    }
+
+    private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
+            String name, SystemTuningTransaction.Setting setting, String suffix) {
+        RootController.State state = rootController.state().getValue();
+        String current = SystemTuningTransaction.currentValue(device, setting);
+        List<String> choices = SystemTuningTransaction.storageChoices(device, setting);
+        String display = current == null || "Unavailable".equals(current) ? "Unavailable" : current + suffix;
+        MaterialButton button = choice(body, name + "  •  " + display, false,
+                () -> selectStorageValue(snapshot, device.path, name, setting, current, choices, suffix));
+        button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
+                && choices.size() > 1 && choices.contains(current));
+    }
+
+    private void selectStorageValue(HardwareSnapshot snapshot, String queue, String name,
+            SystemTuningTransaction.Setting setting, String current, List<String> choices, String suffix) {
+        int index = choices.indexOf(current);
+        if (index < 0 || choices.size() < 2) return;
+        String[] options = new String[choices.size()];
+        for (int i = 0; i < options.length; i++) options[i] = choices.get(i) + suffix;
+        final int[] selected = {index};
+        String disk = basename(queue.substring(0, queue.length() - "/queue".length()));
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(disk + " — " + name)
+                .setSingleChoiceItems(options, index, (d, which) -> {
+                    selected[0] = which;
+                    ((androidx.appcompat.app.AlertDialog) d)
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != index);
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> {
+                    String requested = choices.get(selected[0]);
+                    if (current.equals(requested)) return;
+                    if (!rootController.applyStorageSetting(snapshot, queue, setting, current, requested))
+                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        if (dialog.getListView() != null) dialog.getListView().setSelection(index);
     }
 
     private void addMemoryControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
@@ -786,7 +832,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.4.1-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.4.2-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -851,7 +897,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.4.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.4.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

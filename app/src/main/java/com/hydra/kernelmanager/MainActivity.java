@@ -19,6 +19,7 @@ import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.GpuGovernorTransaction;
 import com.hydra.kernelmanager.root.GpuRestoreHistory;
 import com.hydra.kernelmanager.root.SystemTuningTransaction;
+import com.hydra.kernelmanager.root.ZramTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -164,7 +165,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K4.3 / 0.4.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K4.4 / 0.4.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -672,11 +673,16 @@ public final class MainActivity extends AppCompatActivity {
                 RootController.State memoryState = rootController.state().getValue();
                 if (memoryState != null && memoryState.detail.startsWith("Memory / "))
                     body.addView(label(memoryState.detail, 13, R.color.hydra_muted, false));
-            } else {
+            } else if ("/proc/swaps".equals(d.path)) {
+                body = panel("Active swap devices");
+                String table = ZramTransaction.swapTable(data);
+                body.addView(label(table == null ? "Swap status unavailable." : table,
+                        13, R.color.hydra_muted, false));
+            } else if (ZramTransaction.validPath(d.path)) {
                 body = panel("ZRAM / " + basename(d.path));
-                metric(body, "Disk size", HardwarePresentation.bytes(d.value("disksize")));
-                metric(body, "Compression", d.value("comp_algorithm"));
-                if ("0".equals(d.value("disksize"))) metric(body, "State", "Unconfigured");
+                showZram(body, data, d);
+            } else {
+                body = panel("Memory / " + basename(d.path));
             }
             details(body, java.util.Collections.singletonList(d));
         }
@@ -708,6 +714,83 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, group.getValue());
         }
+    }
+
+    private void showZram(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device) {
+        ZramTransaction.SwapState swap = ZramTransaction.swapState(device.path, ZramTransaction.swapTable(snapshot));
+        String size = device.value("disksize");
+        String init = device.value("initstate");
+        String algorithm = ZramTransaction.current(device, ZramTransaction.Setting.ALGORITHM);
+        metric(body, "Swap state", swap == ZramTransaction.SwapState.ACTIVE ? "Active" :
+                swap == ZramTransaction.SwapState.INACTIVE ? "Inactive" : "Unknown");
+        metric(body, "Disk size", HardwarePresentation.bytes(size));
+        metric(body, "Initialization", "1".equals(init) ? "Initialized" :
+                "0".equals(init) ? "Uninitialized" : "Unknown");
+        metric(body, "Current compression", algorithm == null ? "Unavailable" : algorithm);
+        metric(body, "Available compression", device.value("comp_algorithm"));
+        metric(body, "Algorithm node access", accessLabel(device, "comp_algorithm_writable"));
+        metric(body, "Size node access", accessLabel(device, "disksize_writable"));
+        String[] stats = device.value("mm_stat").trim().split("\\s+");
+        if (stats.length >= 3) {
+            metric(body, "Original data", HardwarePresentation.bytes(stats[0]));
+            metric(body, "Compressed data", HardwarePresentation.bytes(stats[1]));
+            metric(body, "RAM used", HardwarePresentation.bytes(stats[2]));
+        }
+        boolean blank = swap == ZramTransaction.SwapState.INACTIVE && "0".equals(size) && "0".equals(init);
+        body.addView(label(blank
+                ? "Choose compression before initializing size. Initializing does not activate swap. HYDRA cannot undo size initialization in this build."
+                : "Protected: only confirmed inactive, uninitialized ZRAM devices can be configured. HYDRA will not disable swap or reset a device.",
+                13, R.color.hydra_muted, false));
+        RootController.State state = rootController.state().getValue();
+        for (ZramTransaction.Setting setting : ZramTransaction.Setting.values()) {
+            String current = ZramTransaction.current(device, setting);
+            List<String> choices = ZramTransaction.choices(snapshot, device, setting);
+            String name = setting == ZramTransaction.Setting.ALGORITHM ? "Compression algorithm" : "Initialize disk size";
+            MaterialButton button = choice(body, name, false,
+                    () -> selectZramValue(snapshot, device.path, name, setting, current, choices));
+            button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
+                    && current != null && !choices.isEmpty() &&
+                    (setting == ZramTransaction.Setting.SIZE || (choices.size() > 1 && choices.contains(current))));
+        }
+        if (state != null && state.detail.startsWith("ZRAM / " + device.path + " / "))
+            body.addView(label(state.detail, 13, R.color.hydra_muted, false));
+    }
+
+    private void selectZramValue(HardwareSnapshot snapshot, String path, String name,
+            ZramTransaction.Setting setting, String current, List<String> choices) {
+        if (choices.isEmpty() || current == null) return;
+        String[] options = new String[choices.size()];
+        for (int i=0; i<options.length; i++)
+            options[i] = setting == ZramTransaction.Setting.SIZE
+                    ? (Long.parseLong(choices.get(i))/ZramTransaction.MIB) + " MiB" : choices.get(i);
+        final int[] selected = {choices.indexOf(current)};
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(basename(path) + " — " + name)
+                .setSingleChoiceItems(options, selected[0], (d, which) -> {
+                    selected[0] = which;
+                    ((androidx.appcompat.app.AlertDialog) d)
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(!current.equals(choices.get(which)));
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> {
+                    if (selected[0] < 0 || current.equals(choices.get(selected[0]))) return;
+                    String requested = choices.get(selected[0]);
+                    Runnable submit = () -> {
+                        if (!rootController.configureZram(snapshot,path,setting,current,requested))
+                            Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
+                    };
+                    if (setting == ZramTransaction.Setting.SIZE)
+                        new MaterialAlertDialogBuilder(this)
+                                .setTitle("Initialize ZRAM?")
+                                .setMessage("This initializes the blank device without activating swap. "
+                                        + "The size and algorithm cannot be changed again without a reset, which HYDRA does not perform.")
+                                .setNegativeButton("Cancel",null)
+                                .setPositiveButton("Initialize",(confirm,button)->submit.run()).show();
+                    else submit.run();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
@@ -832,7 +915,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.4.2-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.4.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -897,7 +980,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.4.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.4.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

@@ -343,6 +343,48 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed);
     }
 
+    public synchronized SystemTuningTransaction.Result configureZram(String path, ZramTransaction.Setting setting,
+            String expected, String requested) {
+        if (!ZramTransaction.validPath(path) || !ZramTransaction.validRequest(setting, requested))
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Invalid ZRAM request.", expected, requested, null);
+        if (process == null || !process.isAlive()) {
+            close();
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Connect to root first.", expected, requested, null);
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED)
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    verified.detail, expected, requested, null);
+        StringBuilder trace = new StringBuilder();
+        SystemTuningTransaction.Result result = ZramTransaction.run(new ZramTransaction.Io() {
+            @Override public String read(String node) throws IOException {
+                Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
+                if (reply.code != 0) {
+                    trace.append("\nRead failed: ").append(node).append(" exit=").append(reply.code);
+                    throw new IOException("ZRAM read failed.");
+                }
+                return reply.output.trim();
+            }
+            @Override public boolean writable(String node) throws IOException {
+                return transactionCommand("test -w '" + node + "'").code == 0;
+            }
+            @Override public boolean write(String node, String value) throws IOException {
+                if (!node.equals(path+"/"+setting.node) || !ZramTransaction.validRequest(setting,value))
+                    throw new IOException("Invalid ZRAM write.");
+                trace.append("\nWrite ").append(node).append(" = ").append(value);
+                Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
+                trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
+                return reply.code == 0;
+            }
+        }, path, setting, expected, requested);
+        trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
+                .append(" observed=").append(result.observed);
+        return new SystemTuningTransaction.Result(result.status, result.detail + trace,
+                result.original, result.requested, result.observed);
+    }
+
     private static String shortOutput(String text) {
         if (text == null || text.trim().isEmpty()) return "(empty)";
         String clean = text.trim();

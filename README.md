@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K4.2 / 0.4.1-dev.** Early development, not a production kernel manager yet.
+**Status: K4.3 / 0.4.2-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -137,6 +137,16 @@ Every transaction checks the original value, availability, writability, and rele
 K4.1 passed all eleven device checks. K4.2 enables swappiness and percentage-based dirty-ratio selectors in the System tab. Choices respect the K4.1 application bounds and companion ratio; an unavailable, non-writable, byte-mode or single-choice setting remains disabled. The current value is preselected and Apply is enabled only after selecting a different value. The serialized root worker rejects stale snapshots, validates live state, verifies writes and refreshes the hardware snapshot. Uncertain outcomes require a manual scan. Logs: `adb logcat -d -s HydraMemoryWrite`.
 
 Two additional tests cover snapshot choice generation and incompatible modes. Record original values before changing them; manual restoration only until K4.5. If the background ratio has only one allowed value, raise the foreground ratio first before testing it, and restore the background before the foreground. Storage and ZRAM remain read-only. No apply-on-boot or automatic tuning is introduced.
+
+## K4.2b: VM read consistency
+
+Device logs revealed that shell built-in read returned partial integer procfs values (150 appeared as 1, 20 appeared as 2). VM discovery and transactions now use /system/bin/cat. Swappiness accepts 0–200, including restoration to an original value above 100. The K4.2 validation passed all thirteen checks after this fix. Older kernels may reject values above 100; read-back verification remains mandatory.
+
+## K4.3: manual storage queue controls
+
+The System tab now exposes I/O scheduler and read-ahead selectors per supported whole-disk queue. Scheduler names are taken from the kernel's bracketed scheduler list; read-ahead uses common KiB presets from 0 to 4096 and includes the current value. Unsupported, inaccessible or invalid nodes remain read-only. Queue discovery uses the same absolute cat reader as the transaction backend to avoid partial reads. Each Apply targets only the selected queue and setting; stale snapshots and unsupported choices are rejected before the root worker writes. Live validation, verified read-back, refreshed snapshots and manual rescan after uncertain outcomes follow the memory controls. Logs: `adb logcat -d -s HydraStorageWrite`.
+
+Two new tests cover storage choices and isolation between queues. Record original values before editing and restore manually until K4.5. No global storage changes, ZRAM changes or apply-on-boot are introduced.
 
 ## Roadmap
 

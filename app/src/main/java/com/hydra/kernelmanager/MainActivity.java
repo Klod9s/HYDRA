@@ -164,7 +164,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K4.1 / 0.4.0-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K4.2 / 0.4.1-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -664,8 +664,14 @@ public final class MainActivity extends AppCompatActivity {
                 systemCompatibility(body, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS);
                 systemCompatibility(body, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO);
                 systemCompatibility(body, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO);
-                body.addView(label("Compatibility checks only. Memory editing is not enabled in K4.1.",
+                addMemoryControl(body, data, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS, "");
+                addMemoryControl(body, data, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO, "%");
+                addMemoryControl(body, data, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO, "%");
+                body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground. Changes are manual; no automatic restoration yet.",
                         13, R.color.hydra_muted, false));
+                RootController.State memoryState = rootController.state().getValue();
+                if (memoryState != null && memoryState.detail.startsWith("Memory / "))
+                    body.addView(label(memoryState.detail, 13, R.color.hydra_muted, false));
             } else {
                 body = panel("ZRAM / " + basename(d.path));
                 metric(body, "Disk size", HardwarePresentation.bytes(d.value("disksize")));
@@ -695,6 +701,45 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, group.getValue());
         }
+    }
+
+    private void addMemoryControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
+            String name, SystemTuningTransaction.Setting setting, String suffix) {
+        RootController.State state = rootController.state().getValue();
+        String current = device.value(setting.node);
+        List<String> choices = SystemTuningTransaction.memoryChoices(device, setting);
+        String display = "Unavailable".equals(current) ? current : current + suffix;
+        MaterialButton button = choice(body, name + "  •  " + display, false,
+                () -> selectMemoryValue(snapshot, name, setting, current, choices, suffix));
+        button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
+                && choices.size() > 1 && choices.contains(current));
+    }
+
+    private void selectMemoryValue(HardwareSnapshot snapshot, String name, SystemTuningTransaction.Setting setting,
+            String current, List<String> choices, String suffix) {
+        int index = choices.indexOf(current);
+        if (index < 0 || choices.size() < 2) return;
+        String[] options = new String[choices.size()];
+        for (int i = 0; i < options.length; i++) options[i] = choices.get(i) + suffix;
+        final int[] selected = {index};
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(name)
+                .setSingleChoiceItems(options, index, (d, which) -> {
+                    selected[0] = which;
+                    ((androidx.appcompat.app.AlertDialog) d)
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != index);
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> {
+                    String requested = choices.get(selected[0]);
+                    if (current.equals(requested)) return;
+                    if (!rootController.applyMemorySetting(snapshot, setting, current, requested))
+                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        // Scroll the list to the preselected value on long numeric lists.
+        if (dialog.getListView() != null) dialog.getListView().setSelection(index);
     }
 
     private void systemCompatibility(LinearLayout body, HardwareSnapshot.Device device, String name,
@@ -741,7 +786,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.4.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.4.1-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -806,7 +851,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.4.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.4.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

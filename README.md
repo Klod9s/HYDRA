@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K4.3 / 0.4.2-dev.** Early development, not a production kernel manager yet.
+**Status: K4.4 / 0.4.3-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -147,6 +147,10 @@ Device logs revealed that shell built-in read returned partial integer procfs va
 The System tab now exposes I/O scheduler and read-ahead selectors per supported whole-disk queue. Scheduler names are taken from the kernel's bracketed scheduler list; read-ahead uses common KiB presets from 0 to 4096 and includes the current value. Unsupported, inaccessible or invalid nodes remain read-only. Queue discovery uses the same absolute cat reader as the transaction backend to avoid partial reads. Each Apply targets only the selected queue and setting; stale snapshots and unsupported choices are rejected before the root worker writes. Live validation, verified read-back, refreshed snapshots and manual rescan after uncertain outcomes follow the memory controls. Logs: `adb logcat -d -s HydraStorageWrite`.
 
 Two new tests cover storage choices and isolation between queues. Record original values before editing and restore manually until K4.5. No global storage changes, ZRAM changes or apply-on-boot are introduced.
+
+## K4.4: protected ZRAM configuration
+
+K4.3 passed all fifteen device checks. K4.4 captures /proc/swaps, initialization state, compression choices, disk size and memory usage. Active, initialized and unknown-state devices are protected. Only confirmed inactive devices with zero disk size and initstate can be configured; live checks and read-back verification are mandatory. Unknown swap aliases fail closed. Compression choices come from the kernel. Blank-device size initialization offers 256–4096 MiB presets bounded by detected physical RAM. Initialization requires a separate confirmation and cannot be undone by HYDRA in this build. No swap activation/deactivation, reset, live resizing, or automatic restoration of initialized ZRAM is introduced. Seven simulated tests cover safety and configuration. Actual writes require an independently available blank ZRAM device; do not disable or reset the phone's active swap for testing. Logs: `adb logcat -d -s HydraZramWrite`.
 
 ## Roadmap
 

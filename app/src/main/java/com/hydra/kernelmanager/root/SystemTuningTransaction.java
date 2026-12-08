@@ -94,6 +94,19 @@ public final class SystemTuningTransaction {
         return true;
     }
 
+    /** Snapshot-side choices; the transaction independently validates fresh kernel state. */
+    public static List<String> memoryChoices(HardwareSnapshot.Device d, Setting setting) {
+        if (setting == null || setting.storage || !canEdit(d, setting)) return Collections.emptyList();
+        int low = setting.min, high = setting.max;
+        if (setting == Setting.DIRTY_RATIO)
+            low = (int) number(d.value("dirty_background_ratio")) + 1;
+        if (setting == Setting.DIRTY_BACKGROUND_RATIO)
+            high = (int) number(d.value("dirty_ratio")) - 1;
+        List<String> values = new ArrayList<>();
+        for (int n = low; n <= high; n++) values.add(Integer.toString(n));
+        return Collections.unmodifiableList(values);
+    }
+
     private static final class Live {
         String current, ratio, background, bytes, backgroundBytes;
         Scheduler scheduler;

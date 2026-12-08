@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K4.1 / 0.4.0-dev.** Early development, not a production kernel manager yet.
+**Status: K4.2 / 0.4.1-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -131,6 +131,12 @@ Three regression tests cover a changing frequency table, temporary missing field
 K3.5 passed all nine device checks. K4.1 adds read-only access probes for VM and whole-disk queue nodes and a typed root transaction backend for swappiness, dirty ratios, I/O scheduler and read-ahead. The initial HYDRA policy allows swappiness 0–100, positive dirty percentages with background strictly below foreground, and read-ahead 0–4096 KiB. These are conservative application bounds, not universal kernel limits. Dirty-ratio editing requires both byte-based limits to be zero; byte-mode configurations remain read-only. Only explicitly recognized whole-disk queue names (sd, mmcblk, nvme and vd) are eligible; MTD, partitions and other interfaces remain read-only. Scheduler selection requires a valid bracketed current value and listed alternatives.
 
 Every transaction checks the original value, availability, writability, and relevant companion state before writing and verifies the read-back afterward. An uncertain outcome never triggers a retry or blind rollback. Nine fake-kernel tests cover the supported paths, invalid input, dry runs, byte mode, races, and verification. K4.1 does not expose writes through the UI. ZRAM and swap remain read-only.
+
+## K4.2: manual virtual memory controls
+
+K4.1 passed all eleven device checks. K4.2 enables swappiness and percentage-based dirty-ratio selectors in the System tab. Choices respect the K4.1 application bounds and companion ratio; an unavailable, non-writable, byte-mode or single-choice setting remains disabled. The current value is preselected and Apply is enabled only after selecting a different value. The serialized root worker rejects stale snapshots, validates live state, verifies writes and refreshes the hardware snapshot. Uncertain outcomes require a manual scan. Logs: `adb logcat -d -s HydraMemoryWrite`.
+
+Two additional tests cover snapshot choice generation and incompatible modes. Record original values before changing them; manual restoration only until K4.5. If the background ratio has only one allowed value, raise the foreground ratio first before testing it, and restore the background before the foreground. Storage and ZRAM remain read-only. No apply-on-boot or automatic tuning is introduced.
 
 ## Roadmap
 

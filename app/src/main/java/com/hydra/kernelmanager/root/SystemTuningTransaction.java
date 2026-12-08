@@ -145,8 +145,14 @@ public final class SystemTuningTransaction {
         boolean attempted = false;
         try {
             Live first = new Live(io,base,setting); original = first.current;
+            if (!expected.equals(original))
+                return new Result(CpuLimitTransaction.Status.REJECTED,
+                        "Snapshot value " + expected + " differs from live value " + original + ". Rescan.",
+                        original,requested,original);
             if (!first.permits(setting,expected,requested))
-                return new Result(CpuLimitTransaction.Status.REJECTED,"Stale value, unavailable choice or incompatible VM mode.",original,requested,original);
+                return new Result(CpuLimitTransaction.Status.REJECTED,
+                        "Live value or requested choice is outside supported bounds, or dirty-ratio mode is incompatible.",
+                        original,requested,original);
             if (expected.equals(requested))
                 return new Result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
             if (!io.writable(path))
@@ -169,7 +175,9 @@ public final class SystemTuningTransaction {
                     original,requested,after.current);
         } catch (IOException | RuntimeException e) {
             return new Result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
-                    attempted ? "Write outcome unknown; rescan." : "Unable to validate kernel state.",original,requested,null);
+                    (attempted ? "Write outcome unknown; rescan." : "Unable to validate kernel state.")
+                            + ("VM read methods disagree.".equals(e.getMessage()) ? " VM read methods disagree; no further write attempted." : ""),
+                    original,requested,null);
         }
     }
 }

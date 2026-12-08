@@ -107,6 +107,24 @@ public final class SystemTuningTransaction {
         return Collections.unmodifiableList(values);
     }
 
+    /** Common page-aligned read-ahead presets plus the current kernel value. */
+    public static List<String> storageChoices(HardwareSnapshot.Device d, Setting setting) {
+        if (setting == null || !setting.storage || !canEdit(d, setting)) return Collections.emptyList();
+        if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices;
+        java.util.TreeSet<Integer> values = new java.util.TreeSet<>();
+        for (int n : new int[]{0, 32, 64, 128, 256, 512, 768, 1024, 1536, 2048, 3072, 4096})
+            values.add(n);
+        values.add(Integer.parseInt(d.value(setting.node)));
+        List<String> result = new ArrayList<>();
+        for (int n : values) result.add(Integer.toString(n));
+        return Collections.unmodifiableList(result);
+    }
+
+    public static String currentValue(HardwareSnapshot.Device d, Setting setting) {
+        if (d == null || !validBase(setting, d.path)) return null;
+        return setting == Setting.SCHEDULER ? scheduler(d.value(setting.node)).current : d.value(setting.node);
+    }
+
     private static final class Live {
         String current, ratio, background, bytes, backgroundBytes;
         Scheduler scheduler;

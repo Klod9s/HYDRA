@@ -421,6 +421,56 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean configureZram(HardwareSnapshot expectedSnapshot, String path,
+            ZramTransaction.Setting setting, String expected, String requested) {
+        State current = state.getValue();
+        if (current == null || current.busy || !current.connected || worker.isShutdown()
+                || current.snapshot == null || current.snapshot != expectedSnapshot
+                || !ZramTransaction.validPath(path) || !ZramTransaction.validRequest(setting, requested)
+                || expected == null || expected.equals(requested)) return false;
+        boolean eligible = false;
+        for (HardwareSnapshot.Device d : current.snapshot.memory) {
+            if (path.equals(d.path) && expected.equals(ZramTransaction.current(d, setting))
+                    && ZramTransaction.choices(current.snapshot, d, setting).contains(requested)) {
+                eligible = true;
+                break;
+            }
+        }
+        if (!eligible) return false;
+        String prefix = "ZRAM / " + path + " / " + setting.node + ": ";
+        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        worker.execute(() -> {
+            try {
+                SystemTuningTransaction.Result result = session.configureZram(path, setting, expected, requested);
+                String detail = prefix + result.status + " — " + result.detail;
+                android.util.Log.i("HydraZramWrite", detail);
+                RootSession.Result refreshed = session.scan();
+                boolean connected = refreshed.status == RootSession.Status.CONNECTED;
+                HardwareSnapshot snapshot = refreshed.snapshot;
+                reconcileHistory(snapshot);
+                if (snapshot == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (snapshot != null && result.status == CpuLimitTransaction.Status.APPLIED) {
+                    String after = null;
+                    for (HardwareSnapshot.Device d : snapshot.memory)
+                        if (path.equals(d.path)) { after = ZramTransaction.current(d, setting); break; }
+                    if (!requested.equals(after) || ZramTransaction.swapState(path,ZramTransaction.swapTable(snapshot))
+                            != ZramTransaction.SwapState.INACTIVE)
+                        detail += "\nZRAM value or swap state changed after verification.";
+                }
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                    snapshot = null;
+                    detail += "\nScan hardware manually before making another change.";
+                }
+                state.postValue(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                        + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

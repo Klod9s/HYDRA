@@ -115,6 +115,37 @@ public class SystemTuningTransactionTest {
         assertEquals(REJECTED,f.run(VM,SWAPPINESS,"1","60",false).status);
         assertEquals(1,f.writes);
     }
+    @Test public void memoryChoicesRespectRatioBoundsAndWritableNodes() {
+        HardwareSnapshot.Device d = HardwareSnapshot.parse(
+                "MEM\t"+VM+"\tswappiness\t1\n"+
+                "MEM\t"+VM+"\tdirty_ratio\t2\n"+
+                "MEM\t"+VM+"\tdirty_background_ratio\t1\n"+
+                "MEM\t"+VM+"\tdirty_bytes\t0\n"+
+                "MEM\t"+VM+"\tdirty_background_bytes\t0\n"+
+                "MEM\t"+VM+"\tswappiness_writable\tyes\n"+
+                "MEM\t"+VM+"\tdirty_ratio_writable\tyes\n"+
+                "MEM\t"+VM+"\tdirty_background_ratio_writable\tyes\n").memory.get(0);
+        assertEquals(101,SystemTuningTransaction.memoryChoices(d,SWAPPINESS).size());
+        assertEquals("0",SystemTuningTransaction.memoryChoices(d,SWAPPINESS).get(0));
+        assertEquals("2",SystemTuningTransaction.memoryChoices(d,DIRTY_RATIO).get(0));
+        assertEquals(java.util.Collections.singletonList("1"),
+                SystemTuningTransaction.memoryChoices(d,DIRTY_BACKGROUND_RATIO));
+        assertTrue(SystemTuningTransaction.memoryChoices(d,SCHEDULER).isEmpty());
+        assertTrue(SystemTuningTransaction.memoryChoices(null,SWAPPINESS).isEmpty());
+    }
+
+    @Test public void memoryChoicesRejectByteModeAndMissingAccess() {
+        HardwareSnapshot.Device d = HardwareSnapshot.parse(
+                "MEM\t"+VM+"\tswappiness\t1\n"+
+                "MEM\t"+VM+"\tdirty_ratio\t20\n"+
+                "MEM\t"+VM+"\tdirty_background_ratio\t10\n"+
+                "MEM\t"+VM+"\tdirty_bytes\t8192\n"+
+                "MEM\t"+VM+"\tdirty_background_bytes\t0\n"+
+                "MEM\t"+VM+"\tdirty_ratio_writable\tyes\n").memory.get(0);
+        assertTrue(SystemTuningTransaction.memoryChoices(d,DIRTY_RATIO).isEmpty());
+        assertTrue(SystemTuningTransaction.memoryChoices(d,SWAPPINESS).isEmpty());
+    }
+
     @Test public void discoveryCapabilitiesRequireKnownPathsAndValidData() {
         HardwareSnapshot s = HardwareSnapshot.parse(
                 "MEM\t"+VM+"\tswappiness\t1\n"+

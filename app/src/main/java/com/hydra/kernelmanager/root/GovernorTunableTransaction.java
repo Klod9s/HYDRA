@@ -17,8 +17,7 @@ public final class GovernorTunableTransaction {
         public final String node;
         Setting(String node) { this.node=node; }
     }
-    interface Io {
-        String read(String node) throws IOException;
+    interface Io extends KernelReadIo {
         boolean writable(String node) throws IOException;
         boolean write(String node,String value) throws IOException;
     }
@@ -98,12 +97,13 @@ public final class GovernorTunableTransaction {
         final List<Long> steps;
         Live(Io io,String path,Setting s) throws IOException {
             String policy=policyPath(path);
-            governor=io.read(policy+"/scaling_governor").trim();
-            current=io.read(path+"/"+s.node).trim();
+            String[] values=s==Setting.HISPEED_FREQ
+                    ? io.readMany(policy+"/scaling_governor",path+"/"+s.node,policy+"/cpuinfo_min_freq",
+                            policy+"/cpuinfo_max_freq",policy+"/scaling_available_frequencies")
+                    : io.readMany(policy+"/scaling_governor",path+"/"+s.node);
+            governor=values[0].trim(); current=values[1].trim();
             if (s==Setting.HISPEED_FREQ) {
-                low=io.read(policy+"/cpuinfo_min_freq").trim();
-                high=io.read(policy+"/cpuinfo_max_freq").trim();
-                steps=steps(io.read(policy+"/scaling_available_frequencies"),low,high);
+                low=values[2].trim(); high=values[3].trim(); steps=steps(values[4],low,high);
             } else { low=""; high=""; steps=Collections.emptyList(); }
         }
         boolean stable(Live other) {

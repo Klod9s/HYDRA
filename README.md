@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K5.3 / 0.5.2-dev.** Early development, not a production kernel manager yet.
+**Status: K5.4 / 0.5.3-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -171,6 +171,10 @@ K5.1 device diagnostics confirmed legacy Android cpuset groups, cgroup utilizati
 ## K5.3: group utilization clamps
 
 K5.2 passed all sixteen device checks. K5.3 exposes manual minimum and maximum utilization clamps for writable leaf top-app, foreground, background and system-background groups under /dev/cpuctl. Group values use percentages with up to two decimal places, not the global kernel 0–1024 scale. The maximum token max is normalized as 100%; minimum uses numeric percentages. The selector offers five-percent increments plus the current value and companion boundary. Both live values must match the snapshot; minimum cannot exceed maximum. Writes target one node, verify the pair, and refresh the snapshot; uncertain outcomes require manual scan. Global, nested and vendor groups remain read-only. Clamps are scheduler hints and do not guarantee CPU utilization or frequency; parent constraints can affect effective behavior. Record original values before editing; non-preset originals may require manual ADB restoration until K5.5. Six simulated tests cover parsing, bounds, independent writes, races and failure handling. Logs: `adb logcat -d -s HydraUclampWrite`.
+
+## K5.4: selected WALT governor tunables
+
+K5.3 passed all sixteen device checks. K5.4 adds manual hispeed frequency, hispeed load, and upward/downward rate-limit controls for writable per-policy WALT nodes. The active governor must be WALT; hispeed frequency uses the policy's verified hardware frequency table (plus zero), load uses percentages and rate limits use microseconds. Preset choices retain the current value. The transaction validates the active governor and live original, writes only the selected node and verifies read-back. A subsequent scan reports changes or missing values in other discovered policies; kernel implementations may share governor state. Global scheduler, migration, adaptive frequency and schedutil tunables remain read-only. No background enforcement. Five simulated tests cover validation and failure handling. Record originals before editing; non-preset originals may require manual restoration until K5.5. Logs: `adb logcat -d -s HydraWaltWrite`.
 
 ## Roadmap
 

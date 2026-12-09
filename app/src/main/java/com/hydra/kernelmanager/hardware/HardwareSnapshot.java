@@ -19,7 +19,7 @@ public final class HardwareSnapshot {
         public String value(String key) { return fields.getOrDefault(key, "Unavailable"); }
     }
 
-    public final List<Device> cpu, gpu, memory, storage;
+    public final List<Device> cpu, gpu, memory, storage, scheduling;
     public final long capturedAtMillis;
 
     private HardwareSnapshot(Map<String, Map<String, Map<String, String>>> groups) {
@@ -27,6 +27,7 @@ public final class HardwareSnapshot {
         gpu = devices(groups.get("GPU"));
         memory = devices(groups.get("MEM"));
         storage = devices(groups.get("IO"));
+        scheduling = devices(groups.get("SCHED"));
         capturedAtMillis = System.currentTimeMillis();
     }
 
@@ -44,7 +45,7 @@ public final class HardwareSnapshot {
                 if (row.length != 4 || !row[1].startsWith("/") || row[2].isEmpty()
                         || row[3].trim().isEmpty()) continue;
                 if (!("CPU".equals(row[0]) || "GPU".equals(row[0]) ||
-                        "MEM".equals(row[0]) || "IO".equals(row[0]))) continue;
+                        "MEM".equals(row[0]) || "IO".equals(row[0]) || "SCHED".equals(row[0]))) continue;
                 groups.computeIfAbsent(row[0], k -> new LinkedHashMap<>())
                         .computeIfAbsent(row[1], k -> new LinkedHashMap<>())
                         .putIfAbsent(row[2], row[3].trim());

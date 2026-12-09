@@ -632,7 +632,10 @@ public final class MainActivity extends AppCompatActivity {
     private static String formatBatchValue(String key,String value) {
         if (value==null) return "Unavailable";
         String node=key.substring(key.lastIndexOf('/')+1);
-        if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq") || node.equals("hispeed_freq"))
+        GovernorTunableTransaction.Setting governorSetting=GovernorTunableTransaction.fromNode(node);
+        if (key.contains("/walt/") && governorSetting!=null)
+            return GovernorTunableTransaction.display(governorSetting,value);
+        if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq"))
             return HardwarePresentation.frequency(value,1000);
         if (key.startsWith(GpuLimitTransaction.PATH+"/") && (node.equals("min_freq") || node.equals("max_freq")))
             return HardwarePresentation.frequency(value,1000000);
@@ -667,6 +670,14 @@ public final class MainActivity extends AppCompatActivity {
             case "hispeed_load": name="Hispeed load"; break;
             case "up_rate_limit_us": name="Up rate limit"; break;
             case "down_rate_limit_us": name="Down rate limit"; break;
+            case "rtg_boost_freq": name="RTG boost frequency"; break;
+            case "hispeed_cond_freq": name="Conditional hispeed frequency"; break;
+            case "adaptive_level_1": name="Adaptive level 1"; break;
+            case "adaptive_low_freq": name="Adaptive low frequency"; break;
+            case "adaptive_high_freq": name="Adaptive high frequency"; break;
+            case "adaptive_level_2": name="Adaptive level 2"; break;
+            case "pl": name="Predictive load"; break;
+            case "boost": name="Governor boost"; break;
             case "swappiness": name="Swappiness"; break;
             case "dirty_ratio": name="Dirty ratio"; break;
             case "dirty_background_ratio": name="Dirty background ratio"; break;
@@ -1272,7 +1283,8 @@ public final class MainActivity extends AppCompatActivity {
                 case HISPEED_FREQ: name="Hispeed frequency"; break;
                 case HISPEED_LOAD: name="Hispeed load"; break;
                 case UP_RATE: name="Up rate limit"; break;
-                default: name="Down rate limit"; break;
+                case DOWN_RATE: name="Down rate limit"; break;
+                default: name=GovernorTunableTransaction.label(field.walt); break;
             }
             boolean eligible=SchedulingRestoreHistory.eligible(snapshot,d,field,entry);
 
@@ -1295,13 +1307,7 @@ public final class MainActivity extends AppCompatActivity {
             if (!d.fields.containsKey(setting.node)) continue;
             String expected=d.value(setting.node);
             List<String> choices=GovernorTunableTransaction.choices(snapshot,d,setting);
-            String name;
-            switch(setting) {
-                case HISPEED_FREQ: name="Hispeed frequency"; break;
-                case HISPEED_LOAD: name="Hispeed load"; break;
-                case UP_RATE: name="Up rate limit"; break;
-                default: name="Down rate limit"; break;
-            }
+            String name=GovernorTunableTransaction.label(setting);
             MaterialButton edit=choice(body,name+"  •  "+GovernorTunableTransaction.display(setting,expected),false,
                     () -> selectGovernorTunable(currentSnapshot(),d.path,setting,name,expected,choices));
         bindPending(edit,d.path+"/"+setting.node);
@@ -1779,7 +1785,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.5.13-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.14-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

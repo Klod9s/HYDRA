@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K5.1 / 0.5.0-dev.** Early development, not a production kernel manager yet.
+**Status: K5.2 / 0.5.1-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -163,6 +163,10 @@ K4.5 passed all seventeen device checks. K4.6 requires a complete counted swap-t
 ## K5.1: read-only CPU scheduling discovery
 
 K4.6 passed all eleven device regression checks. The CPU tab now reports possible, present, online and offline CPU lists, exposed Android cpuset/cpu/schedtune and cgroup-v2 control groups, configured/effective masks, utilization clamp values, selected global scheduler and Qualcomm WALT nodes, and known WALT/schedutil governor tunables. The scanner uses bounded batches and complete cat reads; it prioritizes standard Android groups and scans only a bounded number of immediate children, not per-app/PID trees. Missing interfaces remain absent, and explicitly empty masks are preserved. Export includes a SCHEDULING section with raw paths and values. Four unit tests cover list parsing, malformed input and snapshot/diagnostic behavior. This phase never writes scheduling settings or moves tasks. Vendor-specific paths and deeply nested groups may require future adapters. Physical validation on other kernels remains outstanding.
+
+## K5.2: manual cpuset selection
+
+K5.1 device diagnostics confirmed legacy Android cpuset groups, cgroup utilization clamps and Qualcomm WALT tunables. K5.2 allows manual CPU selection for writable leaf top-app, foreground, background and system-background groups under /dev/cpuset. Root, vendor groups, nested groups and cgroup-v2 writes remain protected. Candidates are the intersection of possible, online and parent configured/effective CPUs. The current configured and effective masks must agree. Top-app and foreground require at least two selected CPUs; background groups require at least one. Both the original and requested mask must fit these rules. The selector preselects the current mask and requires explicit confirmation. The serialized root worker validates live state twice, verifies both masks after a single write, and refreshes the snapshot. Uncertain outcomes require a manual scan; no retry or automatic enforcement. Six new unit tests cover safety and isolation. Restoration is manual until K5.5; record original masks before editing. Logs: `adb logcat -d -s HydraCpusetWrite`.
 
 ## Roadmap
 

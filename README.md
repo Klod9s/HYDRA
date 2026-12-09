@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K5.6 / 0.5.5-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.1 / 0.5.6-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -183,6 +183,10 @@ K5.4 passed all sixteen device checks. K5.5 adds independent session-scoped rest
 ## K5.6: scheduling hardening
 
 K5.5 passed all eighteen device checks. K5.6 preserves cpuset effective-mask/topology conflicts and WALT governor conflicts through rejected transactions, so a later coincidentally matching scan cannot revive affected restoration ownership. Observed governor changes conservatively invalidate the selected policy's WALT histories; the affected field remains protected across policies. Post-write clamp mismatches invalidate both clamp histories for that group. Oversized CPU lists are rejected before parsing. Four new regression tests and updated existing assertions cover conflict evidence and bounded parsing. Scheduling discovery remains on demand; no extra root polling, boot writes or new tuning controls are introduced. Scan timing and cross-device behavior are not yet benchmarked. K5 completion requires the final physical-device regression pass.
+
+## UI6.1: pre-profile workflow refinements
+
+Before K6, the CPU, GPU and System tabs gain a header Groups button that opens a side navigation panel for the current tab. Each card has a distinct navigation anchor, including individual CPU policies, cpusets, utilization clamp groups and WALT policies. During manual writes the existing screen remains in place with tuning buttons disabled; the completed refresh restores the visible card and its offset, and retains expanded raw details. Inline transaction traces are removed from hardware cards; completion shows a short notification and the header Logs chevron opens the last transaction detail on demand. No change to root transactions or verification. K5.6 regression validation is still pending. Batch staging, multi-select restoration and faster batch refresh are separate follow-up work, not implemented in this build.
 
 ## Roadmap
 

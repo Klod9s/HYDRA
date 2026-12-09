@@ -52,14 +52,41 @@ public class CpusetTransactionTest {
         assertEquals("0-7",CpusetTransaction.normalize("0,1-7"));
         assertFalse(CpusetTransaction.validMask("0;id"));
         assertFalse(CpusetTransaction.permits(GROUP,ALL,""));
-        assertFalse(CpusetTransaction.permits(GROUP,ALL,"7"));
+        assertTrue(CpusetTransaction.permits(GROUP,ALL,"7"));
         assertTrue(CpusetTransaction.permits(ROOT+"/background",ALL,"0"));
         assertFalse(CpusetTransaction.permits(GROUP,ALL,"0,8"));
         assertFalse(CpusetTransaction.supported(ROOT));
         assertTrue(CpusetTransaction.supported(ROOT+"/restricted"));
-        assertFalse(CpusetTransaction.permits(ROOT+"/restricted",ALL,"7"));
+        assertTrue(CpusetTransaction.permits(ROOT+"/restricted",ALL,"7"));
         assertTrue(CpusetTransaction.permits(ROOT+"/restricted",ALL,"0-1"));
         assertFalse(CpusetTransaction.supported(ROOT+"/camera-daemon"));
+    }
+    @Test public void allSupportedGroupsAllowOneCpuButNeverEmptyOrUnavailable() {
+        for (String group:Arrays.asList("top-app","foreground","background","system-background","restricted")) {
+            String path=ROOT+"/"+group;
+            Fake f=new Fake();
+            f.nodes.put(path+"/cpus","0-7");
+            f.nodes.put(path+"/effective_cpus","0-7");
+            assertTrue(CpusetTransaction.permits(path,ALL,"7"));
+            assertFalse(CpusetTransaction.permits(path,ALL,""));
+            assertFalse(CpusetTransaction.permits(path,ALL,"8"));
+            assertEquals(APPLIED,CpusetTransaction.run(f,path,"0-7","7",ALL).status);
+            assertEquals("7",f.nodes.get(path+"/effective_cpus"));
+            assertEquals(APPLIED,CpusetTransaction.run(f,path,"7","0-7",ALL).status);
+            assertEquals(2,f.writes);
+        }
+    }
+    @Test public void singleCpuCurrentMaskRemainsEditable() {
+        HardwareSnapshot s=HardwareSnapshot.parse(
+                "SCHED\t"+CPU+"\tpossible\t0-7\n"+
+                "SCHED\t"+CPU+"\tonline\t0-7\n"+
+                "SCHED\t"+ROOT+"\tcpus\t0-7\n"+
+                "SCHED\t"+ROOT+"\teffective_cpus\t0-7\n"+
+                "SCHED\t"+GROUP+"\tcpus\t7\n"+
+                "SCHED\t"+GROUP+"\teffective_cpus\t7\n"+
+                "SCHED\t"+GROUP+"\tcpus_writable\tyes\n"+
+                "SCHED\t"+GROUP+"\tleaf\tyes\n");
+        assertEquals(ALL,CpusetTransaction.allowed(s,CpusetTransaction.find(s,GROUP)));
     }
     @Test public void changesAndRestoresOnlySelectedGroup() {
         Fake f=new Fake();

@@ -577,7 +577,7 @@ public final class RootController extends ViewModel {
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));
                 String detail = prefix + result.status + " — " + result.detail;
-                android.util.Log.i("HydraCpuWrite", detail);
+                android.util.Log.i("HydraCpuWrite", detail+" expected="+expected+" requested="+requested+" original="+result.original+" observed="+result.observed);
                 // Read actual kernel state after every attempt, never update from the requested value.
                 RootSession.Result refreshed = session.refresh(current.snapshot,"CPU",GovernorTunableTransaction.ROOT+"policy"+policy);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)

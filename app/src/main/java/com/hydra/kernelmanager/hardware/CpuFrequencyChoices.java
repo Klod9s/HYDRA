@@ -19,6 +19,11 @@ public final class CpuFrequencyChoices {
     }
 
     public static CpuFrequencyChoices from(HardwareSnapshot.Device device, Limit limit) {
+        return from(device,limit,null);
+    }
+
+    /** For a reviewed profile only: opposite limit after an earlier validated step. */
+    public static CpuFrequencyChoices from(HardwareSnapshot.Device device, Limit limit, Long plannedOpposite) {
         if (device == null || limit == null || !device.path.startsWith(PREFIX)) return unavailable();
         String suffix = device.path.substring(PREFIX.length());
         if (!suffix.matches("0|[1-9][0-9]*")) return unavailable();
@@ -33,10 +38,12 @@ public final class CpuFrequencyChoices {
             if (hwMin <= 0 || hwMax < hwMin || min <= 0 || max < min ||
                     current < hwMin || current > hwMax || !steps.contains(current))
                 return unavailable();
+            long opposite=plannedOpposite==null?(limit==Limit.MIN?max:min):plannedOpposite;
+            if(plannedOpposite!=null && (opposite<hwMin || opposite>hwMax || !steps.contains(opposite))) return unavailable();
             List<Long> candidates = new ArrayList<>();
             for (long step : steps) {
                 if (step < hwMin || step > hwMax) continue;
-                if (limit == Limit.MIN ? step <= max : step >= min) candidates.add(step);
+                if (limit == Limit.MIN ? step <= opposite : step >= opposite) candidates.add(step);
             }
             return new CpuFrequencyChoices(policy, current, candidates);
         } catch (NumberFormatException e) { return unavailable(); }

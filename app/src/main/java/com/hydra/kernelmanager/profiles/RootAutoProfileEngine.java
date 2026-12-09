@@ -118,10 +118,22 @@ final class RootAutoProfileEngine {
             }
         }
         ProfilePlanner.Review review=ProfilePlanner.review(snapshot,target);
-        if(!review.blocked.isEmpty()){inFlight=false;fail("Incompatible setting: "+review.blocked.get(0));return;}
+        if(!review.blocked.isEmpty()){
+            for(String key:review.blocked) {
+                String path=key.substring(0,key.lastIndexOf('/'));
+                Log.w("HydraRootProfiles","Blocked "+key+" current="+RootController.batchValue(snapshot,key)+" requested="+target.values.get(key)
+                        +" min="+RootController.batchValue(snapshot,path+"/scaling_min_freq")+" max="+RootController.batchValue(snapshot,path+"/scaling_max_freq")
+                        +" targetMin="+target.values.get(path+"/scaling_min_freq")+" targetMax="+target.values.get(path+"/scaling_max_freq"));
+            }
+            inFlight=false;fail("Incompatible setting: "+review.blocked.get(0));return;
+        }
         if(review.changes.isEmpty()){verify(target);return;}
         if(!root.runAutomaticBatch(snapshot,review.changes,success->{
-            if(!success){inFlight=false;fail("Profile write failed; current values retained");return;}
+            if(!success){
+                RootController.State failed=root.state().getValue();
+                if(failed!=null)Log.w("HydraRootProfiles",failed.detail);
+                inFlight=false;fail("Profile write failed; current values retained");return;
+            }
             verify(target);
         })){inFlight=false;fail("Profile batch rejected");}
     }

@@ -37,6 +37,9 @@ public final class ProfilePlanner {
         }
     }
     private static Target target(HardwareSnapshot s,String key,String desired) {
+        return target(s,key,desired,null);
+    }
+    private static Target target(HardwareSnapshot s,String key,String desired,Long plannedCpuOpposite) {
         if (s==null || !TuningProfile.valid(key,desired)) return null;
         HardwareSnapshot.Page page=TuningProfile.page(key);
         if (!s.loaded(page)) return null;
@@ -55,10 +58,15 @@ public final class ProfilePlanner {
                     action=(c,f)->c.applyCpuGovernor(f,policy,current,desired);
                 } else {
                     CpuLimitTransaction.Limit limit="scaling_min_freq".equals(node)?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX;
-                    CpuFrequencyChoices choices=CpuFrequencyChoices.from(d,limit);
+                    CpuFrequencyChoices choices=CpuFrequencyChoices.from(d,limit,plannedCpuOpposite);
                     long before=Long.parseLong(current),after=Long.parseLong(desired);
                     if (choices.current!=before || !choices.values.contains(after)) return null;
-                    action=(c,f)->c.applyCpuLimit(f,policy,limit,before,after);
+                    // Validate again against the snapshot refreshed after earlier batch writes.
+                    action=(c,f)->{
+                        HardwareSnapshot.Device live=find(f.cpu,path);
+                        CpuFrequencyChoices fresh=CpuFrequencyChoices.from(live,limit);
+                        return fresh.current==before && fresh.values.contains(after) && c.applyCpuLimit(f,policy,limit,before,after);
+                    };
                 }
                 break;
             }
@@ -194,14 +202,45 @@ public final class ProfilePlanner {
         return existing==null || existing.equals(value);
     }
 
+    private static boolean cpuLimitKey(String key) {
+        return TuningProfile.page(key)==HardwareSnapshot.Page.CPU &&
+                (key.endsWith("/scaling_min_freq") || key.endsWith("/scaling_max_freq"));
+    }
+    private static String cpuOpposite(String key) {
+        return key.substring(0,key.lastIndexOf('/')+1)+(key.endsWith("/scaling_min_freq")?"scaling_max_freq":"scaling_min_freq");
+    }
+    private static long number(String s) {try{return Long.parseLong(s);}catch(RuntimeException e){return -1;}}
+    /** Order paired limits so neither intermediate step crosses the opposite live bound. */
+    private static List<String> orderedKeys(HardwareSnapshot snapshot,TuningProfile profile) {
+        List<String> keys=new ArrayList<>(profile.values.keySet());
+        for(String min:profile.values.keySet()) {
+            if(!cpuLimitKey(min) || !min.endsWith("/scaling_min_freq"))continue;
+            String max=cpuOpposite(min);
+            if(!profile.values.containsKey(max))continue;
+            boolean maxFirst=number(profile.values.get(min))>number(RootController.batchValue(snapshot,max));
+            int a=keys.indexOf(min),b=keys.indexOf(max);
+            if((maxFirst && a<b) || (!maxFirst && b<a))Collections.swap(keys,a,b);
+        }
+        return keys;
+    }
+
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
     public static Review review(HardwareSnapshot snapshot,TuningProfile profile) {
         Review result=new Review();
-        for (Map.Entry<String,String> e:profile.values.entrySet()) {
-            String key=e.getKey(),desired=e.getValue();
-            Target target=target(snapshot,key,desired);
+        Map<String,String> accepted=new HashMap<>();
+        for (String key:orderedKeys(snapshot,profile)) {
+            String desired=profile.values.get(key);
+            Long plannedOpposite=null;
+            if(cpuLimitKey(key)) {
+                String opposite=cpuOpposite(key),other=profile.values.get(opposite);
+                if(other!=null && (key.endsWith("/scaling_min_freq")?number(desired)>number(other):number(other)>number(desired))) {
+                    result.blocked.add(key);continue;
+                }
+                if(accepted.containsKey(opposite))plannedOpposite=number(accepted.get(opposite));
+            }
+            Target target=target(snapshot,key,desired,plannedOpposite);
             if (target==null) { result.blocked.add(key); continue; }
-            if (target.current.equals(desired)) { result.unchanged.add(key); continue; }
+            if (target.current.equals(desired)) { result.unchanged.add(key); accepted.put(key,desired); continue; }
             if (TuningProfile.page(key)==HardwareSnapshot.Page.GOVERNOR) {
                 String path=key.substring(0,key.lastIndexOf('/'));
                 String governor=profile.values.get(GovernorTunableTransaction.policyPath(path)+"/scaling_governor");
@@ -210,6 +249,7 @@ public final class ProfilePlanner {
                 }
             }
             result.changes.add(target.item());
+            accepted.put(key,desired);
         }
         // Governor switches are last: they can remove the current tunable directory.
         result.changes.sort(Comparator.comparingInt(i->i.key.endsWith("/scaling_governor")?1:0));

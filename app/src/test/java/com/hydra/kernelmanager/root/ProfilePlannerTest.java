@@ -62,4 +62,47 @@ public class ProfilePlannerTest {
         assertEquals(Collections.singletonList(VM+"/dirty_ratio"),r.unchanged);
         assertEquals(2,r.blocked.size());
     }
+
+    private static final String CPU="/sys/devices/system/cpu/cpufreq/policy0";
+    private static HardwareSnapshot cpu(long min,long max) {
+        return HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,HardwareSnapshot.parse(
+                "CPU\t"+CPU+"\tcpuinfo_min_freq\t480000\n"+
+                "CPU\t"+CPU+"\tcpuinfo_max_freq\t3206400\n"+
+                "CPU\t"+CPU+"\tscaling_min_freq\t"+min+"\n"+
+                "CPU\t"+CPU+"\tscaling_max_freq\t"+max+"\n"+
+                "CPU\t"+CPU+"\tscaling_available_frequencies\t480000 633600 2054400 2956800\n"));
+    }
+    private static TuningProfile pair(long min,long max,boolean maxFirst) {
+        Map<String,String> values=new LinkedHashMap<>();
+        if(maxFirst)values.put(CPU+"/scaling_max_freq",Long.toString(max));
+        values.put(CPU+"/scaling_min_freq",Long.toString(min));
+        values.put(CPU+"/scaling_max_freq",Long.toString(max));
+        return TuningProfile.create("Test","onyx",values);
+    }
+    @Test public void lowerDisjointRangeMinFirst() {
+        ProfilePlanner.Review r=ProfilePlanner.review(cpu(2054400,2956800),pair(480000,633600,true));
+        assertTrue(r.blocked.isEmpty());
+        assertEquals(2,r.changes.size());
+        assertEquals(CPU+"/scaling_min_freq",r.changes.get(0).key);
+        assertEquals(CPU+"/scaling_max_freq",r.changes.get(1).key);
+    }
+    @Test public void raiseDisjointRangeMaxFirst() {
+        ProfilePlanner.Review r=ProfilePlanner.review(cpu(480000,633600),pair(2054400,2956800,false));
+        assertTrue(r.blocked.isEmpty());
+        assertEquals(2,r.changes.size());
+        assertEquals(CPU+"/scaling_max_freq",r.changes.get(0).key);
+        assertEquals(CPU+"/scaling_min_freq",r.changes.get(1).key);
+    }
+    @Test public void rejectsInvertedOrUnsupportedPair() {
+        assertEquals(2,ProfilePlanner.review(cpu(480000,633600),pair(2956800,2054400,false)).blocked.size());
+        ProfilePlanner.Review r=ProfilePlanner.review(cpu(2054400,2956800),pair(500000,633600,false));
+        assertEquals(2,r.blocked.size());
+        assertTrue(r.changes.isEmpty());
+    }
+    @Test public void loneLimitStillUsesLiveOpposite() {
+        TuningProfile p=TuningProfile.create("Test","onyx",Collections.singletonMap(CPU+"/scaling_max_freq","633600"));
+        ProfilePlanner.Review r=ProfilePlanner.review(cpu(2054400,2956800),p);
+        assertEquals(1,r.blocked.size());
+        assertTrue(r.changes.isEmpty());
+    }
 }

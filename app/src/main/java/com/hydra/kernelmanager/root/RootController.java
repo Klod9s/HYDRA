@@ -1008,6 +1008,7 @@ public final class RootController extends ViewModel {
         gpuRestoreHistory.observe(snapshot);
         systemRestoreHistory.observe(snapshot);
         schedulingRestoreHistory.observe(snapshot);
+        restoreHistory.observePolicies(snapshot);
         String prefix = "/sys/devices/system/cpu/cpufreq/policy";
         for (HardwareSnapshot.Device d : snapshot.cpu) {
             if (!d.path.startsWith(prefix)) continue;

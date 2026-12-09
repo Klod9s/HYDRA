@@ -40,6 +40,12 @@ public class SchedulingPresentationTest {
         assertTrue(diagnostic.contains("sched_upmigrate: 95 95"));
     }
 
+    @Test public void excessivelyLongCpuListsAreRejected() {
+        StringBuilder list=new StringBuilder("0");
+        for (int i=0;i<5000;i++) list.append(",0");
+        assertTrue(SchedulingPresentation.cpuList(list.toString()).isEmpty());
+    }
+
     @Test public void absentSchedulingIsNotInvented() {
         HardwareSnapshot s = HardwareSnapshot.parse(
                 "SCHED\t/dev/cpuset/top-app\tcpus\t\n"+

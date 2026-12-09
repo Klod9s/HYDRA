@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: P8 / 0.5.15-dev.** Early development, not a production kernel manager yet.
+**Status: P9 / 0.5.16-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -237,3 +237,7 @@ Governor pages now offer RTG boost frequency, conditional hispeed frequency, ada
 ## P8: on-demand hardware discovery
 
 Startup establishes root without scanning hardware. CPU, GPU and System category pages discover their data on first visit, including required dependencies, and reuse the cached snapshot on subsequent visits. Discovery runs on the existing serialized root worker. Pending edits remain queued when unrelated pages load; a target that changes during discovery is removed with a notification. Existing live write validation and scoped refresh remain in effect. Home offers Collect full diagnostics; Settings retains explicit full refresh for troubleshooting or recovery. Cached exports identify discovered pages and whether the snapshot is incomplete or mixed-age. No background polling. Build and device timing validation pending.
+
+## P9: measured discovery and navigation optimization
+
+Scheduling discovery now uses a shell single-line read for known sysfs/cgroup fields, falling back to cat on a short/failed read; proc sysctl and vendor table reads retain cat. Editable cpuset/uclamp discovery reads only the supported groups and required parents/topology. Governor and Advanced discovery no longer repeat each other's per-policy governor scans. WALT tunable writes refresh WALT policies and CPU dependencies while preserving unrelated Advanced data. Storage and ZRAM discovery use the same single-line fast path with fallback. Detached hardware pages are retained across unrelated state changes and checked against their actual data, dependencies and restoration history before reuse. Changed cards are rebuilt, unchanged cards retained; all existing transaction validation and read-back remain mandatory. HydraPerf reports individual discovery batch timings and cache hits. RecyclerView migration and finer-grained control updates are deferred until the new measurements justify them. Build and on-device timing/value parity validation pending.

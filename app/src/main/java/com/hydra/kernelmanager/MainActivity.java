@@ -2169,8 +2169,18 @@ public final class MainActivity extends AppCompatActivity {
         holder[0].show();
     }
 
+    private void verifyAndLaunchApp(String pkg,TuningProfile profile) {
+        if (isFinishing() || isDestroyed() || selected!=HOME ||
+                !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return;
+        if (!rootController.verifyProfileForLaunch(profile,success->{
+            if (success) launchVerifiedApp(pkg,profile);
+            else if (!isFinishing() && !isDestroyed())
+                Toast.makeText(this,"Profile not fully verified. App not launched.",Toast.LENGTH_LONG).show();
+        })) Toast.makeText(this,"Profile state changed. App not launched.",Toast.LENGTH_LONG).show();
+    }
+
     private void launchVerifiedApp(String pkg,TuningProfile profile) {
-        if (isFinishing() || isDestroyed() || !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+        if (isFinishing() || isDestroyed() || selected!=HOME || !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
             return;
         try {
             if (!profile.id.equals(assignments().list().get(pkg))) {
@@ -2461,10 +2471,10 @@ public final class MainActivity extends AppCompatActivity {
                 if (!review.blocked.isEmpty() || items.size()!=review.changes.size() ||
                         !profile.id.equals(assignments().list().get(launchPackage))) return;
                 if (items.isEmpty()) {
-                    dialog.dismiss(); launchVerifiedApp(launchPackage,profile); return;
+                    dialog.dismiss(); verifyAndLaunchApp(launchPackage,profile); return;
                 }
                 if (rootController.runBatch(snapshot,items,success->{
-                    if (success) launchVerifiedApp(launchPackage,profile);
+                    if (success) verifyAndLaunchApp(launchPackage,profile);
                     else if (!isFinishing() && !isDestroyed())
                         Toast.makeText(this,"Profile not fully verified. App not launched.",Toast.LENGTH_LONG).show();
                 })) dialog.dismiss();

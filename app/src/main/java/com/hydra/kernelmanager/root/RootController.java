@@ -501,6 +501,46 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean applyCpuset(HardwareSnapshot snapshot, String path, String expected, String requested) {
+        State current = state.getValue();
+        if (current == null || current.busy || !current.connected || worker.isShutdown()
+                || snapshot == null || current.snapshot != snapshot || !CpusetTransaction.supported(path)
+                || !CpusetTransaction.validMask(expected) || expected.equals(requested)) return false;
+        HardwareSnapshot.Device group = CpusetTransaction.find(snapshot,path);
+        java.util.List<Integer> allowed = CpusetTransaction.allowed(snapshot,group);
+        if (group == null || !expected.equals(CpusetTransaction.normalize(group.value("cpus")))
+                || !CpusetTransaction.permits(path,allowed,requested)) return false;
+        String prefix = "Cpuset / " + path + ": ";
+        state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        worker.execute(() -> {
+            try {
+                SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed);
+                String detail = prefix + result.status + " — " + result.detail;
+                android.util.Log.i("HydraCpusetWrite",detail);
+                RootSession.Result refreshed = session.scan();
+                boolean connected = refreshed.status == RootSession.Status.CONNECTED;
+                HardwareSnapshot next = refreshed.snapshot;
+                reconcileHistory(next);
+                if (next == null) detail += "\nRefresh failed: " + refreshed.detail;
+                if (next != null && result.status == CpuLimitTransaction.Status.APPLIED) {
+                    HardwareSnapshot.Device d = CpusetTransaction.find(next,path);
+                    if (d == null || !requested.equals(CpusetTransaction.normalize(d.value("cpus")))
+                            || !requested.equals(CpusetTransaction.normalize(d.value("effective_cpus"))))
+                        detail += "\nCpuset changed after verification.";
+                }
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                    next = null;
+                    detail += "\nScan manually before making another change.";
+                }
+                state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

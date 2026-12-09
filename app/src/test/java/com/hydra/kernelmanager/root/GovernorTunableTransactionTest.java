@@ -75,6 +75,58 @@ public class GovernorTunableTransactionTest {
         assertEquals("90",f.nodes.get(GovernorTunableTransaction.ROOT+"policy2/walt/hispeed_load"));
         assertEquals(8,f.writes);
     }
+    @Test public void expandedTunablesWriteAndRestoreExactOriginals() {
+        Fake f=new Fake();
+        for (GovernorTunableTransaction.Setting setting:new GovernorTunableTransaction.Setting[]{
+                RTG_BOOST_FREQ,HISPEED_COND_FREQ,ADAPTIVE_LEVEL_1,ADAPTIVE_LEVEL_2,
+                ADAPTIVE_LOW_FREQ,ADAPTIVE_HIGH_FREQ}) {
+            f.nodes.put(PATH+"/"+setting.node,"787000");
+            assertEquals(APPLIED,f.run(setting,"787000","614400").status);
+            assertEquals(APPLIED,f.run(setting,"614400","787000").status);
+            assertEquals(APPLIED,f.run(setting,"787000","0").status);
+            assertEquals(APPLIED,f.run(setting,"0","787000").status);
+        }
+        f.nodes.put(PATH+"/pl","0");
+        f.nodes.put(PATH+"/boost","-10");
+        assertEquals(APPLIED,f.run(PREDICTIVE_LOAD,"0","1").status);
+        assertEquals(APPLIED,f.run(PREDICTIVE_LOAD,"1","0").status);
+        assertEquals(APPLIED,f.run(BOOST,"-10","25").status);
+        assertEquals(APPLIED,f.run(BOOST,"25","-10").status);
+        assertEquals(28,f.writes);
+    }
+    @Test public void expandedTunablesRejectInvalidAndOutOfBoundsValues() {
+        Fake f=new Fake();
+        f.nodes.put(PATH+"/adaptive_low_freq","787000");
+        f.nodes.put(PATH+"/pl","0");
+        f.nodes.put(PATH+"/boost","0");
+        assertEquals(REJECTED,f.run(ADAPTIVE_LOW_FREQ,"787000","3000000").status);
+        assertEquals(REJECTED,f.run(ADAPTIVE_LOW_FREQ,"787000","1").status);
+        assertEquals(REJECTED,f.run(PREDICTIVE_LOAD,"0","2").status);
+        assertEquals(REJECTED,f.run(BOOST,"0","-101").status);
+        assertEquals(REJECTED,f.run(BOOST,"0","1001").status);
+        assertEquals(REJECTED,f.run(BOOST,"0","0;id").status);
+        assertEquals(0,f.writes);
+    }
+    @Test public void offTableAdaptiveOriginalCanBeRestored() {
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "CPU\t"+POLICY+"\tscaling_governor\twalt\n"+
+                "CPU\t"+POLICY+"\tcpuinfo_min_freq\t364800\n"+
+                "CPU\t"+POLICY+"\tcpuinfo_max_freq\t2016000\n"+
+                "CPU\t"+POLICY+"\tscaling_available_frequencies\t364800 614400 1075200 2016000\n"+
+                "SCHED\t"+PATH+"\tadaptive_low_freq\t940000\n"+
+                "SCHED\t"+PATH+"\tadaptive_low_freq_writable\tyes\n"+
+                "SCHED\t"+PATH+"\tpl\t0\n"+
+                "SCHED\t"+PATH+"\tpl_writable\tno\n"+
+                "SCHED\t"+PATH+"\tboost\t-10\n"+
+                "SCHED\t"+PATH+"\tboost_writable\tyes\n");
+        HardwareSnapshot.Device d=snapshot.scheduling.get(0);
+        assertTrue(GovernorTunableTransaction.choices(snapshot,d,ADAPTIVE_LOW_FREQ).contains("940000"));
+        assertTrue(GovernorTunableTransaction.canRestore(snapshot,d,ADAPTIVE_LOW_FREQ,"787000"));
+        assertFalse(GovernorTunableTransaction.canRestore(snapshot,d,ADAPTIVE_LOW_FREQ,"3000000"));
+        assertTrue(GovernorTunableTransaction.choices(snapshot,d,PREDICTIVE_LOAD).isEmpty());
+        assertTrue(GovernorTunableTransaction.choices(snapshot,d,BOOST).contains("-10"));
+        assertEquals("On",GovernorTunableTransaction.display(PREDICTIVE_LOAD,"1"));
+    }
     @Test public void invalidInputsAndGlobalPathsNeverWrite() {
         Fake f=new Fake();
         assertEquals(REJECTED,f.run(HISPEED_FREQ,"1075200","1000000").status);

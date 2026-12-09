@@ -22,8 +22,7 @@ public final class CpuLimitTransaction {
             this.requested = requested; this.observed = observed;
         }
     }
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean write(String path, long value) throws IOException;
     }
     private CpuLimitTransaction() {}
@@ -36,11 +35,11 @@ public final class CpuLimitTransaction {
         long original = -1;
         boolean attempted = false;
         try {
-            long hardwareMin = positive(io.read(base + "cpuinfo_min_freq"));
-            long hardwareMax = positive(io.read(base + "cpuinfo_max_freq"));
-            Set<Long> steps = steps(io.read(base + "scaling_available_frequencies"));
-            long min = positive(io.read(base + Limit.MIN.node));
-            long max = positive(io.read(base + Limit.MAX.node));
+            String[] initial=io.readMany(base+"cpuinfo_min_freq",base+"cpuinfo_max_freq",
+                    base+"scaling_available_frequencies",base+Limit.MIN.node,base+Limit.MAX.node);
+            long hardwareMin=positive(initial[0]), hardwareMax=positive(initial[1]);
+            Set<Long> steps=steps(initial[2]);
+            long min=positive(initial[3]), max=positive(initial[4]);
             original = limit == Limit.MIN ? min : max;
             if (hardwareMin > hardwareMax || min > max || original != expected ||
                     requested < hardwareMin || requested > hardwareMax ||
@@ -55,8 +54,8 @@ public final class CpuLimitTransaction {
                 return result(Status.READY, "Validated; no write performed.", original, requested, original);
 
             // Check both limits again immediately before attempting a write.
-            long checkedMin = positive(io.read(base + Limit.MIN.node));
-            long checkedMax = positive(io.read(base + Limit.MAX.node));
+            String[] checked=io.readMany(base+Limit.MIN.node,base+Limit.MAX.node);
+            long checkedMin=positive(checked[0]), checkedMax=positive(checked[1]);
             if (checkedMin != min || checkedMax != max)
                 return result(Status.REJECTED, "Limits changed during validation. Rescan. "
                         + "Initial min/max=" + min + "/" + max
@@ -65,10 +64,10 @@ public final class CpuLimitTransaction {
 
             attempted = true;
             boolean written = io.write(target, requested);
-            long actual = positive(io.read(target));
             String other = base + (limit == Limit.MIN ? Limit.MAX.node : Limit.MIN.node);
             long otherOriginal = limit == Limit.MIN ? max : min;
-            long otherActual = positive(io.read(other));
+            String[] readback=io.readMany(target,other);
+            long actual=positive(readback[0]), otherActual=positive(readback[1]);
             if (otherActual != otherOriginal)
                 return result(Status.UNCERTAIN, "Other limit changed; no blind rollback. Rescan.", original, requested, actual);
             if (written && actual == requested)
@@ -84,11 +83,12 @@ public final class CpuLimitTransaction {
                 return result(Status.UNCERTAIN, "Shell rejected the write, but the value changed. No blind rollback.", original, requested, actual);
 
             // Restore only if both values still match our last observations.
-            if (positive(io.read(target)) != actual || positive(io.read(other)) != otherOriginal)
+            String[] rollbackCheck=io.readMany(target,other);
+            if (positive(rollbackCheck[0]) != actual || positive(rollbackCheck[1]) != otherOriginal)
                 return result(Status.UNCERTAIN, "Concurrent change detected. Rescan.", original, requested, actual);
             boolean restored = io.write(target, original);
-            long finalValue = positive(io.read(target));
-            long finalOther = positive(io.read(other));
+            String[] restoredValues=io.readMany(target,other);
+            long finalValue=positive(restoredValues[0]), finalOther=positive(restoredValues[1]);
             if (restored && finalValue == original && finalOther == otherOriginal)
                 return result(Status.ROLLED_BACK, "Requested value not accepted; original restored.", original, requested, finalValue);
             return result(Status.UNCERTAIN, "Rollback not verified. Rescan before any further change.", original, requested, finalValue);

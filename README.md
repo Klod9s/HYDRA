@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: P9 / 0.5.16-dev.** Early development, not a production kernel manager yet.
+**Status: K6.1–K6.3 / 0.6.0-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -241,3 +241,7 @@ Startup establishes root without scanning hardware. CPU, GPU and System category
 ## P9: measured discovery and navigation optimization
 
 Scheduling discovery now uses a shell single-line read for known sysfs/cgroup fields, falling back to cat on a short/failed read; proc sysctl and vendor table reads retain cat. Editable cpuset/uclamp discovery reads only the supported groups and required parents/topology. Governor and Advanced discovery no longer repeat each other's per-policy governor scans. WALT tunable writes refresh WALT policies and CPU dependencies while preserving unrelated Advanced data. Storage and ZRAM discovery use the same single-line fast path with fallback. Detached hardware pages are retained across unrelated state changes and checked against their actual data, dependencies and restoration history before reuse. Changed cards are rebuilt, unchanged cards retained; all existing transaction validation and read-back remain mandatory. HydraPerf reports individual discovery batch timings and cache hits. RecyclerView migration and finer-grained control updates are deferred until the new measurements justify them. Build and on-device timing/value parity validation pending.
+
+## K6.1–K6.3: manual tuning profiles
+
+Home > Profiles opens the profile manager. Save selected pending edits directly from Apply review without writing to the kernel, or create a sparse profile from discovered current values. Profiles can be renamed, have settings removed, updated from pending edits, and deleted. Storage is private and versioned, with strict typed setting allowlists, maximum 32 profiles and 64 settings each, unique IDs and case-insensitive unique names. Profiles are tied to the device codename and kernel release for this initial version. Review & apply reads only the profile's relevant hardware categories afresh, then shows changes, already-set counts and explicitly unavailable settings. Selected compatible changes use the existing verified batch transaction and session Restore history; nothing is applied on save or launch. Non-preset in-bounds WALT thresholds, uclamp values and read-ahead values use the existing validated exact-value path. ZRAM initialization, arbitrary shell commands, global/unknown nodes and automatic app or boot switching are excluded. Dependent combinations that cannot be safely validated against the current baseline are unavailable until their companion setting is adjusted; a batch may stop on a rejected or uncertain write. Profile import/export, comparison, app assignments and automatic enforcement are not implemented yet. Build and physical testing pending.

@@ -92,13 +92,14 @@ public final class RootController extends ViewModel {
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
         batchItems=new java.util.ArrayList<>(items);
-        batchIndex=0; batchApplied=0; batchLog=new StringBuilder();
+        batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
         clearStaged();
         batchRunning=true;
         state.setValue(new State("Applying…","Batch / Validating selected settings…",true,true,snapshot));
         dispatchBatch(current);
         return true;
     }
+    private long batchStart;
     private void dispatchBatch(State current) {
         if (batchIndex>=batchItems.size()) { finishBatch(current,true); return; }
         BatchItem item=batchItems.get(batchIndex);
@@ -118,7 +119,7 @@ public final class RootController extends ViewModel {
         BatchItem item=batchItems.get(batchIndex);
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
         String detail=completed.detail;
-        // Individual transaction verification and refresh are unchanged in UI6.2.
+        // Each item verifies its live target and refreshes only the affected scope.
         boolean success=completed.connected && completed.snapshot!=null && isVerifiedBatchDetail(detail)
                 && item.requested.equals(batchValue(completed.snapshot,item.key))
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
@@ -171,6 +172,9 @@ public final class RootController extends ViewModel {
         String detail="Batch / "+(success?"APPLIED":"STOPPED")+" — "+batchApplied+"/"+count
                 +" settings verified. "+(success?"":"Review logs; remaining settings were not attempted. No automatic rollback.")
                 +"\n\n"+batchLog;
+        long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
+        detail+="\nBatch total: "+elapsed+" ms.";
+        android.util.Log.i("HydraPerf","Batch "+batchApplied+"/"+count+" in "+elapsed+" ms");
         batchRunning=false; batchItems=null; batchLog=null;
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
     }
@@ -277,13 +281,17 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpuWrite", detail);
                 // Read actual kernel state after every attempt, never update from the requested value.
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"CPU",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -328,12 +336,16 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 CpuGovernorTransaction.Result result = session.cpuGovernor(policy, expected, requested);
                 restoreHistory.record(policy, CpuRestoreHistory.Field.GOVERNOR, result.status,
                         result.original, result.requested, result.observed);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpuGovernor", detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"WALT",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -409,11 +421,15 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 GpuLimitTransaction.Result result = session.gpuLimit(limit, expected, requested, false);
                 gpuRestoreHistory.record(limit, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraGpuWrite", detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"GPU",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -466,11 +482,15 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 CpuGovernorTransaction.Result result = session.gpuGovernor(expected, requested);
                 gpuRestoreHistory.recordGovernor(result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraGpuGovernor", detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"GPU",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -544,12 +564,16 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 SystemTuningTransaction.Result result = session.systemTuning(
                         SystemTuningTransaction.VM, setting, expected, requested, false);
                 systemRestoreHistory.record(SystemTuningTransaction.VM, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraMemoryWrite", detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"VM",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -613,11 +637,15 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 SystemTuningTransaction.Result result = session.systemTuning(queue, setting, expected, requested, false);
                 systemRestoreHistory.record(queue, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraStorageWrite", detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"IO",queue);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -669,10 +697,14 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 SystemTuningTransaction.Result result = session.configureZram(path, setting, expected, requested);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraZramWrite", detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(current.snapshot,"SYSTEM",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot snapshot = refreshed.snapshot;
                 reconcileHistory(snapshot);
@@ -734,11 +766,15 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpusetWrite",detail);
-                RootSession.Result refreshed = session.scan();
+                RootSession.Result refreshed = session.refresh(snapshot,"CPUSET",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected = refreshed.status == RootSession.Status.CONNECTED;
                 HardwareSnapshot next = refreshed.snapshot;
                 reconcileHistory(next);
@@ -785,11 +821,15 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraUclampWrite",detail);
-                RootSession.Result refreshed=session.scan();
+                RootSession.Result refreshed=session.refresh(snapshot,"UCLAMP",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected=refreshed.status==RootSession.Status.CONNECTED;
                 HardwareSnapshot next=refreshed.snapshot;
                 reconcileHistory(next);
@@ -837,11 +877,15 @@ public final class RootController extends ViewModel {
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
+                long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraWaltWrite",detail);
-                RootSession.Result refreshed=session.scan();
+                RootSession.Result refreshed=session.refresh(snapshot,"WALT",null);
+                detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
+                        +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
+                android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
                 boolean connected=refreshed.status==RootSession.Status.CONNECTED;
                 HardwareSnapshot next=refreshed.snapshot;
                 reconcileHistory(next);

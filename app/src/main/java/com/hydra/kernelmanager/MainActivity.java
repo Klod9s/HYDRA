@@ -2559,7 +2559,7 @@ public final class MainActivity extends AppCompatActivity {
             final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
             LinearLayout switchRow=new LinearLayout(this);
             switchRow.setGravity(Gravity.CENTER_VERTICAL);
-            switchRow.addView(label("App profiles",15,R.color.hydra_on_surface,true),
+            switchRow.addView(label("Enabled",15,R.color.hydra_on_surface,true),
                     new LinearLayout.LayoutParams(0,-2,1f));
             androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
             toggle.setChecked(AutoProfileService.isActive());
@@ -2584,7 +2584,7 @@ public final class MainActivity extends AppCompatActivity {
                         (compatible?"":" • Different kernel"),false,()->{
                     holder[0].dismiss(); chooseAssignedApp(profile);
                 });
-                button.setEnabled(compatible && !AutoProfileService.isActive());
+                button.setEnabled(compatible);
             }
             // Keep orphaned assignments removable even when a profile is unreadable.
             for (Map.Entry<String,String> entry:assigned.entrySet()) {
@@ -2595,7 +2595,7 @@ public final class MainActivity extends AppCompatActivity {
                 });
             }
             body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,list.getChildCount())*72))));
-            if(AutoProfileService.isActive()) body.addView(label("Turn off to edit assignments.",13,R.color.hydra_muted,false));
+            if(AutoProfileService.isActive()) body.addView(label(AutoProfileService.status(),13,R.color.hydra_muted,false));
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
             holder[0].show();

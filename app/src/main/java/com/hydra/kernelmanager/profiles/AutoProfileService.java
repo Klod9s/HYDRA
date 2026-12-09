@@ -25,13 +25,21 @@ public final class AutoProfileService extends Service {
     private RootController root;
     private AutoProfilePlan plan;
     private volatile boolean owned;
-    private boolean inFlight,stopping,ending;
+    private boolean inFlight,stopping,ending,reloading;
+    private int configVersion;
     private String failure;
     private TuningProfile desired,applied;
     private String lastPackage;
     private SharedPreferences profilePrefs,assignmentPrefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->
-            main.post(()->{if(owned && !ending){stopping=true;if(plan!=null)desired=plan.fallback;updateStatus("Profiles changed · stopping");pump();}});
+            main.post(()->{
+                if(!owned || ending || stopping) return;
+                configVersion++;
+                reloading=true;
+                if(plan!=null) desired=plan.fallback;
+                updateStatus("Updating assignments");
+                pump();
+            });
 
     public static boolean isActive() { return active; }
     public static String status() { return status; }
@@ -49,7 +57,7 @@ public final class AutoProfileService extends Service {
         if (STOP.equals(intent.getAction())) {
             if (!owned) stopSelf();
             else {
-                stopping=true; if(plan!=null) desired=plan.fallback;
+                stopping=true; reloading=false; if(plan!=null) desired=plan.fallback;
                 updateStatus("Stopping · restoring normal values");
                 pump();
             }
@@ -63,12 +71,6 @@ public final class AutoProfileService extends Service {
             if (Build.VERSION.SDK_INT>=34)
                 startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
-            java.util.List<TuningProfile> saved=new ProfileStore(this).list();
-            Map<String,String> assignments=new AppAssignments(this).list();
-            String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-            java.util.Set<String> keys=AutoProfilePlan.assignedKeys(saved,assignments,device);
-            java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
-            for(String key:keys) pages.add(TuningProfile.page(key));
             root=((HydraApplication)getApplication()).rootController();
             if (!root.beginAutomaticMode()) throw new IllegalStateException("Root is busy or pending edits exist.");
             owned=true; active=true;
@@ -76,18 +78,42 @@ public final class AutoProfileService extends Service {
             assignmentPrefs=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
             profilePrefs.registerOnSharedPreferenceChangeListener(changed);
             assignmentPrefs.registerOnSharedPreferenceChangeListener(changed);
+            loadAssignments();
+        } catch (RuntimeException e) {
+            abort(e.getMessage()==null?"Could not start automatic profiles.":e.getMessage());
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void loadAssignments() {
+        if(!owned || ending) return;
+        if(stopping) {finish("Off · normal values",false);return;}
+        if(probe!=null){probe.close();probe=null;}
+        plan=null;desired=null;applied=null;lastPackage=null;
+        reloading=false;
+        final int version=configVersion;
+        try {
+            java.util.List<TuningProfile> saved=new ProfileStore(this).list();
+            Map<String,String> assignments=new AppAssignments(this).list();
+            if(assignments.isEmpty()) {finish("Off · no assigned apps",false);return;}
+            String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+            java.util.Set<String> keys=AutoProfilePlan.assignedKeys(saved,assignments,device);
+            java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
+            for(String key:keys) pages.add(TuningProfile.page(key));
             inFlight=true;
             if(!root.prepareProfilePages(pages,snapshot->{
                 inFlight=false;
                 if(!owned || ending) return;
-                if(failure!=null || stopping){finish("Off",failure!=null);return;}
+                if(failure!=null){pump();return;}
+                if(stopping){finish("Off",false);return;}
+                if(version!=configVersion){loadAssignments();return;}
                 try {
                     if(snapshot==null) throw new IllegalStateException("Could not capture current settings.");
                     Map<String,String> baseline=new java.util.LinkedHashMap<>();
                     for(String key:keys) baseline.put(key,RootController.batchValue(snapshot,key));
                     plan=AutoProfilePlan.fromBaseline(saved,assignments,device,getPackageName(),baseline);
-                    // Do not write anything before a confirmed foreground result.
                     applied=plan.fallback;
+                    android.util.Log.i("HydraProfiles","Loaded "+assignments.size()+" app assignments, "+keys.size()+" settings");
                     updateStatus("Waiting for foreground app");
                     probe=new ForegroundProbe(this,main,new ForegroundProbe.Listener(){
                         @Override public void onPackage(String pkg,String transport){observe(pkg,transport);}
@@ -95,15 +121,12 @@ public final class AutoProfileService extends Service {
                     });
                 }catch(RuntimeException e){abort(e.getMessage()==null?"Could not capture current settings.":e.getMessage());}
             })){inFlight=false;abort("Could not read current settings.");}
-        } catch (RuntimeException e) {
-            abort(e.getMessage()==null?"Could not start automatic profiles.":e.getMessage());
-        }
-        return START_NOT_STICKY;
+        }catch(RuntimeException e){inFlight=false;abort(e.getMessage()==null?"Could not load app profiles.":e.getMessage());}
     }
 
     private void observe(String pkg,String transport) {
         if (!owned || ending || plan==null) return;
-        if (stopping || failure!=null) { pump(); return; }
+        if (stopping || reloading || failure!=null) { pump(); return; }
         PowerManager power=getSystemService(PowerManager.class);
         KeyguardManager keyguard=getSystemService(KeyguardManager.class);
         if(power==null || keyguard==null) return;
@@ -116,16 +139,19 @@ public final class AutoProfileService extends Service {
         pump();
     }
 
+    private final Runnable retryPump=()->pump();
+
     private void pump() {
         if (ending || inFlight) return;
         if (failure!=null) { finish("Stopped · "+failure,true); return; }
         if (!owned || plan==null || desired==null) return;
         RootController.State state=root.state().getValue();
         if (state==null || !state.connected) { abort("Root disconnected."); return; }
-        if (state.busy) return;
+        if (state.busy) {main.removeCallbacks(retryPump);main.postDelayed(retryPump,250);return;}
         if (state.snapshot==null) { abort("Kernel state needs a manual refresh."); return; }
         if (AutoProfilePlan.sameValues(applied,desired)) {
             if (stopping) finish("Off · normal values",false);
+            else if(reloading) loadAssignments();
             else updateStatus("Active · "+desired.name);
             return;
         }
@@ -176,6 +202,7 @@ public final class AutoProfileService extends Service {
             if (!success) { abort("Profile verification failed."); return; }
             applied=target;
             updateStatus("Active · "+target.name);
+            android.util.Log.i("HydraProfiles","Verified profile "+target.name);
             pump();
         })) {
             inFlight=false; abort("Profile read-back unavailable.");
@@ -231,6 +258,7 @@ public final class AutoProfileService extends Service {
     private void release() {
         boolean wasOwned=owned;
         owned=false; active=false;
+        main.removeCallbacks(retryPump);
         if (profilePrefs!=null) profilePrefs.unregisterOnSharedPreferenceChangeListener(changed);
         if (assignmentPrefs!=null) assignmentPrefs.unregisterOnSharedPreferenceChangeListener(changed);
         if (probe!=null) probe.close();

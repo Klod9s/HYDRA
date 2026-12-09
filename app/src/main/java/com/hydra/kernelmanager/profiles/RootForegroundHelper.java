@@ -27,10 +27,10 @@ public final class RootForegroundHelper {
     private static final String PREFIX="HYDRA_FG\t";
 
     public static void main(String[] args) {
-        if (android.os.Process.myUid()!=0 || args.length!=2) return;
+        if (android.os.Process.myUid()!=0 || args.length!=2) {System.err.println("HYDRA_HELPER invalid uid/args");return;}
         try {
             int pid=Integer.parseInt(args[0]);long ticks=Long.parseLong(args[1]);
-            if (!HelperProcessIdentity.matches(pid,ticks)) return;
+            if (!HelperProcessIdentity.matches(pid,ticks)) {System.err.println("HYDRA_HELPER owner identity mismatch");return;}
             RootForegroundHelper helper=new RootForegroundHelper();
             helper.worker.setRemoveOnCancelPolicy(true);
             Thread watchdog=new Thread(()->{
@@ -43,7 +43,7 @@ public final class RootForegroundHelper {
             helper.worker.scheduleWithFixedDelay(helper::safetyRead,2,2,TimeUnit.SECONDS);
             // Parent owns the pipe; EOF also terminates the privileged process.
             while (System.in.read()!=-1) {}
-        } catch(Throwable ignored) {} finally {System.exit(0);}
+        } catch(Throwable e) {System.err.println("HYDRA_HELPER "+e.getClass().getSimpleName());} finally {System.exit(0);}
     }
 
     private synchronized void changed() {
@@ -62,7 +62,7 @@ public final class RootForegroundHelper {
 
     private void safetyRead() {
         long now=SystemClock.elapsedRealtime();
-        if(now-lastQuery>=(registered?10000:1500)) query();
+        if(now-lastQuery>=(registered?5000:1500)) query();
     }
 
     private void connect() throws Exception {
@@ -85,7 +85,9 @@ public final class RootForegroundHelper {
             listener=new HydraTaskStackListener(this::changed);
             type.getMethod("registerTaskStackListener",callback).invoke(manager,listener);
             registered=true;
+            System.err.println("HYDRA_HELPER task listener registered");
         } catch(Throwable e) {
+            System.err.println("HYDRA_HELPER task listener unavailable: "+e.getClass().getSimpleName());
             if(listener!=null && unregister!=null && manager!=null) {
                 try{unregister.invoke(manager,listener);}catch(Throwable ignored){}
             }
@@ -103,7 +105,7 @@ public final class RootForegroundHelper {
                 Object top=task.getClass().getField("topActivity").get(task);
                 if(top instanceof ComponentName) pkg=((ComponentName)top).getPackageName();
             }
-        } catch(Throwable ignored) {}
+        } catch(Throwable e) {System.err.println("HYDRA_HELPER structured query: "+e.getClass().getSimpleName());}
         if(!valid(pkg)) {
             try{pkg=dump.readPackage();}catch(Throwable ignored){pkg="";}
         }

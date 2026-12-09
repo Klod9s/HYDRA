@@ -19,8 +19,7 @@ public final class CpuGovernorTransaction {
         }
     }
 
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean write(String path, String value) throws IOException;
     }
 
@@ -47,15 +46,16 @@ public final class CpuGovernorTransaction {
         String original = null;
         boolean attempted = false;
         try {
-            List<String> names = available(io.read(base + "scaling_available_governors"));
-            original = io.read(target).trim();
+            String[] initial=io.readMany(base+"scaling_available_governors",target);
+            List<String> names=available(initial[0]);
+            original=initial[1].trim();
             if (!expected.equals(original) || !names.contains(original) || !names.contains(requested))
                 return new Result(CpuLimitTransaction.Status.REJECTED,
                         "Stale governor or unsupported choice. Rescan.", original, requested, original);
             if (original.equals(requested))
                 return new Result(CpuLimitTransaction.Status.UNCHANGED, "Already selected.", original, requested, original);
-            if (!available(io.read(base + "scaling_available_governors")).contains(requested)
-                    || !original.equals(io.read(target).trim()))
+            String[] fresh=io.readMany(base+"scaling_available_governors",target);
+            if (!available(fresh[0]).contains(requested) || !original.equals(fresh[1].trim()))
                 return new Result(CpuLimitTransaction.Status.REJECTED,
                         "Governor availability or current value changed. Rescan.", original, requested, null);
 

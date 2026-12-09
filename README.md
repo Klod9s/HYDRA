@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K6.1–K6.3 / 0.6.0-dev.** Early development, not a production kernel manager yet.
+**Status: K6.3a / 0.6.1-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -245,3 +245,7 @@ Scheduling discovery now uses a shell single-line read for known sysfs/cgroup fi
 ## K6.1–K6.3: manual tuning profiles
 
 Home > Profiles opens the profile manager. Save selected pending edits directly from Apply review without writing to the kernel, or create a sparse profile from discovered current values. Profiles can be renamed, have settings removed, updated from pending edits, and deleted. Storage is private and versioned, with strict typed setting allowlists, maximum 32 profiles and 64 settings each, unique IDs and case-insensitive unique names. Profiles are tied to the device codename and kernel release for this initial version. Review & apply reads only the profile's relevant hardware categories afresh, then shows changes, already-set counts and explicitly unavailable settings. Selected compatible changes use the existing verified batch transaction and session Restore history; nothing is applied on save or launch. Non-preset in-bounds WALT thresholds, uclamp values and read-ahead values use the existing validated exact-value path. ZRAM initialization, arbitrary shell commands, global/unknown nodes and automatic app or boot switching are excluded. Dependent combinations that cannot be safely validated against the current baseline are unavailable until their companion setting is adjusted; a batch may stop on a rejected or uncertain write. Profile import/export, comparison, app assignments and automatic enforcement are not implemented yet. Build and physical testing pending.
+
+## K6.3a: profile persistence recovery
+
+New profile preference values use a single-line encoded envelope. Existing v1 profiles remain readable, including whitespace-normalized records that pass the complete typed validation. Saves verify encoding and preference read-back. Unreadable records are preserved, logged under HydraProfiles, and shown as a count instead of blocking the entire manager. No automatic deletion, tuning writes, or data reset. The reported restart issue's exact cause is pending device logs and validation.

@@ -70,7 +70,17 @@ public class CpusetTransactionTest {
         Fake f=new Fake();
         assertEquals(REJECTED,f.run("0-6","0-5").status);
         f.stale=true;
-        assertEquals(REJECTED,f.run("0-7","0-6").status);
+        SystemTuningTransaction.Result conflict=f.run("0-7","0-6");
+        assertEquals(REJECTED,conflict.status);
+        assertTrue(conflict.companionChanged);
+        assertEquals(0,f.writes);
+    }
+    @Test public void effectiveMaskConflictIsRetainedEvenWithoutWrite() {
+        Fake f=new Fake();
+        f.nodes.put(GROUP+"/effective_cpus","0-6");
+        SystemTuningTransaction.Result conflict=f.run("0-7","0-5");
+        assertEquals(REJECTED,conflict.status);
+        assertTrue(conflict.companionChanged);
         assertEquals(0,f.writes);
     }
     @Test public void protectedGroupsAndMissingEvidenceNeverWrite() {

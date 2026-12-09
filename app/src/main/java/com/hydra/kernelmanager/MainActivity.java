@@ -211,7 +211,12 @@ public final class MainActivity extends AppCompatActivity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(20), dp(10), dp(12), dp(8));
         LinearLayout brand = vertical();
-        brand.addView(label("HYDRA", 26, R.color.hydra_primary, true));
+        android.widget.ImageView wordmark=new android.widget.ImageView(this);
+        wordmark.setImageResource(R.drawable.ic_hydra_wordmark);
+        wordmark.setColorFilter(color(R.color.hydra_on_surface));
+        wordmark.setScaleType(android.widget.ImageView.ScaleType.FIT_START);
+        wordmark.setContentDescription("HYDRA");
+        brand.addView(wordmark,new LinearLayout.LayoutParams(dp(120),dp(30)));
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
         groupsButton = headerAction(header, "", "Open group navigation", this::showGroupNavigation);
         groupsButton.setIconResource(R.drawable.ic_groups);
@@ -510,7 +515,9 @@ public final class MainActivity extends AppCompatActivity {
         button.setMinimumWidth(0);
         button.setPadding(dp(10),0,dp(10),0);
         button.setCornerRadius(dp(classic?8:16));
-        button.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        button.setStrokeColor(ColorStateList.valueOf(dialogBorder()));
+        button.setStrokeWidth(dp(1));
+        button.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
         button.setTextColor(color(R.color.hydra_on_surface));
         button.setOnClickListener(v->click.run());
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(48));
@@ -861,6 +868,90 @@ public final class MainActivity extends AppCompatActivity {
         if (snapshot!=null) showBatchReview(snapshot,rootController.restoreCandidates(snapshot),true);
     }
 
+    private int dialogBorder() {
+        boolean dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        return dark?0xff777777:0xffaaaaaa;
+    }
+
+    private void styleDialogActions(androidx.appcompat.app.AlertDialog dialog) {
+        for (int id:new int[]{android.content.DialogInterface.BUTTON_NEGATIVE,android.content.DialogInterface.BUTTON_POSITIVE}) {
+            android.widget.Button b=dialog.getButton(id);
+            if (b==null) continue;
+            boolean primary=id==android.content.DialogInterface.BUTTON_POSITIVE;
+            int surface=color(R.color.hydra_surface), ink=color(R.color.hydra_on_surface);
+            int fill=primary?ink:surface;
+            android.graphics.drawable.GradientDrawable normal=roundedSurface(fill,dialogBorder(),6);
+            android.graphics.drawable.GradientDrawable disabled=roundedSurface(surface,dialogBorder(),6);
+            android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
+            states.addState(new int[]{-android.R.attr.state_enabled},disabled);
+            states.addState(new int[]{},normal);
+            b.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(0x33777777),states,null));
+            b.setBackgroundTintList(null);
+            b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                    new int[]{color(R.color.hydra_muted),primary?surface:ink}));
+            b.setAllCaps(false);
+            b.setMinHeight(dp(44));
+            b.setMinimumHeight(dp(44));
+            b.setPadding(dp(16),dp(8),dp(16),dp(8));
+            android.view.ViewGroup.LayoutParams lp=b.getLayoutParams();
+            if (lp instanceof android.view.ViewGroup.MarginLayoutParams) {
+                ((android.view.ViewGroup.MarginLayoutParams)lp).setMarginStart(dp(8));
+                b.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog) {
+        styleDialogActions(dialog);
+        android.widget.ListView list=dialog.getListView();
+        if (list==null) return;
+        android.widget.ListAdapter original=list.getAdapter();
+        if (original==null) return;
+        final int mode=list.getChoiceMode();
+        final android.util.SparseBooleanArray checked=list.getCheckedItemPositions();
+        final android.util.SparseBooleanArray saved=checked==null?new android.util.SparseBooleanArray():checked.clone();
+        final int selected=list.getCheckedItemPosition();
+        final int count=original.getCount();
+        final String[] labels=new String[count];
+        for(int i=0;i<count;i++) labels[i]=String.valueOf(original.getItem(i));
+        android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels) {
+            @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
+                LinearLayout row=new LinearLayout(MainActivity.this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(14),dp(10),dp(14),dp(10));
+                row.setMinimumHeight(dp(52));
+                boolean active=list.isItemChecked(position);
+                int ink=color(R.color.hydra_on_surface);
+                row.setBackground(roundedSurface(active?color(R.color.hydra_card):color(R.color.hydra_surface),
+                        active?ink:color(R.color.hydra_outline),6));
+                TextView title=label(getItem(position),15,R.color.hydra_on_surface,active);
+                row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+                TextView marker=label(active?"✓":"",17,R.color.hydra_on_surface,true);
+                marker.setGravity(Gravity.CENTER);
+                row.addView(marker,new LinearLayout.LayoutParams(dp(24),-2));
+                android.widget.FrameLayout wrapper=new android.widget.FrameLayout(MainActivity.this);
+                wrapper.setPadding(dp(20),dp(3),dp(20),dp(3));
+                wrapper.addView(row,new android.widget.FrameLayout.LayoutParams(-1,-2));
+                return wrapper;
+            }
+        };
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setPadding(0,dp(6),0,dp(6));
+        list.setClipToPadding(false);
+        list.setAdapter(adapter);
+        list.setChoiceMode(mode);
+        for(int i=0;i<saved.size();i++) if(saved.valueAt(i)) list.setItemChecked(saved.keyAt(i),true);
+        if(mode==android.widget.ListView.CHOICE_MODE_SINGLE && selected>=0) list.setItemChecked(selected,true);
+        android.widget.AdapterView.OnItemClickListener listener=list.getOnItemClickListener();
+        list.setOnItemClickListener((parent,view,position,id)->{
+            if(listener!=null) listener.onItemClick(parent,view,position,id);
+            adapter.notifyDataSetChanged();
+        });
+        if(selected>=0) list.setSelection(selected);
+    }
+
     private void showBatchReview(HardwareSnapshot snapshot,List<RootController.BatchItem> items,boolean restore) {
         if (items.isEmpty()) {
             Toast.makeText(this,restore?"Nothing to restore":"No pending changes",Toast.LENGTH_SHORT).show();
@@ -935,6 +1026,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleDialogActions(dialog);
         final MaterialButton saveButton=save;
         if (!restore) {
             save.setOnClickListener(v->{
@@ -1186,6 +1278,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -1225,6 +1318,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -1351,6 +1445,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -1412,6 +1507,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -1545,6 +1641,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
         if (dialog.getListView()!=null) dialog.getListView().setSelection(initial);
     }
@@ -1589,6 +1686,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
         if (dialog.getListView()!=null) dialog.getListView().setSelection(initial);
     }
@@ -1637,6 +1735,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -1773,6 +1872,7 @@ public final class MainActivity extends AppCompatActivity {
                     else submit.run();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -1845,6 +1945,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
         if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
     }
@@ -1885,6 +1986,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        styleValuePicker(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
         // Scroll the list to the preselected value on long numeric lists.
         if (dialog.getListView() != null) dialog.getListView().setSelection(initial);

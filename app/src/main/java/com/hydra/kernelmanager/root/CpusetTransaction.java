@@ -75,8 +75,7 @@ public final class CpusetTransaction {
                 parent.value("cpus"),parent.value("effective_cpus"));
         String current = normalize(group.value("cpus"));
         if (current.isEmpty() || !current.equals(normalize(group.value("effective_cpus")))
-                || !allowed.containsAll(SchedulingPresentation.cpuList(current))
-                || allowed.size() < minimum(group.path)) return Collections.emptyList();
+                || !permits(group.path,allowed,current)) return Collections.emptyList();
         return allowed;
     }
     public static boolean permits(String path,List<Integer> allowed,String requested) {
@@ -103,7 +102,7 @@ public final class CpusetTransaction {
         boolean ready(String expected,String path,String requested,List<Integer> offered) {
             return expected.equals(current) && current.equals(effective)
                     && !current.isEmpty() && allowed.equals(offered)
-                    && allowed.containsAll(SchedulingPresentation.cpuList(current))
+                    && permits(path,allowed,current)
                     && permits(path,allowed,requested);
         }
     }

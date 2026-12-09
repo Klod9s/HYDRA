@@ -1906,7 +1906,7 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();
             createFromCurrent(null);
         });
-        current.setEnabled(snapshot!=null && !snapshot.pageReadMillis.isEmpty());
+        current.setEnabled(snapshot!=null);
         MaterialButton staged=choice(body,"New from pending edits",false,()->{
             holder[0].dismiss();
             createFromPending(null);
@@ -1957,13 +1957,62 @@ public final class MainActivity extends AppCompatActivity {
 
     private void createFromCurrent(TuningProfile existing) {
         HardwareSnapshot snapshot=currentSnapshot();
-        if (snapshot==null) return;
-        Map<String,String> values=ProfilePlanner.capture(snapshot);
-        if (values.isEmpty()) {
-            Toast.makeText(this,"Open a tuning category first.",Toast.LENGTH_SHORT).show();
+        if (snapshot==null) {
+            Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
             return;
         }
-        showProfileEditor(existing,values,false);
+        if (!rootController.stagedItems().isEmpty()) {
+            new MaterialAlertDialogBuilder(this).setTitle("Pending changes")
+                    .setMessage("Save pending edits as a profile, or apply them before capturing current settings.")
+                    .setNegativeButton("Back",(d,w)->showProfiles())
+                    .setPositiveButton("Save pending",(d,w)->createFromPending(existing)).show();
+            return;
+        }
+        HardwareSnapshot.Page[] pages={
+                HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.GPU,HardwareSnapshot.Page.CPUSET,
+                HardwareSnapshot.Page.UCLAMP,HardwareSnapshot.Page.GOVERNOR,
+                HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.STORAGE};
+        String[] names={"CPU frequencies","GPU","Cpuset","Uclamp","Governor","Memory","Storage"};
+        boolean[] checked=new boolean[pages.length];
+        boolean any=false;
+        for (int i=0;i<pages.length;i++) {
+            checked[i]=snapshot.loaded(pages[i]);
+            any|=checked[i];
+        }
+        if (!any) checked[0]=true;
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Choose profile categories")
+                .setMultiChoiceItems(names,checked,(d,i,enabled)->checked[i]=enabled)
+                .setNegativeButton("Cancel",(d,w)->showProfiles())
+                .setPositiveButton("Continue",null).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            java.util.EnumSet<HardwareSnapshot.Page> requested=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
+            for (int i=0;i<pages.length;i++) if (checked[i]) requested.add(pages[i]);
+            if (requested.isEmpty()) {
+                Toast.makeText(this,"Select at least one category.",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!rootController.prepareProfilePages(requested,fresh->{
+                if (isFinishing() || isDestroyed()) return;
+                if (fresh==null || currentSnapshot()!=fresh) {
+                    Toast.makeText(this,"Could not load settings. Try again.",Toast.LENGTH_LONG).show();
+                    showProfiles();
+                    return;
+                }
+                Map<String,String> values=ProfilePlanner.capture(fresh,requested);
+                if (values.isEmpty()) {
+                    Toast.makeText(this,"No editable settings in selected categories.",Toast.LENGTH_LONG).show();
+                    showProfiles();
+                    return;
+                }
+                showProfileEditor(existing,values,false);
+            })) {
+                Toast.makeText(this,"Root is busy or pending edits exist.",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+        });
     }
 
     private void createFromPending(TuningProfile existing) {
@@ -2151,7 +2200,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.6.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.6.2-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

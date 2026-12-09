@@ -68,7 +68,7 @@ public final class MainActivity extends AppCompatActivity {
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
     private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
     private MaterialButton groupsButton, logsButton;
-    private com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton applyFab,restoreFab;
+    private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab;
     private LinearLayout floatingActions;
     private TextView headerStatus;
     private String lastOperationDetail;
@@ -216,22 +216,18 @@ public final class MainActivity extends AppCompatActivity {
         workspace.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,-1));
         floatingActions=new LinearLayout(this);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
-        restoreFab=new com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton(this);
-        restoreFab.setText("Restore");
-        restoreFab.setAllCaps(false);
-        restoreFab.setIconResource(android.R.drawable.ic_menu_revert);
+        restoreFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
+        restoreFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_NORMAL);
+        restoreFab.setImageResource(R.drawable.ic_restore_tuning);
         restoreFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
-        restoreFab.setTextColor(color(R.color.hydra_on_surface));
-        restoreFab.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        restoreFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         restoreFab.setOnClickListener(v->showRestoreReview());
         floatingActions.addView(restoreFab,new LinearLayout.LayoutParams(-2,-2));
-        applyFab=new com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton(this);
-        applyFab.setText("Apply");
-        applyFab.setAllCaps(false);
-        applyFab.setIconResource(android.R.drawable.checkbox_on_background);
+        applyFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
+        applyFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_NORMAL);
+        applyFab.setImageResource(R.drawable.ic_apply_tuning);
         applyFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
-        applyFab.setTextColor(color(R.color.hydra_surface));
-        applyFab.setIconTint(ColorStateList.valueOf(color(R.color.hydra_surface)));
+        applyFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
         applyFab.setOnClickListener(v->showApplyReview());
         LinearLayout.LayoutParams applyParams=new LinearLayout.LayoutParams(-2,-2);
         applyParams.leftMargin=dp(10);
@@ -292,6 +288,7 @@ public final class MainActivity extends AppCompatActivity {
         ViewCompat.requestApplyInsets(root);
         render();
         rootController.state().observe(this, this::onRootStateChanged);
+        rootController.startAutomatically();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -332,7 +329,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "UI6.4 / 0.5.9-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "UI6.5 / 0.5.10-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
         updateHeader(rootController.state().getValue());
         android.util.Log.i("HydraPerf","Render tab "+selected+": "+
@@ -378,8 +375,10 @@ public final class MainActivity extends AppCompatActivity {
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
         // Reserve space even when there are no queued changes; the last card stays reachable.
         content.setPadding(dp(16),dp(8),dp(16),dp(hardware?100:20));
-        applyFab.setText("Apply"+(pending.isEmpty()?"":" ("+pending.size()+")"));
-        restoreFab.setText("Restore"+(restores==0?"":" ("+restores+")"));
+        applyFab.setContentDescription("Apply pending settings ("+pending.size()+")");
+        restoreFab.setContentDescription("Restore changed settings ("+restores+")");
+        applyFab.setTooltipText("Apply pending settings ("+pending.size()+")");
+        restoreFab.setTooltipText("Restore changed settings ("+restores+")");
         applyFab.setEnabled(ready && !pending.isEmpty());
         restoreFab.setEnabled(ready && restores>0);
         applyFab.setAlpha(applyFab.isEnabled()?1f:0.52f);
@@ -410,7 +409,7 @@ public final class MainActivity extends AppCompatActivity {
                 Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
         }
-        if (selected!=SETTINGS && renderedState!=state) {
+        if (renderedState!=state) {
             if (state.busy && operation && previous!=null && previous.snapshot==state.snapshot) {
                 disableContentButtons(content);
             } else {
@@ -599,7 +598,7 @@ public final class MainActivity extends AppCompatActivity {
         return group+" / "+name;
     }
 
-    private void scanWithPendingWarning() { confirmPendingDiscard("Scan hardware?",rootController::scan); }
+    private void scanWithPendingWarning() { confirmPendingDiscard("Refresh hardware?",rootController::scan); }
     private void disconnectWithPendingWarning() { confirmPendingDiscard("Disconnect root?",rootController::disconnect); }
     private void confirmPendingDiscard(String title,Runnable action) {
         if (rootController.stagedItems().isEmpty()) { action.run(); return; }
@@ -712,29 +711,23 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void renderDiscovery(int section) {
-        RootController.State state = rootController.state().getValue();
-        if (state == null) return;
-        LinearLayout actions = panel("Hardware discovery");
-        actions.addView(label(isWriteDetail(state.detail) ? state.title : state.detail, 14, R.color.hydra_muted, false));
-        if (state.connected) {
-            choice(actions, state.busy ? "Working…" : "Scan hardware", false, this::scanWithPendingWarning)
-                    .setEnabled(!state.busy);
-        } else {
-            choice(actions, "Connect to root", false, rootController::connect)
-                    .setEnabled(!state.busy);
-        }
-        HardwareSnapshot data = state.snapshot;
-        if (data == null) {
-            card("Snapshot", "Not scanned", "Connect and scan to discover exposed interfaces.");
+        RootController.State state=rootController.state().getValue();
+        if (state==null) return;
+        HardwareSnapshot data=state.snapshot;
+        if (data==null || !state.connected) {
+            LinearLayout actions=panel(state.busy?"Loading hardware":"Hardware unavailable");
+            actions.addView(label(state.busy?"Discovering supported kernel settings…":state.title,
+                    14,R.color.hydra_muted,false));
+            if (!state.busy) {
+                if (!isWriteDetail(state.detail))
+                    actions.addView(label(state.detail,13,R.color.hydra_muted,false));
+                choice(actions,state.connected?"Retry":"Connect to root",false,
+                        state.connected?this::scanWithPendingWarning:rootController::connect);
+            }
             return;
         }
-        String stamp="Full scan: "+java.text.DateFormat.getDateTimeInstance()
-                .format(new java.util.Date(data.capturedAtMillis));
-        if (data.partial)
-            stamp+=" • affected settings refreshed; other values cached";
-        actions.addView(label(stamp,12,R.color.hydra_muted,false));
-        if (section == CPU) { showCpu(data.cpu); showScheduling(data); }
-        else if (section == GPU) showGpu(data.gpu);
+        if (section==CPU) { showCpu(data.cpu); showScheduling(data); }
+        else if (section==GPU) showGpu(data.gpu);
         else showSystem(data);
     }
 
@@ -1787,12 +1780,10 @@ public final class MainActivity extends AppCompatActivity {
             choice(body, "Connect to root", false, rootController::connect)
                     .setEnabled(!state.busy);
         } else {
-            choice(body, "Test connection", false, rootController::test)
-                    .setEnabled(!state.busy);
-            choice(body, "Scan hardware", false, this::scanWithPendingWarning)
-                    .setEnabled(!state.busy);
-            choice(body, "Disconnect", false, this::disconnectWithPendingWarning)
-                    .setEnabled(!state.busy);
+            if (state.snapshot==null && !state.busy)
+                choice(body,"Retry",false,this::scanWithPendingWarning);
+            else if (state.snapshot!=null)
+                body.addView(label("Hardware detected automatically.",13,R.color.hydra_muted,false));
         }
     }
 
@@ -1809,7 +1800,14 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.5.9-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        RootController.State rootState=rootController.state().getValue();
+        LinearLayout advanced=panel("Root & troubleshooting");
+        boolean ready=rootState!=null && rootState.connected && !rootState.busy;
+        advanced.addView(label("Hardware loads automatically. Refresh only if kernel capabilities or external settings change.",13,R.color.hydra_muted,false));
+        choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
+        choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
+        choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
+        card("About HYDRA", "0.5.10-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

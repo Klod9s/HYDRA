@@ -171,6 +171,7 @@ public final class DiscoveryCommands {
             case "GPU": return new String[]{GPU.substring(0,GPU.indexOf("for p in /sys/class/devfreq/*; do "))+":"};
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};
+            case "ZRAM": return new String[]{ZRAM+":"};
             case "CPUSET":
                 if (path==null || !path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)"))
                     throw new IllegalArgumentException("Unsupported cpuset");

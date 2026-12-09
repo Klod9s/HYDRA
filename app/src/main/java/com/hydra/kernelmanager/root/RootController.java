@@ -26,6 +26,7 @@ public final class RootController extends ViewModel {
     private final RootSession session = new RootSession();
     private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
     private final GpuRestoreHistory gpuRestoreHistory = new GpuRestoreHistory();
+    private final SystemRestoreHistory systemRestoreHistory = new SystemRestoreHistory();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "HydraRootWorker");
         t.setDaemon(true);
@@ -306,6 +307,24 @@ public final class RootController extends ViewModel {
     }
 
     /** K4.2: only VM controls are exposed; storage UI follows in K4.3. */
+    public CpuRestoreHistory.Entry originalSystemValue(String base, SystemTuningTransaction.Setting setting) {
+        return systemRestoreHistory.get(base, setting);
+    }
+
+    public boolean restoreSystemValue(HardwareSnapshot snapshot, String base, SystemTuningTransaction.Setting setting,
+            CpuRestoreHistory.Entry expectedEntry) {
+        State current = state.getValue();
+        if (current == null || current.busy || !current.connected || worker.isShutdown()
+                || snapshot == null || current.snapshot != snapshot || !SystemTuningTransaction.validBase(setting, base))
+            return false;
+        CpuRestoreHistory.Entry entry = systemRestoreHistory.get(base, setting);
+        if (entry == null || entry != expectedEntry ||
+                !SystemRestoreHistory.eligible(SystemRestoreHistory.find(snapshot, base), setting, entry)) return false;
+        return setting.storage
+                ? applyStorageSetting(snapshot, base, setting, entry.lastApplied, entry.original, true)
+                : applyMemorySetting(snapshot, setting, entry.lastApplied, entry.original);
+    }
+
     public boolean applyMemorySetting(HardwareSnapshot expectedSnapshot, SystemTuningTransaction.Setting setting,
             String expected, String requested) {
         State current = state.getValue();
@@ -329,6 +348,7 @@ public final class RootController extends ViewModel {
             try {
                 SystemTuningTransaction.Result result = session.systemTuning(
                         SystemTuningTransaction.VM, setting, expected, requested, false);
+                systemRestoreHistory.record(SystemTuningTransaction.VM, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraMemoryWrite", detail);
                 RootSession.Result refreshed = session.scan();
@@ -357,6 +377,7 @@ public final class RootController extends ViewModel {
                 }
                 state.postValue(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                systemRestoreHistory.invalidateAffected(SystemTuningTransaction.VM, setting);
                 session.close();
                 state.postValue(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
@@ -367,6 +388,11 @@ public final class RootController extends ViewModel {
 
     public boolean applyStorageSetting(HardwareSnapshot expectedSnapshot, String queue,
             SystemTuningTransaction.Setting setting, String expected, String requested) {
+        return applyStorageSetting(expectedSnapshot, queue, setting, expected, requested, false);
+    }
+
+    private boolean applyStorageSetting(HardwareSnapshot expectedSnapshot, String queue,
+            SystemTuningTransaction.Setting setting, String expected, String requested, boolean restoring) {
         State current = state.getValue();
         if (setting == null || !setting.storage || !SystemTuningTransaction.supportedQueue(queue)
                 || current == null || current.busy || !current.connected || worker.isShutdown()
@@ -377,7 +403,9 @@ public final class RootController extends ViewModel {
         boolean eligible = false;
         for (HardwareSnapshot.Device d : current.snapshot.storage) {
             if (queue.equals(d.path) && expected.equals(SystemTuningTransaction.currentValue(d, setting))
-                    && SystemTuningTransaction.storageChoices(d, setting).contains(requested)) {
+                    && (SystemTuningTransaction.storageChoices(d, setting).contains(requested)
+                    || (restoring && setting == SystemTuningTransaction.Setting.READ_AHEAD
+                        && SystemTuningTransaction.canEdit(d, setting)))) {
                 eligible = true;
                 break;
             }
@@ -388,6 +416,7 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result = session.systemTuning(queue, setting, expected, requested, false);
+                systemRestoreHistory.record(queue, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraStorageWrite", detail);
                 RootSession.Result refreshed = session.scan();
@@ -413,6 +442,7 @@ public final class RootController extends ViewModel {
                 }
                 state.postValue(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                systemRestoreHistory.invalidateAffected(queue, setting);
                 session.close();
                 state.postValue(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
@@ -481,6 +511,7 @@ public final class RootController extends ViewModel {
     private void reconcileHistory(HardwareSnapshot snapshot) {
         if (snapshot == null) return;
         gpuRestoreHistory.observe(snapshot);
+        systemRestoreHistory.observe(snapshot);
         String prefix = "/sys/devices/system/cpu/cpufreq/policy";
         for (HardwareSnapshot.Device d : snapshot.cpu) {
             if (!d.path.startsWith(prefix)) continue;

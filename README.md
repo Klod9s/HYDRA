@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K6.4–K6.6 (manual handoff) / 0.6.3-dev.** Early development, not a production kernel manager yet.
+**Status: UI7 / 0.6.4-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -259,3 +259,7 @@ New from current settings is available once root is connected, even before any t
 Saved profiles support difference-only A/B comparison, with absent settings distinguished from equal settings. Import/export uses the Android document picker and the bounded, versioned HYDRA-PROFILE-1 text format. Imports validate all typed settings and save as new IDs after review; duplicate names require a rename. Imports never apply settings or override the source device/kernel identity. No public-storage database or broad storage permission is used.
 
 Assign a compatible saved profile to an installed launchable package (one profile per package). Assignments are stored privately and persist across restarts. Home > App profiles opens the assignment list, where an assignment can be removed or reviewed, applied and launched. The launcher intent runs only after the complete profile and required companion values pass a final live read-back, including entries that were already set. Incompatible targets, a failed batch, changes to the assignment/profile, or leaving HYDRA before completion prevent the app handoff. Home also provides Restore changed settings when session-owned originals are eligible. Kernel settings remain device-wide, and the user must restore them manually after use. No automatic switching, boot application, foreground monitoring, or background root writes are enabled; the automatic switching portion of K6.6 requires K7's persistent recovery and single-owner lifecycle safeguards. Build and physical validation pending.
+
+## UI7: profile-first app selection
+
+Home > App profiles lists saved profiles with assigned app counts. Choose a profile, search installed launchable apps and select or deselect multiple packages. Existing selections are prechecked and retained across search filters. Done commits the entire membership in one preferences operation, with a confirmation before moving apps from another profile and a stale-assignment check. Other profiles' unrelated assignments remain unchanged. Previously assigned but uninstalled packages can be deselected, and orphaned entries remain removable. Launch app opens the saved assignment list and retains the existing reviewed, verified manual launch flow. No kernel writes occur when editing assignments; automatic switching remains deferred. Build and device validation pending.

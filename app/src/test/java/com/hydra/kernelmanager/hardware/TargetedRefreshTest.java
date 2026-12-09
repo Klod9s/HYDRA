@@ -88,6 +88,29 @@ public class TargetedRefreshTest {
         assertFalse(storage.contains("/proc/sys/vm/"));
         assertTrue(HardwareSnapshot.parse("").allPagesLoaded());
     }
+    @Test public void governorDiscoveryAndAdvancedUseDisjointGovernorPaths() {
+        String walt=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.GOVERNOR)[1];
+        String[] advanced=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.ADVANCED);
+        assertTrue(walt.contains("for dir in /sys/devices/system/cpu/cpufreq/policy[0-9]*/walt;"));
+        assertFalse(walt.contains("/sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil"));
+        assertFalse(advanced[advanced.length-1].contains("/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt "));
+        assertTrue(advanced[advanced.length-1].contains("/sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil"));
+        assertTrue(advanced[1].contains("top-app|foreground|background|system-background|restricted|uid_*"));
+        assertTrue(walt.contains("IFS= read -r sf_value"));
+        assertTrue(walt.contains("/proc/*|*/target_loads|*/zone_max_util_pct"));
+    }
+    @Test public void narrowWaltRefreshPreservesAdvancedAndOtherPages() {
+        String walt=P0+"/walt",advanced=P4+"/schedutil";
+        HardwareSnapshot before=HardwareSnapshot.parse("SCHED\t"+walt+"\thispeed_load\t90\n"+
+                "SCHED\t"+advanced+"\trate_limit_us\t1000\n"+
+                "SCHED\t/dev/cpuset/top-app\tcpus\t0-7\n");
+        HardwareSnapshot fresh=HardwareSnapshot.parse("SCHED\t"+walt+"\thispeed_load\t95\n");
+        HardwareSnapshot after=before.refreshed(fresh,"WALT_TUNABLE",null);
+        assertEquals("95",after.scheduling.get(0).value("hispeed_load"));
+        assertSame(before.scheduling.get(1),after.scheduling.get(1));
+        assertSame(before.scheduling.get(2),after.scheduling.get(2));
+        assertTrue(after.loaded(HardwareSnapshot.Page.ADVANCED));
+    }
     @Test public void commandPathsAreScopedAndValidated() {
         String cpu=DiscoveryCommands.refreshBatches("CPU",P4)[0];
         assertTrue(cpu.contains("for p in '"+P4+"'; do"));

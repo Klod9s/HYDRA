@@ -40,6 +40,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.lifecycle.ViewModelProvider;
 import com.hydra.kernelmanager.root.RootController;
+import com.hydra.kernelmanager.root.ProfilePlanner;
+import com.hydra.kernelmanager.profiles.TuningProfile;
+import com.hydra.kernelmanager.profiles.ProfileStore;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +73,7 @@ public final class MainActivity extends AppCompatActivity {
     private ScrollView scroll;
     private DeviceInfo device;
     private RootController rootController;
+    private ProfileStore profileStore;
     private static final int SAVE_DIAGNOSTIC = 301;
     private String pendingDiagnostic;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
@@ -476,6 +480,7 @@ public final class MainActivity extends AppCompatActivity {
                 break;
             default:
                 heading("Overview", "");
+                renderProfiles();
                 renderRoot();
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
@@ -807,6 +812,7 @@ public final class MainActivity extends AppCompatActivity {
         if (!restore) {
             MaterialButton discard=choice(body,"Discard all pending edits",false,()->{});
             discard.setId(View.generateViewId());
+            choice(body,"Save as profile",false,()->{});
         }
         ScrollView reviewScroll=new ScrollView(this);
         LinearLayout list=vertical();
@@ -842,6 +848,19 @@ public final class MainActivity extends AppCompatActivity {
                 }).create();
         dialog.show();
         if (!restore) {
+            MaterialButton save=(MaterialButton)body.getChildAt(2);
+            save.setOnClickListener(v->{
+                if (currentSnapshot()!=snapshot) {
+                    Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show(); return;
+                }
+                Map<String,String> values=new java.util.LinkedHashMap<>();
+                for (int i=0;i<items.size();i++)
+                    if (checks.get(i).isChecked() && TuningProfile.valid(items.get(i).key,items.get(i).requested))
+                        values.put(items.get(i).key,items.get(i).requested);
+                if (values.isEmpty()) return;
+                dialog.dismiss();
+                showProfileEditor(null,values,true);
+            });
             MaterialButton discard=(MaterialButton)body.getChildAt(1);
             discard.setOnClickListener(v->new MaterialAlertDialogBuilder(this)
                     .setTitle("Discard all pending edits?")
@@ -1839,6 +1858,253 @@ public final class MainActivity extends AppCompatActivity {
         }, "HydraDiagnosticExport").start();
     }
 
+    private String profileDevice() {
+        return android.os.Build.DEVICE+" | "+device.kernel;
+    }
+
+    private ProfileStore profiles() {
+        if (profileStore==null) profileStore=new ProfileStore(this);
+        return profileStore;
+    }
+
+    private void profileError(RuntimeException e) {
+        Toast.makeText(this,e instanceof IllegalArgumentException?"Invalid profile or duplicate name":"Profile storage unavailable",Toast.LENGTH_LONG).show();
+    }
+
+    private void renderProfiles() {
+        LinearLayout body=panel("Profiles");
+        choice(body,"Manage profiles",false,this::showProfiles);
+    }
+
+    private void showProfiles() {
+        List<TuningProfile> saved;
+        try { saved=profiles().list(); }
+        catch (RuntimeException e) { profileError(e); return; }
+        LinearLayout body=vertical();
+        body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        RootController.State state=rootController.state().getValue();
+        HardwareSnapshot snapshot=currentSnapshot();
+        boolean pending=snapshot!=null && !rootController.stagedItems().isEmpty();
+        ScrollView listScroll=new ScrollView(this);
+        LinearLayout list=vertical();
+        listScroll.addView(list);
+        if (saved.isEmpty()) list.addView(label("No profiles yet",14,R.color.hydra_muted,false));
+        final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
+        for (TuningProfile profile:saved) {
+            choice(list,profile.name+"  •  "+profile.values.size()+" settings",false,()->{
+                holder[0].dismiss();
+                showProfileActions(profile);
+            });
+        }
+        body.addView(listScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(320),dp(Math.max(48,saved.size()*60)))));
+        MaterialButton current=choice(body,"New from current settings",false,()->{
+            holder[0].dismiss();
+            createFromCurrent(null);
+        });
+        current.setEnabled(snapshot!=null && !snapshot.pageReadMillis.isEmpty());
+        MaterialButton staged=choice(body,"New from pending edits",false,()->{
+            holder[0].dismiss();
+            createFromPending(null);
+        });
+        staged.setEnabled(pending);
+        holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Profiles").setView(body)
+                .setNegativeButton("Close",null).create();
+        holder[0].show();
+    }
+
+    private void showProfileActions(TuningProfile profile) {
+        boolean compatible=profile.device.equals(profileDevice());
+        LinearLayout body=vertical();
+        body.setPadding(dp(20),dp(6),dp(20),dp(12));
+        if (!compatible) body.addView(label("Saved for a different device or kernel.",13,R.color.hydra_muted,false));
+        body.addView(label(profile.values.size()+" saved settings",14,R.color.hydra_muted,false));
+        final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
+        MaterialButton apply=choice(body,"Review & apply",false,()->{
+            holder[0].dismiss();
+            reviewProfile(profile);
+        });
+        apply.setEnabled(compatible && currentSnapshot()!=null && rootController.stagedItems().isEmpty());
+        choice(body,"Edit profile",false,()->{
+            holder[0].dismiss();
+            showProfileEditor(profile,profile.values,true);
+        });
+        MaterialButton update=choice(body,"Update from pending edits",false,()->{
+            holder[0].dismiss();
+            createFromPending(profile);
+        });
+        update.setEnabled(compatible && currentSnapshot()!=null && !rootController.stagedItems().isEmpty());
+        choice(body,"Delete profile",false,()->{
+            holder[0].dismiss();
+            new MaterialAlertDialogBuilder(this).setTitle("Delete "+profile.name+"?")
+                    .setMessage("Saved profile only. Current kernel settings stay unchanged.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Delete",(d,w)->{
+                        try {
+                            if (!profiles().delete(profile)) Toast.makeText(this,"Could not delete profile",Toast.LENGTH_SHORT).show();
+                            else showProfiles();
+                        } catch(RuntimeException e) { profileError(e); }
+                    }).show();
+        });
+        holder[0]=new MaterialAlertDialogBuilder(this).setTitle(profile.name).setView(body)
+                .setNegativeButton("Back",(d,w)->showProfiles()).create();
+        holder[0].show();
+    }
+
+    private void createFromCurrent(TuningProfile existing) {
+        HardwareSnapshot snapshot=currentSnapshot();
+        if (snapshot==null) return;
+        Map<String,String> values=ProfilePlanner.capture(snapshot);
+        if (values.isEmpty()) {
+            Toast.makeText(this,"Open a tuning category first.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showProfileEditor(existing,values,false);
+    }
+
+    private void createFromPending(TuningProfile existing) {
+        if (currentSnapshot()==null) return;
+        Map<String,String> values=new java.util.LinkedHashMap<>();
+        if (existing!=null) {
+            if (!existing.device.equals(profileDevice())) return;
+            values.putAll(existing.values);
+        }
+        for (RootController.BatchItem item:rootController.stagedItems())
+            if (TuningProfile.valid(item.key,item.requested)) values.put(item.key,item.requested);
+        if (values.isEmpty()) {
+            Toast.makeText(this,"No pending profile settings",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showProfileEditor(existing,values,true);
+    }
+
+    private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,boolean selectInitially) {
+        LinearLayout body=vertical();
+        body.setPadding(dp(20),dp(8),dp(20),0);
+        com.google.android.material.textfield.TextInputLayout input=new com.google.android.material.textfield.TextInputLayout(this);
+        input.setHint("Profile name");
+        com.google.android.material.textfield.TextInputEditText name=new com.google.android.material.textfield.TextInputEditText(this);
+        name.setSingleLine(true);
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
+        if (existing!=null) name.setText(existing.name);
+        input.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(input);
+        TextView count=label("",13,R.color.hydra_muted,false);
+        body.addView(count);
+        ScrollView reviewScroll=new ScrollView(this);
+        LinearLayout list=vertical(); reviewScroll.addView(list);
+        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,candidates.size())*72))));
+        List<String> keys=new java.util.ArrayList<>(candidates.keySet());
+        List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
+        for (int i=0;i<keys.size();i++) {
+            String key=keys.get(i);
+            com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
+            check.setText(batchTitle(key)+"\n"+formatBatchValue(key,candidates.get(key)));
+            check.setTextColor(color(R.color.hydra_on_surface));
+            check.setPadding(0,dp(6),0,dp(6));
+            check.setChecked(selectInitially && i<TuningProfile.MAX_SETTINGS);
+            list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
+        }
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(existing==null?"New profile":"Edit profile")
+                .setView(body).setNegativeButton("Cancel",null)
+                .setNeutralButton("Select / clear",null).setPositiveButton("Save",null).create();
+        dialog.show();
+        Runnable update=()->{
+            int n=0;
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if (c.isChecked()) n++;
+            count.setText(n+" selected / "+TuningProfile.MAX_SETTINGS+" max");
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS);
+        };
+        for (com.google.android.material.checkbox.MaterialCheckBox c:checks) c.setOnCheckedChangeListener((v,checked)->update.run());
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+            boolean any=false;
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) any|=c.isChecked();
+            for (int i=0;i<checks.size();i++) checks.get(i).setChecked(!any && i<TuningProfile.MAX_SETTINGS);
+            update.run();
+        });
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            Map<String,String> selectedValues=new java.util.LinkedHashMap<>();
+            for (int i=0;i<keys.size();i++) if (checks.get(i).isChecked()) selectedValues.put(keys.get(i),candidates.get(keys.get(i)));
+            String title=name.getText()==null?"":name.getText().toString().trim();
+            if (title.isEmpty()) { input.setError("Enter a name"); return; }
+            try {
+                TuningProfile profile=existing==null?TuningProfile.create(title,profileDevice(),selectedValues):
+                        new TuningProfile(existing.id,title,existing.device,selectedValues);
+                if (!profiles().save(profile)) { Toast.makeText(this,"Could not save profile",Toast.LENGTH_LONG).show(); return; }
+                dialog.dismiss();
+                Toast.makeText(this,"Profile saved",Toast.LENGTH_SHORT).show();
+                if (selected==HOME) showProfiles();
+            } catch(RuntimeException e) { profileError(e); }
+        });
+        update.run();
+    }
+
+    private void reviewProfile(TuningProfile profile) {
+        if (!profile.device.equals(profileDevice())) return;
+        if (!rootController.stagedItems().isEmpty()) {
+            Toast.makeText(this,"Apply or discard pending edits first.",Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!rootController.prepareProfile(profile,snapshot->{
+            if (isFinishing() || isDestroyed()) return;
+            if (snapshot==null || currentSnapshot()!=snapshot) {
+                Toast.makeText(this,"Could not check profile. Try again.",Toast.LENGTH_LONG).show();
+                return;
+            }
+            ProfilePlanner.Review review=ProfilePlanner.review(snapshot,profile);
+            showPreparedProfile(profile,snapshot,review);
+        })) Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
+    }
+
+    private void showPreparedProfile(TuningProfile profile,HardwareSnapshot snapshot,ProfilePlanner.Review review) {
+        LinearLayout body=vertical();
+        body.setPadding(dp(20),dp(8),dp(20),0);
+        String info=review.changes.size()+" changes • "+review.unchanged.size()+" already set";
+        if (!review.blocked.isEmpty()) info+=" • "+review.blocked.size()+" unavailable";
+        body.addView(label(info,14,R.color.hydra_muted,false));
+        ScrollView reviewScroll=new ScrollView(this);
+        LinearLayout list=vertical(); reviewScroll.addView(list);
+        int rows=review.changes.size()+review.blocked.size();
+        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,rows)*80))));
+        List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
+        for (RootController.BatchItem item:review.changes) {
+            com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
+            String display=batchTitle(item.key)+"\n"+formatBatchValue(item.key,RootController.batchValue(snapshot,item.key))
+                    +" → "+formatBatchValue(item.key,item.requested);
+            if (item.key.startsWith(GpuLimitTransaction.PATH+"/") &&
+                    (item.key.endsWith("/min_freq") || item.key.endsWith("/max_freq")) &&
+                    !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(item.requested)))
+                display+="\nAbove reported KGSL maximum";
+            check.setText(display);
+            check.setTextColor(color(R.color.hydra_on_surface));
+            check.setPadding(0,dp(8),0,dp(8)); check.setChecked(true);
+            list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
+        }
+        for (String key:review.blocked) {
+            TextView blocked=label(batchTitle(key)+"\nUnavailable or incompatible with current limits",13,R.color.hydra_muted,false);
+            blocked.setPadding(0,dp(8),0,dp(8)); list.addView(blocked);
+        }
+        body.addView(label("Only selected compatible settings are written. A failure stops the batch; earlier changes remain.",12,R.color.hydra_muted,false));
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+"?")
+                .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create();
+        dialog.show();
+        Runnable update=()->{
+            int n=0;
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if(c.isChecked()) n++;
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setText("Apply ("+n+")");
+        };
+        for (com.google.android.material.checkbox.MaterialCheckBox c:checks) c.setOnCheckedChangeListener((v,checked)->update.run());
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            List<RootController.BatchItem> items=new java.util.ArrayList<>();
+            for (int i=0;i<checks.size();i++) if(checks.get(i).isChecked()) items.add(review.changes.get(i));
+            if (!items.isEmpty() && rootController.stagedItems().isEmpty() && rootController.runBatch(snapshot,items))
+                dialog.dismiss();
+            else Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show();
+        });
+        update.run();
+    }
+
     private void renderRoot() {
         RootController.State state = rootController.state().getValue();
         if (state == null) return;
@@ -1880,7 +2146,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.5.16-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.6.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

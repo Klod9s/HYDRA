@@ -114,11 +114,20 @@ public final class DiscoveryCommands {
             "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
 
+    private static final String UCLAMP_ACCESS = SCHED_HELPERS +
+            "for dir in /dev/cpuctl/top-app /dev/cpuctl/foreground /dev/cpuctl/background /dev/cpuctl/system-background; do " +
+            "[ -f \"$dir/cpu.uclamp.min\" ] && [ -f \"$dir/cpu.uclamp.max\" ] || continue; " +
+            "for k in cpu.uclamp.min cpu.uclamp.max; do if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit SCHED \"$dir\" \"$k\"_writable \"$v\"; done; " +
+            "v=yes; if [ ! -r \"$dir\" ] || [ ! -x \"$dir\" ]; then v=no; fi; " +
+            "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
+            "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
+
     /** Bounded, read-only batches; no PID walks, cgroup moves or arbitrary user paths. */
     public static String[] schedulingBatches() {
         return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
                 groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
                 groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
-                SCHED_POLICIES, CPUSET_ACCESS };
+                SCHED_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };
     }
 }

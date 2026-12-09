@@ -106,11 +106,19 @@ public final class DiscoveryCommands {
             "hispeed_load target_loads pl rtg_boost_freq adaptive_low_freq adaptive_high_freq " +
             "adaptive_level_1 adaptive_level_2; count=$((count+1)); [ \"$count\" -lt 12 ] || break; done; :";
 
+    private static final String CPUSET_ACCESS = SCHED_HELPERS +
+            "for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background; do " +
+            "[ -f \"$dir/cpus\" ] || continue; " +
+            "if [ -w \"$dir/cpus\" ]; then v=yes; else v=no; fi; emit SCHED \"$dir\" cpus_writable \"$v\"; " +
+            "v=yes; if [ ! -r \"$dir\" ] || [ ! -x \"$dir\" ]; then v=no; fi; " +
+            "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
+            "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
+
     /** Bounded, read-only batches; no PID walks, cgroup moves or arbitrary user paths. */
     public static String[] schedulingBatches() {
         return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
                 groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
                 groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
-                SCHED_POLICIES };
+                SCHED_POLICIES, CPUSET_ACCESS };
     }
 }

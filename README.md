@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K4.4 / 0.4.3-dev.** Early development, not a production kernel manager yet.
+**Status: K4.5 / 0.4.4-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -151,6 +151,10 @@ Two new tests cover storage choices and isolation between queues. Record origina
 ## K4.4: protected ZRAM configuration
 
 K4.3 passed all fifteen device checks. K4.4 captures /proc/swaps, initialization state, compression choices, disk size and memory usage. Active, initialized and unknown-state devices are protected. Only confirmed inactive devices with zero disk size and initstate can be configured; live checks and read-back verification are mandatory. Unknown swap aliases fail closed. Compression choices come from the kernel. Blank-device size initialization offers 256–4096 MiB presets bounded by detected physical RAM. Initialization requires a separate confirmation and cannot be undone by HYDRA in this build. No swap activation/deactivation, reset, live resizing, or automatic restoration of initialized ZRAM is introduced. Seven simulated tests cover safety and configuration. Actual writes require an independently available blank ZRAM device; do not disable or reset the phone's active swap for testing. Logs: `adb logcat -d -s HydraZramWrite`.
+
+## K4.5: system original-value restoration
+
+K4.4 passed all thirteen device checks; physical blank-device ZRAM writes remain unverified. K4.5 adds independent in-memory restoration histories for swappiness, dirty ratios, I/O scheduler and read-ahead, keyed by exact kernel path and setting. A verified edit records the original value and subsequent verified edits retain that original. Restore requires matching history and snapshot, valid live bounds, writability and explicit confirmation. A non-preset original read-ahead within the supported range remains restorable. Successful restoration removes its entry. Detected drift, missing values, byte-mode transition or uncertain outcomes block the affected restoration; uncertain dirty writes invalidate both ratio histories. Companion ratio conflicts temporarily disable otherwise valid restoration. CPU and GPU history remains separate. Eight unit tests cover history and eligibility. History is scoped to the controller lifetime, not persisted across process termination. No initialized ZRAM reset, automatic enforcement or apply-on-boot is introduced.
 
 ## Roadmap
 

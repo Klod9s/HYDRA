@@ -83,7 +83,11 @@ public final class HardwarePresentation {
 
     public static String diagnostic(HardwareSnapshot snapshot) {
         StringBuilder out = new StringBuilder();
-        out.append("Captured (epoch ms): ").append(snapshot.capturedAtMillis).append('\n');
+        out.append("Full scan (epoch ms): ").append(snapshot.capturedAtMillis).append('\n');
+        out.append("Last refresh (epoch ms): ").append(snapshot.lastRefreshMillis).append('\n');
+        if (snapshot.lastRefreshMillis!=snapshot.capturedAtMillis)
+            out.append("Mixed-age snapshot: only affected interfaces were refreshed. Run a full scan for fresh diagnostics.\n");
+        out.append("Category full-read times: ").append(snapshot.sectionRefreshMillis).append('\n');
         append(out, "CPU", snapshot.cpu);
         append(out, "GPU", snapshot.gpu);
         append(out, "MEMORY", snapshot.memory);

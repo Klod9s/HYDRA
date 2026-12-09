@@ -124,12 +124,13 @@ public final class GovernorTunableTransaction {
             String node=path+"/"+s.node;
             Live first=new Live(io,path,s); original=first.current;
             if (!first.ready(s,expected,requested) || !io.writable(node))
-                return result(CpuLimitTransaction.Status.REJECTED,"Governor, current value, frequency table or access changed. Rescan.",original,requested,original);
+                return result(CpuLimitTransaction.Status.REJECTED,"Governor, current value, frequency table or access changed. Rescan.",original,requested,original,
+                        !"walt".equals(first.governor));
             if (expected.equals(requested))
                 return result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
             Live fresh=new Live(io,path,s);
             if (!first.stable(fresh) || !fresh.ready(s,expected,requested))
-                return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",original,requested,fresh.current);
+                return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",original,requested,fresh.current,!first.stable(fresh));
             attempted=true;
             boolean written=io.write(node,requested);
             Live after=new Live(io,path,s);
@@ -145,6 +146,10 @@ public final class GovernorTunableTransaction {
     }
     private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
             String original,String requested,String observed) {
-        return new SystemTuningTransaction.Result(status,detail,original,requested,observed);
+        return result(status,detail,original,requested,observed,false);
+    }
+    private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
+            String original,String requested,String observed,boolean companionChanged) {
+        return new SystemTuningTransaction.Result(status,detail,original,requested,observed,companionChanged);
     }
 }

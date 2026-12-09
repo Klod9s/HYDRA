@@ -15,7 +15,15 @@ public final class SchedulingRestoreHistory {
         HISPEED_FREQ("hispeed_freq",null,GovernorTunableTransaction.Setting.HISPEED_FREQ),
         HISPEED_LOAD("hispeed_load",null,GovernorTunableTransaction.Setting.HISPEED_LOAD),
         UP_RATE("up_rate_limit_us",null,GovernorTunableTransaction.Setting.UP_RATE),
-        DOWN_RATE("down_rate_limit_us",null,GovernorTunableTransaction.Setting.DOWN_RATE);
+        DOWN_RATE("down_rate_limit_us",null,GovernorTunableTransaction.Setting.DOWN_RATE),
+        RTG_BOOST_FREQ("rtg_boost_freq",null,GovernorTunableTransaction.Setting.RTG_BOOST_FREQ),
+        HISPEED_COND_FREQ("hispeed_cond_freq",null,GovernorTunableTransaction.Setting.HISPEED_COND_FREQ),
+        ADAPTIVE_LEVEL_1("adaptive_level_1",null,GovernorTunableTransaction.Setting.ADAPTIVE_LEVEL_1),
+        ADAPTIVE_LOW_FREQ("adaptive_low_freq",null,GovernorTunableTransaction.Setting.ADAPTIVE_LOW_FREQ),
+        ADAPTIVE_HIGH_FREQ("adaptive_high_freq",null,GovernorTunableTransaction.Setting.ADAPTIVE_HIGH_FREQ),
+        ADAPTIVE_LEVEL_2("adaptive_level_2",null,GovernorTunableTransaction.Setting.ADAPTIVE_LEVEL_2),
+        PREDICTIVE_LOAD("pl",null,GovernorTunableTransaction.Setting.PREDICTIVE_LOAD),
+        BOOST("boost",null,GovernorTunableTransaction.Setting.BOOST);
         public final String node;
         public final UclampTransaction.Setting clamp;
         public final GovernorTunableTransaction.Setting walt;
@@ -145,8 +153,6 @@ public final class SchedulingRestoreHistory {
         if (f.clamp!=null)
             return !UclampTransaction.choices(d,f.clamp).isEmpty()
                     && UclampTransaction.permits(f.clamp,e.lastApplied,companion(d,f),e.original);
-        List<String> choices=GovernorTunableTransaction.choices(snapshot,d,f.walt);
-        return !choices.isEmpty() && (f.walt!=GovernorTunableTransaction.Setting.HISPEED_FREQ
-                || choices.contains(e.original));
+        return GovernorTunableTransaction.canRestore(snapshot,d,f.walt,e.original);
     }
 }

@@ -33,6 +33,35 @@ public final class AppAssignments {
             throw new IllegalArgumentException("App assignment limit reached");
         return prefs.edit().putString(pkg,id).commit();
     }
+    /** Replace only the selected profile's membership, preserving other assignments. */
+    public static Map<String,String> membership(Map<String,String> current,String id,Set<String> selected) {
+        if (current==null || !validId(id) || selected==null || selected.size()>MAX_ASSIGNMENTS)
+            throw new IllegalArgumentException("Invalid app selection");
+        Map<String,String> next=new TreeMap<>(current);
+        for (Map.Entry<String,String> entry:current.entrySet())
+            if (id.equals(entry.getValue()) && !selected.contains(entry.getKey()))
+                next.remove(entry.getKey());
+        for (String pkg:selected) {
+            if (!validPackage(pkg)) throw new IllegalArgumentException("Invalid app package");
+            next.put(pkg,id);
+        }
+        if (next.size()>MAX_ASSIGNMENTS) throw new IllegalArgumentException("App assignment limit reached");
+        return Collections.unmodifiableMap(next);
+    }
+
+    /** Single preferences commit; stale picker results cannot overwrite newer assignments. */
+    public synchronized boolean replaceMembership(String id,Map<String,String> reviewed,Set<String> selected) {
+        Map<String,String> current=list();
+        if (!current.equals(reviewed)) return false;
+        Map<String,String> next=membership(current,id,selected);
+        SharedPreferences.Editor editor=prefs.edit();
+        for (String pkg:current.keySet()) if (!next.containsKey(pkg)) editor.remove(pkg);
+        for (Map.Entry<String,String> entry:next.entrySet())
+            if (!Objects.equals(current.get(entry.getKey()),entry.getValue()))
+                editor.putString(entry.getKey(),entry.getValue());
+        return editor.commit();
+    }
+
     public boolean remove(String pkg) {
         if (!validPackage(pkg)) return false;
         return prefs.edit().remove(pkg).commit();

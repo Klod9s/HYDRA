@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K5.5 / 0.5.4-dev.** Early development, not a production kernel manager yet.
+**Status: K5.6 / 0.5.5-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -179,6 +179,10 @@ K5.3 passed all sixteen device checks. K5.4 adds manual hispeed frequency, hispe
 ## K5.5: scheduling original-value restoration
 
 K5.4 passed all sixteen device checks. K5.5 adds independent session-scoped restoration history for cpuset masks, minimum/maximum utilization clamps and the four supported per-policy WALT tunables. Verified edits retain the first original until restored. Restore uses the existing live validation and read-back transactions, with explicit confirmation. Non-preset decimal clamps, hispeed loads and rate limits can be restored within validated bounds; hispeed frequencies must remain valid kernel-listed steps. Offline CPUs or incompatible companion clamps block restoration. Missing values, observed drift, governor changes and uncertain writes invalidate affected ownership. Companion-clamp conflicts invalidate both histories; observed cross-policy WALT changes invalidate that field's restoration history across policies. No continuous monitoring, automatic enforcement or persistent history is introduced. Eight additional unit tests cover eligibility and ownership. K5.6 remains the final regression/hardening phase.
+
+## K5.6: scheduling hardening
+
+K5.5 passed all eighteen device checks. K5.6 preserves cpuset effective-mask/topology conflicts and WALT governor conflicts through rejected transactions, so a later coincidentally matching scan cannot revive affected restoration ownership. Observed governor changes conservatively invalidate the selected policy's WALT histories; the affected field remains protected across policies. Post-write clamp mismatches invalidate both clamp histories for that group. Oversized CPU lists are rejected before parsing. Four new regression tests and updated existing assertions cover conflict evidence and bounded parsing. Scheduling discovery remains on demand; no extra root polling, boot writes or new tuning controls are introduced. Scan timing and cross-device behavior are not yet benchmarked. K5 completion requires the final physical-device regression pass.
 
 ## Roadmap
 

@@ -599,6 +599,20 @@ public final class MainActivity extends AppCompatActivity {
         return group+" / "+name;
     }
 
+    private void scanWithPendingWarning() { confirmPendingDiscard("Scan hardware?",rootController::scan); }
+    private void disconnectWithPendingWarning() { confirmPendingDiscard("Disconnect root?",rootController::disconnect); }
+    private void confirmPendingDiscard(String title,Runnable action) {
+        if (rootController.stagedItems().isEmpty()) { action.run(); return; }
+        new MaterialAlertDialogBuilder(this).setTitle(title)
+                .setMessage("This discards pending edits without writing them.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Continue",(d,w)->{
+                    rootController.clearStaged();
+                    updateHeader(rootController.state().getValue());
+                    action.run();
+                }).show();
+    }
+
     private void showApplyReview() {
         HardwareSnapshot snapshot=currentSnapshot();
         if (snapshot!=null) showBatchReview(snapshot,rootController.stagedItems(),false);
@@ -703,7 +717,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout actions = panel("Hardware discovery");
         actions.addView(label(isWriteDetail(state.detail) ? state.title : state.detail, 14, R.color.hydra_muted, false));
         if (state.connected) {
-            choice(actions, state.busy ? "Working…" : "Scan hardware", false, rootController::scan)
+            choice(actions, state.busy ? "Working…" : "Scan hardware", false, this::scanWithPendingWarning)
                     .setEnabled(!state.busy);
         } else {
             choice(actions, "Connect to root", false, rootController::connect)
@@ -821,7 +835,7 @@ public final class MainActivity extends AppCompatActivity {
             CpuRestoreHistory.Entry entry = rootController.originalCpuValue(policy, field);
             if (entry == null) continue;
             if (!headingAdded) {
-                TextView heading = label("Restore original values", 14, R.color.hydra_primary, true);
+                TextView heading = label("Original values • use Restore", 14, R.color.hydra_primary, true);
                 heading.setPadding(0, dp(10), 0, dp(4));
                 body.addView(heading);
                 headingAdded = true;
@@ -843,20 +857,8 @@ public final class MainActivity extends AppCompatActivity {
                 try { supported = choices.values.contains(Long.parseLong(entry.original)); }
                 catch (NumberFormatException ignored) {}
             }
-            MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () -> {
-                HardwareSnapshot dialogSnapshot=currentSnapshot();
-                if (dialogSnapshot==null) return;
-                new MaterialAlertDialogBuilder(this)
-                            .setTitle("Restore " + name.toLowerCase(java.util.Locale.ROOT) + "?")
-                            .setMessage("Policy " + policy + " will be restored to " + original
-                                    + ". Only this setting will be written; other settings are not automatically reset.")
-                            .setNegativeButton("Cancel", null)
-                            .setPositiveButton("Restore", (dialog, which) -> {
-                                if (!rootController.restoreCpuValue(dialogSnapshot, policy, field, entry))
-                                    Toast.makeText(this, "State changed. Scan and check the current value.", Toast.LENGTH_SHORT).show();
-                            }).show();
-            });
-            restore.setEnabled(state.connected && !state.busy && allowed && supported);
+            metric(body, name+" original",original);
+
             if (!allowed || !supported) {
                 String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked." :
                         entry.original.equals(actual) ? "Original value is already active." :
@@ -866,7 +868,7 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         if (headingAdded)
-            body.addView(label("Originals are kept in memory for this app session only.", 12, R.color.hydra_muted, false));
+            body.addView(label("Restoration history is kept for this session only.", 12, R.color.hydra_muted, false));
     }
 
     private void addGovernorButton(LinearLayout body, RootController.State state, HardwareSnapshot.Device d) {
@@ -892,19 +894,20 @@ public final class MainActivity extends AppCompatActivity {
         String[] options = choices.toArray(new String[0]);
         int currentIndex = choices.indexOf(current);
         if (currentIndex < 0) return;
-        final int[] selectedIndex = {currentIndex};
+        final int initial=pendingIndex(GovernorTunableTransaction.ROOT+"policy"+policy+"/scaling_governor",choices,currentIndex);
+        final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Policy " + policy + " — Governor")
-                .setSingleChoiceItems(options, currentIndex, (d, which) -> {
+                .setSingleChoiceItems(options, initial, (d, which) -> {
                     selectedIndex[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which != currentIndex);
+                            .setEnabled(which != initial);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selectedIndex[0]);
-                    if (requested.equals(current)) return;
+                    
                     if (!stageOrApply(snapshot,GovernorTunableTransaction.ROOT+"policy"+policy+"/scaling_governor",current,requested,(c,fresh)->c.applyCpuGovernor(fresh,policy,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 })
@@ -930,19 +933,20 @@ public final class MainActivity extends AppCompatActivity {
             options[i] = HardwarePresentation.frequency(Long.toString(choices.values.get(i)), 1000);
         int currentIndex = choices.values.indexOf(choices.current);
         if (currentIndex < 0) return;
-        final int[] selectedIndex = {currentIndex};
+        final int initial=pendingIndex(GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"),choices.values,currentIndex);
+        final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("Policy " + choices.policy + " — " + name)
-                .setSingleChoiceItems(options, currentIndex, (d, which) -> {
+                .setSingleChoiceItems(options, initial, (d, which) -> {
                     selectedIndex[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which != currentIndex);
+                            .setEnabled(which != initial);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     long requested = choices.values.get(selectedIndex[0]);
-                    if (requested == choices.current) return;
+                    
                     boolean accepted = stageOrApply(snapshot,GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"),Long.toString(choices.current),Long.toString(requested),(c,fresh)->c.applyCpuLimit(fresh,choices.policy,limit,choices.current,requested));
                     if (!accepted) Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 })
@@ -1034,7 +1038,7 @@ public final class MainActivity extends AppCompatActivity {
             CpuRestoreHistory.Entry entry = rootController.originalGpuValue(field);
             if (entry == null) continue;
             if (!headingAdded) {
-                TextView heading = label("Restore original values", 14, R.color.hydra_primary, true);
+                TextView heading = label("Original values • use Restore", 14, R.color.hydra_primary, true);
                 heading.setPadding(0, dp(10), 0, dp(4));
                 body.addView(heading);
                 headingAdded = true;
@@ -1050,24 +1054,8 @@ public final class MainActivity extends AppCompatActivity {
             }
             final boolean aboveCeiling = above;
             boolean allowed = GpuRestoreHistory.eligible(device, field, entry);
-            MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () -> {
-                HardwareSnapshot dialogSnapshot=currentSnapshot();
-                if (dialogSnapshot==null) return;
-                String message = "Restore the original GPU " + name.toLowerCase(java.util.Locale.ROOT)
-                        + " to " + original + "? Only this setting will be written.";
-                if (aboveCeiling) message += "\n\nThis is above the reported KGSL maximum. The request may "
-                        + "remain ineffective now and take effect later if constraints change. "
-                        + "HYDRA will not modify thermal or power-level controls.";
-                new MaterialAlertDialogBuilder(this)
-                        .setTitle(aboveCeiling ? "Restore above reported KGSL maximum?" : "Restore " + name + "?")
-                        .setMessage(message)
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton(aboveCeiling ? "Restore anyway" : "Restore", (dialog, which) -> {
-                            if (!rootController.restoreGpuValue(dialogSnapshot, field, entry))
-                                Toast.makeText(this, "State changed. Scan and check the current value.", Toast.LENGTH_SHORT).show();
-                        }).show();
-            });
-            restore.setEnabled(state.connected && !state.busy && allowed);
+            metric(body, name+" original",original);
+
             if (!allowed) {
                 String actual = device.value(GpuRestoreHistory.node(field));
                 String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked." :
@@ -1081,7 +1069,7 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         if (headingAdded)
-            body.addView(label("Originals are kept in memory for this app session only.", 12, R.color.hydra_muted, false));
+            body.addView(label("Restoration history is kept for this session only.", 12, R.color.hydra_muted, false));
     }
 
     private void addGpuGovernorControl(LinearLayout body, HardwareSnapshot.Device device) {
@@ -1105,19 +1093,20 @@ public final class MainActivity extends AppCompatActivity {
     private void selectGpuGovernor(HardwareSnapshot snapshot, String current, List<String> choices) {
         int currentIndex = choices.indexOf(current);
         if (currentIndex < 0 || choices.size() < 2) return;
-        final int[] selectedIndex = {currentIndex};
+        final int initial=pendingIndex(GpuLimitTransaction.PATH+"/governor",choices,currentIndex);
+        final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("GPU — Governor")
-                .setSingleChoiceItems(choices.toArray(new String[0]), currentIndex, (d, which) -> {
+                .setSingleChoiceItems(choices.toArray(new String[0]), initial, (d, which) -> {
                     selectedIndex[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which != currentIndex);
+                            .setEnabled(which != initial);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selectedIndex[0]);
-                    if (requested.equals(current)) return;
+                    
                     if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+"/governor",current,requested,(c,fresh)->c.applyGpuGovernor(fresh,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
@@ -1155,20 +1144,21 @@ public final class MainActivity extends AppCompatActivity {
         for (int i = 0; i < options.length; i++)
             options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000)
                     + (ceiling > 0 && choices.get(i) > ceiling ? " • Above KGSL max" : "");
-        final int[] selectedIndex = {currentIndex};
+        final int initial=pendingIndex(GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),choices,currentIndex);
+        final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("GPU — " + name)
-                .setSingleChoiceItems(options, currentIndex, (d, which) -> {
+                .setSingleChoiceItems(options, initial, (d, which) -> {
                     selectedIndex[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which != currentIndex);
+                            .setEnabled(which != initial);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     long requested = choices.get(selectedIndex[0]);
-                    if (requested == current) return;
-                    if (ceiling > 0 && requested > ceiling) {
+                    
+                    if (requested != current && ceiling > 0 && requested > ceiling) {
                         new MaterialAlertDialogBuilder(this)
                                 .setTitle("Above reported KGSL maximum")
                                 .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
@@ -1187,13 +1177,16 @@ public final class MainActivity extends AppCompatActivity {
 
     private void submitGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Limit limit,
             long current, long requested) {
-        if (rootController.isStaging() && !RootController.batchGpuFrequencyAllowed(snapshot,requested)) {
-            Toast.makeText(this,"Above-ceiling GPU changes must be applied individually.",Toast.LENGTH_SHORT).show();
+        final long reviewedCeiling=RootController.batchGpuCeiling(snapshot);
+        if (requested!=current && !RootController.batchGpuFrequencyReviewed(snapshot,requested,reviewedCeiling)) {
+            Toast.makeText(this,"GPU interface unavailable. Scan again.",Toast.LENGTH_SHORT).show();
             return;
         }
-        boolean staging=rootController.isStaging();
-        if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),Long.toString(current),Long.toString(requested),(c,fresh)->(!staging || RootController.batchGpuFrequencyAllowed(fresh,requested)) && c.applyGpuLimit(fresh,limit,current,requested)))
-            Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+        if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),
+                Long.toString(current),Long.toString(requested),
+                (c,fresh)->RootController.batchGpuFrequencyReviewed(fresh,requested,reviewedCeiling)
+                        && c.applyGpuLimit(fresh,limit,current,requested)))
+            Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
     }
 
     private String accessLabel(HardwareSnapshot.Device d, String key) {
@@ -1253,7 +1246,7 @@ public final class MainActivity extends AppCompatActivity {
             CpuRestoreHistory.Entry entry=rootController.originalSchedulingValue(d.path,field);
             if (entry==null) continue;
             if (!headingAdded) {
-                TextView heading=label("Restore original values",14,R.color.hydra_primary,true);
+                TextView heading=label("Original values • use Restore",14,R.color.hydra_primary,true);
                 heading.setPadding(0,dp(10),0,dp(4));
                 body.addView(heading);
                 headingAdded=true;
@@ -1271,20 +1264,8 @@ public final class MainActivity extends AppCompatActivity {
             String original=field.clamp!=null?UclampTransaction.display(field.clamp,entry.original)
                     :field.walt!=null?GovernorTunableTransaction.display(field.walt,entry.original):entry.original;
             boolean eligible=SchedulingRestoreHistory.eligible(snapshot,d,field,entry);
-            MaterialButton restore=choice(body,"Restore "+name+"  •  "+original,false,() -> {
-                HardwareSnapshot dialogSnapshot=currentSnapshot();
-                if (dialogSnapshot==null) return;
-                new MaterialAlertDialogBuilder(this)
-                            .setTitle("Restore "+name+"?")
-                            .setMessage(d.path+"/"+field.node+"\nRestore to "+original
-                                    +"? This affects tasks in the group or CPU policy.")
-                            .setNegativeButton("Cancel",null)
-                            .setPositiveButton("Restore",(dialog,which)->{
-                                if (!rootController.restoreSchedulingValue(dialogSnapshot,d.path,field,entry))
-                                    Toast.makeText(this,"State changed. Scan and check the current value.",Toast.LENGTH_SHORT).show();
-                            }).show();
-            });
-            restore.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot && eligible);
+            metric(body,name+" original",original);
+
             if (!eligible) {
                 String reason=entry.uncertain?"Previous write or value ownership uncertain; restoration blocked."
                         :!entry.canRestore(SchedulingRestoreHistory.current(d,field))
@@ -1293,7 +1274,7 @@ public final class MainActivity extends AppCompatActivity {
                 body.addView(label(reason,13,R.color.hydra_muted,false));
             }
         }
-        if (headingAdded) body.addView(label("Originals are kept in memory for this app session only.",
+        if (headingAdded) body.addView(label("Restoration history is kept for this session only.",
                 12,R.color.hydra_muted,false));
     }
 
@@ -1327,32 +1308,25 @@ public final class MainActivity extends AppCompatActivity {
         if (index<0 || choices.size()<2) return;
         String[] options=new String[choices.size()];
         for (int i=0;i<options.length;i++) options[i]=GovernorTunableTransaction.display(setting,choices.get(i));
-        final int[] selected={index};
+        final int initial=pendingIndex(path+"/"+setting.node,choices,index);
+        final int[] selected={initial};
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle(basename(GovernorTunableTransaction.policyPath(path))+" — "+name)
-                .setSingleChoiceItems(options,index,(d,which)->{
+                .setSingleChoiceItems(options,initial,(d,which)->{
                     selected[0]=which;
                     ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which!=index);
+                            .setEnabled(which!=initial);
                 })
                 .setNegativeButton("Cancel",null)
-                .setPositiveButton("Continue",(d,which)->{
+                .setPositiveButton(applyLabel(),(d,which)->{
                     String requested=choices.get(selected[0]);
-                    if (expected.equals(requested)) return;
-                    new MaterialAlertDialogBuilder(this)
-                            .setTitle("Apply WALT tunable?")
-                            .setMessage(path+"/"+setting.node+"\n"+GovernorTunableTransaction.display(setting,expected)
-                                    +" → "+GovernorTunableTransaction.display(setting,requested)
-                                    +"\nThis may change responsiveness or power use. Some kernels share governor state.")
-                            .setNegativeButton("Cancel",null)
-                            .setPositiveButton(applyLabel(),(confirm,button)->{
-                                if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested)))
-                                    Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
-                            }).show();
+                    
+                    if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested)))
+                        Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        if (dialog.getListView()!=null) dialog.getListView().setSelection(index);
+        if (dialog.getListView()!=null) dialog.getListView().setSelection(initial);
     }
 
     private void addUclampControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device group) {
@@ -1381,32 +1355,25 @@ public final class MainActivity extends AppCompatActivity {
         if (index<0 || choices.size()<2) return;
         String[] options=new String[choices.size()];
         for (int i=0;i<options.length;i++) options[i]=UclampTransaction.display(setting,choices.get(i));
-        final int[] selected={index};
+        final int initial=pendingIndex(path+"/"+setting.node,choices,index);
+        final int[] selected={initial};
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle(basename(path)+" — "+name)
-                .setSingleChoiceItems(options,index,(d,which)->{
+                .setSingleChoiceItems(options,initial,(d,which)->{
                     selected[0]=which;
                     ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which!=index);
+                            .setEnabled(which!=initial);
                 })
                 .setNegativeButton("Cancel",null)
-                .setPositiveButton("Continue",(d,which)->{
+                .setPositiveButton(applyLabel(),(d,which)->{
                     String requested=choices.get(selected[0]);
-                    if (!UclampTransaction.permits(setting,expected,companion,requested) || expected.equals(requested)) return;
-                    new MaterialAlertDialogBuilder(this)
-                            .setTitle("Apply utilization clamp?")
-                            .setMessage(path+"/"+setting.node+"\n"+UclampTransaction.display(setting,expected)
-                                    +" → "+UclampTransaction.display(setting,requested)
-                                    +"\nThis affects tasks in the group and may change responsiveness or power use.")
-                            .setNegativeButton("Cancel",null)
-                            .setPositiveButton(applyLabel(),(confirm,button)->{
-                                if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyUclamp(fresh,path,setting,expected,companion,requested)))
-                                    Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
-                            }).show();
+                    if (!UclampTransaction.permits(setting,expected,companion,requested)) return;
+                    if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyUclamp(fresh,path,setting,expected,companion,requested)))
+                        Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        if (dialog.getListView()!=null) dialog.getListView().setSelection(index);
+        if (dialog.getListView()!=null) dialog.getListView().setSelection(initial);
     }
 
     private void addCpusetControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device group) {
@@ -1426,7 +1393,9 @@ public final class MainActivity extends AppCompatActivity {
 
     private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
         if (allowed.isEmpty()) return;
-        List<Integer> original = SchedulingPresentation.cpuList(expected);
+        String pending=rootController.pendingValue(path+"/cpus");
+        String initial=pending!=null && CpusetTransaction.permits(path,allowed,pending)?pending:expected;
+        List<Integer> original=SchedulingPresentation.cpuList(initial);
         String[] names = new String[allowed.size()];
         boolean[] selected = new boolean[allowed.size()];
         for (int i=0;i<allowed.size();i++) {
@@ -1444,22 +1413,14 @@ public final class MainActivity extends AppCompatActivity {
                     selected[which] = checked;
                     String requested = mask.get();
                     ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(!expected.equals(requested) && CpusetTransaction.permits(path,allowed,requested));
+                            .setEnabled(!initial.equals(requested) && CpusetTransaction.permits(path,allowed,requested));
                 })
                 .setNegativeButton("Cancel",null)
-                .setPositiveButton("Continue",(d,which) -> {
-                    String requested = mask.get();
-                    if (expected.equals(requested) || !CpusetTransaction.permits(path,allowed,requested)) return;
-                    new MaterialAlertDialogBuilder(this)
-                            .setTitle("Apply CPU mask?")
-                            .setMessage(path + "/cpus\n" + expected + " → " + requested
-                                    + "\nThis affects every task in this group and may change responsiveness. "
-                                    + "Restore is available after a verified change, if the original remains compatible.")
-                            .setNegativeButton("Cancel",null)
-                            .setPositiveButton(applyLabel(),(confirm,button) -> {
-                                if (!stageOrApply(snapshot,path+"/cpus",expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))
-                                    Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
-                            }).show();
+                .setPositiveButton(applyLabel(),(d,which)->{
+                    String requested=mask.get();
+                    if (!CpusetTransaction.permits(path,allowed,requested)) return;
+                    if (!stageOrApply(snapshot,path+"/cpus",expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))
+                        Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
@@ -1577,6 +1538,10 @@ public final class MainActivity extends AppCompatActivity {
     private void selectZramValue(HardwareSnapshot snapshot, String path, String name,
             ZramTransaction.Setting setting, String current, List<String> choices) {
         if (choices.isEmpty() || current == null) return;
+        if (!rootController.stagedItems().isEmpty()) {
+            Toast.makeText(this,"Apply or discard pending edits before configuring ZRAM.",Toast.LENGTH_LONG).show();
+            return;
+        }
         String[] options = new String[choices.size()];
         for (int i=0; i<options.length; i++)
             options[i] = setting == ZramTransaction.Setting.SIZE
@@ -1622,7 +1587,7 @@ public final class MainActivity extends AppCompatActivity {
             CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
             if (entry == null) continue;
             if (!headingAdded) {
-                TextView heading = label("Restore original values", 14, R.color.hydra_primary, true);
+                TextView heading = label("Original values • use Restore", 14, R.color.hydra_primary, true);
                 heading.setPadding(0, dp(10), 0, dp(4));
                 body.addView(heading);
                 headingAdded = true;
@@ -1638,22 +1603,8 @@ public final class MainActivity extends AppCompatActivity {
             }
             String original = entry.original + suffix;
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
-            MaterialButton button = choice(body, "Restore " + name + "  •  " + original, false, () -> {
-                HardwareSnapshot dialogSnapshot=currentSnapshot();
-                if (dialogSnapshot==null) return;
-                new MaterialAlertDialogBuilder(this)
-                            .setTitle("Restore " + name + "?")
-                            .setMessage("Restore " + device.path + "/" + setting.node + " to "
-                                    + original + "? Only this setting will be written.")
-                            .setNegativeButton("Cancel", null)
-                            .setPositiveButton("Restore", (dialog, which) -> {
-                                if (!rootController.restoreSystemValue(dialogSnapshot, device.path, setting, entry))
-                                    Toast.makeText(this, "State changed. Scan and check the current value.",
-                                            Toast.LENGTH_SHORT).show();
-                            }).show();
-            });
-            button.setEnabled(state != null && state.connected && !state.busy
-                    && state.snapshot == snapshot && eligible);
+            metric(body,name+" original",original);
+
             if (!eligible) {
                 String actual = SystemTuningTransaction.currentValue(device, setting);
                 String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked."
@@ -1663,7 +1614,7 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         if (headingAdded)
-            body.addView(label("Originals are kept in memory for this app session only.",
+            body.addView(label("Restoration history is kept for this session only.",
                     12, R.color.hydra_muted, false));
     }
 
@@ -1686,25 +1637,26 @@ public final class MainActivity extends AppCompatActivity {
         if (index < 0 || choices.size() < 2) return;
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++) options[i] = choices.get(i) + suffix;
-        final int[] selected = {index};
+        final int initial=pendingIndex(queue+"/"+setting.node,choices,index);
+        final int[] selected = {initial};
         String disk = basename(queue.substring(0, queue.length() - "/queue".length()));
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(disk + " — " + name)
-                .setSingleChoiceItems(options, index, (d, which) -> {
+                .setSingleChoiceItems(options, initial, (d, which) -> {
                     selected[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
-                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != index);
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != initial);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selected[0]);
-                    if (current.equals(requested)) return;
+                    
                     if (!stageOrApply(snapshot,queue+"/"+setting.node,current,requested,(c,fresh)->c.applyStorageSetting(fresh,queue,setting,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        if (dialog.getListView() != null) dialog.getListView().setSelection(index);
+        if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
     }
 
     private void addMemoryControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
@@ -1726,25 +1678,26 @@ public final class MainActivity extends AppCompatActivity {
         if (index < 0 || choices.size() < 2) return;
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++) options[i] = choices.get(i) + suffix;
-        final int[] selected = {index};
+        final int initial=pendingIndex("/proc/sys/vm/"+setting.node,choices,index);
+        final int[] selected = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle(name)
-                .setSingleChoiceItems(options, index, (d, which) -> {
+                .setSingleChoiceItems(options, initial, (d, which) -> {
                     selected[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
-                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != index);
+                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != initial);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selected[0]);
-                    if (current.equals(requested)) return;
+                    
                     if (!stageOrApply(snapshot,"/proc/sys/vm/"+setting.node,current,requested,(c,fresh)->c.applyMemorySetting(fresh,setting,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
         // Scroll the list to the preselected value on long numeric lists.
-        if (dialog.getListView() != null) dialog.getListView().setSelection(index);
+        if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
     }
 
     private void systemCompatibility(LinearLayout body, HardwareSnapshot.Device device, String name,
@@ -1836,9 +1789,9 @@ public final class MainActivity extends AppCompatActivity {
         } else {
             choice(body, "Test connection", false, rootController::test)
                     .setEnabled(!state.busy);
-            choice(body, "Scan hardware", false, rootController::scan)
+            choice(body, "Scan hardware", false, this::scanWithPendingWarning)
                     .setEnabled(!state.busy);
-            choice(body, "Disconnect", false, rootController::disconnect)
+            choice(body, "Disconnect", false, this::disconnectWithPendingWarning)
                     .setEnabled(!state.busy);
         }
     }

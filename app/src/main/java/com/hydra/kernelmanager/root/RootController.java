@@ -365,7 +365,23 @@ public final class RootController extends ViewModel {
     }
 
     // UI thread only: the busy state prevents duplicate queued commands.
-    public void connect() { submit("Connecting…", session::connect); }
+    private boolean startupRequested;
+
+    /** Once per controller lifetime, never on theme changes or repeated tab visits. */
+    public void startAutomatically() {
+        if (startupRequested) return;
+        startupRequested=true;
+        State current=state.getValue();
+        if (current!=null && !current.busy && !current.connected) connect();
+    }
+
+    public void connect() {
+        submit("Connecting…", () -> {
+            RootSession.Result connected=session.connect();
+            if (connected.status!=RootSession.Status.CONNECTED) return connected;
+            return session.scan();
+        }, false);
+    }
     public void test() { submit("Testing…", session::test); }
     public void scan() { submit("Scanning…", session::scan, false); }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */

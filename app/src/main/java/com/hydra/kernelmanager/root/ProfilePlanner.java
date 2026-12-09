@@ -81,7 +81,8 @@ public final class ProfilePlanner {
                     long ceiling=RootController.batchGpuCeiling(s);
                     if (!caps.canEdit(limit) || !caps.choices(limit).contains(after) ||
                             !RootController.batchGpuFrequencyReviewed(s,after,ceiling)) return null;
-                    action=(c,f)->RootController.batchGpuFrequencyReviewed(f,after,ceiling) && c.applyGpuLimit(f,limit,before,after);
+                    action=(c,f)->(c.automaticMode()?RootController.automaticGpuTargetAllowed(f,key,desired):
+                            RootController.batchGpuFrequencyReviewed(f,after,ceiling)) && c.applyGpuLimit(f,limit,before,after);
                 }
                 break;
             }

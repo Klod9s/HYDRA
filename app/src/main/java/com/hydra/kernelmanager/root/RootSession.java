@@ -202,6 +202,11 @@ public final class RootSession implements AutoCloseable {
 
     synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,
             long expected, long requested, boolean dryRun,boolean automatic) {
+        return cpuLimit(policy,limit,expected,requested,dryRun,automatic,()->true);
+    }
+
+    synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,
+            long expected, long requested, boolean dryRun,boolean automatic,java.util.function.BooleanSupplier stillCurrent) {
         if (process == null || !process.isAlive()) {
             close();
             return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,
@@ -247,7 +252,7 @@ public final class RootSession implements AutoCloseable {
                     throw e;
                 }
             }
-        }, policy, limit, expected, requested, dryRun,automatic);
+        }, policy, limit, expected, requested, dryRun,automatic,stillCurrent);
         trace.append("\nOriginal=").append(result.original)
                 .append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed).append(" kHz");

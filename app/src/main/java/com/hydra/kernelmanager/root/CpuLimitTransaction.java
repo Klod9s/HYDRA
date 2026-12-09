@@ -17,15 +17,15 @@ public final class CpuLimitTransaction {
         public final Status status;
         public final String detail;
         public final long original, requested, observed;
-        public final boolean retryableBeforeWrite;
+        public final boolean retryableBeforeWrite,knownUnchangedAfterWrite;
         Result(Status status, String detail, long original, long requested, long observed) {
-            this(status,detail,original,requested,observed,false);
+            this(status,detail,original,requested,observed,false,false);
         }
-        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite); }
-        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite) {
+        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite,knownUnchangedAfterWrite); }
+        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite,boolean knownUnchangedAfterWrite) {
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed;
-            this.retryableBeforeWrite=retryableBeforeWrite;
+            this.retryableBeforeWrite=retryableBeforeWrite;this.knownUnchangedAfterWrite=knownUnchangedAfterWrite;
         }
     }
     interface Io extends KernelReadIo {
@@ -40,6 +40,10 @@ public final class CpuLimitTransaction {
     /** Automatic profiles authorize the target, not a stale discovery value.
      * Still validate the fresh live bounds and recheck both before writing. */
     static Result run(Io io, int policy, Limit limit, long expected, long requested, boolean dryRun, boolean automatic) {
+        return run(io,policy,limit,expected,requested,dryRun,automatic,()->true);
+    }
+    static Result run(Io io, int policy, Limit limit, long expected, long requested, boolean dryRun, boolean automatic,
+            java.util.function.BooleanSupplier stillCurrent) {
         if (policy < 0 || limit == null || expected <= 0 || requested <= 0)
             return result(Status.REJECTED, "Invalid request.", -1, requested, -1);
         String base = "/sys/devices/system/cpu/cpufreq/policy" + policy + "/";
@@ -76,6 +80,8 @@ public final class CpuLimitTransaction {
                         + ", rechecked min/max=" + checkedMin + "/" + checkedMax + " kHz.",
                         original, requested, limit == Limit.MIN ? checkedMin : checkedMax);
 
+            if(automatic && !stillCurrent.getAsBoolean())
+                return stale("Foreground changed before write; obsolete target cancelled.",original,requested,original);
             attempted = true;
             boolean written = io.write(target, requested);
             String other = base + (limit == Limit.MIN ? Limit.MAX.node : Limit.MIN.node);
@@ -88,9 +94,9 @@ public final class CpuLimitTransaction {
                 return result(Status.APPLIED, automatic && original!=expected?
                         "Write verified; live snapshot refreshed from "+expected+" to "+original+" kHz.":"Write verified.", original, requested, actual);
             if (actual == original)
-                return result(Status.REJECTED, written
+                return new Result(Status.REJECTED, written
                         ? "Shell accepted the write, but read-back stayed at the original value."
-                        : "Shell rejected the write; original value still verified.", original, requested, actual);
+                        : "Shell rejected the write; original value still verified.", original, requested, actual,false,true);
 
             // A rejected shell write followed by a different value may be an external
             // writer. We have no evidence that our command caused that change.
@@ -129,7 +135,7 @@ public final class CpuLimitTransaction {
     }
 
     private static Result stale(String detail,long original,long requested,long observed) {
-        return new Result(Status.REJECTED,detail,original,requested,observed,true);
+        return new Result(Status.REJECTED,detail,original,requested,observed,true,false);
     }
 
     private static Result result(Status status, String detail, long original, long requested, long observed) {

@@ -1519,7 +1519,7 @@ public final class MainActivity extends AppCompatActivity {
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++)
             options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000)
-                    + (ceiling > 0 && choices.get(i) > ceiling ? " • Above KGSL max" : "");
+                    + (ceiling > 0 && choices.get(i) > ceiling ? " • Above current KGSL limit" : "");
         final int initial=pendingIndex(GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),choices,currentIndex);
         final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
@@ -1536,7 +1536,7 @@ public final class MainActivity extends AppCompatActivity {
                     
                     if (requested != current && ceiling > 0 && requested > ceiling) {
                         new MaterialAlertDialogBuilder(this)
-                                .setTitle("Above reported KGSL maximum")
+                                .setTitle("Above current KGSL limit")
                                 .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
                                         + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
                                         + "HYDRA will not modify thermal or power-level controls.")
@@ -2961,7 +2961,7 @@ public final class MainActivity extends AppCompatActivity {
             if (item.key.startsWith(GpuLimitTransaction.PATH+"/") &&
                     (item.key.endsWith("/min_freq") || item.key.endsWith("/max_freq")) &&
                     !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(item.requested)))
-                display+="\nAbove reported KGSL maximum";
+                display+="\nAbove current KGSL limit";
             check.setText(display);
             check.setTextColor(color(R.color.hydra_on_surface));
             check.setPadding(0,dp(8),0,dp(8)); check.setChecked(true);

@@ -128,22 +128,29 @@ public final class RootController extends ViewModel {
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,false);
+        return runBatchInternal(snapshot,items,completion,false,()->true);
     }
 
     public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,true);
+        return runAutomaticBatch(snapshot,items,()->true,completion);
+    }
+    public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
+            java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completion) {
+        return runBatchInternal(snapshot,items,completion,true,stillCurrent);
     }
 
     private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
-            java.util.function.Consumer<Boolean> completion,boolean automatic) {
+            java.util.function.Consumer<Boolean> completion,boolean automatic,java.util.function.BooleanSupplier stillCurrent) {
         if (automaticMode!=automatic) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
+        automaticBatchCurrent=stillCurrent;
+        automaticSuperseded=false;
+        automaticCpuUnchangedConflict=false;
         automaticCpuStale=false;
         automaticCpuDrift=false;
         automaticCpuUnchanged=false;
@@ -157,6 +164,11 @@ public final class RootController extends ViewModel {
         return true;
     }
     private long batchStart;
+    private volatile java.util.function.BooleanSupplier automaticBatchCurrent=()->true;
+    private volatile boolean automaticSuperseded;
+    private volatile boolean automaticCpuUnchangedConflict;
+    public boolean wasAutomaticSuperseded(){return automaticSuperseded;}
+    public boolean hasAutomaticCpuUnchangedConflict(){return automaticCpuUnchangedConflict;}
     private volatile boolean automaticCpuStale;
     private volatile boolean automaticCpuDrift;
     private volatile boolean automaticCpuUnchanged;
@@ -165,6 +177,11 @@ public final class RootController extends ViewModel {
     public boolean canRetryAutomaticCpuStale() { return automaticCpuStale; }
     private java.util.function.Consumer<Boolean> batchCompletion;
     private void dispatchBatch(State current) {
+        if(automaticMode && !automaticBatchCurrent.getAsBoolean()){
+            automaticSuperseded=true;
+            batchLog.append("Foreground changed; cancel remaining batch steps.\n");
+            finishBatch(current,false);return;
+        }
         if (batchIndex>=batchItems.size()) {
             // One item already passed its transaction read-back and targeted refresh.
             if (batchItems.size()==1) finishBatch(current,true);
@@ -261,7 +278,19 @@ public final class RootController extends ViewModel {
                 !GpuLimitTransaction.PATH.concat("/max_freq").equals(key))return false;
         if(!com.hydra.kernelmanager.profiles.TuningProfile.valid(key,requested))return false;
         if(requested.equals(batchValue(snapshot,key)))return true;
-        return batchGpuFrequencyAllowed(snapshot,Long.parseLong(requested));
+        long value=Long.parseLong(requested);
+        if(batchGpuFrequencyAllowed(snapshot,value))return true;
+        // KGSL max_gpuclk can mirror the user-configured devfreq max.
+        // A selected profile authorizes a listed maximum step, not a change
+        // to thermal/power controls. Preserve independent KGSL restrictions.
+        if(!key.equals(GpuLimitTransaction.PATH+"/max_freq"))return false;
+        long ceiling=batchGpuCeiling(snapshot);
+        for(HardwareSnapshot.Device device:snapshot.gpu){
+            GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(device);
+            if(caps.supported() && caps.maxWritable && ceiling==caps.max &&
+                    caps.choices(GpuLimitTransaction.Limit.MAX).contains(value))return true;
+        }
+        return false;
     }
 
     /** An above-ceiling choice is permitted only if that advisory was reviewed and has not changed. */
@@ -365,6 +394,7 @@ public final class RootController extends ViewModel {
         android.util.Log.i("HydraPerf","Batch "+batchApplied+"/"+count+" in "+elapsed+" ms");
         java.util.function.Consumer<Boolean> completion=batchCompletion;
         batchCompletion=null;
+        automaticBatchCurrent=()->true;
         batchRunning=false; batchItems=null; batchLog=null;
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
         if (completion!=null) completion.accept(success && current.connected && current.snapshot!=null);
@@ -614,14 +644,16 @@ public final class RootController extends ViewModel {
         CpuRestoreHistory.Field field = limit == CpuLimitTransaction.Limit.MIN ?
                 CpuRestoreHistory.Field.MIN : CpuRestoreHistory.Field.MAX;
         final boolean automatic=automaticMode && batchRunning;
+        final java.util.function.BooleanSupplier stillCurrent=automatic?automaticBatchCurrent:()->true;
         String prefix = "CPU policy" + policy + " / " + limit.name() + ": ";
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false,automatic);
+                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false,automatic,stillCurrent);
                 if(automatic && result.status==CpuLimitTransaction.Status.UNCHANGED) automaticCpuUnchanged=true;
                 if(automatic && result.retryableBeforeWrite) automaticCpuStale=true;
+                if(automatic && result.knownUnchangedAfterWrite) automaticCpuUnchangedConflict=true;
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));
                 String detail = prefix + result.status + " — " + result.detail;

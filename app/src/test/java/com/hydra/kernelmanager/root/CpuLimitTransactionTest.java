@@ -160,4 +160,23 @@ public class CpuLimitTransactionTest {
         assertEquals(REJECTED,CpuLimitTransaction.run(io,7,MIN,1920000,2169600,false,true).status);
         assertEquals(0,io.writes);
     }
+
+    @Test public void obsoleteAutomaticTargetCancelsBeforeWriting() {
+        Fake io=new Fake();
+        CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MIN,633600,787200,false,true,()->false);
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.retryableBeforeWrite);
+        assertEquals(0,io.writes);
+    }
+    @Test public void unchangedReadbackIsDistinctFromUncertainWrite() {
+        Fake io=new Fake(){
+            @Override public boolean write(String path,long value){writes++;return true;}
+        };
+        CpuLimitTransaction.Result result=io.max(2054400,2169600,false).withTrace(" trace");
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.knownUnchangedAfterWrite);
+        assertFalse(result.retryableBeforeWrite);
+        Fake lost=new Fake();lost.loseReply=true;
+        assertFalse(lost.max(2054400,2169600,false).knownUnchangedAfterWrite);
+    }
 }

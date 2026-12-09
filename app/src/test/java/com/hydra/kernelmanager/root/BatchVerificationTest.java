@@ -78,4 +78,18 @@ public class BatchVerificationTest {
         assertTrue(RootController.automaticGpuTargetAllowed(snapshot,path+"/min_freq","873000000"));
         assertFalse(RootController.automaticGpuTargetAllowed(null,path+"/max_freq","1150000000"));
     }
+
+    @Test public void automaticGpuCanRaiseConfiguredMaxButNotIndependentCeiling() {
+        String p=GpuLimitTransaction.PATH;
+        String common="GPU\t"+p+"\tmin_freq\t362000000\n"+
+                "GPU\t"+p+"\tmax_freq\t510000000\n"+
+                "GPU\t"+p+"\tavailable_frequencies\t362000000 510000000 763000000 873000000\n"+
+                "GPU\t"+p+"\tmax_freq_writable\tyes\n";
+        HardwareSnapshot matching=HardwareSnapshot.parse(common+"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t510000000\n");
+        HardwareSnapshot independent=HardwareSnapshot.parse(common+"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t362000000\n");
+        assertTrue(RootController.automaticGpuTargetAllowed(matching,p+"/max_freq","763000000"));
+        assertFalse(RootController.automaticGpuTargetAllowed(matching,p+"/max_freq","800000000"));
+        assertFalse(RootController.automaticGpuTargetAllowed(independent,p+"/max_freq","763000000"));
+        assertFalse(RootController.automaticGpuTargetAllowed(matching,p+"/min_freq","763000000"));
+    }
 }

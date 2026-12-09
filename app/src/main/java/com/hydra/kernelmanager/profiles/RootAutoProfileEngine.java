@@ -17,7 +17,8 @@ final class RootAutoProfileEngine {
     private final Consumer<String> status;
     private AutoProfileConfig requested,loaded;
     private AutoProfilePlan plan;
-    private TuningProfile applied,desired;
+    private TuningProfile applied;
+    private volatile TuningProfile desired;
     private String foreground;
     private boolean inFlight,stopping,finished,owned;
     private String failure;
@@ -151,13 +152,23 @@ final class RootAutoProfileEngine {
             pause(target,"Incompatible setting: "+review.blocked.get(0));return;
         }
         if(review.changes.isEmpty()){verify(target);return;}
-        if(!root.runAutomaticBatch(snapshot,review.changes,success->{
+        if(!root.runAutomaticBatch(snapshot,review.changes,()->AutoProfilePlan.sameValues(target,desired),success->{
             if(!success){
                 RootController.State failed=root.state().getValue();
                 if(failed!=null)Log.w("HydraRootProfiles",failed.detail);
                 // Earlier entries may already have been written. Never assume the
                 // last verified profile still represents the kernel after a partial batch.
                 applied=null;
+                boolean readable=failed!=null && failed.connected && failed.snapshot!=null;
+                if(readable && (root.wasAutomaticSuperseded() || root.canRetryAutomaticCpuStale()
+                        || root.hasAutomaticCpuUnchangedConflict() || root.hasAutomaticCpuDrift())
+                        && !AutoProfilePlan.sameValues(target,desired)){
+                    Log.i("HydraRootProfiles","Obsolete profile stopped; reconcile latest foreground");
+                    staleRetries=0;inFlight=false;pump();return;
+                }
+                if(readable && root.hasAutomaticCpuUnchangedConflict()){
+                    pause(target,"CPU limit request did not take effect; read-back unchanged");return;
+                }
                 if(root.hasAutomaticCpuDrift()){
                     pause(target,"CPU limit overridden after verified write; other applied settings retained");return;
                 }
@@ -175,6 +186,7 @@ final class RootAutoProfileEngine {
                 }
                 inFlight=false;fail("Profile write failed; current values retained");return;
             }
+            if(!AutoProfilePlan.sameValues(target,desired)){applied=null;inFlight=false;pump();return;}
             verify(target);
         })){inFlight=false;fail("Profile batch rejected");}
     }
@@ -187,7 +199,9 @@ final class RootAutoProfileEngine {
                 }
                 fail("Profile verification failed; current values retained");return;
             }
-            staleRetries=0;applied=target;report("ACTIVE "+target.name);pump();
+            staleRetries=0;applied=target;
+            if(AutoProfilePlan.sameValues(target,desired))report("ACTIVE "+target.name);
+            pump();
         })){inFlight=false;fail("Verification rejected");}
     }
 }

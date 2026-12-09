@@ -375,15 +375,63 @@ public final class RootController extends ViewModel {
         if (current!=null && !current.busy && !current.connected) connect();
     }
 
+    private final java.util.EnumSet<HardwareSnapshot.Page> failedPages=
+            java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
+
     public void connect() {
-        submit("Loading hardware…", () -> {
+        failedPages.clear();
+        submit("Connecting…", () -> {
             RootSession.Result connected=session.connect();
             if (connected.status!=RootSession.Status.CONNECTED) return connected;
-            return session.scan();
+            return new RootSession.Result(RootSession.Status.CONNECTED,"Root connected.",HardwareSnapshot.empty());
         }, false);
     }
+
+    /** On-demand discovery is serialized with writes and never runs a background scan. */
+    public void ensurePage(HardwareSnapshot.Page page,boolean retry) {
+        State before=state.getValue();
+        if (page==null || before==null || before.busy || !before.connected || before.snapshot==null
+                || worker.isShutdown() || before.snapshot.loaded(page)) return;
+        if (!retry && failedPages.contains(page)) return;
+        failedPages.remove(page);
+        HardwareSnapshot baseline=before.snapshot;
+        state.setValue(new State("Loading…","Loading "+page+"…",true,true,baseline));
+        worker.execute(()->{
+            RootSession.Result result;
+            try {
+                result=session.discoverPage(baseline,page);
+                if (result.snapshot!=null) reconcileHistory(result.snapshot);
+                android.util.Log.i("HydraPerf",result.detail);
+            } catch (RuntimeException e) {
+                session.close();
+                result=new RootSession.Result(RootSession.Status.ERROR,"Page discovery failed.");
+            }
+            final RootSession.Result loaded=result;
+            mainHandler.post(()->{
+                if (worker.isShutdown()) return;
+                if (loaded.snapshot==null) failedPages.add(page);
+                State next=toState(loaded,baseline);
+                int removed=0;
+                // Discovery can add dependencies, but must not silently discard queued edits
+                // on unrelated pages. Rebind only if the target still has its reviewed baseline.
+                if (loaded.snapshot!=null && stagedSnapshot==baseline) {
+                    java.util.Iterator<java.util.Map.Entry<String,BatchItem>> it=staged.entrySet().iterator();
+                    while (it.hasNext()) {
+                        String key=it.next().getKey();
+                        if (!java.util.Objects.equals(batchValue(baseline,key),batchValue(loaded.snapshot,key))) {
+                            it.remove(); removed++;
+                        }
+                    }
+                    stagedSnapshot=loaded.snapshot;
+                } else if (!next.connected) clearStaged();
+                if (removed>0) next=new State(next.title,next.detail+"\nPending edits changed externally: "+removed,
+                        next.busy,next.connected,next.snapshot);
+                state.setValue(next);
+            });
+        });
+    }
     public void test() { submit("Testing…", session::test); }
-    public void scan() { submit("Scanning…", session::scan, false); }
+    public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {

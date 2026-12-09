@@ -10,7 +10,7 @@ import java.util.TreeSet;
 public final class SchedulingPresentation {
     private SchedulingPresentation() {}
     public static List<Integer> cpuList(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return Collections.emptyList();
+        if (raw == null || raw.length() > 8192 || raw.trim().isEmpty()) return Collections.emptyList();
         TreeSet<Integer> cpus = new TreeSet<>();
         for (String part : raw.trim().split(",", -1)) {
             if (!part.matches("[0-9]{1,4}(-[0-9]{1,4})?")) return Collections.emptyList();

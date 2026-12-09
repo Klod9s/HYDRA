@@ -101,6 +101,18 @@ public class SystemRestoreHistoryTest {
         h.observe(snapshot("140","40","15","8192","[none] bfq","512"));
         assertTrue(h.get(VM,DIRTY_RATIO).uncertain);
     }
+    @Test public void rejectedCompanionChangeInvalidatesBothRatiosEvenIfScanMatchesLater() {
+        SystemRestoreHistory h = new SystemRestoreHistory();
+        h.record(VM,DIRTY_RATIO,applied("20","30"));
+        h.record(VM,DIRTY_BACKGROUND_RATIO,applied("10","15"));
+        h.record(VM,SWAPPINESS,applied("150","140"));
+        h.record(VM,DIRTY_RATIO,new SystemTuningTransaction.Result(REJECTED,"","30","40","30",true));
+        h.observe(snapshot("140","30","15","0","[none] bfq","512"));
+        assertTrue(h.get(VM,DIRTY_RATIO).uncertain);
+        assertTrue(h.get(VM,DIRTY_BACKGROUND_RATIO).uncertain);
+        assertFalse(h.get(VM,SWAPPINESS).uncertain);
+    }
+
     @Test public void rejectedWritesDoNotCreateHistoryButDetectedDriftInvalidates() {
         SystemRestoreHistory h = new SystemRestoreHistory();
         h.record(VM,SWAPPINESS,new SystemTuningTransaction.Result(REJECTED,"","150","140","150"));

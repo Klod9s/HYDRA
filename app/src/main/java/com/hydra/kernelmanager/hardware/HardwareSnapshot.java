@@ -21,6 +21,8 @@ public final class HardwareSnapshot {
 
     public final List<Device> cpu, gpu, memory, storage, scheduling;
     public final long capturedAtMillis;
+    public final long lastRefreshMillis;
+    public final Map<String,Long> sectionRefreshMillis;
 
     private HardwareSnapshot(Map<String, Map<String, Map<String, String>>> groups) {
         cpu = devices(groups.get("CPU"));
@@ -29,6 +31,64 @@ public final class HardwareSnapshot {
         storage = devices(groups.get("IO"));
         scheduling = devices(groups.get("SCHED"));
         capturedAtMillis = System.currentTimeMillis();
+        lastRefreshMillis = capturedAtMillis;
+        Map<String,Long> times = new LinkedHashMap<>();
+        for (String group : new String[]{"CPU","GPU","MEM","IO","SCHED"}) times.put(group,capturedAtMillis);
+        sectionRefreshMillis = Collections.unmodifiableMap(times);
+    }
+
+    private HardwareSnapshot(HardwareSnapshot previous, HardwareSnapshot fresh,
+            String scope, String path) {
+        cpu = scope.equals("CPU") || scope.equals("WALT") ? fresh.cpu : previous.cpu;
+        gpu = scope.equals("GPU") ? fresh.gpu : previous.gpu;
+        memory = scope.equals("VM") ? replace(previous.memory,fresh.memory,"/proc/sys/vm",false) :
+                scope.equals("SYSTEM") ? fresh.memory : previous.memory;
+        storage = scope.equals("IO") ? replace(previous.storage,fresh.storage,path,false) :
+                scope.equals("SYSTEM") ? fresh.storage : previous.storage;
+        List<Device> sched = previous.scheduling;
+        if (scope.equals("CPU") || scope.equals("WALT"))
+            sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu/cpufreq/",true);
+        if (scope.equals("CPUSET")) {
+            sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu",false);
+            sched = replace(sched,fresh.scheduling,"/dev/cpuset",true);
+        }
+        if (scope.equals("UCLAMP")) sched = replace(sched,fresh.scheduling,"/dev/cpuctl",true);
+        scheduling = sched;
+        capturedAtMillis = previous.capturedAtMillis;
+        lastRefreshMillis = fresh.lastRefreshMillis;
+        Map<String,Long> times = new LinkedHashMap<>(previous.sectionRefreshMillis);
+        // Only full-category reads update category timestamps; partial reads do not imply
+        // that the remaining nodes in a category were refreshed.
+        if (scope.equals("CPU") || scope.equals("WALT")) times.put("CPU",lastRefreshMillis);
+        if (scope.equals("GPU")) times.put("GPU",lastRefreshMillis);
+        if (scope.equals("SYSTEM")) { times.put("MEM",lastRefreshMillis); times.put("IO",lastRefreshMillis); }
+        sectionRefreshMillis = Collections.unmodifiableMap(times);
+    }
+
+    private static boolean matches(String value,String path,boolean prefix) {
+        return path!=null && (value.equals(path) || (prefix && value.startsWith(path.endsWith("/")?path:path+"/")));
+    }
+
+    private static List<Device> replace(List<Device> previous,List<Device> fresh,String path,boolean prefix) {
+        Map<String,Device> replacements=new LinkedHashMap<>();
+        for (Device d:fresh) if (matches(d.path,path,prefix)) replacements.put(d.path,d);
+        List<Device> out=new ArrayList<>();
+        for (Device d:previous) {
+            if (!matches(d.path,path,prefix)) out.add(d);
+            else {
+                Device next=replacements.remove(d.path);
+                if (next!=null) out.add(d.fields.equals(next.fields)?d:next);
+            }
+        }
+        out.addAll(replacements.values());
+        return Collections.unmodifiableList(out);
+    }
+
+    /** Merge only actually read scopes. Missing nodes in the refreshed scope disappear. */
+    public HardwareSnapshot refreshed(HardwareSnapshot fresh,String scope,String path) {
+        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP").contains(scope))
+            throw new IllegalArgumentException("Invalid refresh scope");
+        return new HardwareSnapshot(this,fresh,scope,path);
     }
 
     private static List<Device> devices(Map<String, Map<String, String>> items) {

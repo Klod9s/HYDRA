@@ -29,16 +29,18 @@ public final class DiscoveryCommands {
             "[ \"$(readlink -f \"$p\")\" = \"$(readlink -f /sys/class/kgsl/kgsl-3d0/devfreq)\" ]; then continue; fi; " +
             "emit GPU \"$p\" interface devfreq; fields GPU \"$p\" name governor available_governors " +
             "available_frequencies min_freq max_freq cur_freq;; esac; done; :";
-    public static final String SYSTEM = HELPERS +
+    private static final String MEMINFO = HELPERS +
             "if meminfo=$(/system/bin/cat /proc/meminfo 2>/dev/null); then printf '%s\\n' \"$meminfo\" | " +
             "while read -r k v unit rest; do case \"$k\" in " +
-            "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done; fi; " +
+            "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done; fi; " ;
+    private static final String MEMORY = MEMINFO +
             // Integer proc sysctls can return EOF after the first short read.
             "for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; do " +
             "if v=$(/system/bin/cat \"/proc/sys/vm/$k\" 2>/dev/null); then " +
             "[ -n \"$v\" ] && emit MEM /proc/sys/vm \"$k\" \"$v\"; fi; done; " +
             "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"/proc/sys/vm/$k\" ]; then v=yes; else v=no; fi; " +
-            "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " +
+            "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " ;
+    private static final String ZRAM_NODES = HELPERS +
             "if swaps=$(/system/bin/cat /proc/swaps 2>/dev/null); then " +
             "printf '%s\\n' \"$swaps\" | (i=0; while IFS= read -r row; do " +
             "emit MEM /proc/swaps row_$i \"$row\"; i=$((i+1)); done; " +
@@ -49,7 +51,8 @@ public final class DiscoveryCommands {
             "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
             "[ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in disksize comp_algorithm; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
-            "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; done; " +
+            "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; done; " ;
+    private static final String STORAGE = HELPERS +
             "for p in /sys/block/*; do [ -d \"$p/queue\" ] || continue; case \"$p\" in " +
             "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
             "emit IO \"$p\" interface block; p=\"$p/queue\"; " +
@@ -58,6 +61,8 @@ public final class DiscoveryCommands {
             "[ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in scheduler read_ahead_kb; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit IO \"$p\" \"$k\"_writable \"$v\"; done; done; :";
+    private static final String ZRAM = MEMINFO + ZRAM_NODES;
+    public static final String SYSTEM = MEMORY + ZRAM_NODES + STORAGE;
 
     // Read complete node values with the same reader used by system transactions.
     private static final String SCHED_HELPERS = HELPERS +
@@ -135,6 +140,24 @@ public final class DiscoveryCommands {
             "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; :";
     private static final String TOPOLOGY_REFRESH = SCHED_HELPERS +
             "sched_fields /sys/devices/system/cpu possible present online offline; :";
+
+    /** First visit reads only the active page and its required dependencies. */
+    public static String[] pageBatches(HardwareSnapshot.Page page) {
+        switch (page) {
+            case CPU: return new String[]{CPU};
+            case GPU: return new String[]{GPU};
+            case CPUSET: return new String[]{TOPOLOGY_REFRESH,groupBatch("/dev/cpuset"),CPUSET_ACCESS};
+            case UCLAMP: return new String[]{groupBatch("/dev/cpuctl"),UCLAMP_ACCESS};
+            case GOVERNOR: return new String[]{CPU,SCHED_POLICIES};
+            case ADVANCED: return new String[]{SCHED_GLOBAL,groupBatch("/dev/cpuset"),groupBatch("/dev/cpuctl"),
+                    groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
+                    groupBatch("/sys/fs/cgroup/cpu"),SCHED_POLICIES};
+            case MEMORY: return new String[]{MEMORY+":"};
+            case ZRAM: return new String[]{ZRAM+":"};
+            case STORAGE: return new String[]{STORAGE};
+            default: throw new IllegalArgumentException("Unknown discovery page");
+        }
+    }
 
     /** Only fixed scopes or strictly validated block queue paths are accepted. */
     public static String[] refreshBatches(String scope,String path) {

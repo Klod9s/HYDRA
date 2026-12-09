@@ -341,7 +341,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private boolean stageOrApply(HardwareSnapshot snapshot,String key,String from,String to,RootController.BatchAction action) {
         if (!rootController.isStaging()) return action.run(rootController,snapshot);
-        boolean accepted=rootController.stage(snapshot,new RootController.BatchItem(key,key+"\n"+from+" → "+to,action));
+        boolean accepted=rootController.stage(snapshot,new RootController.BatchItem(key,key+"\n"+from+" → "+to,to,action));
         if (accepted) {
             updateHeader(rootController.state().getValue());
             Toast.makeText(this,"Change staged — not applied",Toast.LENGTH_SHORT).show();
@@ -637,7 +637,7 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selectedIndex[0]);
                     if (requested.equals(current)) return;
-                    if (!stageOrApply(snapshot,"CPU policy"+policy+"/governor",current,requested,(c,fresh)->c.applyCpuGovernor(fresh,policy,current,requested)))
+                    if (!stageOrApply(snapshot,GovernorTunableTransaction.ROOT+"policy"+policy+"/scaling_governor",current,requested,(c,fresh)->c.applyCpuGovernor(fresh,policy,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 })
                 .create();
@@ -674,7 +674,7 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     long requested = choices.values.get(selectedIndex[0]);
                     if (requested == choices.current) return;
-                    boolean accepted = stageOrApply(snapshot,"CPU policy"+choices.policy+"/"+limit,Long.toString(choices.current),Long.toString(requested),(c,fresh)->c.applyCpuLimit(fresh,choices.policy,limit,choices.current,requested));
+                    boolean accepted = stageOrApply(snapshot,GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"),Long.toString(choices.current),Long.toString(requested),(c,fresh)->c.applyCpuLimit(fresh,choices.policy,limit,choices.current,requested));
                     if (!accepted) Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 })
                 .create();
@@ -840,7 +840,7 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selectedIndex[0]);
                     if (requested.equals(current)) return;
-                    if (!stageOrApply(snapshot,"GPU/governor",current,requested,(c,fresh)->c.applyGpuGovernor(fresh,current,requested)))
+                    if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+"/governor",current,requested,(c,fresh)->c.applyGpuGovernor(fresh,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
@@ -908,7 +908,12 @@ public final class MainActivity extends AppCompatActivity {
 
     private void submitGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Limit limit,
             long current, long requested) {
-        if (!stageOrApply(snapshot,"GPU/"+limit,Long.toString(current),Long.toString(requested),(c,fresh)->c.applyGpuLimit(fresh,limit,current,requested)))
+        if (rootController.isStaging() && !RootController.batchGpuFrequencyAllowed(snapshot,requested)) {
+            Toast.makeText(this,"Above-ceiling GPU changes must be applied individually.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean staging=rootController.isStaging();
+        if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),Long.toString(current),Long.toString(requested),(c,fresh)->(!staging || RootController.batchGpuFrequencyAllowed(fresh,requested)) && c.applyGpuLimit(fresh,limit,current,requested)))
             Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
     }
 

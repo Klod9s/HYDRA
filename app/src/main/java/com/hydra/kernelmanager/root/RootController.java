@@ -600,8 +600,10 @@ public final class RootController extends ViewModel {
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
                     HardwareSnapshot.Device group=CpusetTransaction.find(next,path);
                     if (group==null || !requested.equals(UclampTransaction.normalize(setting,group.value(setting.node)))
-                            || !companion.equals(UclampTransaction.normalize(other,group.value(other.node))))
+                            || !companion.equals(UclampTransaction.normalize(other,group.value(other.node)))) {
+                        schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                         detail+="\nClamp state changed after verification.";
+                    }
                 }
                 if (result.status==CpuLimitTransaction.Status.UNCERTAIN) {
                     next=null;

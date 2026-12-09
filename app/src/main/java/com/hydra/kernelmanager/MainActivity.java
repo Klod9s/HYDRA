@@ -70,7 +70,6 @@ public final class MainActivity extends AppCompatActivity {
     private MaterialButton groupsButton, logsButton;
     private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab;
     private LinearLayout floatingActions;
-    private TextView headerStatus;
     private String lastOperationDetail;
     private RootController.State previousState;
     private int renderGeneration;
@@ -198,9 +197,6 @@ public final class MainActivity extends AppCompatActivity {
         header.setPadding(dp(20), dp(10), dp(12), dp(8));
         LinearLayout brand = vertical();
         brand.addView(label("HYDRA", 26, R.color.hydra_primary, true));
-        headerStatus = label("KERNEL MANAGER / DEV BUILD", 11, R.color.hydra_muted, true);
-        brand.addView(headerStatus);
-        headerStatus.setVisibility(View.GONE);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
         groupsButton = headerAction(header, "Groups", "Open group navigation", this::showGroupNavigation);
         logsButton = headerAction(header, "Logs ⌄", "Show last operation details", this::showOperationLog);
@@ -386,8 +382,6 @@ public final class MainActivity extends AppCompatActivity {
         Map<String,String> pendingValues=new java.util.HashMap<>();
         for (RootController.BatchItem item:pending) pendingValues.put(item.key,item.requested);
         updatePendingLabels(content,pendingValues);
-        headerStatus.setText("Working…");
-        headerStatus.setVisibility(state!=null && state.busy?View.VISIBLE:View.GONE);
     }
 
     private void onRootStateChanged(RootController.State state) {
@@ -631,6 +625,8 @@ public final class MainActivity extends AppCompatActivity {
         body.setPadding(dp(20),dp(4),dp(20),0);
         String note="A failed setting stops the batch; earlier changes remain.";
         if (restore) note+=" Originals are session-only.";
+        else if (items.stream().anyMatch(item->item.key.startsWith("/dev/cpuset/")))
+            note+=" CPU masks affect every task in the selected group.";
         if (!restore) note+=" Unselected edits are discarded.";
         else if (!rootController.stagedItems().isEmpty()) note+=" Restoring will discard pending edits.";
         body.addView(label(note,13,R.color.hydra_muted,false));
@@ -776,7 +772,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showCpu(List<HardwareSnapshot.Device> devices) {
         if (devices.isEmpty()) {
-            card("CPU", "Not exposed", "No matching readable CPU policy.");
+            card("CPU", "Unavailable", "");
             return;
         }
         for (HardwareSnapshot.Device d : devices) {
@@ -785,7 +781,7 @@ public final class MainActivity extends AppCompatActivity {
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             metric(body, "Cores", d.value("related_cpus"));
-            metric(body, "Current", freq(d, "scaling_cur_freq", 1000));
+            metric(body, "Current (snapshot)", freq(d, "scaling_cur_freq", 1000));
             addCpuControls(body, d);
             details(body, java.util.Collections.singletonList(d));
         }
@@ -819,8 +815,6 @@ public final class MainActivity extends AppCompatActivity {
                     field == CpuRestoreHistory.Field.MAX ? "scaling_max_freq" : "scaling_governor";
             String name = field == CpuRestoreHistory.Field.MIN ? "Minimum" :
                     field == CpuRestoreHistory.Field.MAX ? "Maximum" : "Governor";
-            String original = field == CpuRestoreHistory.Field.GOVERNOR ? entry.original :
-                    HardwarePresentation.frequency(entry.original, 1000);
             String actual = d.value(node);
             boolean allowed = entry.canRestore(actual);
             boolean supported = false;
@@ -932,7 +926,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showGpu(List<HardwareSnapshot.Device> devices) {
         if (devices.isEmpty()) {
-            card("GPU", "Not exposed", "No matching readable GPU interface.");
+            card("GPU", "Unavailable", "");
             return;
         }
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
@@ -961,7 +955,7 @@ public final class MainActivity extends AppCompatActivity {
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             if (kgsl != null) {
-                metric(body, "Current", freq(kgsl, "gpuclk", 1000000));
+                metric(body, "Current (snapshot)", freq(kgsl, "gpuclk", 1000000));
                 metric(body, "KGSL reported maximum", freq(kgsl, "max_gpuclk", 1000000));
 
             }
@@ -1000,14 +994,6 @@ public final class MainActivity extends AppCompatActivity {
             if (entry == null) continue;
             String name = field == CpuRestoreHistory.Field.MIN ? "Minimum" :
                     field == CpuRestoreHistory.Field.MAX ? "Maximum" : "Governor";
-            String original = field == CpuRestoreHistory.Field.GOVERNOR ? entry.original :
-                    HardwarePresentation.frequency(entry.original, 1000000);
-            boolean above = false;
-            if (field != CpuRestoreHistory.Field.GOVERNOR && ceiling > 0) {
-                try { above = Long.parseLong(entry.original) > ceiling; }
-                catch (NumberFormatException ignored) {}
-            }
-            final boolean aboveCeiling = above;
             boolean allowed = GpuRestoreHistory.eligible(device, field, entry);
 
             if (!allowed) {
@@ -1139,12 +1125,6 @@ public final class MainActivity extends AppCompatActivity {
             Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
     }
 
-    private String accessLabel(HardwareSnapshot.Device d, String key) {
-        String value = d.value(key);
-        return "yes".equals(value) ? "Writable probe passed" :
-                "no".equals(value) ? "Not writable" : "Unavailable";
-    }
-
     private void showScheduling(HardwareSnapshot data) {
         if (data.scheduling.isEmpty()) return;
         heading("Scheduling","");
@@ -1202,8 +1182,6 @@ public final class MainActivity extends AppCompatActivity {
                 case UP_RATE: name="Up rate limit"; break;
                 default: name="Down rate limit"; break;
             }
-            String original=field.clamp!=null?UclampTransaction.display(field.clamp,entry.original)
-                    :field.walt!=null?GovernorTunableTransaction.display(field.walt,entry.original):entry.original;
             boolean eligible=SchedulingRestoreHistory.eligible(snapshot,d,field,entry);
 
             if (!eligible) {
@@ -1359,7 +1337,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showSystem(HardwareSnapshot data) {
-        if (data.memory.isEmpty()) card("Memory", "Not exposed", "No matching readable memory interface.");
+        if (data.memory.isEmpty()) card("Memory", "Unavailable", "");
         for (HardwareSnapshot.Device d : data.memory) {
             String title="/proc/meminfo".equals(d.path)?"Memory & swap":
                     "/proc/sys/vm".equals(d.path)?"Virtual memory":
@@ -1391,7 +1369,7 @@ public final class MainActivity extends AppCompatActivity {
             }
             details(body, java.util.Collections.singletonList(d));
         }
-        if (data.storage.isEmpty()) card("Storage", "Not exposed", "No matching readable block devices.");
+        if (data.storage.isEmpty()) card("Storage", "Unavailable", "");
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
                 HardwarePresentation.group(data.storage, "/queue").entrySet()) {
             String title="Storage / "+basename(group.getKey());
@@ -1496,15 +1474,13 @@ public final class MainActivity extends AppCompatActivity {
             CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
             if (entry == null) continue;
             String name;
-            String suffix = "";
             switch (setting) {
                 case SWAPPINESS: name = "Swappiness"; break;
-                case DIRTY_RATIO: name = "Dirty ratio"; suffix = "%"; break;
-                case DIRTY_BACKGROUND_RATIO: name = "Dirty background ratio"; suffix = "%"; break;
+                case DIRTY_RATIO: name = "Dirty ratio"; break;
+                case DIRTY_BACKGROUND_RATIO: name = "Dirty background ratio"; break;
                 case SCHEDULER: name = "I/O scheduler"; break;
-                default: name = "Read-ahead"; suffix = " KiB"; break;
+                default: name = "Read-ahead"; break;
             }
-            String original = entry.original + suffix;
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
 
             if (!eligible) {
@@ -1602,19 +1578,8 @@ public final class MainActivity extends AppCompatActivity {
         if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
     }
 
-    private void systemCompatibility(LinearLayout body, HardwareSnapshot.Device device, String name,
-            SystemTuningTransaction.Setting setting) {
-        metric(body, name + " node access", accessLabel(device, setting.node + "_writable"));
-        metric(body, name + " tuning compatibility",
-                SystemTuningTransaction.canEdit(device, setting) ? "Supported" : "Read-only");
-    }
-
     private String freq(HardwareSnapshot.Device device, String key, long divisor) {
         return HardwarePresentation.frequency(device.value(key), divisor);
-    }
-
-    private String percent(String value) {
-        return "Unavailable".equals(value) ? value : value + "%";
     }
 
     private String basename(String path) { return path.substring(path.lastIndexOf('/') + 1); }

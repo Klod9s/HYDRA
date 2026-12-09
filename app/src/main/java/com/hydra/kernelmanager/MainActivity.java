@@ -19,6 +19,7 @@ import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.GpuGovernorTransaction;
 import com.hydra.kernelmanager.root.GpuRestoreHistory;
 import com.hydra.kernelmanager.root.SystemTuningTransaction;
+import com.hydra.kernelmanager.root.SystemRestoreHistory;
 import com.hydra.kernelmanager.root.ZramTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
@@ -165,7 +166,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K4.4 / 0.4.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K4.5 / 0.4.4-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -668,7 +669,8 @@ public final class MainActivity extends AppCompatActivity {
                 addMemoryControl(body, data, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS, "");
                 addMemoryControl(body, data, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO, "%");
                 addMemoryControl(body, data, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO, "%");
-                body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground. Changes are manual; no automatic restoration yet.",
+                addSystemRestoreControls(body, data, d, false);
+                body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground.",
                         13, R.color.hydra_muted, false));
                 RootController.State memoryState = rootController.state().getValue();
                 if (memoryState != null && memoryState.detail.startsWith("Memory / "))
@@ -705,7 +707,8 @@ public final class MainActivity extends AppCompatActivity {
                 else {
                     addStorageControl(body, data, d, "I/O scheduler", SystemTuningTransaction.Setting.SCHEDULER, "");
                     addStorageControl(body, data, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD, " KiB");
-                    body.addView(label("Changes apply only to this queue. Record original values before editing.",
+                    addSystemRestoreControls(body, data, d, true);
+                    body.addView(label("Changes apply only to this queue.",
                             13, R.color.hydra_muted, false));
                     RootController.State storageState = rootController.state().getValue();
                     if (storageState != null && storageState.detail.startsWith("Storage / " + d.path + " / "))
@@ -791,6 +794,59 @@ public final class MainActivity extends AppCompatActivity {
                 }).create();
         dialog.show();
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+    }
+
+    private void addSystemRestoreControls(LinearLayout body, HardwareSnapshot snapshot,
+            HardwareSnapshot.Device device, boolean storage) {
+        RootController.State state = rootController.state().getValue();
+        boolean headingAdded = false;
+        for (SystemTuningTransaction.Setting setting : SystemTuningTransaction.Setting.values()) {
+            boolean isStorage = setting == SystemTuningTransaction.Setting.SCHEDULER
+                    || setting == SystemTuningTransaction.Setting.READ_AHEAD;
+            if (isStorage != storage) continue;
+            CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
+            if (entry == null) continue;
+            if (!headingAdded) {
+                TextView heading = label("Restore original values", 14, R.color.hydra_primary, true);
+                heading.setPadding(0, dp(10), 0, dp(4));
+                body.addView(heading);
+                headingAdded = true;
+            }
+            String name;
+            String suffix = "";
+            switch (setting) {
+                case SWAPPINESS: name = "Swappiness"; break;
+                case DIRTY_RATIO: name = "Dirty ratio"; suffix = "%"; break;
+                case DIRTY_BACKGROUND_RATIO: name = "Dirty background ratio"; suffix = "%"; break;
+                case SCHEDULER: name = "I/O scheduler"; break;
+                default: name = "Read-ahead"; suffix = " KiB"; break;
+            }
+            String original = entry.original + suffix;
+            boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
+            MaterialButton button = choice(body, "Restore " + name + "  •  " + original, false, () ->
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Restore " + name + "?")
+                            .setMessage("Restore " + device.path + "/" + setting.node + " to "
+                                    + original + "? Only this setting will be written.")
+                            .setNegativeButton("Cancel", null)
+                            .setPositiveButton("Restore", (dialog, which) -> {
+                                if (!rootController.restoreSystemValue(snapshot, device.path, setting, entry))
+                                    Toast.makeText(this, "State changed. Scan and check the current value.",
+                                            Toast.LENGTH_SHORT).show();
+                            }).show());
+            button.setEnabled(state != null && state.connected && !state.busy
+                    && state.snapshot == snapshot && eligible);
+            if (!eligible) {
+                String actual = SystemTuningTransaction.currentValue(device, setting);
+                String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked."
+                        : !entry.canRestore(actual) ? "Current value differs from the last verified HYDRA write."
+                        : "Original value is unavailable or incompatible with the current mode, companion ratio, or node access.";
+                body.addView(label(reason, 13, R.color.hydra_muted, false));
+            }
+        }
+        if (headingAdded)
+            body.addView(label("Originals are kept in memory for this app session only.",
+                    12, R.color.hydra_muted, false));
     }
 
     private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
@@ -915,7 +971,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.4.3-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.4.4-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -980,7 +1036,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.4.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.4.4-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

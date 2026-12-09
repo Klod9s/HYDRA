@@ -34,7 +34,7 @@ public final class RootController extends ViewModel {
         return t;
     });
     private final MutableLiveData<State> state = new MutableLiveData<>(
-            new State("Not connected", "Root is requested only when you press Connect.", false, false));
+            new State("Not connected", "HYDRA connects to root when opened.", false, false));
 
     public LiveData<State> state() { return state; }
 
@@ -376,7 +376,7 @@ public final class RootController extends ViewModel {
     }
 
     public void connect() {
-        submit("Connecting…", () -> {
+        submit("Loading hardware…", () -> {
             RootSession.Result connected=session.connect();
             if (connected.status!=RootSession.Status.CONNECTED) return connected;
             return session.scan();

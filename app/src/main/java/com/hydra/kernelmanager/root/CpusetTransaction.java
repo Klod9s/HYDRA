@@ -20,7 +20,7 @@ public final class CpusetTransaction {
     }
     private CpusetTransaction() {}
     public static boolean supported(String path) {
-        return path != null && path.matches("/dev/cpuset/(top-app|foreground|background|system-background)");
+        return path != null && path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)");
     }
     public static String canonical(List<Integer> cpus) {
         if (cpus == null || cpus.isEmpty()) return "";
@@ -51,7 +51,7 @@ public final class CpusetTransaction {
         return mask != null && !mask.isEmpty() && mask.equals(normalize(mask));
     }
     private static int minimum(String path) {
-        return (ROOT+"/top-app").equals(path) || (ROOT+"/foreground").equals(path) ? 2 : 1;
+        return (ROOT+"/top-app").equals(path) || (ROOT+"/foreground").equals(path) || (ROOT+"/restricted").equals(path) ? 2 : 1;
     }
     public static HardwareSnapshot.Device find(HardwareSnapshot snapshot,String path) {
         if (snapshot != null) for (HardwareSnapshot.Device d : snapshot.scheduling)

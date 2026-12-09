@@ -2089,56 +2089,166 @@ public final class MainActivity extends AppCompatActivity {
 
     private void chooseAssignedApp(TuningProfile profile) {
         if (!profile.device.equals(profileDevice())) return;
-        Map<String,String> apps=launcherApps();
-        Map<String,String> current=assignments().list();
-        List<String> packages=new java.util.ArrayList<>(apps.keySet());
-        packages.sort(java.util.Comparator.comparing((String p)->apps.get(p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
-        if (packages.isEmpty()) {
-            Toast.makeText(this,"No launchable apps found",Toast.LENGTH_SHORT).show(); return;
-        }
-        String[] names=new String[packages.size()];
-        for (int i=0;i<names.length;i++) {
-            String pkg=packages.get(i),id=current.get(pkg);
-            names[i]=apps.get(pkg)+"\n"+pkg+(profile.id.equals(id)?" • Assigned":id!=null?" • Other profile":"");
-        }
-        new MaterialAlertDialogBuilder(this).setTitle("Assign "+profile.name)
-                .setItems(names,(d,i)->confirmAssignment(profile,packages.get(i),apps.get(packages.get(i))))
-                .setNegativeButton("Back",(d,w)->showProfileActions(profile)).show();
+        try {
+            Map<String,String> apps=launcherApps();
+            Map<String,String> reviewed=assignments().list();
+            Map<String,String> profileNames=new java.util.HashMap<>();
+            for (TuningProfile saved:profiles().list()) profileNames.put(saved.id,saved.name);
+            java.util.Set<String> selectedApps=new java.util.HashSet<>();
+            for (Map.Entry<String,String> entry:reviewed.entrySet()) {
+                if (profile.id.equals(entry.getValue())) {
+                    selectedApps.add(entry.getKey());
+                    // Allow users to remove assignments for uninstalled apps.
+                    apps.putIfAbsent(entry.getKey(),entry.getKey());
+                }
+            }
+            List<String> packages=new java.util.ArrayList<>(apps.keySet());
+            packages.sort(java.util.Comparator.comparing((String p)->apps.get(p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
+            LinearLayout body=vertical();
+            body.setPadding(dp(20),dp(8),dp(20),0);
+            com.google.android.material.textfield.TextInputLayout searchBox=new com.google.android.material.textfield.TextInputLayout(this);
+            searchBox.setHint("Search apps");
+            com.google.android.material.textfield.TextInputEditText search=new com.google.android.material.textfield.TextInputEditText(this);
+            search.setSingleLine(true);
+            searchBox.addView(search,new LinearLayout.LayoutParams(-1,-2));
+            body.addView(searchBox);
+            TextView count=label("",13,R.color.hydra_muted,false);
+            count.setPadding(0,dp(8),0,dp(4)); body.addView(count);
+            android.widget.ListView list=new android.widget.ListView(this);
+            list.setDivider(null);
+            list.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
+            body.addView(list,new LinearLayout.LayoutParams(-1,dp(320)));
+            List<String> visible=new java.util.ArrayList<>();
+            // Native list recycling avoids inflating a checkbox for every installed app.
+            android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(
+                    this,android.R.layout.simple_list_item_multiple_choice,visible) {
+                @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
+                    android.widget.CheckedTextView row=(android.widget.CheckedTextView)super.getView(position,convertView,parent);
+                    String pkg=getItem(position);
+                    String other=reviewed.get(pkg);
+                    String text=apps.get(pkg)+"\n"+pkg;
+                    if (other!=null && !profile.id.equals(other))
+                        text+=" • "+profileNames.getOrDefault(other,"Other profile");
+                    row.setText(text);
+                    row.setTextColor(color(R.color.hydra_on_surface));
+                    row.setTextSize(14);
+                    row.setMinHeight(dp(60));
+                    row.setPadding(dp(8),dp(8),dp(8),dp(8));
+                    row.setChecked(selectedApps.contains(pkg));
+                    return row;
+                }
+            };
+            adapter.setNotifyOnChange(false);
+            list.setAdapter(adapter);
+            Runnable refreshCount=()->count.setText(selectedApps.size()+" selected");
+            Runnable filter=()->{
+                String q=search.getText()==null?"":search.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+                visible.clear();
+                for (String pkg:packages)
+                    if (apps.get(pkg).toLowerCase(java.util.Locale.ROOT).contains(q) ||
+                            pkg.toLowerCase(java.util.Locale.ROOT).contains(q)) visible.add(pkg);
+                list.clearChoices();
+                adapter.notifyDataSetChanged();
+                for (int i=0;i<visible.size();i++) list.setItemChecked(i,selectedApps.contains(visible.get(i)));
+                refreshCount.run();
+            };
+            list.setOnItemClickListener((parent,view,position,id)->{
+                String pkg=visible.get(position);
+                if (list.isItemChecked(position)) selectedApps.add(pkg); else selectedApps.remove(pkg);
+                refreshCount.run();
+            });
+            search.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence text,int start,int count,int after) {}
+                @Override public void onTextChanged(CharSequence text,int start,int before,int count) { filter.run(); }
+                @Override public void afterTextChanged(android.text.Editable text) {}
+            });
+            filter.run();
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                    .setTitle(profile.name+" · Select apps")
+                    .setView(body).setNegativeButton("Cancel",(d,w)->showAppProfiles())
+                    .setNeutralButton("Launch app",(d,w)->showProfileLaunchApps(profile))
+                    .setPositiveButton("Done",null).create();
+            dialog.show();
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
+                    .setEnabled(reviewed.containsValue(profile.id));
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+                java.util.Set<String> chosen=new java.util.HashSet<>(selectedApps);
+                int moved=0;
+                for (String pkg:chosen) {
+                    String previous=reviewed.get(pkg);
+                    if (previous!=null && !profile.id.equals(previous)) moved++;
+                }
+                Runnable save=()->{
+                    try {
+                        boolean stillExists=false;
+                        for (TuningProfile p:profiles().list())
+                            if (p.id.equals(profile.id) && p.device.equals(profileDevice())) stillExists=true;
+                        if (!stillExists || !assignments().replaceMembership(profile.id,reviewed,chosen)) {
+                            Toast.makeText(this,"Assignments changed. Reopen the picker.",Toast.LENGTH_LONG).show();
+                            dialog.dismiss(); showAppProfiles(); return;
+                        }
+                        dialog.dismiss(); showAppProfiles();
+                    } catch(RuntimeException e) { profileError(e); }
+                };
+                if (moved==0) save.run();
+                else new MaterialAlertDialogBuilder(this).setTitle("Move "+moved+" app(s)?")
+                        .setMessage("These apps will use "+profile.name+" instead of their previous profiles.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Move",(d,w)->save.run()).show();
+            });
+        } catch(RuntimeException e) { profileError(e); }
     }
 
-    private void confirmAssignment(TuningProfile profile,String pkg,String name) {
-        String previous=assignments().list().get(pkg);
-        if (profile.id.equals(previous)) { showAppProfiles(); return; }
-        new MaterialAlertDialogBuilder(this).setTitle("Assign to "+name+"?")
-                .setMessage((previous==null?"":"Replaces the existing assignment. ")+"No kernel settings will be changed.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Assign",(d,w)->{
-                    try {
-                        if (assignments().assign(pkg,profile.id)) showAppProfiles();
-                        else Toast.makeText(this,"Could not save assignment",Toast.LENGTH_SHORT).show();
-                    } catch(RuntimeException e) { profileError(e); }
-                }).show();
+    private void showProfileLaunchApps(TuningProfile profile) {
+        try {
+            Map<String,String> apps=launcherApps();
+            List<String> packages=new java.util.ArrayList<>();
+            for (Map.Entry<String,String> entry:assignments().list().entrySet())
+                if (profile.id.equals(entry.getValue())) packages.add(entry.getKey());
+            packages.sort(java.util.Comparator.comparing((String p)->apps.getOrDefault(p,p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
+            if (packages.isEmpty()) { showAppProfiles(); return; }
+            String[] names=new String[packages.size()];
+            for (int i=0;i<names.length;i++) {
+                String pkg=packages.get(i);
+                names[i]=apps.getOrDefault(pkg,pkg);
+            }
+            new MaterialAlertDialogBuilder(this).setTitle("Launch with "+profile.name)
+                    .setItems(names,(d,i)->{
+                        String pkg=packages.get(i);
+                        showAssignedApp(pkg,apps.getOrDefault(pkg,pkg),profile,apps.containsKey(pkg));
+                    }).setNegativeButton("Back",(d,w)->chooseAssignedApp(profile)).show();
+        } catch(RuntimeException e) { profileError(e); }
     }
 
     private void showAppProfiles() {
         try {
-            Map<String,TuningProfile> saved=new java.util.HashMap<>();
-            for (TuningProfile profile:profiles().list()) saved.put(profile.id,profile);
-            Map<String,String> apps=launcherApps();
+            List<TuningProfile> saved=profiles().list();
             Map<String,String> assigned=assignments().list();
             LinearLayout body=vertical(); body.setPadding(dp(20),dp(8),dp(20),0);
             ScrollView sc=new ScrollView(this); LinearLayout list=vertical(); sc.addView(list);
-            if (assigned.isEmpty()) list.addView(label("No app profiles assigned",14,R.color.hydra_muted,false));
+            if (saved.isEmpty()) list.addView(label("Create a profile first",14,R.color.hydra_muted,false));
             final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
+            java.util.Set<String> known=new java.util.HashSet<>();
+            for (TuningProfile profile:saved) {
+                known.add(profile.id);
+                int count=0;
+                for (String id:assigned.values()) if (profile.id.equals(id)) count++;
+                boolean compatible=profile.device.equals(profileDevice());
+                MaterialButton button=choice(list,profile.name+"\n"+count+(count==1?" app":" apps")+
+                        (compatible?"":" • Different kernel"),false,()->{
+                    holder[0].dismiss(); chooseAssignedApp(profile);
+                });
+                button.setEnabled(compatible);
+            }
+            // Keep orphaned assignments removable even when a profile is unreadable.
             for (Map.Entry<String,String> entry:assigned.entrySet()) {
-                String pkg=entry.getKey(),title=apps.getOrDefault(pkg,pkg);
-                TuningProfile profile=saved.get(entry.getValue());
-                choice(list,title+"\n"+(profile==null?"Profile unavailable":profile.name),false,()->{
-                    holder[0].dismiss();
-                    showAssignedApp(pkg,title,profile,apps.containsKey(pkg));
+                if (known.contains(entry.getValue())) continue;
+                String pkg=entry.getKey();
+                choice(list,pkg+"\nProfile unavailable",false,()->{
+                    holder[0].dismiss(); showAssignedApp(pkg,pkg,null,false);
                 });
             }
-            body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,assigned.size())*72))));
-            body.addView(label("Profiles are applied manually. Kernel settings affect the whole device until changed or restored.",13,R.color.hydra_muted,false));
+            body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,list.getChildCount())*72))));
+            body.addView(label("Manual apply & launch. Settings affect the whole device until restored.",13,R.color.hydra_muted,false));
             choice(body,"Manage profiles",false,()->{holder[0].dismiss();showProfiles();});
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
@@ -2227,7 +2337,7 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();
             chooseComparison(profile);
         });
-        MaterialButton assign=choice(body,"Assign to app",false,()->{
+        MaterialButton assign=choice(body,"Select apps",false,()->{
             holder[0].dismiss();
             chooseAssignedApp(profile);
         });
@@ -2526,7 +2636,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.6.3-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.6.4-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

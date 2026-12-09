@@ -25,8 +25,9 @@ final class RootAutoProfileEngine {
     private String lastStatus;
     private static final int MAX_STALE_RETRIES=2;
     private int staleRetries;
-    private TuningProfile pausedTarget;
+    private TuningProfile pausedTarget,retryTarget;
     private final Runnable pumpLater=()->pump();
+    private final Runnable retryLater=()->{retryTarget=null;inFlight=false;pump();};
     RootAutoProfileEngine(Consumer<String> status){this.status=status;}
     void start(){root.connect();}
     void configure(AutoProfileConfig config){
@@ -34,6 +35,7 @@ final class RootAutoProfileEngine {
         requested=config;
         pausedTarget=null;staleRetries=0;
         if(plan!=null)desired=plan.fallback;
+        cancelPendingRetry();
         pump();
     }
     void foreground(String pkg){
@@ -45,15 +47,27 @@ final class RootAutoProfileEngine {
             desired=plan.forPackage(pkg);
             if(changed)Log.i("HydraRootProfiles","Resolved "+pkg+" → "+desired.name);
         }
+        if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
     void normal(){
         if(foreground!=null && !inFlight){pausedTarget=null;staleRetries=0;}
         foreground=null;
         if(plan!=null)desired=plan.fallback;
+        if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
-    void stop(){stopping=true;pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;pump();}
+    void stop(){stopping=true;pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;cancelPendingRetry();pump();}
+    private void cancelPendingRetry(){
+        if(retryTarget==null)return;
+        main.removeCallbacks(retryLater);retryTarget=null;inFlight=false;staleRetries=0;
+    }
+    private void scheduleRetry(TuningProfile target,long delay,String reason){
+        staleRetries++;retryTarget=target;
+        report("RETRYING "+target.name+" · "+reason);
+        Log.i("HydraRootProfiles","Fresh profile preflight in "+delay+" ms (attempt "+staleRetries+")");
+        main.postDelayed(retryLater,delay);
+    }
     private void report(String s){if(s.equals(lastStatus))return;lastStatus=s;Log.i("HydraRootProfiles",s);status.accept(s); }
     private void fail(String why){failure=why;pump();}
     private void pause(TuningProfile target,String why){
@@ -64,7 +78,7 @@ final class RootAutoProfileEngine {
         if(!AutoProfilePlan.sameValues(target,desired))pump();
     }
     private void finish(String message){
-        if(finished)return;finished=true;main.removeCallbacks(pumpLater);
+        if(finished)return;finished=true;main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);
         report(message);
         // Terminal status is emitted by a separate writer; allow it to drain.
         main.postDelayed(()->System.exit(0),750);
@@ -167,18 +181,21 @@ final class RootAutoProfileEngine {
                     staleRetries=0;inFlight=false;pump();return;
                 }
                 if(readable && root.hasAutomaticCpuUnchangedConflict()){
-                    pause(target,"CPU limit request did not take effect; read-back unchanged");return;
+                    long delay=ProfileRetryPolicy.unchangedDelay(staleRetries);
+                    if(delay>=0){
+                        // During app launch an effective cpufreq bound may still
+                        // reflect a temporary vendor boost. Replan after a bounded
+                        // delay; if the requested value has appeared, no write is needed.
+                        scheduleRetry(target,delay,"CPU limit unchanged; waiting for constraints to settle");
+                    }else pause(target,"CPU limit remains constrained after bounded retries");
+                    return;
                 }
                 if(root.hasAutomaticCpuDrift()){
                     pause(target,"CPU limit overridden after verified write; other applied settings retained");return;
                 }
                 if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null
                         && staleRetries<MAX_STALE_RETRIES){
-                    staleRetries++;
-                    Log.i("HydraRootProfiles","CPU limit changed before write; rediscover and replan latest profile ("+staleRetries+"/"+MAX_STALE_RETRIES+")");
-                    // Keep inFlight set while waiting; foreground events update desired
-                    // but cannot start a parallel batch. Re-read before all remaining writes.
-                    main.postDelayed(()->{inFlight=false;pump();},150);
+                    scheduleRetry(target,150,"CPU limit changed before write");
                     return;
                 }
                 if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null){

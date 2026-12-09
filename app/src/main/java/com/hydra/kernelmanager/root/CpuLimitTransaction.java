@@ -95,7 +95,7 @@ public final class CpuLimitTransaction {
                         "Write verified; live snapshot refreshed from "+expected+" to "+original+" kHz.":"Write verified.", original, requested, actual);
             if (actual == original)
                 return new Result(Status.REJECTED, written
-                        ? "Shell accepted the write, but read-back stayed at the original value."
+                        ? "Kernel accepted the write, but effective read-back stayed at the original value."
                         : "Shell rejected the write; original value still verified.", original, requested, actual,false,true);
 
             // A rejected shell write followed by a different value may be an external

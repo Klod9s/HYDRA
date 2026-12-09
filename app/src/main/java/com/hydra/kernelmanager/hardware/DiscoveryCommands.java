@@ -128,6 +128,36 @@ public final class DiscoveryCommands {
             "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
 
+    private static final String VM_REFRESH = HELPERS +
+            "p=/proc/sys/vm; for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; do " +
+            "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then [ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
+            "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; :";
+    private static final String TOPOLOGY_REFRESH = SCHED_HELPERS +
+            "sched_fields /sys/devices/system/cpu possible present online offline; :";
+
+    /** Only fixed scopes or strictly validated block queue paths are accepted. */
+    public static String[] refreshBatches(String scope,String path) {
+        switch (scope) {
+            case "CPU": return new String[]{CPU};
+            case "WALT": return new String[]{CPU,SCHED_POLICIES};
+            case "GPU": return new String[]{GPU};
+            case "VM": return new String[]{VM_REFRESH};
+            case "SYSTEM": return new String[]{SYSTEM};
+            case "CPUSET": return new String[]{TOPOLOGY_REFRESH,groupBatch("/dev/cpuset"),CPUSET_ACCESS};
+            case "UCLAMP": return new String[]{groupBatch("/dev/cpuctl"),UCLAMP_ACCESS};
+            case "IO":
+                if (path==null || !path.matches("/sys/block/(sd[a-z]+|mmcblk[0-9]+|nvme[0-9]+n[0-9]+|vd[a-z]+)/queue"))
+                    throw new IllegalArgumentException("Unsupported queue");
+                return new String[]{HELPERS+"p='"+path+"'; if [ -d \"$p\" ]; then " +
+                        "for k in scheduler read_ahead_kb rotational; do " +
+                        "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then [ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
+                        "for k in scheduler read_ahead_kb; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+                        "emit IO \"$p\" \"$k\"_writable \"$v\"; done; fi; :"};
+            default: throw new IllegalArgumentException("Unsupported refresh scope");
+        }
+    }
+
     /** Bounded, read-only batches; no PID walks, cgroup moves or arbitrary user paths. */
     public static String[] schedulingBatches() {
         return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),

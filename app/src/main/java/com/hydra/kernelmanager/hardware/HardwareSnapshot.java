@@ -19,6 +19,11 @@ public final class HardwareSnapshot {
         public String value(String key) { return fields.getOrDefault(key, "Unavailable"); }
     }
 
+    public enum Page { CPU, GPU, CPUSET, UCLAMP, GOVERNOR, ADVANCED, MEMORY, ZRAM, STORAGE }
+    public final Map<Page,Long> pageReadMillis;
+    public boolean loaded(Page page) { return pageReadMillis.containsKey(page); }
+    public boolean allPagesLoaded() { return pageReadMillis.size()==Page.values().length; }
+
     public final List<Device> cpu, gpu, memory, storage, scheduling;
     public final long capturedAtMillis;
     public final long lastRefreshMillis;
@@ -26,16 +31,23 @@ public final class HardwareSnapshot {
     public final Map<String,Long> sectionRefreshMillis;
 
     private HardwareSnapshot(Map<String, Map<String, Map<String, String>>> groups) {
+        this(groups,true);
+    }
+
+    private HardwareSnapshot(Map<String, Map<String, Map<String, String>>> groups,boolean full) {
         cpu = devices(groups.get("CPU"));
         gpu = devices(groups.get("GPU"));
         memory = devices(groups.get("MEM"));
         storage = devices(groups.get("IO"));
         scheduling = devices(groups.get("SCHED"));
-        capturedAtMillis = System.currentTimeMillis();
+        capturedAtMillis = full?System.currentTimeMillis():0;
         lastRefreshMillis = capturedAtMillis;
-        partial = false;
+        partial = !full;
+        Map<Page,Long> pages=new LinkedHashMap<>();
+        if (full) for (Page page:Page.values()) pages.put(page,capturedAtMillis);
+        pageReadMillis=Collections.unmodifiableMap(pages);
         Map<String,Long> times = new LinkedHashMap<>();
-        for (String group : new String[]{"CPU","GPU","MEM","IO","SCHED"}) times.put(group,capturedAtMillis);
+        if (full) for (String group : new String[]{"CPU","GPU","MEM","IO","SCHED"}) times.put(group,capturedAtMillis);
         sectionRefreshMillis = Collections.unmodifiableMap(times);
     }
 
@@ -64,12 +76,84 @@ public final class HardwareSnapshot {
         capturedAtMillis = previous.capturedAtMillis;
         lastRefreshMillis = fresh.lastRefreshMillis;
         partial = true;
+        pageReadMillis=previous.pageReadMillis;
         Map<String,Long> times = new LinkedHashMap<>(previous.sectionRefreshMillis);
         // Only full-category reads update category timestamps; partial reads do not imply
         // that the remaining nodes in a category were refreshed.
         if (scope.equals("WALT")) times.put("CPU",lastRefreshMillis);
         if (scope.equals("SYSTEM")) { times.put("MEM",lastRefreshMillis); times.put("IO",lastRefreshMillis); }
         sectionRefreshMillis = Collections.unmodifiableMap(times);
+    }
+
+    public static HardwareSnapshot empty() {
+        return new HardwareSnapshot(Collections.emptyMap(),false);
+    }
+
+    private static boolean cpuset(String path) {
+        return path.equals("/sys/devices/system/cpu") || path.equals("/dev/cpuset")
+                || path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)");
+    }
+    private static boolean uclamp(String path) {
+        return path.equals("/dev/cpuctl") ||
+                path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)");
+    }
+    private static boolean governor(String path) {
+        return path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/walt");
+    }
+    private static boolean zram(String path) {
+        return path.equals("/proc/swaps") || path.matches("/sys/block/zram[0-9]+");
+    }
+    private static boolean pageMatches(Page page,String path) {
+        switch (page) {
+            case CPUSET: return cpuset(path);
+            case UCLAMP: return uclamp(path);
+            case GOVERNOR: return governor(path);
+            case ADVANCED: return !cpuset(path) && !uclamp(path) && !governor(path);
+            case MEMORY: return !zram(path);
+            case ZRAM: return zram(path) || path.equals("/proc/meminfo");
+            default: return false;
+        }
+    }
+    private static List<Device> replacePage(List<Device> before,List<Device> fresh,Page page) {
+        Map<String,Device> replacements=new LinkedHashMap<>();
+        for (Device d:fresh) if (pageMatches(page,d.path)) replacements.put(d.path,d);
+        List<Device> out=new ArrayList<>();
+        for (Device d:before) {
+            if (!pageMatches(page,d.path)) out.add(d);
+            else {
+                Device next=replacements.remove(d.path);
+                if (next!=null) out.add(d.fields.equals(next.fields)?d:next);
+            }
+        }
+        out.addAll(replacements.values());
+        return Collections.unmodifiableList(out);
+    }
+
+    /** Merge a complete category read, including successful empty/unsupported results. */
+    public HardwareSnapshot loadedPage(Page page,HardwareSnapshot fresh) {
+        if (page==null || fresh==null) throw new IllegalArgumentException("Missing discovery page");
+        return new HardwareSnapshot(this,fresh,page);
+    }
+
+    private HardwareSnapshot(HardwareSnapshot previous,HardwareSnapshot fresh,Page page) {
+        cpu=page==Page.CPU || page==Page.GOVERNOR?fresh.cpu:previous.cpu;
+        gpu=page==Page.GPU?fresh.gpu:previous.gpu;
+        memory=page==Page.MEMORY || page==Page.ZRAM?replacePage(previous.memory,fresh.memory,page):previous.memory;
+        storage=page==Page.STORAGE?fresh.storage:previous.storage;
+        scheduling=page==Page.CPUSET || page==Page.UCLAMP || page==Page.GOVERNOR || page==Page.ADVANCED
+                ?replacePage(previous.scheduling,fresh.scheduling,page):previous.scheduling;
+        capturedAtMillis=previous.capturedAtMillis;
+        lastRefreshMillis=fresh.lastRefreshMillis;
+        partial=true;
+        Map<Page,Long> pages=new LinkedHashMap<>(previous.pageReadMillis);
+        pages.put(page,lastRefreshMillis);
+        if (page==Page.GOVERNOR) pages.put(Page.CPU,lastRefreshMillis);
+        pageReadMillis=Collections.unmodifiableMap(pages);
+        Map<String,Long> times=new LinkedHashMap<>(previous.sectionRefreshMillis);
+        if (page==Page.CPU || page==Page.GOVERNOR) times.put("CPU",lastRefreshMillis);
+        if (page==Page.GPU) times.put("GPU",lastRefreshMillis);
+        if (page==Page.STORAGE) times.put("IO",lastRefreshMillis);
+        sectionRefreshMillis=Collections.unmodifiableMap(times);
     }
 
     private static boolean matches(String value,String path,boolean prefix) {

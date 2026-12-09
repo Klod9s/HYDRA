@@ -16,8 +16,7 @@ public final class UclampTransaction {
         public final String node;
         Setting(String node) { this.node = node; }
     }
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean writable(String path) throws IOException;
         boolean leaf(String path) throws IOException;
         boolean write(String path,String value) throws IOException;
@@ -86,8 +85,8 @@ public final class UclampTransaction {
     private static final class Live {
         final String min,max;
         Live(Io io,String path) throws IOException {
-            min=normalize(Setting.MIN,io.read(path+"/"+Setting.MIN.node));
-            max=normalize(Setting.MAX,io.read(path+"/"+Setting.MAX.node));
+            String[] values=io.readMany(path+"/"+Setting.MIN.node,path+"/"+Setting.MAX.node);
+            min=normalize(Setting.MIN,values[0]); max=normalize(Setting.MAX,values[1]);
         }
         String value(Setting s) { return s==Setting.MIN?min:max; }
         String other(Setting s) { return s==Setting.MIN?max:min; }

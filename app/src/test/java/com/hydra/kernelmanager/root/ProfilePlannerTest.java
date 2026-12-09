@@ -27,6 +27,12 @@ public class ProfilePlannerTest {
         assertEquals("60",values.get(SWAP));
         assertEquals(3,values.size());
     }
+    @Test public void captureRespectsExplicitCategorySelection() {
+        HardwareSnapshot snapshot=memory();
+        assertEquals(3,ProfilePlanner.capture(snapshot,EnumSet.of(HardwareSnapshot.Page.MEMORY)).size());
+        assertTrue(ProfilePlanner.capture(snapshot,EnumSet.of(HardwareSnapshot.Page.CPU)).isEmpty());
+        assertTrue(ProfilePlanner.capture(snapshot,EnumSet.noneOf(HardwareSnapshot.Page.class)).isEmpty());
+    }
     @Test public void distinguishesChangesAlreadySetAndBlocked() {
         Map<String,String> values=new LinkedHashMap<>();
         values.put(SWAP,"100");

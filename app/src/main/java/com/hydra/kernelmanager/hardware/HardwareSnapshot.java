@@ -54,7 +54,7 @@ public final class HardwareSnapshot {
     private HardwareSnapshot(HardwareSnapshot previous, HardwareSnapshot fresh,
             String scope, String path) {
         cpu = scope.equals("CPU") ? replace(previous.cpu,fresh.cpu,path,false) :
-                scope.equals("WALT") ? fresh.cpu : previous.cpu;
+                (scope.equals("WALT") || scope.equals("WALT_TUNABLE")) ? fresh.cpu : previous.cpu;
         gpu = scope.equals("GPU") ? replace(previous.gpu,fresh.gpu,"/sys/class/kgsl/kgsl-3d0",true) : previous.gpu;
         memory = scope.equals("VM") ? replace(previous.memory,fresh.memory,"/proc/sys/vm",false) :
                 scope.equals("SYSTEM") ? fresh.memory : scope.equals("ZRAM") ? replacePage(previous.memory,fresh.memory,Page.ZRAM) : previous.memory;
@@ -63,6 +63,8 @@ public final class HardwareSnapshot {
         List<Device> sched = previous.scheduling;
         if (scope.equals("WALT"))
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu/cpufreq/",true);
+        if (scope.equals("WALT_TUNABLE"))
+            sched=replacePage(sched,fresh.scheduling,Page.GOVERNOR);
         if (scope.equals("CPUSET")) {
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu",false);
             sched = replace(sched,fresh.scheduling,"/dev/cpuset",false);
@@ -80,7 +82,7 @@ public final class HardwareSnapshot {
         Map<String,Long> times = new LinkedHashMap<>(previous.sectionRefreshMillis);
         // Only full-category reads update category timestamps; partial reads do not imply
         // that the remaining nodes in a category were refreshed.
-        if (scope.equals("WALT")) times.put("CPU",lastRefreshMillis);
+        if (scope.equals("WALT") || scope.equals("WALT_TUNABLE")) times.put("CPU",lastRefreshMillis);
         if (scope.equals("SYSTEM")) { times.put("MEM",lastRefreshMillis); times.put("IO",lastRefreshMillis); }
         sectionRefreshMillis = Collections.unmodifiableMap(times);
     }
@@ -178,7 +180,7 @@ public final class HardwareSnapshot {
 
     /** Merge only actually read scopes. Missing nodes in the refreshed scope disappear. */
     public HardwareSnapshot refreshed(HardwareSnapshot fresh,String scope,String path) {
-        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM").contains(scope))
+        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","WALT_TUNABLE","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM").contains(scope))
             throw new IllegalArgumentException("Invalid refresh scope");
         return new HardwareSnapshot(this,fresh,scope,path);
     }

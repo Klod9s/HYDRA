@@ -85,7 +85,7 @@ public final class HardwarePresentation {
         StringBuilder out = new StringBuilder();
         out.append("Full scan (epoch ms): ").append(snapshot.capturedAtMillis).append('\n');
         out.append("Last refresh (epoch ms): ").append(snapshot.lastRefreshMillis).append('\n');
-        if (snapshot.lastRefreshMillis!=snapshot.capturedAtMillis)
+        if (snapshot.partial)
             out.append("Mixed-age snapshot: only affected interfaces were refreshed. Run a full scan for fresh diagnostics.\n");
         out.append("Category full-read times: ").append(snapshot.sectionRefreshMillis).append('\n');
         append(out, "CPU", snapshot.cpu);

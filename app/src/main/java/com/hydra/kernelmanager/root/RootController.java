@@ -488,6 +488,66 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    /** A manual app launch verifies the entire saved profile, including unchanged entries. */
+    public boolean verifyProfileForLaunch(com.hydra.kernelmanager.profiles.TuningProfile profile,
+            java.util.function.Consumer<Boolean> completed) {
+        State before=state.getValue();
+        if (profile==null || completed==null || before==null || before.busy || !before.connected ||
+                before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
+        java.util.Map<String,String> expected=new java.util.LinkedHashMap<>(profile.values);
+        for (java.util.Map.Entry<String,String> entry:profile.values.entrySet()) {
+            String key=entry.getKey(), value=entry.getValue();
+            if (!value.equals(batchValue(before.snapshot,key))) return false;
+            int split=key.lastIndexOf('/');
+            String base=key.substring(0,split),node=key.substring(split+1);
+            if (CpusetTransaction.supported(base) && "cpus".equals(node))
+                expected.put(base+"/effective_cpus",value);
+            if (GovernorTunableTransaction.supported(base)) {
+                String governor=GovernorTunableTransaction.policyPath(base)+"/scaling_governor";
+                String explicit=expected.get(governor);
+                if (explicit!=null && !"walt".equals(explicit)) return false;
+                expected.put(governor,"walt");
+            }
+            if (UclampTransaction.supported(base))
+                for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
+                    addBatchCompanion(expected,before.snapshot,base+"/"+setting.node);
+            if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq")) {
+                addBatchCompanion(expected,before.snapshot,base+"/scaling_min_freq");
+                addBatchCompanion(expected,before.snapshot,base+"/scaling_max_freq");
+            }
+            if (GpuLimitTransaction.PATH.equals(base) && (node.equals("min_freq") || node.equals("max_freq"))) {
+                addBatchCompanion(expected,before.snapshot,base+"/min_freq");
+                addBatchCompanion(expected,before.snapshot,base+"/max_freq");
+            }
+            if (SystemTuningTransaction.VM.equals(base) && (node.equals("dirty_ratio") || node.equals("dirty_background_ratio"))) {
+                for (String field:new String[]{"dirty_ratio","dirty_background_ratio"})
+                    addBatchCompanion(expected,before.snapshot,base+"/"+field);
+                expected.put(base+"/dirty_bytes","0");
+                expected.put(base+"/dirty_background_bytes","0");
+            }
+        }
+        state.setValue(new State("Checking profile…","Verifying all app profile settings…",true,true,before.snapshot));
+        worker.execute(()->{
+            RootSession.Result result;
+            try { result=session.verifyBatchValues(before.snapshot,expected); }
+            catch(RuntimeException e) {
+                session.close();
+                result=new RootSession.Result(RootSession.Status.ERROR,"Profile verification failed.");
+            }
+            final RootSession.Result checked=result;
+            mainHandler.post(()->{
+                if (worker.isShutdown()) return;
+                boolean connected=checked.status==RootSession.Status.CONNECTED;
+                boolean success=connected && checked.snapshot!=null;
+                android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed"));
+                state.setValue(new State(connected?"Connected":"Root disconnected",checked.detail,false,
+                        connected,checked.snapshot));
+                completed.accept(success);
+            });
+        });
+        return true;
+    }
+
     public void test() { submit("Testing…", session::test); }
     public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */

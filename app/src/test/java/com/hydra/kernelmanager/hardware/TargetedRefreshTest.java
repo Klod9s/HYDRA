@@ -33,6 +33,11 @@ public class TargetedRefreshTest {
         assertEquals("4-7",after.scheduling.get(0).value("cpus"));
         assertSame(before.scheduling.get(1),after.scheduling.get(1));
     }
+    @Test public void restrictedCpusetRefreshIsScoped() {
+        String cmd=DiscoveryCommands.refreshBatches("CPUSET","/dev/cpuset/restricted")[0];
+        assertTrue(cmd.contains("for dir in '/dev/cpuset/restricted'; do"));
+        assertFalse(cmd.contains("/dev/cpuset/top-app"));
+    }
     @Test public void commandPathsAreScopedAndValidated() {
         String cpu=DiscoveryCommands.refreshBatches("CPU",P4)[0];
         assertTrue(cpu.contains("for p in '"+P4+"'; do"));

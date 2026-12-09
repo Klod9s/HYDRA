@@ -22,6 +22,7 @@ public final class HardwareSnapshot {
     public final List<Device> cpu, gpu, memory, storage, scheduling;
     public final long capturedAtMillis;
     public final long lastRefreshMillis;
+    public final boolean partial;
     public final Map<String,Long> sectionRefreshMillis;
 
     private HardwareSnapshot(Map<String, Map<String, Map<String, String>>> groups) {
@@ -32,6 +33,7 @@ public final class HardwareSnapshot {
         scheduling = devices(groups.get("SCHED"));
         capturedAtMillis = System.currentTimeMillis();
         lastRefreshMillis = capturedAtMillis;
+        partial = false;
         Map<String,Long> times = new LinkedHashMap<>();
         for (String group : new String[]{"CPU","GPU","MEM","IO","SCHED"}) times.put(group,capturedAtMillis);
         sectionRefreshMillis = Collections.unmodifiableMap(times);
@@ -39,8 +41,9 @@ public final class HardwareSnapshot {
 
     private HardwareSnapshot(HardwareSnapshot previous, HardwareSnapshot fresh,
             String scope, String path) {
-        cpu = scope.equals("CPU") || scope.equals("WALT") ? fresh.cpu : previous.cpu;
-        gpu = scope.equals("GPU") ? fresh.gpu : previous.gpu;
+        cpu = scope.equals("CPU") ? replace(previous.cpu,fresh.cpu,path,false) :
+                scope.equals("WALT") ? fresh.cpu : previous.cpu;
+        gpu = scope.equals("GPU") ? replace(previous.gpu,fresh.gpu,"/sys/class/kgsl/kgsl-3d0",true) : previous.gpu;
         memory = scope.equals("VM") ? replace(previous.memory,fresh.memory,"/proc/sys/vm",false) :
                 scope.equals("SYSTEM") ? fresh.memory : previous.memory;
         storage = scope.equals("IO") ? replace(previous.storage,fresh.storage,path,false) :
@@ -50,17 +53,21 @@ public final class HardwareSnapshot {
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu/cpufreq/",true);
         if (scope.equals("CPUSET")) {
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu",false);
-            sched = replace(sched,fresh.scheduling,"/dev/cpuset",true);
+            sched = replace(sched,fresh.scheduling,"/dev/cpuset",false);
+            sched = replace(sched,fresh.scheduling,path,false);
         }
-        if (scope.equals("UCLAMP")) sched = replace(sched,fresh.scheduling,"/dev/cpuctl",true);
+        if (scope.equals("UCLAMP")) {
+            sched = replace(sched,fresh.scheduling,"/dev/cpuctl",false);
+            sched = replace(sched,fresh.scheduling,path,false);
+        }
         scheduling = sched;
         capturedAtMillis = previous.capturedAtMillis;
         lastRefreshMillis = fresh.lastRefreshMillis;
+        partial = true;
         Map<String,Long> times = new LinkedHashMap<>(previous.sectionRefreshMillis);
         // Only full-category reads update category timestamps; partial reads do not imply
         // that the remaining nodes in a category were refreshed.
-        if (scope.equals("CPU") || scope.equals("WALT")) times.put("CPU",lastRefreshMillis);
-        if (scope.equals("GPU")) times.put("GPU",lastRefreshMillis);
+        if (scope.equals("WALT")) times.put("CPU",lastRefreshMillis);
         if (scope.equals("SYSTEM")) { times.put("MEM",lastRefreshMillis); times.put("IO",lastRefreshMillis); }
         sectionRefreshMillis = Collections.unmodifiableMap(times);
     }

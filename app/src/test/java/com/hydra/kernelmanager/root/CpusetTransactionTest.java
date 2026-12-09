@@ -39,7 +39,7 @@ public class CpusetTransactionTest {
             writes++;
             if (reject) return false;
             nodes.put(path,mask);
-            if (!ineffective) nodes.put(GROUP+"/effective_cpus",mask);
+            if (!ineffective) nodes.put(path.substring(0,path.lastIndexOf('/'))+"/effective_cpus",mask);
             if (lost) throw new IOException("Lost response");
             return true;
         }
@@ -56,7 +56,10 @@ public class CpusetTransactionTest {
         assertTrue(CpusetTransaction.permits(ROOT+"/background",ALL,"0"));
         assertFalse(CpusetTransaction.permits(GROUP,ALL,"0,8"));
         assertFalse(CpusetTransaction.supported(ROOT));
-        assertFalse(CpusetTransaction.supported(ROOT+"/restricted"));
+        assertTrue(CpusetTransaction.supported(ROOT+"/restricted"));
+        assertFalse(CpusetTransaction.permits(ROOT+"/restricted",ALL,"7"));
+        assertTrue(CpusetTransaction.permits(ROOT+"/restricted",ALL,"0-1"));
+        assertFalse(CpusetTransaction.supported(ROOT+"/camera-daemon"));
     }
     @Test public void changesAndRestoresOnlySelectedGroup() {
         Fake f=new Fake();
@@ -64,6 +67,19 @@ public class CpusetTransactionTest {
         assertEquals("0-6",f.nodes.get(GROUP+"/effective_cpus"));
         assertEquals("0-7",f.nodes.get(ROOT+"/foreground/cpus"));
         assertEquals(APPLIED,f.run("0-6","0-7").status);
+        assertEquals(2,f.writes);
+    }
+    @Test public void restrictedUsesVerifiedLeafTransactionAndRestores() {
+        Fake f=new Fake();
+        String path=ROOT+"/restricted";
+        f.nodes.put(path+"/cpus","0-7");
+        f.nodes.put(path+"/effective_cpus","0-7");
+        assertEquals(APPLIED,CpusetTransaction.run(f,path,"0-7","0-6",ALL).status);
+        assertEquals("0-6",f.nodes.get(path+"/effective_cpus"));
+        assertEquals("0-7",f.nodes.get(GROUP+"/cpus"));
+        assertEquals(APPLIED,CpusetTransaction.run(f,path,"0-6","0-7",ALL).status);
+        f.nested=true;
+        assertEquals(REJECTED,CpusetTransaction.run(f,path,"0-7","0-6",ALL).status);
         assertEquals(2,f.writes);
     }
     @Test public void staleMasksAndTopologyChangesNeverWrite() {

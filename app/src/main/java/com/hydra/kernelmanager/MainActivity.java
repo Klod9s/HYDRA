@@ -72,6 +72,20 @@ public final class MainActivity extends AppCompatActivity {
     private String lastOperationDetail;
     private RootController.State previousState;
     private int renderGeneration;
+    private static final class TabViews {
+        final RootController.State state;
+        final java.util.ArrayList<View> children=new java.util.ArrayList<>();
+        final java.util.LinkedHashMap<String,View> anchors=new java.util.LinkedHashMap<>();
+        final int scrollY;
+        TabViews(RootController.State state,LinearLayout content,Map<String,View> groups,int scrollY) {
+            this.state=state; this.scrollY=scrollY;
+            for (int i=0;i<content.getChildCount();i++) children.add(content.getChildAt(i));
+            anchors.putAll(groups);
+        }
+    }
+    private final java.util.Map<Integer,TabViews> cachedTabs=new java.util.HashMap<>();
+    private int renderedTab=-1;
+    private RootController.State renderedState;
 
     @Override protected void onCreate(Bundle state) {
         classic = Appearance.CLASSIC.equals(Appearance.style(this));
@@ -137,9 +151,28 @@ public final class MainActivity extends AppCompatActivity {
         nav.getMenu().add(Menu.NONE, SETTINGS, 4, "Settings").setIcon(R.drawable.ic_settings);
         root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
         nav.setOnItemSelectedListener(item -> {
-            selected = item.getItemId();
-            render();
-            scroll.post(() -> scroll.scrollTo(0, 0));
+            int target=item.getItemId();
+            if (target==selected && renderedTab==target) return true;
+            RootController.State current=rootController.state().getValue();
+            if (renderedTab==selected && current!=null && !current.busy && renderedState==current)
+                cachedTabs.put(selected,new TabViews(current,content,groupAnchors,scroll.getScrollY()));
+            selected=target;
+            TabViews cached=cachedTabs.remove(target);
+            if (cached!=null && cached.state==current && !current.busy) {
+                renderGeneration++;
+                content.removeAllViews();
+                groupAnchors.clear();
+                for (View child:cached.children) content.addView(child);
+                groupAnchors.putAll(cached.anchors);
+                renderedTab=target; renderedState=current;
+                updateHeader(current);
+                final int generation=renderGeneration;
+                scroll.post(()->{if (selected==target && renderGeneration==generation) scroll.scrollTo(0,cached.scrollY);});
+            } else {
+                render();
+                final int generation=renderGeneration;
+                scroll.post(()->{if (selected==target && renderGeneration==generation) scroll.scrollTo(0,0);});
+            }
             return true;
         });
         nav.setSelectedItemId(selected);
@@ -164,7 +197,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void render() {
+        long renderStart=System.nanoTime();
         renderGeneration++;
+        renderedTab=selected; renderedState=rootController.state().getValue();
         groupAnchors.clear();
         content.removeAllViews();
         switch (selected) {
@@ -190,9 +225,11 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "UI6.2 / 0.5.7-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "P1–P7 / 0.5.8-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
         updateHeader(rootController.state().getValue());
+        android.util.Log.i("HydraPerf","Render tab "+selected+": "+
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-renderStart)+" ms");
     }
 
     private MaterialButton headerAction(LinearLayout parent,String text,String description,Runnable click) {
@@ -239,6 +276,7 @@ public final class MainActivity extends AppCompatActivity {
         if (state==null) return;
         RootController.State previous=previousState;
         previousState=state;
+        if (previous!=state) cachedTabs.clear();
         boolean operation=isWriteDetail(state.detail);
         if (operation && !state.busy) {
             boolean completed=previous!=null && previous.busy;
@@ -254,7 +292,7 @@ public final class MainActivity extends AppCompatActivity {
                 Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
         }
-        if (selected!=SETTINGS) {
+        if (selected!=SETTINGS && renderedState!=state) {
             if (state.busy && operation && previous!=null && previous.snapshot==state.snapshot) {
                 disableContentButtons(content);
             } else renderPreservingPosition();
@@ -462,8 +500,11 @@ public final class MainActivity extends AppCompatActivity {
             card("Snapshot", "Not scanned", "Connect and scan to discover exposed interfaces.");
             return;
         }
-        actions.addView(label("Captured: " + java.text.DateFormat.getDateTimeInstance()
-                .format(new java.util.Date(data.capturedAtMillis)), 12, R.color.hydra_muted, false));
+        String stamp="Full scan: "+java.text.DateFormat.getDateTimeInstance()
+                .format(new java.util.Date(data.capturedAtMillis));
+        if (data.lastRefreshMillis!=data.capturedAtMillis)
+            stamp+=" • affected settings refreshed; other values cached";
+        actions.addView(label(stamp,12,R.color.hydra_muted,false));
         if (section == CPU) { showCpu(data.cpu); showScheduling(data); }
         else if (section == GPU) showGpu(data.gpu);
         else showSystem(data);
@@ -482,27 +523,33 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
-        LinearLayout raw = vertical();
-        String key = selected + ":" + String.valueOf(body.getTag());
-        raw.setVisibility(expandedDetails.contains(key) ? View.VISIBLE : View.GONE);
-        for (HardwareSnapshot.Device device : devices) {
-            TextView path = label(device.path, 13, R.color.hydra_primary, true);
-            path.setPadding(0, dp(8), 0, dp(4));
+        LinearLayout raw=vertical();
+        String key=selected+":"+String.valueOf(body.getTag());
+        boolean expanded=expandedDetails.contains(key);
+        raw.setVisibility(expanded?View.VISIBLE:View.GONE);
+        if (expanded) populateRawDetails(raw,devices);
+        MaterialButton toggle=choice(body,expanded?"Hide raw details ⌃":"Show raw details ⌄",false,()->{});
+        toggle.setOnClickListener(v->{
+            boolean open=raw.getVisibility()==View.VISIBLE;
+            if (!open && raw.getChildCount()==0) populateRawDetails(raw,devices);
+            raw.setVisibility(open?View.GONE:View.VISIBLE);
+            if (open) expandedDetails.remove(key); else expandedDetails.add(key);
+            toggle.setText(open?"Show raw details ⌄":"Hide raw details ⌃");
+        });
+        body.addView(raw);
+    }
+
+    private void populateRawDetails(LinearLayout raw,List<HardwareSnapshot.Device> devices) {
+        for (HardwareSnapshot.Device device:devices) {
+            TextView path=label(device.path,13,R.color.hydra_primary,true);
+            path.setPadding(0,dp(8),0,dp(4));
             raw.addView(path);
-            for (Map.Entry<String, String> field : device.fields.entrySet()) {
-                TextView line = label(field.getKey() + ": " + field.getValue(), 13, R.color.hydra_muted, false);
-                line.setPadding(0, dp(3), 0, dp(3));
+            for (Map.Entry<String,String> field:device.fields.entrySet()) {
+                TextView line=label(field.getKey()+": "+field.getValue(),13,R.color.hydra_muted,false);
+                line.setPadding(0,dp(3),0,dp(3));
                 raw.addView(line);
             }
         }
-        MaterialButton toggle = choice(body, expandedDetails.contains(key) ? "Hide raw details ⌃" : "Show raw details ⌄", false, () -> {});
-        toggle.setOnClickListener(v -> {
-            boolean open = raw.getVisibility() == View.VISIBLE;
-            raw.setVisibility(open ? View.GONE : View.VISIBLE);
-            if (open) expandedDetails.remove(key); else expandedDetails.add(key);
-            toggle.setText(open ? "Show raw details ⌄" : "Hide raw details ⌃");
-        });
-        body.addView(raw);
     }
 
     private void showCpu(List<HardwareSnapshot.Device> devices) {
@@ -1560,7 +1607,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.5.7-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.8-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

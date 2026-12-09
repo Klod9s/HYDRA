@@ -58,4 +58,59 @@ public final class DiscoveryCommands {
             "[ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in scheduler read_ahead_kb; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit IO \"$p\" \"$k\"_writable \"$v\"; done; done; :";
+
+    // Read complete node values with the same reader used by system transactions.
+    private static final String SCHED_HELPERS = HELPERS +
+            "sched_fields() { sf_path=\"$1\"; shift; for sf_key in \"$@\"; do " +
+            "if [ -f \"$sf_path/$sf_key\" ] && sf_value=$(/system/bin/cat \"$sf_path/$sf_key\" 2>/dev/null); then " +
+            "[ -n \"$sf_value\" ] || sf_value='<empty>'; " +
+            "emit SCHED \"$sf_path\" \"$sf_key\" \"$sf_value\"; fi; done; }; ";
+
+    private static final String GROUP_FIELDS =
+            "cpus cpuset.cpus effective_cpus cpuset.effective_cpus cpuset.cpus.effective " +
+            "cpu.uclamp.min cpu.uclamp.max uclamp.min uclamp.max cpu.shares cpu.weight cpu.max " +
+            "schedtune.boost schedtune.prefer_idle";
+
+    private static String groupBatch(String root) {
+        return SCHED_HELPERS + "root='" + root + "'; if [ -d \"$root\" ]; then " +
+                "count=0; seen='|'; for dir in \"$root\" \"$root/top-app\" \"$root/foreground\" " +
+                "\"$root/background\" \"$root/system-background\" \"$root/restricted\" \"$root/\"*; do " +
+                "[ -d \"$dir\" ] || continue; name=$(basename \"$dir\"); " +
+                "case \"$name\" in uid_*|pid_*|app_*|user_*|session-*|*'|'*) continue;; esac; " +
+                "case \"$seen\" in *\"|$dir|\"*) continue;; esac; seen=\"$seen$dir|\"; " +
+                "if [ -f \"$dir/cpus\" ] || [ -f \"$dir/cpuset.cpus\" ] || " +
+                "[ -f \"$dir/cpuset.cpus.effective\" ] || [ -f \"$dir/cpu.uclamp.min\" ] || " +
+                "[ -f \"$dir/uclamp.min\" ] || [ -f \"$dir/cpu.shares\" ] || " +
+                "[ -f \"$dir/cpu.weight\" ] || [ -f \"$dir/schedtune.boost\" ]; then " +
+                "sched_fields \"$dir\" " + GROUP_FIELDS + "; count=$((count+1)); " +
+                "[ \"$count\" -lt 12 ] || break; fi; done; fi; :";
+    }
+
+    private static final String SCHED_GLOBAL = SCHED_HELPERS +
+            "sched_fields /sys/devices/system/cpu possible present online offline; " +
+            "sched_fields /proc/sys/kernel sched_util_clamp_min sched_util_clamp_max " +
+            "sched_util_clamp_min_rt_default sched_boost sched_upmigrate sched_downmigrate " +
+            "sched_group_upmigrate sched_group_downmigrate sched_walt_rotate_big_tasks " +
+            "sched_migration_cost_ns sched_latency_ns sched_min_granularity_ns " +
+            "sched_wakeup_granularity_ns sched_energy_aware sched_autogroup_enabled; " +
+            "sched_fields /proc/sys/walt sched_boost sched_upmigrate sched_downmigrate " +
+            "sched_group_upmigrate sched_group_downmigrate sched_walt_rotate_big_tasks " +
+            "sched_high_irqload sched_ravg_window_nr_ticks sched_min_task_util_for_boost " +
+            "sched_min_task_util_for_colocation; :";
+
+    private static final String SCHED_POLICIES = SCHED_HELPERS +
+            "count=0; for dir in /sys/devices/system/cpu/cpufreq/walt " +
+            "/sys/devices/system/cpu/cpufreq/schedutil /sys/devices/system/cpu/cpufreq/policy[0-9]*/walt " +
+            "/sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil; do [ -d \"$dir\" ] || continue; " +
+            "sched_fields \"$dir\" rate_limit_us up_rate_limit_us down_rate_limit_us hispeed_freq " +
+            "hispeed_load target_loads pl rtg_boost_freq adaptive_low_freq adaptive_high_freq " +
+            "adaptive_level_1 adaptive_level_2; count=$((count+1)); [ \"$count\" -lt 12 ] || break; done; :";
+
+    /** Bounded, read-only batches; no PID walks, cgroup moves or arbitrary user paths. */
+    public static String[] schedulingBatches() {
+        return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
+                groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
+                groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
+                SCHED_POLICIES };
+    }
 }

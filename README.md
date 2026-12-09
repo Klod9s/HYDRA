@@ -271,3 +271,7 @@ App assignment and launch pickers use recycled icon-first rows with installed ap
 ## K7: simplify tuning
 
 Persistent recovery was removed. Manual writes and profiles use live validation and read-back without a recovery journal. Manual Restore uses session-scoped original values only; old journal records are ignored and are not replayed. No automatic boot writes or background value enforcement. App assignments and saved profiles are unchanged. Build and physical validation pending.
+
+## K7.1: automatic app profiles (initial implementation)
+
+Opt in from Home > App profiles > Automatic switching. Grant Usage Access, assign apps, and choose a compatible default profile containing every setting used by assigned profiles. An assigned app overrides only its saved settings; other fields use the default. Unassigned apps and screen lock use the default. Normal Stop requests the default before stopping; permission loss, profile edits, incompatible settings, or failed verification stop switching without attempting recovery. A non-sticky foreground service uses incremental usage events and the same serialized root controller as the UI. No boot start, persistent recovery, continuous kernel-value enforcement, accessibility service, or wake lock. Manual tuning is paused while automatic mode owns writes. Usage events are a single-foreground heuristic; split-screen and vendor behavior require physical validation. Abrupt process termination can leave the last kernel settings active. Build and device tests pending.

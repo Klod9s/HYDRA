@@ -8,7 +8,7 @@ import androidx.lifecycle.ViewModel;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** UI-scoped owner; survives Activity recreation but not final Activity destruction. */
+/** Process-scoped root owner shared by the UI and optional profile service. */
 public final class RootController extends ViewModel {
     public static final class State {
         public final String title, detail;
@@ -37,6 +37,24 @@ public final class RootController extends ViewModel {
             new State("Not connected", "HYDRA connects to root when opened.", false, false));
 
     public LiveData<State> state() { return state; }
+
+    // Main-thread only. Prevent manual staging/batches while the service owns tuning.
+    private boolean automaticMode;
+    public boolean automaticMode() { return automaticMode; }
+    public boolean beginAutomaticMode() {
+        State current=state.getValue();
+        if (automaticMode || current==null || !current.connected || current.busy ||
+                current.snapshot==null || !stagedItems().isEmpty() || worker.isShutdown()) return false;
+        automaticMode=true;
+        state.setValue(current);
+        return true;
+    }
+    public void endAutomaticMode() {
+        if (!automaticMode) return;
+        automaticMode=false;
+        State current=state.getValue();
+        if (current!=null) state.setValue(current);
+    }
 
     @FunctionalInterface public interface BatchAction {
         boolean run(RootController controller,HardwareSnapshot snapshot);
@@ -72,6 +90,7 @@ public final class RootController extends ViewModel {
         return new java.util.ArrayList<>(staged.values());
     }
     public boolean stage(HardwareSnapshot snapshot,BatchItem item) {
+        if (automaticMode) return false;
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || snapshot==null
                 || current.snapshot!=snapshot || item==null) return false;
@@ -88,6 +107,7 @@ public final class RootController extends ViewModel {
         return item==null?null:item.requested;
     }
     public boolean removePending(HardwareSnapshot snapshot,String key) {
+        if (automaticMode) return false;
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || current.snapshot!=snapshot || snapshot==null) return false;
         stagedItems();
@@ -101,6 +121,17 @@ public final class RootController extends ViewModel {
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
+        return runBatchInternal(snapshot,items,completion,false);
+    }
+
+    public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
+            java.util.function.Consumer<Boolean> completion) {
+        return runBatchInternal(snapshot,items,completion,true);
+    }
+
+    private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
+            java.util.function.Consumer<Boolean> completion,boolean automatic) {
+        if (automaticMode!=automatic) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
@@ -937,6 +968,7 @@ public final class RootController extends ViewModel {
 
     public boolean configureZram(HardwareSnapshot expectedSnapshot, String path,
             ZramTransaction.Setting setting, String expected, String requested) {
+        if (automaticMode) return false;
         State current = currentState();
         if (current == null || current.busy || !current.connected || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot

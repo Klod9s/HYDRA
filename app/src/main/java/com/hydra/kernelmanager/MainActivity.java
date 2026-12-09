@@ -65,6 +65,13 @@ public final class MainActivity extends AppCompatActivity {
     private RootController rootController;
     private static final int SAVE_DIAGNOSTIC = 301;
     private String pendingDiagnostic;
+    private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
+    private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
+    private MaterialButton groupsButton, logsButton;
+    private TextView headerStatus;
+    private String lastOperationDetail;
+    private RootController.State previousState;
+    private int renderGeneration;
 
     @Override protected void onCreate(Bundle state) {
         classic = Appearance.CLASSIC.equals(Appearance.style(this));
@@ -74,6 +81,9 @@ public final class MainActivity extends AppCompatActivity {
         if (state != null) {
             selected = state.getInt("section", HOME);
             pendingDiagnostic = state.getString("pendingDiagnostic");
+            lastOperationDetail = state.getString("lastOperationDetail");
+            java.util.ArrayList<String> expanded = state.getStringArrayList("expandedDetails");
+            if (expanded != null) expandedDetails.addAll(expanded);
         }
         device = DeviceInfo.read();
         rootController = new ViewModelProvider(this).get(RootController.class);
@@ -87,13 +97,21 @@ public final class MainActivity extends AppCompatActivity {
 
         LinearLayout root = vertical();
         root.setBackgroundColor(color(R.color.hydra_surface));
-        LinearLayout header = vertical();
-        header.setPadding(dp(20), dp(14), dp(20), dp(12));
-        header.addView(label("HYDRA", 26, R.color.hydra_primary, true));
-        header.addView(label("KERNEL MANAGER  /  DEV BUILD", 11, R.color.hydra_muted, true));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), dp(10), dp(12), dp(8));
+        LinearLayout brand = vertical();
+        brand.addView(label("HYDRA", 26, R.color.hydra_primary, true));
+        headerStatus = label("KERNEL MANAGER / DEV BUILD", 11, R.color.hydra_muted, true);
+        brand.addView(headerStatus);
+        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
+        groupsButton = headerAction(header, "Groups", "Open group navigation", this::showGroupNavigation);
+        logsButton = headerAction(header, "Logs ⌄", "Show last operation details", this::showOperationLog);
         root.addView(header);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setFocusableInTouchMode(true);
+        scroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
         content = vertical();
         content.setPadding(dp(16), dp(8), dp(16), dp(20));
         scroll.addView(content);
@@ -128,26 +146,22 @@ public final class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);
-        rootController.state().observe(this, stateValue -> {
-            if (selected != SETTINGS) {
-                int tab = selected;
-                int position = scroll.getScrollY();
-                render();
-                scroll.post(() -> { if (selected == tab) scroll.scrollTo(0, position); });
-            }
-        });
         render();
+        rootController.state().observe(this, this::onRootStateChanged);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
         out.putString("pendingDiagnostic", pendingDiagnostic);
+        out.putString("lastOperationDetail", lastOperationDetail);
+        out.putStringArrayList("expandedDetails", new java.util.ArrayList<>(expandedDetails));
         super.onSaveInstanceState(out);
     }
 
     private void render() {
+        renderGeneration++;
+        groupAnchors.clear();
         content.removeAllViews();
-        scroll.scrollTo(0, 0);
         switch (selected) {
             case CPU:
                 heading("CPU", "Processor, frequency policies and scheduling");
@@ -171,15 +185,166 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K5.6 / 0.5.5-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "UI6.1 / 0.5.6-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
+        updateHeader(rootController.state().getValue());
+    }
+
+    private MaterialButton headerAction(LinearLayout parent,String text,String description,Runnable click) {
+        MaterialButton button=new MaterialButton(this,null,
+                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        button.setAllCaps(false);
+        button.setText(text);
+        button.setContentDescription(description);
+        button.setTextSize(12);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(dp(10),0,dp(10),0);
+        button.setCornerRadius(dp(classic?8:16));
+        button.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        button.setTextColor(color(R.color.hydra_on_surface));
+        button.setOnClickListener(v->click.run());
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(48));
+        params.leftMargin=dp(4);
+        parent.addView(button,params);
+        return button;
+    }
+
+    private static boolean isWriteDetail(String detail) {
+        if (detail==null) return false;
+        for (String prefix:new String[]{"CPU policy","GPU KGSL / ","Memory / ","Storage / ",
+                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / "})
+            if (detail.startsWith(prefix)) return true;
+        return false;
+    }
+
+    private void updateHeader(RootController.State state) {
+        boolean hardware=selected==CPU || selected==GPU || selected==SYSTEM;
+        groupsButton.setVisibility(hardware?View.VISIBLE:View.GONE);
+        groupsButton.setEnabled(!groupAnchors.isEmpty() && state!=null && state.snapshot!=null);
+        logsButton.setEnabled(lastOperationDetail!=null);
+        headerStatus.setText(state!=null && state.busy?"WORKING…":"KERNEL MANAGER / DEV BUILD");
+    }
+
+    private void onRootStateChanged(RootController.State state) {
+        if (state==null) return;
+        RootController.State previous=previousState;
+        previousState=state;
+        boolean operation=isWriteDetail(state.detail);
+        if (operation && !state.busy) {
+            boolean completed=previous!=null && previous.busy;
+            lastOperationDetail=state.detail;
+            if (completed) {
+                boolean applied=state.detail.contains(": APPLIED");
+                boolean warning=state.snapshot==null || state.detail.contains("Refresh failed")
+                        || state.detail.contains("changed after verification")
+                        || state.detail.contains("Another policy changed")
+                        || state.detail.contains("became unavailable");
+                String message=applied ? (warning?"Applied — check logs":"Settings applied")
+                        :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — check logs";
+                Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+            }
+        }
+        if (selected!=SETTINGS) {
+            if (state.busy && operation && previous!=null && previous.snapshot==state.snapshot) {
+                disableContentButtons(content);
+            } else renderPreservingPosition();
+        }
+        updateHeader(state);
+    }
+
+    private void disableContentButtons(View view) {
+        if (view instanceof MaterialButton) view.setEnabled(false);
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for (int i=0;i<group.getChildCount();i++) disableContentButtons(group.getChildAt(i));
+        }
+    }
+
+    private void renderPreservingPosition() {
+        int position=scroll.getScrollY();
+        String anchor=null;
+        int offset=0;
+        for (Map.Entry<String,View> item:groupAnchors.entrySet()) {
+            View card=item.getValue();
+            if (card.getBottom()>position) {
+                anchor=item.getKey();
+                offset=position-card.getTop();
+                break;
+            }
+        }
+        final String key=anchor;
+        final int delta=offset;
+        final int tab=selected;
+        render();
+        final int generation=renderGeneration;
+        scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                if (scroll.getViewTreeObserver().isAlive())
+                    scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (selected==tab && renderGeneration==generation) {
+                    View card=key==null?null:groupAnchors.get(key);
+                    scroll.scrollTo(0,Math.max(0,card==null?position:card.getTop()+delta));
+                }
+                return true;
+            }
+        });
+    }
+
+    private void showGroupNavigation() {
+        if (groupAnchors.isEmpty()) return;
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        LinearLayout sidebar=vertical();
+        sidebar.setBackgroundColor(color(R.color.hydra_surface));
+        sidebar.setPadding(dp(16),dp(20),dp(16),dp(16));
+        sidebar.addView(label("Jump to group",22,R.color.hydra_on_surface,true));
+        sidebar.addView(label("Choose a section on this tab.",13,R.color.hydra_muted,false));
+        ScrollView listScroll=new ScrollView(this);
+        LinearLayout list=vertical();
+        listScroll.addView(list);
+        sidebar.addView(listScroll,new LinearLayout.LayoutParams(-1,0,1f));
+        String category=null;
+        for (String key:groupAnchors.keySet()) {
+            String group=key.contains(" / ")?key.substring(0,key.indexOf(" / ")):key;
+            if (!group.equals(category)) {
+                TextView title=label(group,13,R.color.hydra_primary,true);
+                title.setPadding(0,dp(14),0,dp(4));
+                list.addView(title);
+                category=group;
+            }
+            choice(list,key,false,()->{
+                dialog.dismiss();
+                View target=groupAnchors.get(key);
+                if (target!=null) scroll.smoothScrollTo(0,target.getTop());
+            });
+        }
+        choice(sidebar,"Close",false,dialog::dismiss);
+        dialog.setContentView(sidebar);
+        dialog.show();
+        android.view.Window window=dialog.getWindow();
+        if (window!=null) {
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color(R.color.hydra_surface)));
+            window.setGravity(Gravity.END|Gravity.TOP);
+            window.setLayout(Math.min(dp(340),getResources().getDisplayMetrics().widthPixels-dp(32)),-1);
+        }
+    }
+
+    private void showOperationLog() {
+        if (lastOperationDetail==null) return;
+        ScrollView logScroll=new ScrollView(this);
+        TextView log=label(lastOperationDetail,13,R.color.hydra_on_surface,false);
+        log.setTextIsSelectable(true);
+        log.setPadding(dp(20),dp(12),dp(20),dp(12));
+        logScroll.addView(log);
+        new MaterialAlertDialogBuilder(this).setTitle("Last operation")
+                .setView(logScroll).setPositiveButton("Close",null).show();
     }
 
     private void renderDiscovery(int section) {
         RootController.State state = rootController.state().getValue();
         if (state == null) return;
         LinearLayout actions = panel("Hardware discovery");
-        actions.addView(label(state.detail, 14, R.color.hydra_muted, false));
+        actions.addView(label(isWriteDetail(state.detail) ? state.title : state.detail, 14, R.color.hydra_muted, false));
         if (state.connected) {
             choice(actions, state.busy ? "Working…" : "Scan hardware", false, rootController::scan)
                     .setEnabled(!state.busy);
@@ -213,7 +378,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
         LinearLayout raw = vertical();
-        raw.setVisibility(View.GONE);
+        String key = selected + ":" + String.valueOf(body.getTag());
+        raw.setVisibility(expandedDetails.contains(key) ? View.VISIBLE : View.GONE);
         for (HardwareSnapshot.Device device : devices) {
             TextView path = label(device.path, 13, R.color.hydra_primary, true);
             path.setPadding(0, dp(8), 0, dp(4));
@@ -224,11 +390,12 @@ public final class MainActivity extends AppCompatActivity {
                 raw.addView(line);
             }
         }
-        MaterialButton toggle = choice(body, "Show raw details", false, () -> {});
+        MaterialButton toggle = choice(body, expandedDetails.contains(key) ? "Hide raw details ⌃" : "Show raw details ⌄", false, () -> {});
         toggle.setOnClickListener(v -> {
             boolean open = raw.getVisibility() == View.VISIBLE;
             raw.setVisibility(open ? View.GONE : View.VISIBLE);
-            toggle.setText(open ? "Show raw details" : "Hide raw details");
+            if (open) expandedDetails.remove(key); else expandedDetails.add(key);
+            toggle.setText(open ? "Show raw details ⌄" : "Hide raw details ⌃");
         });
         body.addView(raw);
     }
@@ -271,8 +438,6 @@ public final class MainActivity extends AppCompatActivity {
         if (min.values.isEmpty() || max.values.isEmpty())
             body.addView(label("Some limits cannot be edited: a valid frequency table and current listed value are required.",
                     13, R.color.hydra_muted, false));
-        if (state.detail.startsWith("CPU " + basename(d.path) + " / "))
-            body.addView(label(state.detail, 13, R.color.hydra_muted, false));
     }
 
     private void addRestoreControls(LinearLayout body, RootController.State state, HardwareSnapshot.Device d) {
@@ -595,8 +760,6 @@ public final class MainActivity extends AppCompatActivity {
         else if (!caps.minWritable || !caps.maxWritable)
             body.addView(label("A GPU limit node is not writable. HYDRA does not change node permissions.",
                     13, R.color.hydra_muted, false));
-        if (state.detail.startsWith("GPU KGSL / "))
-            body.addView(label(state.detail, 13, R.color.hydra_muted, false));
     }
 
     private void selectGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Capabilities caps,
@@ -665,8 +828,16 @@ public final class MainActivity extends AppCompatActivity {
             String title;
             if ("/sys/devices/system/cpu".equals(d.path)) title = "CPU topology";
             else if (d.path.startsWith("/proc/sys/")) title = "Scheduler / " + basename(d.path);
-            else if (d.path.startsWith("/sys/devices/system/cpu/cpufreq/")) title = "Governor tunables / " + basename(d.path);
-            else title = "Control group / " + basename(d.path);
+            else if (d.path.startsWith("/sys/devices/system/cpu/cpufreq/")) {
+                String parent = d.path.substring(0, d.path.lastIndexOf('/'));
+                title = "Governor / " + basename(parent) + " / " + basename(d.path);
+            } else if (d.path.equals("/dev/cpuset") || d.path.startsWith("/dev/cpuset/"))
+                title = "Cpuset / " + basename(d.path);
+            else if (d.path.equals("/dev/cpuctl") || d.path.startsWith("/dev/cpuctl/"))
+                title = "Uclamp / " + basename(d.path);
+            else if (d.path.equals("/dev/stune") || d.path.startsWith("/dev/stune/"))
+                title = "SchedTune / " + basename(d.path);
+            else title = "Control group / " + d.path;
             LinearLayout body = panel(title);
             body.addView(label(d.path, 12, R.color.hydra_muted, false));
             for (Map.Entry<String, String> field : d.fields.entrySet()) {
@@ -754,8 +925,6 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label("Manual WALT tuning. Values and behavior depend on the kernel. "
                 +"Benchmark changes before keeping them.",
                 13,R.color.hydra_muted,false));
-        if (state!=null && state.detail.startsWith("WALT / "+d.path+" / "))
-            body.addView(label(state.detail,13,R.color.hydra_muted,false));
     }
 
     private void selectGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
@@ -809,8 +978,6 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label("Group-wide scheduling hints, not actual CPU usage or hard frequency limits. "
                 +"Parent clamps and kernel policy can constrain the effective result.",
                 13,R.color.hydra_muted,false));
-        if (state!=null && state.detail.startsWith("Uclamp / "+group.path+" / "))
-            body.addView(label(state.detail,13,R.color.hydra_muted,false));
     }
 
     private void selectUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
@@ -859,8 +1026,6 @@ public final class MainActivity extends AppCompatActivity {
                 13,R.color.hydra_muted,false));
         else body.addView(label("Manual group-wide change. Android or vendor services may overwrite it.",
                 13,R.color.hydra_muted,false));
-        if (state != null && state.detail.startsWith("Cpuset / " + group.path + ": "))
-            body.addView(label(state.detail,13,R.color.hydra_muted,false));
     }
 
     private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
@@ -931,8 +1096,6 @@ public final class MainActivity extends AppCompatActivity {
                 body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground.",
                         13, R.color.hydra_muted, false));
                 RootController.State memoryState = rootController.state().getValue();
-                if (memoryState != null && memoryState.detail.startsWith("Memory / "))
-                    body.addView(label(memoryState.detail, 13, R.color.hydra_muted, false));
             } else if ("/proc/swaps".equals(d.path)) {
                 body = panel("Active swap devices");
                 String table = ZramTransaction.swapTable(data);
@@ -969,8 +1132,6 @@ public final class MainActivity extends AppCompatActivity {
                     body.addView(label("Changes apply only to this queue.",
                             13, R.color.hydra_muted, false));
                     RootController.State storageState = rootController.state().getValue();
-                    if (storageState != null && storageState.detail.startsWith("Storage / " + d.path + " / "))
-                        body.addView(label(storageState.detail, 13, R.color.hydra_muted, false));
                 }
             }
             details(body, group.getValue());
@@ -1013,8 +1174,6 @@ public final class MainActivity extends AppCompatActivity {
                     && current != null && !choices.isEmpty() &&
                     (setting == ZramTransaction.Setting.SIZE || (choices.size() > 1 && choices.contains(current))));
         }
-        if (state != null && state.detail.startsWith("ZRAM / " + device.path + " / "))
-            body.addView(label(state.detail, 13, R.color.hydra_muted, false));
     }
 
     private void selectZramValue(HardwareSnapshot snapshot, String path, String name,
@@ -1265,7 +1424,7 @@ public final class MainActivity extends AppCompatActivity {
         TextView status = label(state.title, 21, R.color.hydra_on_surface, true);
         status.setPadding(0, dp(8), 0, dp(5));
         body.addView(status);
-        TextView detail = label(state.detail, 14, R.color.hydra_muted, false);
+        TextView detail = label(isWriteDetail(state.detail) ? state.title : state.detail, 14, R.color.hydra_muted, false);
         detail.setPadding(0, 0, 0, dp(8));
         body.addView(detail);
         if (!state.connected) {
@@ -1294,7 +1453,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.5.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.6-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {
@@ -1340,6 +1499,10 @@ public final class MainActivity extends AppCompatActivity {
         card.setStrokeWidth(dp(classic ? 1 : 0));
         card.setStrokeColor(color(R.color.hydra_outline));
         LinearLayout body = vertical();
+        String anchor = title;
+        for (int i=2; groupAnchors.containsKey(anchor); i++) anchor=title+" ("+i+")";
+        body.setTag(anchor);
+        groupAnchors.put(anchor,card);
         body.setPadding(dp(16), dp(14), dp(16), dp(14));
         body.addView(label(title, 15, R.color.hydra_primary, true));
         card.addView(body);

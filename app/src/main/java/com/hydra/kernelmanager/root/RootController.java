@@ -145,7 +145,7 @@ public final class RootController extends ViewModel {
                 && !detail.contains("after verification") && !detail.contains("Another policy changed")
                 && !detail.contains("no longer present") && !detail.contains("became unavailable");
     }
-    static String batchValue(HardwareSnapshot snapshot,String key) {
+    public static String batchValue(HardwareSnapshot snapshot,String key) {
         if (snapshot==null || key==null || key.lastIndexOf('/')<=0) return null;
         int split=key.lastIndexOf('/');
         String path=key.substring(0,split),node=key.substring(split+1);
@@ -165,16 +165,25 @@ public final class RootController extends ViewModel {
         }
         return null;
     }
-    public static boolean batchGpuFrequencyAllowed(HardwareSnapshot snapshot,long requested) {
-        if (snapshot==null) return false;
+    public static long batchGpuCeiling(HardwareSnapshot snapshot) {
+        if (snapshot==null) return -1;
         HardwareSnapshot.Device kgsl=null,devfreq=null;
         for (HardwareSnapshot.Device d:snapshot.gpu) {
             if ("/sys/class/kgsl/kgsl-3d0".equals(d.path)) kgsl=d;
             if (GpuLimitTransaction.PATH.equals(d.path)) devfreq=d;
         }
-        if (devfreq==null || kgsl==null) return false;
-        long ceiling=GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(devfreq));
-        return ceiling<=0 || requested<=ceiling;
+        if (devfreq==null || kgsl==null) return -1;
+        return Math.max(0,GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(devfreq)));
+    }
+    public static boolean batchGpuFrequencyAllowed(HardwareSnapshot snapshot,long requested) {
+        long ceiling=batchGpuCeiling(snapshot);
+        return ceiling>=0 && (ceiling==0 || requested<=ceiling);
+    }
+    /** An above-ceiling choice is permitted only if that advisory was reviewed and has not changed. */
+    public static boolean batchGpuFrequencyReviewed(HardwareSnapshot snapshot,long requested,long reviewedCeiling) {
+        long ceiling=batchGpuCeiling(snapshot);
+        return ceiling>=0 && (ceiling==0 || requested<=ceiling
+                || (reviewedCeiling>0 && reviewedCeiling==ceiling && requested>reviewedCeiling));
     }
     private void verifyCompletedBatch(State current) {
         java.util.Map<String,String> expected=new java.util.LinkedHashMap<>();
@@ -296,13 +305,13 @@ public final class RootController extends ViewModel {
             for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
                 CpuRestoreHistory.Entry e=originalGpuValue(field);
                 if (!GpuRestoreHistory.eligible(d,field,e)) continue;
-                // Frequency restores requiring a KGSL ceiling advisory remain individual operations.
+                final long reviewedCeiling=batchGpuCeiling(snapshot);
                 if (field!=CpuRestoreHistory.Field.GOVERNOR) {
-                    try { if (!batchGpuFrequencyAllowed(snapshot,Long.parseLong(e.original))) continue; }
+                    try { if (!batchGpuFrequencyReviewed(snapshot,Long.parseLong(e.original),reviewedCeiling)) continue; }
                     catch(NumberFormatException ex) { continue; }
                 }
                 out.add(new BatchItem(d.path+"/"+GpuRestoreHistory.node(field),"GPU / "+field+"\n"+e.lastApplied+" → "+e.original,e.original,
-                        (c,s)->(field==CpuRestoreHistory.Field.GOVERNOR || batchGpuFrequencyAllowed(s,Long.parseLong(e.original))) && c.restoreGpuValue(s,field,e)));
+                        (c,s)->(field==CpuRestoreHistory.Field.GOVERNOR || batchGpuFrequencyReviewed(s,Long.parseLong(e.original),reviewedCeiling)) && c.restoreGpuValue(s,field,e)));
             }
         }
         java.util.List<HardwareSnapshot.Device> system=new java.util.ArrayList<>(snapshot.memory);

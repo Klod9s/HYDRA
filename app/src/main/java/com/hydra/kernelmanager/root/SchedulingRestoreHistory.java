@@ -70,6 +70,8 @@ public final class SchedulingRestoreHistory {
         if (!supported(path,f) || result==null) return;
         if (result.status==CpuLimitTransaction.Status.UNCERTAIN || result.companionChanged) {
             invalidateAffected(path,f);
+            if (f.walt!=null && result.companionChanged)
+                for (Field field:Field.values()) if (field.walt!=null) invalidate(path,field);
             return;
         }
         if (result.status!=CpuLimitTransaction.Status.APPLIED) {

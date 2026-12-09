@@ -58,6 +58,13 @@ import com.hydra.kernelmanager.settings.Appearance;
 public final class MainActivity extends AppCompatActivity {
     private static final int HOME = 1, CPU = 2, GPU = 3, SYSTEM = 4, SETTINGS = 5;
     private int selected = HOME;
+    private static final String[] CPU_PAGES={"Frequencies","Cpuset","Uclamp","Governor","Advanced"};
+    private static final String[] SYSTEM_PAGES={"Memory","ZRAM","Storage"};
+    private int cpuPage,systemPage;
+    private int renderedPage=-1, categoryStripPage=-1;
+    private com.google.android.material.tabs.TabLayout categoryTabs;
+    private boolean updatingCategories;
+    private final Map<Integer,Integer> pageScrollPositions=new java.util.HashMap<>();
     private boolean classic;
     private LinearLayout content;
     private ScrollView scroll;
@@ -175,6 +182,8 @@ public final class MainActivity extends AppCompatActivity {
         super.onCreate(state);
         if (state != null) {
             selected = state.getInt("section", HOME);
+            cpuPage=Math.max(0,Math.min(CPU_PAGES.length-1,state.getInt("cpuPage",0)));
+            systemPage=Math.max(0,Math.min(SYSTEM_PAGES.length-1,state.getInt("systemPage",0)));
             pendingDiagnostic = state.getString("pendingDiagnostic");
             lastOperationDetail = state.getString("lastOperationDetail");
             java.util.ArrayList<String> expanded = state.getStringArrayList("expandedDetails");
@@ -201,6 +210,20 @@ public final class MainActivity extends AppCompatActivity {
         groupsButton = headerAction(header, "Groups", "Open group navigation", this::showGroupNavigation);
         logsButton = headerAction(header, "Logs ⌄", "Show last operation details", this::showOperationLog);
         root.addView(header);
+        categoryTabs=new com.google.android.material.tabs.TabLayout(this);
+        categoryTabs.setBackgroundColor(color(R.color.hydra_surface));
+        categoryTabs.setTabTextColors(color(R.color.hydra_muted),color(R.color.hydra_primary));
+        categoryTabs.setSelectedTabIndicatorColor(color(R.color.hydra_primary));
+        categoryTabs.setTabRippleColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        categoryTabs.setVisibility(View.GONE);
+        categoryTabs.addOnTabSelectedListener(new com.google.android.material.tabs.TabLayout.OnTabSelectedListener() {
+            @Override public void onTabSelected(com.google.android.material.tabs.TabLayout.Tab tab) {
+                if (!updatingCategories) switchCategory(tab.getPosition());
+            }
+            @Override public void onTabUnselected(com.google.android.material.tabs.TabLayout.Tab tab) {}
+            @Override public void onTabReselected(com.google.android.material.tabs.TabLayout.Tab tab) {}
+        });
+        root.addView(categoryTabs,new LinearLayout.LayoutParams(-1,dp(48)));
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -250,28 +273,10 @@ public final class MainActivity extends AppCompatActivity {
         root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
         nav.setOnItemSelectedListener(item -> {
             int target=item.getItemId();
-            if (target==selected && renderedTab==target) return true;
-            RootController.State current=rootController.state().getValue();
-            if (renderedTab==selected && current!=null && !current.busy && renderedState==current)
-                cachedTabs.put(selected,new TabViews(current,content,groupAnchors,cardBindings,scroll.getScrollY()));
+            if (target==selected && renderedPage==pageKey()) return true;
+            rememberPage();
             selected=target;
-            TabViews cached=cachedTabs.remove(target);
-            if (cached!=null && cached.state==current && !current.busy) {
-                renderGeneration++;
-                content.removeAllViews();
-                groupAnchors.clear();
-                for (View child:cached.children) content.addView(child);
-                groupAnchors.putAll(cached.anchors);
-                cardBindings.clear(); cardBindings.putAll(cached.bindings);
-                renderedTab=target; renderedState=current;
-                updateHeader(current);
-                final int generation=renderGeneration;
-                scroll.post(()->{if (selected==target && renderGeneration==generation) scroll.scrollTo(0,cached.scrollY);});
-            } else {
-                render();
-                final int generation=renderGeneration;
-                scroll.post(()->{if (selected==target && renderGeneration==generation) scroll.scrollTo(0,0);});
-            }
+            openPage();
             return true;
         });
         nav.setSelectedItemId(selected);
@@ -290,22 +295,103 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
+        out.putInt("cpuPage",cpuPage);
+        out.putInt("systemPage",systemPage);
         out.putString("pendingDiagnostic", pendingDiagnostic);
         out.putString("lastOperationDetail", lastOperationDetail);
         out.putStringArrayList("expandedDetails", new java.util.ArrayList<>(expandedDetails));
         super.onSaveInstanceState(out);
     }
 
+    private int pageKey() {
+        return selected*10+(selected==CPU?cpuPage:selected==SYSTEM?systemPage:0);
+    }
+
+    private void updateCategoryTabs() {
+        String[] names=selected==CPU?CPU_PAGES:selected==SYSTEM?SYSTEM_PAGES:null;
+        if (names==null) {
+            categoryTabs.setVisibility(View.GONE);
+            categoryStripPage=-1;
+            return;
+        }
+        categoryTabs.setVisibility(View.VISIBLE);
+        int index=selected==CPU?cpuPage:systemPage;
+        if (categoryStripPage==pageKey()) return;
+        updatingCategories=true;
+        try {
+            if (categoryStripPage/10!=selected || categoryTabs.getTabCount()!=names.length) {
+                categoryTabs.removeAllTabs();
+                categoryTabs.setTabMode(selected==CPU
+                        ?com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
+                        :com.google.android.material.tabs.TabLayout.MODE_FIXED);
+                categoryTabs.setTabGravity(selected==CPU
+                        ?com.google.android.material.tabs.TabLayout.GRAVITY_START
+                        :com.google.android.material.tabs.TabLayout.GRAVITY_FILL);
+                for (String name:names) categoryTabs.addTab(categoryTabs.newTab().setText(name),false);
+            }
+            com.google.android.material.tabs.TabLayout.Tab active=categoryTabs.getTabAt(index);
+            if (active!=null && !active.isSelected()) active.select();
+            categoryStripPage=pageKey();
+        } finally { updatingCategories=false; }
+    }
+
+    private void rememberPage() {
+        if (renderedPage!=pageKey()) return;
+        int position=scroll.getScrollY();
+        pageScrollPositions.put(renderedPage,position);
+        RootController.State current=rootController.state().getValue();
+        if (current!=null && !current.busy && renderedState==current)
+            cachedTabs.put(renderedPage,new TabViews(current,content,groupAnchors,cardBindings,position));
+    }
+
+    private void switchCategory(int index) {
+        if (selected!=CPU && selected!=SYSTEM) return;
+        if (index<0 || index>=(selected==CPU?CPU_PAGES.length:SYSTEM_PAGES.length)) return;
+        if (index==(selected==CPU?cpuPage:systemPage)) return;
+        rememberPage();
+        if (selected==CPU) cpuPage=index; else systemPage=index;
+        openPage();
+    }
+
+    private void openPage() {
+        int target=pageKey();
+        RootController.State current=rootController.state().getValue();
+        TabViews cached=cachedTabs.remove(target);
+        final int position;
+        if (cached!=null && cached.state==current && current!=null && !current.busy) {
+            renderGeneration++;
+            content.removeAllViews();
+            groupAnchors.clear();
+            for (View child:cached.children) content.addView(child);
+            groupAnchors.putAll(cached.anchors);
+            cardBindings.clear(); cardBindings.putAll(cached.bindings);
+            renderedTab=selected; renderedPage=target; renderedState=current;
+            position=cached.scrollY;
+            updateHeader(current);
+        } else {
+            render();
+            position=pageScrollPositions.getOrDefault(target,0);
+        }
+        final int generation=renderGeneration;
+        scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                if (scroll.getViewTreeObserver().isAlive())
+                    scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (pageKey()==target && renderGeneration==generation) scroll.scrollTo(0,position);
+                return true;
+            }
+        });
+    }
+
     private void render() {
         long renderStart=System.nanoTime();
         renderGeneration++;
-        renderedTab=selected; renderedState=rootController.state().getValue();
+        renderedTab=selected; renderedPage=pageKey(); renderedState=rootController.state().getValue();
         groupAnchors.clear();
         cardBindings.clear(); reusedCards=0;
         content.removeAllViews();
         switch (selected) {
             case CPU:
-                heading("CPU", "");
                 renderDiscovery(CPU);
                 break;
             case GPU:
@@ -313,9 +399,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiscovery(GPU);
                 break;
             case SYSTEM:
-                heading("System", "");
                 renderDiscovery(SYSTEM);
-                card("Kernel", device.kernel, "");
                 break;
             case SETTINGS:
                 renderSettings();
@@ -361,6 +445,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void updateHeader(RootController.State state) {
+        updateCategoryTabs();
         boolean hardware=selected==CPU || selected==GPU || selected==SYSTEM;
         groupsButton.setVisibility(hardware?View.VISIBLE:View.GONE);
         groupsButton.setEnabled(!groupAnchors.isEmpty() && state!=null && state.snapshot!=null);
@@ -446,15 +531,15 @@ public final class MainActivity extends AppCompatActivity {
         }
         final String key=anchor;
         final int delta=offset;
-        final int tab=selected;
-        previousCards=renderedTab==selected?new java.util.LinkedHashMap<>(cardBindings):java.util.Collections.emptyMap();
+        final int tab=pageKey();
+        previousCards=renderedPage==pageKey()?new java.util.LinkedHashMap<>(cardBindings):java.util.Collections.emptyMap();
         try { render(); } finally { previousCards=java.util.Collections.emptyMap(); }
         final int generation=renderGeneration;
         scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 if (scroll.getViewTreeObserver().isAlive())
                     scroll.getViewTreeObserver().removeOnPreDrawListener(this);
-                if (selected==tab && renderGeneration==generation) {
+                if (pageKey()==tab && renderGeneration==generation) {
                     View card=key==null?null:groupAnchors.get(key);
                     scroll.scrollTo(0,Math.max(0,card==null?position:card.getTop()+delta));
                 }
@@ -723,7 +808,9 @@ public final class MainActivity extends AppCompatActivity {
             }
             return;
         }
-        if (section==CPU) { showCpu(data.cpu); showScheduling(data); }
+        if (section==CPU) {
+            if (cpuPage==0) showCpu(data.cpu); else showScheduling(data);
+        }
         else if (section==GPU) showGpu(data.gpu);
         else showSystem(data);
     }
@@ -742,7 +829,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
         LinearLayout raw=vertical();
-        String key=selected+":"+String.valueOf(body.getTag());
+        String key=pageKey()+":"+String.valueOf(body.getTag());
         boolean expanded=expandedDetails.contains(key);
         raw.setVisibility(expanded?View.VISIBLE:View.GONE);
         if (expanded) populateRawDetails(raw,devices);
@@ -1126,9 +1213,13 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showScheduling(HardwareSnapshot data) {
-        if (data.scheduling.isEmpty()) return;
-        heading("Scheduling","");
+        boolean found=false;
         for (HardwareSnapshot.Device d : data.scheduling) {
+            int category=CpusetTransaction.supported(d.path)?1:
+                    UclampTransaction.supported(d.path)?2:
+                    GovernorTunableTransaction.supported(d.path)?3:4;
+            if (category!=cpuPage) continue;
+            found=true;
             String title;
             if ("/sys/devices/system/cpu".equals(d.path)) title = "CPU topology";
             else if (d.path.startsWith("/proc/sys/")) title = "Scheduler / " + basename(d.path);
@@ -1164,6 +1255,7 @@ public final class MainActivity extends AppCompatActivity {
             addSchedulingRestoreControls(body,data,d);
             details(body,java.util.Collections.singletonList(d));
         }
+        if (!found) card(CPU_PAGES[cpuPage],"Unavailable","");
     }
 
     private void addSchedulingRestoreControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {
@@ -1337,8 +1429,12 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showSystem(HardwareSnapshot data) {
-        if (data.memory.isEmpty()) card("Memory", "Unavailable", "");
+        if (systemPage!=2) {
+        boolean found=false;
         for (HardwareSnapshot.Device d : data.memory) {
+            boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
+            if ((systemPage==1)!=swap) continue;
+            found=true;
             String title="/proc/meminfo".equals(d.path)?"Memory & swap":
                     "/proc/sys/vm".equals(d.path)?"Virtual memory":
                     "/proc/swaps".equals(d.path)?"Active swap devices":
@@ -1368,6 +1464,9 @@ public final class MainActivity extends AppCompatActivity {
             } else {
             }
             details(body, java.util.Collections.singletonList(d));
+        }
+        if (!found) card(SYSTEM_PAGES[systemPage],"Unavailable","");
+        return;
         }
         if (data.storage.isEmpty()) card("Storage", "Unavailable", "");
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
@@ -1680,7 +1779,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.5.12-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.13-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

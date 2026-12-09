@@ -276,7 +276,7 @@ public final class MainActivity extends AppCompatActivity {
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1f));
 
         BottomNavigationView nav = new BottomNavigationView(this);
-        nav.setBackgroundColor(color(R.color.hydra_card));
+        nav.setBackgroundColor(color(R.color.hydra_surface));
         ColorStateList tint = ContextCompat.getColorStateList(this, R.color.nav_item);
         nav.setItemIconTintList(tint);
         nav.setItemTextColor(tint);
@@ -514,7 +514,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setPadding(dp(10),0,dp(10),0);
-        button.setCornerRadius(dp(classic?8:16));
+        button.setCornerRadius(dp(6));
         outlineButton(button,false);
         button.setOnClickListener(v->click.run());
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(48));
@@ -647,7 +647,7 @@ public final class MainActivity extends AppCompatActivity {
         android.app.Dialog dialog=new android.app.Dialog(this);
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout sidebar=vertical();
-        sidebar.setBackgroundColor(color(R.color.hydra_surface));
+        sidebar.setBackgroundColor(color(R.color.hydra_card));
         sidebar.setPadding(dp(16),dp(20),dp(16),dp(16));
         sidebar.addView(label("Jump to group",22,R.color.hydra_on_surface,true));
         ScrollView listScroll=new ScrollView(this);
@@ -674,7 +674,7 @@ public final class MainActivity extends AppCompatActivity {
         dialog.show();
         android.view.Window window=dialog.getWindow();
         if (window!=null) {
-            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color(R.color.hydra_surface)));
+            window.setBackgroundDrawable(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
             window.setGravity(Gravity.END|Gravity.TOP);
             window.setLayout(Math.min(dp(340),getResources().getDisplayMetrics().widthPixels-dp(32)),-1);
         }
@@ -871,15 +871,14 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private int dialogBorder() {
-        boolean dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        return dark?0xffffffff:0xff000000;
+        return color(R.color.hydra_outline);
     }
 
     private void minimalDialogSurface(androidx.appcompat.app.AlertDialog dialog) {
         android.view.Window window=dialog.getWindow();
         if (window==null) return;
-        int surface=color(R.color.hydra_surface);
-        android.graphics.drawable.GradientDrawable panel=roundedSurface(surface,color(R.color.hydra_outline),10);
+        int surface=color(R.color.hydra_card);
+        android.graphics.drawable.GradientDrawable panel=roundedSurface(surface,color(R.color.hydra_outline),6);
         window.setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(panel,dp(16)));
         window.setLayout(-1,-2);
         View parent=dialog.findViewById(androidx.appcompat.R.id.parentPanel);
@@ -896,31 +895,19 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void styleDialogActions(androidx.appcompat.app.AlertDialog dialog) {
-        for (int id:new int[]{android.content.DialogInterface.BUTTON_NEGATIVE,android.content.DialogInterface.BUTTON_POSITIVE}) {
+        int ink=color(R.color.hydra_on_surface);
+        for (int id:new int[]{android.content.DialogInterface.BUTTON_NEGATIVE,
+                android.content.DialogInterface.BUTTON_POSITIVE,android.content.DialogInterface.BUTTON_NEUTRAL}) {
             android.widget.Button b=dialog.getButton(id);
             if (b==null) continue;
-            boolean primary=id==android.content.DialogInterface.BUTTON_POSITIVE;
-            int surface=color(R.color.hydra_surface), ink=color(R.color.hydra_on_surface);
-            int fill=surface;
-            android.graphics.drawable.GradientDrawable normal=roundedSurface(fill,dialogBorder(),6);
-            android.graphics.drawable.GradientDrawable disabled=roundedSurface(surface,dialogBorder(),6);
-            android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
-            states.addState(new int[]{-android.R.attr.state_enabled},disabled);
-            states.addState(new int[]{},normal);
-            b.setBackground(new android.graphics.drawable.RippleDrawable(
-                    ColorStateList.valueOf(0x33777777),states,null));
             b.setBackgroundTintList(null);
-            b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                    new int[]{color(R.color.hydra_muted),ink}));
+            b.setStateListAnimator(null);
+            b.setElevation(0f);
             b.setAllCaps(false);
-            b.setMinHeight(dp(44));
-            b.setMinimumHeight(dp(44));
-            b.setPadding(dp(16),dp(8),dp(16),dp(8));
-            android.view.ViewGroup.LayoutParams lp=b.getLayoutParams();
-            if (lp instanceof android.view.ViewGroup.MarginLayoutParams) {
-                ((android.view.ViewGroup.MarginLayoutParams)lp).setMarginStart(dp(8));
-                b.setLayoutParams(lp);
-            }
+            b.setBackground(minimalSelection(false));
+            b.setTextColor(new ColorStateList(
+                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                    new int[]{androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100),ink}));
         }
     }
 
@@ -3031,20 +3018,17 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void outlineButton(MaterialButton button,boolean checked) {
-        int ink=color(R.color.hydra_on_surface);
+        int ink=color(R.color.hydra_on_surface),surface=color(R.color.hydra_card);
         int disabled=androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100);
-        ColorStateList foreground=new ColorStateList(
-                new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{disabled,ink});
-        button.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
-        button.setStrokeColor(foreground);
+        button.setBackgroundTintList(ColorStateList.valueOf(checked?
+                androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_surface),ink,.10f):surface));
+        button.setStrokeColor(ColorStateList.valueOf(checked?ink:color(R.color.hydra_outline)));
         button.setStrokeWidth(dp(1));
-        button.setTextColor(foreground);
+        button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{disabled,ink}));
         button.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink,24)));
         button.setElevation(0);
         button.setStateListAnimator(null);
-        if (checked) button.setBackgroundTintList(ColorStateList.valueOf(
-                androidx.core.graphics.ColorUtils.setAlphaComponent(ink,20)));
     }
 
     private void heading(String title, String subtitle) {

@@ -105,4 +105,29 @@ public class ProfilePlannerTest {
         assertEquals(1,r.blocked.size());
         assertTrue(r.changes.isEmpty());
     }
+
+    @Test public void automaticLoneCpuFloorReductionDoesNotDelayIndependentMemory(){
+        HardwareSnapshot s=cpu(2054400,2956800).loadedPage(HardwareSnapshot.Page.MEMORY,memory());
+        Map<String,String> values=new LinkedHashMap<>();
+        values.put(CPU+"/scaling_min_freq","633600");
+        values.put(SWAP,"100");
+        TuningProfile p=TuningProfile.create("Gaming","onyx",values);
+        ProfilePlanner.Review r=ProfilePlanner.reviewAutomatic(s,p);
+        assertTrue(r.blocked.isEmpty());
+        assertEquals(2,r.changes.size());
+        assertEquals(SWAP,r.changes.get(0).key);
+        assertEquals(CPU+"/scaling_min_freq",r.changes.get(1).key);
+        assertEquals(CPU+"/scaling_min_freq",ProfilePlanner.review(s,p).changes.get(0).key);
+    }
+    @Test public void automaticPairedRangeRetainsDependencyOrder(){
+        HardwareSnapshot s=cpu(2054400,2956800).loadedPage(HardwareSnapshot.Page.MEMORY,memory());
+        Map<String,String> values=new LinkedHashMap<>(pair(480000,633600,true).values);
+        values.put(SWAP,"100");
+        ProfilePlanner.Review r=ProfilePlanner.reviewAutomatic(s,TuningProfile.create("Gaming","onyx",values));
+        assertTrue(r.blocked.isEmpty());
+        assertEquals(3,r.changes.size());
+        assertEquals(CPU+"/scaling_min_freq",r.changes.get(0).key);
+        assertEquals(CPU+"/scaling_max_freq",r.changes.get(1).key);
+        assertEquals(SWAP,r.changes.get(2).key);
+    }
 }

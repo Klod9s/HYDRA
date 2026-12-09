@@ -63,10 +63,19 @@ final class RootAutoProfileEngine {
         main.removeCallbacks(retryLater);retryTarget=null;inFlight=false;staleRetries=0;
     }
     private void scheduleRetry(TuningProfile target,long delay,String reason){
-        staleRetries++;retryTarget=target;
+        staleRetries++;retryTarget=target;inFlight=true;
         report("RETRYING "+target.name+" · "+reason);
         Log.i("HydraRootProfiles","Fresh profile preflight in "+delay+" ms (attempt "+staleRetries+")");
         main.postDelayed(retryLater,delay);
+    }
+    private void retryCpuDrift(TuningProfile target,String reason){
+        applied=null;
+        if(!AutoProfilePlan.sameValues(target,desired)){
+            staleRetries=0;inFlight=false;pump();return;
+        }
+        long delay=ProfileRetryPolicy.unchangedDelay(staleRetries);
+        if(delay>=0)scheduleRetry(target,delay,reason);
+        else pause(target,reason+"; retry budget exhausted");
     }
     private void report(String s){if(s.equals(lastStatus))return;lastStatus=s;Log.i("HydraRootProfiles",s);status.accept(s); }
     private void fail(String why){failure=why;pump();}
@@ -155,7 +164,7 @@ final class RootAutoProfileEngine {
                 pause(target,"GPU frequency exceeds reported maximum");return;
             }
         }
-        ProfilePlanner.Review review=ProfilePlanner.review(snapshot,target);
+        ProfilePlanner.Review review=ProfilePlanner.reviewAutomatic(snapshot,target);
         if(!review.blocked.isEmpty()){
             for(String key:review.blocked) {
                 String path=key.substring(0,key.lastIndexOf('/'));
@@ -191,7 +200,7 @@ final class RootAutoProfileEngine {
                     return;
                 }
                 if(root.hasAutomaticCpuDrift()){
-                    pause(target,"CPU limit overridden after verified write; other applied settings retained");return;
+                    retryCpuDrift(target,"CPU limit overridden after verified write");return;
                 }
                 if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null
                         && staleRetries<MAX_STALE_RETRIES){
@@ -212,7 +221,7 @@ final class RootAutoProfileEngine {
             inFlight=false;
             if(!success){
                 if(root.hasAutomaticCpuDrift()){
-                    pause(target,"CPU limit overridden during final verification; other applied settings retained");return;
+                    retryCpuDrift(target,"CPU limit overridden during final verification");return;
                 }
                 fail("Profile verification failed; current values retained");return;
             }

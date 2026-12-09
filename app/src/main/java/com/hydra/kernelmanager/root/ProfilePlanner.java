@@ -227,6 +227,12 @@ public final class ProfilePlanner {
 
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
     public static Review review(HardwareSnapshot snapshot,TuningProfile profile) {
+        return review(snapshot,profile,false);
+    }
+    public static Review reviewAutomatic(HardwareSnapshot snapshot,TuningProfile profile) {
+        return review(snapshot,profile,true);
+    }
+    private static Review review(HardwareSnapshot snapshot,TuningProfile profile,boolean automatic) {
         Review result=new Review();
         Map<String,String> accepted=new HashMap<>();
         for (String key:orderedKeys(snapshot,profile)) {
@@ -256,7 +262,22 @@ public final class ProfilePlanner {
         // Keep CPU governor changes last, since they can remove tunable directories.
         result.changes.sort(Comparator.comparingInt(i->{
             HardwareSnapshot.Page page=TuningProfile.page(i.key);
-            if(i.key.endsWith("/scaling_governor"))return 4;
+            if(i.key.endsWith("/scaling_governor"))return 5;
+            if(automatic){
+                // Lowering a lone CPU floor is not needed to raise performance.
+                // Do independent GPU and VM work first, but never split an actual
+                // paired CPU range change or violate its planned ordering.
+                if(i.key.endsWith("/scaling_min_freq")){
+                    String opposite=cpuOpposite(i.key);
+                    String plannedMax=profile.values.get(opposite);
+                    boolean maxChanges=plannedMax!=null && !plannedMax.equals(RootController.batchValue(snapshot,opposite));
+                    if(!maxChanges && number(i.requested)<number(RootController.batchValue(snapshot,i.key)))return 4;
+                }
+                if(page==HardwareSnapshot.Page.GPU)return 0;
+                if(page==HardwareSnapshot.Page.CPU)return 1;
+                if(page==HardwareSnapshot.Page.GOVERNOR || page==HardwareSnapshot.Page.CPUSET || page==HardwareSnapshot.Page.UCLAMP)return 2;
+                return 3;
+            }
             if(page==HardwareSnapshot.Page.CPU || page==HardwareSnapshot.Page.GPU)return 0;
             if(page==HardwareSnapshot.Page.GOVERNOR || page==HardwareSnapshot.Page.CPUSET || page==HardwareSnapshot.Page.UCLAMP)return 1;
             return 2;

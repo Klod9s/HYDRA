@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.5 / 0.5.10-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.5a / 0.5.11-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -166,7 +166,7 @@ K4.6 passed all eleven device regression checks. The CPU tab now reports possibl
 
 ## K5.2: manual cpuset selection
 
-K5.1 device diagnostics confirmed legacy Android cpuset groups, cgroup utilization clamps and Qualcomm WALT tunables. K5.2 allows manual CPU selection for writable leaf top-app, foreground, background and system-background groups under /dev/cpuset. Root, vendor groups, nested groups and cgroup-v2 writes remain protected. Candidates are the intersection of possible, online and parent configured/effective CPUs. The current configured and effective masks must agree. Top-app and foreground require at least two selected CPUs; background groups require at least one. Both the original and requested mask must fit these rules. The selector preselects the current mask and requires explicit confirmation. The serialized root worker validates live state twice, verifies both masks after a single write, and refreshes the snapshot. Uncertain outcomes require a manual scan; no retry or automatic enforcement. Six new unit tests cover safety and isolation. Restoration is manual until K5.5; record original masks before editing. Logs: `adb logcat -d -s HydraCpusetWrite`.
+K5.1 device diagnostics confirmed legacy Android cpuset groups, cgroup utilization clamps and Qualcomm WALT tunables. K5.2 allows manual CPU selection for writable leaf top-app, foreground, background and system-background groups under /dev/cpuset. Root, vendor groups, nested groups and cgroup-v2 writes remain protected. Candidates are the intersection of possible, online and parent configured/effective CPUs. The current configured and effective masks must agree. Top-app and foreground originally required two selected CPUs; UI6.5a allows one CPU in every supported group. Both the original and requested mask must fit these rules. The selector preselects the current mask and requires explicit confirmation. The serialized root worker validates live state twice, verifies both masks after a single write, and refreshes the snapshot. Uncertain outcomes require a manual scan; no retry or automatic enforcement. Six new unit tests cover safety and isolation. Restoration is manual until K5.5; record original masks before editing. Logs: `adb logcat -d -s HydraCpusetWrite`.
 
 ## K5.3: group utilization clamps
 
@@ -212,8 +212,12 @@ Manual writes now refresh only their relevant policy, device or group; WALT/gove
 
 ## UI6.4: default batch workflow and restricted cpuset
 
-All reversible setting selections are staged by default. Two floating buttons above bottom navigation show pending Apply and eligible Restore counts across hardware tabs. Pending choices are marked on controls and preselected when reopening; choosing the live value removes a queued edit. Apply and Restore open a selectable review before writing; unselected pending edits are discarded on confirmation, as stated in the dialog. Scans/disconnects warn before discarding pending changes. Above-reported-ceiling KGSL changes retain their advisory and the reviewed ceiling check; ZRAM setup remains separate because initialization is not reversible. Restricted cpuset is now eligible for verified leaf-group editing with at least two online parent-allowed CPUs; root and other unsupported groups remain protected. Singleton batches use their existing transaction read-back and targeted refresh without a duplicate final batch check. Multi-item batches retain final verification. Restoration is session-scoped. No boot writes or background enforcement. Build and physical validation pending.
+All reversible setting selections are staged by default. Two floating buttons above bottom navigation show pending Apply and eligible Restore counts across hardware tabs. Pending choices are marked on controls and preselected when reopening; choosing the live value removes a queued edit. Apply and Restore open a selectable review before writing; unselected pending edits are discarded on confirmation, as stated in the dialog. Scans/disconnects warn before discarding pending changes. Above-reported-ceiling KGSL changes retain their advisory and the reviewed ceiling check; ZRAM setup remains separate because initialization is not reversible. Restricted cpuset is now eligible for verified leaf-group editing with at least one online parent-allowed CPU (UI6.5a); root and other unsupported groups remain protected. Singleton batches use their existing transaction read-back and targeted refresh without a duplicate final batch check. Multi-item batches retain final verification. Restoration is session-scoped. No boot writes or background enforcement. Build and physical validation pending.
 
 ## UI6.5: simplified startup and icon actions
 
 Opening HYDRA requests root once per controller lifetime, then automatically discovers hardware on the existing root worker. A root denial or failed discovery offers an explicit retry rather than continuously prompting. Successful hardware pages no longer display discovery cards or scan controls. Manual refresh, root test and disconnect remain in Settings > Root & troubleshooting. Refresh and disconnect warn before discarding staged edits. Apply and Restore are compact icon-only floating buttons with accessibility descriptions and tooltips; review dialogs and pending labels are unchanged. No background polling or automatic tuning. Compilation and physical validation pending.
+
+## UI6.5a: single-CPU cpusets
+
+All supported leaf cpusets now permit a single online parent-allowed CPU. Empty masks, unsupported groups and unavailable CPUs remain blocked. Existing live validation and restoration are unchanged. Two regression tests cover single-core writes/restoration across all supported groups and editability of a single-core baseline. Build and device validation pending.

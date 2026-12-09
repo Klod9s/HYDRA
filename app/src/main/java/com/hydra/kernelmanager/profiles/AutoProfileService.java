@@ -39,7 +39,8 @@ public final class AutoProfileService extends Service {
     public static String status() { return status; }
     public static boolean hasUsageAccess(Context context) { return ForegroundProbe.hasAccess(context); }
     public static void start(Context context,String defaultId) {
-        Intent intent=new Intent(context,AutoProfileService.class).setAction(START).putExtra("default",defaultId);
+        Intent intent=new Intent(context,AutoProfileService.class).setAction(START).putExtra("default",defaultId)
+                .putExtra("requestedAt",System.currentTimeMillis());
         androidx.core.content.ContextCompat.startForegroundService(context,intent);
     }
     public static void stop(Context context) {
@@ -62,6 +63,7 @@ public final class AutoProfileService extends Service {
         try {
             NotificationManager manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Automatic profiles",NotificationManager.IMPORTANCE_LOW));
+            manager.cancel(NOTIFICATION+1);
             if (Build.VERSION.SDK_INT>=34)
                 startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
@@ -75,7 +77,7 @@ public final class AutoProfileService extends Service {
             assignmentPrefs=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
             profilePrefs.registerOnSharedPreferenceChangeListener(changed);
             assignmentPrefs.registerOnSharedPreferenceChangeListener(changed);
-            probe=new ForegroundProbe(this);
+            probe=new ForegroundProbe(this,intent.getLongExtra("requestedAt",System.currentTimeMillis()));
             pollThread=new HandlerThread("HydraForeground");
             pollThread.start();
             pollHandler=new Handler(pollThread.getLooper());
@@ -94,7 +96,11 @@ public final class AutoProfileService extends Service {
     private final Runnable poll=new Runnable() {
         @Override public void run() {
             if (!owned) return;
-            ForegroundProbe.Observation observation=probe.read();
+            final ForegroundProbe.Observation observation;
+            try { observation=probe.read(); }
+            catch (RuntimeException e) {
+                main.post(()->abort("Foreground detection failed.")); return;
+            }
             main.post(()->observe(observation));
             if (owned) pollHandler.postDelayed(this,observation.locked?2000:1000);
         }
@@ -125,7 +131,7 @@ public final class AutoProfileService extends Service {
         if (state.busy) return;
         if (state.snapshot==null) { abort("Kernel state needs a manual refresh."); return; }
         if (AutoProfilePlan.sameValues(applied,desired)) {
-            if (stopping) finish("Off · default applied",false);
+            if (stopping) finish("Off · default last verified",false);
             return;
         }
         final TuningProfile target=desired;
@@ -211,7 +217,19 @@ public final class AutoProfileService extends Service {
         status=message;
         release();
         stopForeground(STOP_FOREGROUND_REMOVE);
-        if (failed) android.util.Log.w("HydraProfiles",message);
+        if (failed) {
+            android.util.Log.w("HydraProfiles",message);
+            try {
+                PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                        PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+                Notification notice=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_cpu)
+                        .setContentTitle("HYDRA · Automatic switching stopped").setContentText(message)
+                        .setStyle(new Notification.BigTextStyle().bigText(message)).setAutoCancel(true)
+                        .setContentIntent(open).build();
+                getSystemService(NotificationManager.class).notify(NOTIFICATION+1,notice);
+            } catch (RuntimeException ignored) {}
+        }
         stopSelf();
     }
 

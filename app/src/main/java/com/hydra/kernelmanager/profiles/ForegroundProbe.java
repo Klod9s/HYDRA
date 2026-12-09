@@ -21,9 +21,10 @@ final class ForegroundProbe {
     private long cursor,lastEvent,started;
     private String foreground;
 
-    ForegroundProbe(Context context) {
+    ForegroundProbe(Context context,long requestedAt) {
         this.context=context.getApplicationContext();
-        started=System.currentTimeMillis();
+        long now=System.currentTimeMillis();
+        started=Math.min(now,Math.max(now-60000,requestedAt));
         cursor=started;
         lastEvent=started-1;
         // Automatic mode can only be enabled from HYDRA's visible activity.

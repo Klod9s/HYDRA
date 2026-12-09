@@ -104,9 +104,9 @@ public final class DiscoveryCommands {
             "/sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil; do [ -d \"$dir\" ] || continue; " +
             "sched_fields \"$dir\" rate_limit_us up_rate_limit_us down_rate_limit_us hispeed_freq " +
             "hispeed_load target_loads pl rtg_boost_freq adaptive_low_freq adaptive_high_freq " +
-            "adaptive_level_1 adaptive_level_2; " +
+            "adaptive_level_1 adaptive_level_2 hispeed_cond_freq boost zone_max_util_pct; " +
             "case \"$dir\" in */policy[0-9]*/walt) " +
-            "for k in hispeed_freq hispeed_load up_rate_limit_us down_rate_limit_us; do " +
+            "for k in hispeed_freq hispeed_load up_rate_limit_us down_rate_limit_us rtg_boost_freq hispeed_cond_freq adaptive_low_freq adaptive_high_freq adaptive_level_1 adaptive_level_2 pl boost; do " +
             "[ -f \"$dir/$k\" ] || continue; if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
             "emit SCHED \"$dir\" \"$k\"_writable \"$v\"; done;; esac; " +
             "count=$((count+1)); [ \"$count\" -lt 12 ] || break; done; :";

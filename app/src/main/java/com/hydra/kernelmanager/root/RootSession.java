@@ -438,7 +438,7 @@ public final class RootSession implements AutoCloseable {
         trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed);
         return new SystemTuningTransaction.Result(result.status,result.detail+trace,
-                result.original,result.requested,result.observed);
+                result.original,result.requested,result.observed,result.companionChanged);
     }
 
     public synchronized SystemTuningTransaction.Result applyUclamp(String path,UclampTransaction.Setting setting,

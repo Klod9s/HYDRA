@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import org.junit.Test;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.root.CpuLimitTransaction.Status.*;
+
+public class CpusetTransactionTest {
+    private static final String ROOT=CpusetTransaction.ROOT;
+    private static final String CPU=CpusetTransaction.TOPOLOGY;
+    private static final String GROUP=ROOT+"/top-app";
+    private static final List<Integer> ALL=Arrays.asList(0,1,2,3,4,5,6,7);
+    private static class Fake implements CpusetTransaction.Io {
+        final Map<String,String> nodes=new HashMap<>();
+        boolean nested, denied, stale, reject, ineffective, lost;
+        int writes;
+        Fake() {
+            nodes.put(CPU+"/possible","0-7"); nodes.put(CPU+"/online","0-7");
+            nodes.put(ROOT+"/cpus","0-7"); nodes.put(ROOT+"/effective_cpus","0-7");
+            nodes.put(GROUP+"/cpus","0-7"); nodes.put(GROUP+"/effective_cpus","0-7");
+            nodes.put(ROOT+"/foreground/cpus","0-7");
+        }
+        public String read(String path) throws IOException {
+            if (!nodes.containsKey(path)) throw new IOException("Missing node");
+            return nodes.get(path);
+        }
+        public boolean leaf(String path) { return !nested; }
+        public boolean writable(String path) {
+            if (stale) nodes.put(CPU+"/online","0-6");
+            return !denied;
+        }
+        public boolean write(String path,String mask) throws IOException {
+            writes++;
+            if (reject) return false;
+            nodes.put(path,mask);
+            if (!ineffective) nodes.put(GROUP+"/effective_cpus",mask);
+            if (lost) throw new IOException("Lost response");
+            return true;
+        }
+        SystemTuningTransaction.Result run(String expected,String requested) {
+            return CpusetTransaction.run(this,GROUP,expected,requested,ALL);
+        }
+    }
+    @Test public void canonicalMasksAndSafetyBounds() {
+        assertEquals("0-2,5-6",CpusetTransaction.canonical(Arrays.asList(6,0,1,2,5,1)));
+        assertEquals("0-7",CpusetTransaction.normalize("0,1-7"));
+        assertFalse(CpusetTransaction.validMask("0;id"));
+        assertFalse(CpusetTransaction.permits(GROUP,ALL,""));
+        assertFalse(CpusetTransaction.permits(GROUP,ALL,"7"));
+        assertTrue(CpusetTransaction.permits(ROOT+"/background",ALL,"0"));
+        assertFalse(CpusetTransaction.permits(GROUP,ALL,"0,8"));
+        assertFalse(CpusetTransaction.supported(ROOT));
+        assertFalse(CpusetTransaction.supported(ROOT+"/restricted"));
+    }
+    @Test public void changesAndRestoresOnlySelectedGroup() {
+        Fake f=new Fake();
+        assertEquals(APPLIED,f.run("0-7","0-6").status);
+        assertEquals("0-6",f.nodes.get(GROUP+"/effective_cpus"));
+        assertEquals("0-7",f.nodes.get(ROOT+"/foreground/cpus"));
+        assertEquals(APPLIED,f.run("0-6","0-7").status);
+        assertEquals(2,f.writes);
+    }
+    @Test public void staleMasksAndTopologyChangesNeverWrite() {
+        Fake f=new Fake();
+        assertEquals(REJECTED,f.run("0-6","0-5").status);
+        f.stale=true;
+        assertEquals(REJECTED,f.run("0-7","0-6").status);
+        assertEquals(0,f.writes);
+    }
+    @Test public void protectedGroupsAndMissingEvidenceNeverWrite() {
+        Fake f=new Fake(); f.nested=true;
+        assertEquals(REJECTED,f.run("0-7","0-6").status);
+        f.nested=false; f.denied=true;
+        assertEquals(REJECTED,f.run("0-7","0-6").status);
+        f.denied=false; f.nodes.remove(GROUP+"/effective_cpus");
+        assertEquals(REJECTED,f.run("0-7","0-6").status);
+        assertEquals(0,f.writes);
+    }
+    @Test public void mismatchAndLostReplyRemainUncertainWithoutRetry() {
+        Fake f=new Fake(); f.ineffective=true;
+        assertEquals(UNCERTAIN,f.run("0-7","0-6").status);
+        assertEquals(1,f.writes);
+        Fake g=new Fake(); g.lost=true;
+        assertEquals(UNCERTAIN,g.run("0-7","0-6").status);
+        assertEquals(1,g.writes);
+        Fake h=new Fake(); h.reject=true;
+        assertEquals(REJECTED,h.run("0-7","0-6").status);
+    }
+    @Test public void snapshotRequiresWritableLeafAndMatchingEffectiveMask() {
+        String rows="SCHED\t"+CPU+"\tpossible\t0-7\n"+
+                "SCHED\t"+CPU+"\tonline\t0-7\n"+
+                "SCHED\t"+ROOT+"\tcpus\t0-7\n"+
+                "SCHED\t"+ROOT+"\teffective_cpus\t0-7\n"+
+                "SCHED\t"+GROUP+"\tcpus\t0-7\n"+
+                "SCHED\t"+GROUP+"\teffective_cpus\t0-7\n"+
+                "SCHED\t"+GROUP+"\tcpus_writable\tyes\n";
+        HardwareSnapshot s=HardwareSnapshot.parse(rows+"SCHED\t"+GROUP+"\tleaf\tyes\n");
+        assertEquals(ALL,CpusetTransaction.allowed(s,CpusetTransaction.find(s,GROUP)));
+        s=HardwareSnapshot.parse(rows+"SCHED\t"+GROUP+"\tleaf\tno\n");
+        assertTrue(CpusetTransaction.allowed(s,CpusetTransaction.find(s,GROUP)).isEmpty());
+        s=HardwareSnapshot.parse(rows.replace(GROUP+"\teffective_cpus\t0-7",GROUP+"\teffective_cpus\t0-6")
+                +"SCHED\t"+GROUP+"\tleaf\tyes\n");
+        assertTrue(CpusetTransaction.allowed(s,CpusetTransaction.find(s,GROUP)).isEmpty());
+    }
+}

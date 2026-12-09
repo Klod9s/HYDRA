@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K6.3b / 0.6.2-dev.** Early development, not a production kernel manager yet.
+**Status: K6.4–K6.6 (manual handoff) / 0.6.3-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -253,3 +253,9 @@ New profile preference values use a single-line encoded envelope. Existing v1 pr
 ## K6.3b: create profiles directly after launch
 
 New from current settings is available once root is connected, even before any tuning page has been visited. Choose categories, read only those categories and required dependencies on the existing root worker, and select settings to save. Previously discovered categories are initially selected (CPU is the default on a fresh launch). Pending edits can be saved directly without discovery; current-value capture does not silently discard pending edits. Startup remains lazy, and profile creation never writes kernel settings. Device testing pending.
+
+## K6.4–K6.6: profile exchange and app assignments
+
+Saved profiles support difference-only A/B comparison, with absent settings distinguished from equal settings. Import/export uses the Android document picker and the bounded, versioned HYDRA-PROFILE-1 text format. Imports validate all typed settings and save as new IDs after review; duplicate names require a rename. Imports never apply settings or override the source device/kernel identity. No public-storage database or broad storage permission is used.
+
+Assign a compatible saved profile to an installed launchable package (one profile per package). Assignments are stored privately and persist across restarts. Home > App profiles opens the assignment list, where an assignment can be removed or reviewed, applied and launched. The launcher intent runs only after the complete profile and required companion values pass a final live read-back, including entries that were already set. Incompatible targets, a failed batch, changes to the assignment/profile, or leaving HYDRA before completion prevent the app handoff. Home also provides Restore changed settings when session-owned originals are eligible. Kernel settings remain device-wide, and the user must restore them manually after use. No automatic switching, boot application, foreground monitoring, or background root writes are enabled; the automatic switching portion of K6.6 requires K7's persistent recovery and single-owner lifecycle safeguards. Build and physical validation pending.

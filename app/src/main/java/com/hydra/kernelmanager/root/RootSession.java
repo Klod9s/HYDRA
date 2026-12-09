@@ -191,6 +191,11 @@ public final class RootSession implements AutoCloseable {
      */
     public synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,
             long expected, long requested, boolean dryRun) {
+        return cpuLimit(policy,limit,expected,requested,dryRun,false);
+    }
+
+    synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,
+            long expected, long requested, boolean dryRun,boolean automatic) {
         if (process == null || !process.isAlive()) {
             close();
             return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,
@@ -236,12 +241,11 @@ public final class RootSession implements AutoCloseable {
                     throw e;
                 }
             }
-        }, policy, limit, expected, requested, dryRun);
+        }, policy, limit, expected, requested, dryRun,automatic);
         trace.append("\nOriginal=").append(result.original)
                 .append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed).append(" kHz");
-        return new CpuLimitTransaction.Result(result.status, result.detail + trace,
-                result.original, result.requested, result.observed);
+        return result.withTrace(trace.toString());
     }
 
     public synchronized CpuGovernorTransaction.Result cpuGovernor(int policy, String expected, String requested) {

@@ -24,18 +24,21 @@ final class RootAutoProfileEngine {
     private String lastStatus;
     private static final int MAX_STALE_RETRIES=2;
     private int staleRetries;
+    private TuningProfile pausedTarget;
     private final Runnable pumpLater=()->pump();
     RootAutoProfileEngine(Consumer<String> status){this.status=status;}
     void start(){root.connect();}
     void configure(AutoProfileConfig config){
         if(finished || stopping)return;
         requested=config;
+        pausedTarget=null;staleRetries=0;
         if(plan!=null)desired=plan.fallback;
         pump();
     }
     void foreground(String pkg){
         if(finished || pkg==null || pkg.isEmpty() || "com.android.systemui".equals(pkg))return;
         boolean changed=!pkg.equals(foreground);
+        if(changed && !inFlight){pausedTarget=null;staleRetries=0;}
         foreground=pkg;
         if(plan!=null && loaded==requested && !stopping){
             desired=plan.forPackage(pkg);
@@ -44,13 +47,21 @@ final class RootAutoProfileEngine {
         pump();
     }
     void normal(){
+        if(foreground!=null && !inFlight){pausedTarget=null;staleRetries=0;}
         foreground=null;
         if(plan!=null)desired=plan.fallback;
         pump();
     }
-    void stop(){stopping=true;if(plan!=null)desired=plan.fallback;pump();}
+    void stop(){stopping=true;pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;pump();}
     private void report(String s){if(s.equals(lastStatus))return;lastStatus=s;Log.i("HydraRootProfiles",s);status.accept(s); }
     private void fail(String why){failure=why;pump();}
+    private void pause(TuningProfile target,String why){
+        inFlight=false;applied=null;
+        if(stopping){fail("Could not restore Normal: "+why);return;}
+        pausedTarget=target;staleRetries=0;
+        report("PAUSED "+target.name+" · "+why);
+        if(!AutoProfilePlan.sameValues(target,desired))pump();
+    }
     private void finish(String message){
         if(finished)return;finished=true;main.removeCallbacks(pumpLater);
         report(message);
@@ -73,6 +84,8 @@ final class RootAutoProfileEngine {
             return;
         }
         if(desired==null)return;
+        if(AutoProfilePlan.sameValues(pausedTarget,desired))return;
+        if(pausedTarget!=null){pausedTarget=null;staleRetries=0;}
         if(AutoProfilePlan.sameValues(applied,desired)){
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
@@ -116,7 +129,7 @@ final class RootAutoProfileEngine {
             String key=e.getKey();
             if((key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq"))
                     && !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(e.getValue()))){
-                inFlight=false;fail("GPU frequency exceeds reported maximum");return;
+                pause(target,"GPU frequency exceeds reported maximum");return;
             }
         }
         ProfilePlanner.Review review=ProfilePlanner.review(snapshot,target);
@@ -127,7 +140,7 @@ final class RootAutoProfileEngine {
                         +" min="+RootController.batchValue(snapshot,path+"/scaling_min_freq")+" max="+RootController.batchValue(snapshot,path+"/scaling_max_freq")
                         +" targetMin="+target.values.get(path+"/scaling_min_freq")+" targetMax="+target.values.get(path+"/scaling_max_freq"));
             }
-            inFlight=false;fail("Incompatible setting: "+review.blocked.get(0));return;
+            pause(target,"Incompatible setting: "+review.blocked.get(0));return;
         }
         if(review.changes.isEmpty()){verify(target);return;}
         if(!root.runAutomaticBatch(snapshot,review.changes,success->{
@@ -145,6 +158,9 @@ final class RootAutoProfileEngine {
                     // but cannot start a parallel batch. Re-read before all remaining writes.
                     main.postDelayed(()->{inFlight=false;pump();},150);
                     return;
+                }
+                if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null){
+                    pause(target,"CPU limits keep changing; will retry on a new app transition");return;
                 }
                 inFlight=false;fail("Profile write failed; current values retained");return;
             }

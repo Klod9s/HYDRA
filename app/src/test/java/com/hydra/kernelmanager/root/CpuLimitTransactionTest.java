@@ -133,4 +133,31 @@ public class CpuLimitTransactionTest {
         assertTrue(result.retryableBeforeWrite);
         assertEquals(0,io.writes);
     }
+
+    @Test public void tracePreservesRetryableBeforeWrite() {
+        Fake io=new Fake();
+        CpuLimitTransaction.Result result=io.max(1920000,2169600,false).withTrace(" trace");
+        assertTrue(result.retryableBeforeWrite);
+        assertEquals(REJECTED,result.status);
+        assertEquals(0,io.writes);
+        assertTrue(result.detail.endsWith(" trace"));
+    }
+    @Test public void automaticUsesFreshLiveOriginal() {
+        Fake io=new Fake();
+        CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MIN,1920000,787200,false,true);
+        assertEquals(APPLIED,result.status);
+        assertEquals(633600L,result.original);
+        assertEquals(787200L,result.observed);
+        assertEquals(1,io.writes);
+    }
+    @Test public void automaticAlreadyMatchingDoesNotWrite() {
+        Fake io=new Fake();
+        assertEquals(UNCHANGED,CpuLimitTransaction.run(io,7,MIN,1920000,633600,false,true).status);
+        assertEquals(0,io.writes);
+    }
+    @Test public void automaticStillRejectsInvalidLiveBounds() {
+        Fake io=new Fake();
+        assertEquals(REJECTED,CpuLimitTransaction.run(io,7,MIN,1920000,2169600,false,true).status);
+        assertEquals(0,io.writes);
+    }
 }

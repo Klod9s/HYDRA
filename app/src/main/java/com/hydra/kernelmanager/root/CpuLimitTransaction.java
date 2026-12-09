@@ -21,6 +21,7 @@ public final class CpuLimitTransaction {
         Result(Status status, String detail, long original, long requested, long observed) {
             this(status,detail,original,requested,observed,false);
         }
+        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite); }
         private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite) {
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed;
@@ -33,6 +34,12 @@ public final class CpuLimitTransaction {
     private CpuLimitTransaction() {}
 
     static Result run(Io io, int policy, Limit limit, long expected, long requested, boolean dryRun) {
+        return run(io,policy,limit,expected,requested,dryRun,false);
+    }
+
+    /** Automatic profiles authorize the target, not a stale discovery value.
+     * Still validate the fresh live bounds and recheck both before writing. */
+    static Result run(Io io, int policy, Limit limit, long expected, long requested, boolean dryRun, boolean automatic) {
         if (policy < 0 || limit == null || expected <= 0 || requested <= 0)
             return result(Status.REJECTED, "Invalid request.", -1, requested, -1);
         String base = "/sys/devices/system/cpu/cpufreq/policy" + policy + "/";
@@ -53,7 +60,7 @@ public final class CpuLimitTransaction {
                     (limit == Limit.MIN && requested > max) ||
                     (limit == Limit.MAX && requested < min))
                 return result(Status.REJECTED, "Unsupported frequency step or invalid live bounds. Rescan.", original, requested, original);
-            if (original != expected)
+            if (original != expected && !automatic)
                 return stale("Snapshot value changed before write: expected="+expected+", live="+original+" kHz.",original,requested,original);
             if (original == requested)
                 return result(Status.UNCHANGED, "Already at requested value.", original, requested, original);
@@ -78,7 +85,8 @@ public final class CpuLimitTransaction {
             if (otherActual != otherOriginal)
                 return result(Status.UNCERTAIN, "Other limit changed; no blind rollback. Rescan.", original, requested, actual);
             if (written && actual == requested)
-                return result(Status.APPLIED, "Write verified.", original, requested, actual);
+                return result(Status.APPLIED, automatic && original!=expected?
+                        "Write verified; live snapshot refreshed from "+expected+" to "+original+" kHz.":"Write verified.", original, requested, actual);
             if (actual == original)
                 return result(Status.REJECTED, written
                         ? "Shell accepted the write, but read-back stayed at the original value."

@@ -145,6 +145,7 @@ public final class RootController extends ViewModel {
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
         automaticCpuStale=false;
+        automaticCpuUnchanged=false;
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
         clearStaged();
@@ -156,6 +157,7 @@ public final class RootController extends ViewModel {
     }
     private long batchStart;
     private volatile boolean automaticCpuStale;
+    private volatile boolean automaticCpuUnchanged;
     /** True only after a CPU transaction stopped before attempting a write. */
     public boolean canRetryAutomaticCpuStale() { return automaticCpuStale; }
     private java.util.function.Consumer<Boolean> batchCompletion;
@@ -167,6 +169,7 @@ public final class RootController extends ViewModel {
             return;
         }
         BatchItem item=batchItems.get(batchIndex);
+        automaticCpuUnchanged=false;
         boolean accepted=false;
         stepState=current;
         dispatching=true;
@@ -184,7 +187,7 @@ public final class RootController extends ViewModel {
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
         String detail=completed.detail;
         // Each item verifies its live target and refreshes only the affected scope.
-        boolean success=completed.connected && completed.snapshot!=null && isVerifiedBatchDetail(detail)
+        boolean success=completed.connected && completed.snapshot!=null && (isVerifiedBatchDetail(detail) || (automaticMode && automaticCpuUnchanged && detail.split("\\n",2)[0].contains(": UNCHANGED — ")))
                 && item.requested.equals(batchValue(completed.snapshot,item.key))
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
                 && !detail.contains("Another policy changed") && !detail.contains("no longer present")
@@ -578,7 +581,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
+                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false,automatic);
+                if(automatic && result.status==CpuLimitTransaction.Status.UNCHANGED) automaticCpuUnchanged=true;
                 if(automatic && result.retryableBeforeWrite) automaticCpuStale=true;
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));

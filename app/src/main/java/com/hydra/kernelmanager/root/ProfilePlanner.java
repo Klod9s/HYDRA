@@ -140,6 +140,13 @@ public final class ProfilePlanner {
         return out;
     }
 
+    /** A category selection must not silently capture other cached settings. */
+    public static Map<String,String> capture(HardwareSnapshot snapshot,Set<HardwareSnapshot.Page> pages) {
+        Map<String,String> result=capture(snapshot);
+        result.entrySet().removeIf(e->pages==null || !pages.contains(TuningProfile.page(e.getKey())));
+        return result;
+    }
+
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
     public static Review review(HardwareSnapshot snapshot,TuningProfile profile) {
         Review result=new Review();

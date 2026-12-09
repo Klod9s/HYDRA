@@ -57,7 +57,7 @@ public final class HardwareSnapshot {
                 scope.equals("WALT") ? fresh.cpu : previous.cpu;
         gpu = scope.equals("GPU") ? replace(previous.gpu,fresh.gpu,"/sys/class/kgsl/kgsl-3d0",true) : previous.gpu;
         memory = scope.equals("VM") ? replace(previous.memory,fresh.memory,"/proc/sys/vm",false) :
-                scope.equals("SYSTEM") ? fresh.memory : previous.memory;
+                scope.equals("SYSTEM") ? fresh.memory : scope.equals("ZRAM") ? replacePage(previous.memory,fresh.memory,Page.ZRAM) : previous.memory;
         storage = scope.equals("IO") ? replace(previous.storage,fresh.storage,path,false) :
                 scope.equals("SYSTEM") ? fresh.storage : previous.storage;
         List<Device> sched = previous.scheduling;
@@ -108,7 +108,8 @@ public final class HardwareSnapshot {
             case CPUSET: return cpuset(path);
             case UCLAMP: return uclamp(path);
             case GOVERNOR: return governor(path);
-            case ADVANCED: return !cpuset(path) && !uclamp(path) && !governor(path);
+            case ADVANCED: return (!cpuset(path) && !uclamp(path) && !governor(path))
+                    || path.equals("/sys/devices/system/cpu") || path.equals("/dev/cpuset") || path.equals("/dev/cpuctl");
             case MEMORY: return !zram(path);
             case ZRAM: return zram(path) || path.equals("/proc/meminfo");
             default: return false;
@@ -177,7 +178,7 @@ public final class HardwareSnapshot {
 
     /** Merge only actually read scopes. Missing nodes in the refreshed scope disappear. */
     public HardwareSnapshot refreshed(HardwareSnapshot fresh,String scope,String path) {
-        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP").contains(scope))
+        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM").contains(scope))
             throw new IllegalArgumentException("Invalid refresh scope");
         return new HardwareSnapshot(this,fresh,scope,path);
     }

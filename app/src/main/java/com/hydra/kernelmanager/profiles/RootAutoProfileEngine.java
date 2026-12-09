@@ -150,6 +150,9 @@ final class RootAutoProfileEngine {
                 // Earlier entries may already have been written. Never assume the
                 // last verified profile still represents the kernel after a partial batch.
                 applied=null;
+                if(root.hasAutomaticCpuDrift()){
+                    pause(target,"CPU limit overridden after verified write; other applied settings retained");return;
+                }
                 if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null
                         && staleRetries<MAX_STALE_RETRIES){
                     staleRetries++;
@@ -170,7 +173,12 @@ final class RootAutoProfileEngine {
     private void verify(TuningProfile target){
         if(!root.verifyProfileForLaunch(target,success->{
             inFlight=false;
-            if(!success){fail("Profile verification failed; current values retained");return;}
+            if(!success){
+                if(root.hasAutomaticCpuDrift()){
+                    pause(target,"CPU limit overridden during final verification; other applied settings retained");return;
+                }
+                fail("Profile verification failed; current values retained");return;
+            }
             staleRetries=0;applied=target;report("ACTIVE "+target.name);pump();
         })){inFlight=false;fail("Verification rejected");}
     }

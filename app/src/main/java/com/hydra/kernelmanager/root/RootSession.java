@@ -24,9 +24,15 @@ public final class RootSession implements AutoCloseable {
         public final Status status;
         public final String detail;
         public final HardwareSnapshot snapshot;
+        // Read-back completed, with only valid CPU frequency limit mismatches.
+        final boolean cpuLimitDrift;
         Result(Status status, String detail) { this(status, detail, null); }
         Result(Status status, String detail, HardwareSnapshot snapshot) {
+            this(status,detail,snapshot,false);
+        }
+        Result(Status status, String detail, HardwareSnapshot snapshot,boolean cpuLimitDrift) {
             this.status = status; this.detail = detail; this.snapshot = snapshot;
+            this.cpuLimitDrift=cpuLimitDrift;
         }
     }
 
@@ -631,23 +637,37 @@ public final class RootSession implements AutoCloseable {
         if (verified.status!=Status.CONNECTED) return verified;
         long start=System.nanoTime(), commands=commandCount;
         java.util.List<String> keys=new java.util.ArrayList<>(expected.keySet());
+        StringBuilder mismatches=new StringBuilder();
+        boolean cpuOnly=true;
         try {
             for (int i=0;i<keys.size();i+=16) {
                 String[] paths=keys.subList(i,Math.min(i+16,keys.size())).toArray(new String[0]);
                 String[] values=readTransactionNodes(paths);
                 for (int j=0;j<paths.length;j++) {
                     String actual=canonicalBatchValue(paths[j],values[j]);
-                    if (!java.util.Objects.equals(expected.get(paths[j]),actual))
-                        return new Result(Status.CONNECTED,"Final batch verification mismatch: "+paths[j]
-                                +" expected="+expected.get(paths[j])+" observed="+actual+". Scan hardware before editing.");
+                    if (!java.util.Objects.equals(expected.get(paths[j]),actual)) {
+                        if(mismatches.length()>0)mismatches.append('\n');
+                        mismatches.append("Final batch verification mismatch: ").append(paths[j])
+                                .append(" expected=").append(expected.get(paths[j])).append(" observed=").append(actual);
+                        cpuOnly &= isCpuLimitDrift(paths[j],expected.get(paths[j]),actual);
+                    }
                 }
             }
+            if(mismatches.length()>0)
+                return new Result(Status.CONNECTED,mismatches+". Scan hardware before editing.",null,cpuOnly);
             return new Result(Status.CONNECTED,"Final batch read-back: "+keys.size()+" nodes, "
                     +TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",snapshot);
         } catch (IOException | RuntimeException e) {
             boolean connected=process!=null && process.isAlive();
             return new Result(connected?Status.CONNECTED:Status.DISCONNECTED,"Final batch verification failed: "+e.getMessage());
         }
+    }
+
+    static boolean isCpuLimitDrift(String path,String expected,String actual) {
+        if(path==null || !path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/scaling_(min|max)_freq")
+                || java.util.Objects.equals(expected,actual))return false;
+        return com.hydra.kernelmanager.profiles.TuningProfile.valid(path,expected)
+                && com.hydra.kernelmanager.profiles.TuningProfile.valid(path,actual);
     }
 
     static String canonicalBatchValue(String path,String raw) {

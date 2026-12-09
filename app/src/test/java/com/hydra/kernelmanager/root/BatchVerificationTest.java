@@ -54,4 +54,15 @@ public class BatchVerificationTest {
         assertFalse(RootController.batchGpuFrequencyReviewed(snapshot,1150000000,0));
         assertFalse(RootController.batchGpuFrequencyReviewed(snapshot,1150000000,900000000));
     }
+
+    @Test public void onlyValidCpuLimitMismatchesCanBeClassifiedAsDrift() {
+        String key="/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq";
+        assertTrue(RootSession.isCpuLimitDrift(key,"614400","441600"));
+        assertFalse(RootSession.isCpuLimitDrift(key,"614400","614400"));
+        assertFalse(RootSession.isCpuLimitDrift(key,"614400",null));
+        assertFalse(RootSession.isCpuLimitDrift(key,"614400","Unavailable"));
+        assertFalse(RootSession.isCpuLimitDrift(key,"614400","0"));
+        assertFalse(RootSession.isCpuLimitDrift("/proc/sys/vm/swappiness","151","60"));
+        assertFalse(RootSession.isCpuLimitDrift("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor","walt","performance"));
+    }
 }

@@ -145,6 +145,7 @@ public final class RootController extends ViewModel {
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
         automaticCpuStale=false;
+        automaticCpuDrift=false;
         automaticCpuUnchanged=false;
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
@@ -157,7 +158,9 @@ public final class RootController extends ViewModel {
     }
     private long batchStart;
     private volatile boolean automaticCpuStale;
+    private volatile boolean automaticCpuDrift;
     private volatile boolean automaticCpuUnchanged;
+    public boolean hasAutomaticCpuDrift(){return automaticCpuDrift;}
     /** True only after a CPU transaction stopped before attempting a write. */
     public boolean canRetryAutomaticCpuStale() { return automaticCpuStale; }
     private java.util.function.Consumer<Boolean> batchCompletion;
@@ -192,7 +195,22 @@ public final class RootController extends ViewModel {
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
                 && !detail.contains("Another policy changed") && !detail.contains("no longer present")
                 && !detail.contains("became unavailable");
-        if (!success) { batchLog.append("Batch verification failed or refresh did not match the requested value.\n"); finishBatch(completed,false); return; }
+        if (!success) {
+            batchLog.append("Batch verification failed or refresh did not match the requested value.\n");
+            // Only a previously verified CPU write followed by valid observed drift
+            // is recoverable. Unknown write outcomes and transport failures stay fatal.
+            State next=completed;
+            if(automaticMode && completed.connected && completed.snapshot!=null
+                    && detail.split("\\n",2)[0].contains(": APPLIED — ")
+                    && detail.contains("Frequency limit changed again after verification:")
+                    && !detail.contains("Refresh failed")
+                    && RootSession.isCpuLimitDrift(item.key,item.requested,batchValue(completed.snapshot,item.key))){
+                automaticCpuDrift=true;
+                invalidateBatchHistory(item.key);
+                next=new State(completed.title,detail,false,true,HardwareSnapshot.empty());
+            }
+            finishBatch(next,false);return;
+        }
         batchApplied++; batchIndex++;
         dispatchBatch(completed);
     }
@@ -248,9 +266,13 @@ public final class RootController extends ViewModel {
         for (BatchItem item:batchItems) {
             if (!item.requested.equals(batchValue(current.snapshot,item.key))) {
                 batchLog.append("Earlier target changed during batch: ").append(item.key).append('\n');
-                for (BatchItem affected:batchItems) invalidateBatchHistory(affected.key);
-                finishBatch(new State(current.title,current.detail,false,current.connected,null),false);
-                return;
+                // For automatic CPU drift, obtain the complete live read-back
+                // before categorizing the conflict. Never mark it successful from cache.
+                if(!automaticMode || !RootSession.isCpuLimitDrift(item.key,item.requested,batchValue(current.snapshot,item.key))){
+                    for (BatchItem affected:batchItems) invalidateBatchHistory(affected.key);
+                    finishBatch(new State(current.title,current.detail,false,current.connected,null),false);
+                    return;
+                }
             }
             expected.put(item.key,item.requested);
             int split=item.key.lastIndexOf('/');
@@ -289,7 +311,11 @@ public final class RootController extends ViewModel {
                     for (BatchItem item:batchItems) invalidateBatchHistory(item.key);
                 }
                 boolean connected=checked.status==RootSession.Status.CONNECTED;
-                finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,checked.snapshot),
+                automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
+                // Discard stale discovery data, but permit a full fresh discovery
+                // when the user changes apps. The batch itself remains failed.
+                HardwareSnapshot next=automaticCpuDrift?HardwareSnapshot.empty():checked.snapshot;
+                finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,next),
                         checked.snapshot!=null && connected);
             });
         });
@@ -541,6 +567,7 @@ public final class RootController extends ViewModel {
         State before=state.getValue();
         if (profile==null || completed==null || before==null || before.busy || !before.connected ||
                 before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
+        automaticCpuDrift=false;
         java.util.Map<String,String> expected=ProfilePlanner.launchExpected(before.snapshot,profile);
         if (expected==null) return false;
         state.setValue(new State("Checking profile…","Verifying all app profile settings…",true,true,before.snapshot));
@@ -556,9 +583,11 @@ public final class RootController extends ViewModel {
                 if (worker.isShutdown()) return;
                 boolean connected=checked.status==RootSession.Status.CONNECTED;
                 boolean success=connected && checked.snapshot!=null;
-                android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed"));
+                automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
+                android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed")+" — "+checked.detail);
+                if(automaticCpuDrift)for(String key:expected.keySet())invalidateBatchHistory(key);
                 state.setValue(new State(connected?"Connected":"Root disconnected",checked.detail,false,
-                        connected,checked.snapshot));
+                        connected,automaticCpuDrift?HardwareSnapshot.empty():checked.snapshot));
                 completed.accept(success);
             });
         });

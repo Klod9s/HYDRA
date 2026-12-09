@@ -488,6 +488,47 @@ public final class RootSession implements AutoCloseable {
                 result.original,result.requested,result.observed,result.companionChanged);
     }
 
+    public synchronized SystemTuningTransaction.Result applyGovernorTunable(String path,GovernorTunableTransaction.Setting setting,
+            String expected,String requested) {
+        if (!GovernorTunableTransaction.supported(path) || !GovernorTunableTransaction.valid(setting,expected)
+                || !GovernorTunableTransaction.valid(setting,requested))
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Invalid governor tunable request.", null, requested, null);
+        if (process == null || !process.isAlive()) {
+            close();
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Connect to root first.", null, requested, null);
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED)
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    verified.detail, null, requested, null);
+        StringBuilder trace = new StringBuilder();
+        SystemTuningTransaction.Result result = GovernorTunableTransaction.run(new GovernorTunableTransaction.Io() {
+            @Override public String read(String node) throws IOException {
+                Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
+                if (reply.code != 0) throw new IOException("Tunable read failed: " + node);
+                trace.append("\nRead ").append(node).append(" = ").append(shortOutput(reply.output));
+                return reply.output.trim();
+            }
+            @Override public boolean writable(String node) throws IOException {
+                return transactionCommand("test -w '" + node + "'").code == 0;
+            }
+            @Override public boolean write(String node,String value) throws IOException {
+                if (!node.equals(path+"/"+setting.node) || !GovernorTunableTransaction.valid(setting,value))
+                    throw new IOException("Invalid tunable write.");
+                trace.append("\nWrite ").append(node).append(" = ").append(value);
+                Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
+                trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
+                return reply.code == 0;
+            }
+        },path,setting,expected,requested);
+        trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
+                .append(" observed=").append(result.observed);
+        return new SystemTuningTransaction.Result(result.status,result.detail+trace,
+                result.original,result.requested,result.observed,result.companionChanged);
+    }
+
     private static String shortOutput(String text) {
         if (text == null || text.trim().isEmpty()) return "(empty)";
         String clean = text.trim();

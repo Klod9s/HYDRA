@@ -13,8 +13,7 @@ import java.util.TreeSet;
 public final class CpusetTransaction {
     public static final String ROOT = "/dev/cpuset";
     public static final String TOPOLOGY = "/sys/devices/system/cpu";
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean writable(String path) throws IOException;
         boolean leaf(String path) throws IOException;
         boolean write(String path, String mask) throws IOException;
@@ -87,12 +86,11 @@ public final class CpusetTransaction {
         final String possible, online, parent, parentEffective, current, effective;
         final List<Integer> allowed;
         Live(Io io,String path) throws IOException {
-            possible = normalize(io.read(TOPOLOGY+"/possible"));
-            online = normalize(io.read(TOPOLOGY+"/online"));
-            parent = normalize(io.read(ROOT+"/cpus"));
-            parentEffective = normalize(io.read(ROOT+"/effective_cpus"));
-            current = normalize(io.read(path+"/cpus"));
-            effective = normalize(io.read(path+"/effective_cpus"));
+            String[] values=io.readMany(TOPOLOGY+"/possible",TOPOLOGY+"/online",ROOT+"/cpus",
+                    ROOT+"/effective_cpus",path+"/cpus",path+"/effective_cpus");
+            possible=normalize(values[0]); online=normalize(values[1]);
+            parent=normalize(values[2]); parentEffective=normalize(values[3]);
+            current=normalize(values[4]); effective=normalize(values[5]);
             allowed = intersection(possible,online,parent,parentEffective);
         }
         boolean matches(Live other) {

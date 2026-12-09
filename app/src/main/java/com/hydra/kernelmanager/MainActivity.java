@@ -2011,31 +2011,64 @@ public final class MainActivity extends AppCompatActivity {
 
     private void selectMemoryValue(HardwareSnapshot snapshot, String name, SystemTuningTransaction.Setting setting,
             String current, List<String> choices, String suffix) {
-        int index = choices.indexOf(current);
-        if (index < 0 || choices.size() < 2) return;
-        String[] options = new String[choices.size()];
-        for (int i = 0; i < options.length; i++) options[i] = choices.get(i) + suffix;
-        final int initial=pendingIndex("/proc/sys/vm/"+setting.node,choices,index);
-        final int[] selected = {initial};
-        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(name)
-                .setSingleChoiceItems(options, initial, (d, which) -> {
-                    selected[0] = which;
-                    ((androidx.appcompat.app.AlertDialog) d)
-                            .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != initial);
-                })
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton(applyLabel(), (d, which) -> {
-                    String requested = choices.get(selected[0]);
-                    
-                    if (!stageOrApply(snapshot,"/proc/sys/vm/"+setting.node,current,requested,(c,fresh)->c.applyMemorySetting(fresh,setting,current,requested)))
-                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
-                }).create();
+        if (!choices.contains(current) || choices.size()<2) return;
+        String key=SystemTuningTransaction.VM+"/"+setting.node;
+        String pending=rootController.pendingValue(key);
+        String initial=pending!=null && choices.contains(pending)?pending:current;
+        LinearLayout body=vertical();
+        body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        TextView range=label("Range: "+choices.get(0)+"–"+choices.get(choices.size()-1)+suffix.trim(),
+                13,R.color.hydra_muted,false);
+        body.addView(range);
+        android.widget.EditText input=new androidx.appcompat.widget.AppCompatEditText(this);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setTextColor(color(R.color.hydra_on_surface));
+        input.setTextSize(20);
+        input.setPadding(dp(14),dp(12),dp(14),dp(12));
+        input.setBackground(roundedSurface(color(R.color.hydra_surface),dialogBorder(),6));
+        input.setBackgroundTintList(null);
+        input.setText(initial);
+        input.setSelectAllOnFocus(true);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(10);
+        body.addView(input,params);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(name).setView(body).setNegativeButton("Cancel",null)
+                .setPositiveButton("Done",null).create();
         dialog.show();
-        styleValuePicker(dialog);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        // Scroll the list to the preselected value on long numeric lists.
-        if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
+        java.util.function.Supplier<String> value=()->{
+            try {
+                String raw=input.getText().toString().trim();
+                if (!raw.matches("[0-9]{1,9}")) return null;
+                String normalized=Integer.toString(Integer.parseInt(raw));
+                return choices.contains(normalized)?normalized:null;
+            } catch (NumberFormatException e) { return null; }
+        };
+        Runnable update=()->{
+            String requested=value.get();
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                    .setEnabled(requested!=null && !requested.equals(initial));
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count) { update.run(); }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            String requested=value.get();
+            if (requested==null || requested.equals(initial)) return;
+            if (!stageOrApply(snapshot,key,current,requested,(c,fresh)->c.applyMemorySetting(fresh,setting,current,requested)))
+                Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
+            dialog.dismiss();
+        });
+        update.run();
+        input.requestFocus();
+        if (dialog.getWindow()!=null) dialog.getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE |
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
     private String freq(HardwareSnapshot.Device device, String key, long divisor) {
@@ -2164,6 +2197,8 @@ public final class MainActivity extends AppCompatActivity {
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Profiles").setView(body)
                 .setNegativeButton("Close",null).create();
         holder[0].show();
+        minimalDialogSurface(holder[0]);
+        styleDialogActions(holder[0]);
     }
 
     private AppAssignments assignments() {
@@ -2251,6 +2286,8 @@ public final class MainActivity extends AppCompatActivity {
                 .setTitle("Import profile").setView(body).setNegativeButton("Cancel",null)
                 .setPositiveButton("Save copy",null).create();
         dialog.show();
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=name.getText()==null?"":name.getText().toString().trim();
             try {
@@ -2383,11 +2420,7 @@ public final class MainActivity extends AppCompatActivity {
             icon.setImageDrawable(appIcon(pkg));
             title.setText(name); subtitle.setText(detail);
             check.setChecked(selected);
-            int fill=selected && selectable?tone(color(R.color.hydra_card),.17f):color(R.color.hydra_surface);
-            setBackground(new android.graphics.drawable.RippleDrawable(
-                    ColorStateList.valueOf(tone(color(R.color.hydra_outline),.35f)),
-                    roundedSurface(fill,classic?color(R.color.hydra_outline):0,classic?8:18),
-                    roundedSurface(android.graphics.Color.WHITE,0,classic?8:18)));
+            setBackground(minimalSelection(selected && selectable));
             setContentDescription(name+", "+detail+(selectable?(selected?", selected":", not selected"):""));
         }
     }
@@ -2478,6 +2511,8 @@ public final class MainActivity extends AppCompatActivity {
                     .setNeutralButton("Launch app",(d,w)->showProfileLaunchApps(profile))
                     .setPositiveButton("Done",null).create();
             dialog.show();
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
             dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
                     .setEnabled(reviewed.containsValue(profile.id));
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -2537,6 +2572,8 @@ public final class MainActivity extends AppCompatActivity {
                 showAssignedApp(pkg,apps.getOrDefault(pkg,pkg),profile,apps.containsKey(pkg));
             });
             dialog.show();
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -2574,6 +2611,8 @@ public final class MainActivity extends AppCompatActivity {
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
             holder[0].show();
+        minimalDialogSurface(holder[0]);
+        styleDialogActions(holder[0]);
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -2601,6 +2640,8 @@ public final class MainActivity extends AppCompatActivity {
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle(name).setView(body)
                 .setNegativeButton("Back",(d,w)->showAppProfiles()).create();
         holder[0].show();
+        minimalDialogSurface(holder[0]);
+        styleDialogActions(holder[0]);
     }
 
     private void verifyAndLaunchApp(String pkg,TuningProfile profile) {
@@ -2689,6 +2730,8 @@ public final class MainActivity extends AppCompatActivity {
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle(profile.name).setView(body)
                 .setNegativeButton("Back",(d,w)->showProfiles()).create();
         holder[0].show();
+        minimalDialogSurface(holder[0]);
+        styleDialogActions(holder[0]);
     }
 
     private void createFromCurrent(TuningProfile existing) {
@@ -2722,6 +2765,8 @@ public final class MainActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel",(d,w)->showProfiles())
                 .setPositiveButton("Continue",null).create();
         dialog.show();
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             java.util.EnumSet<HardwareSnapshot.Page> requested=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
             for (int i=0;i<pages.length;i++) if (checked[i]) requested.add(pages[i]);
@@ -2799,6 +2844,8 @@ public final class MainActivity extends AppCompatActivity {
                 .setView(body).setNegativeButton("Cancel",null)
                 .setNeutralButton("Select / clear",null).setPositiveButton("Save",null).create();
         dialog.show();
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
         Runnable update=()->{
             int n=0;
             for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if (c.isChecked()) n++;
@@ -2886,6 +2933,8 @@ public final class MainActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+"?")
                 .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create();
         dialog.show();
+        minimalDialogSurface(dialog);
+        styleDialogActions(dialog);
         Runnable update=()->{
             int n=0;
             for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if(c.isChecked()) n++;

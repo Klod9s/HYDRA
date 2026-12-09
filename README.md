@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI7 / 0.6.4-dev.** Early development, not a production kernel manager yet.
+**Status: UI7.1 / 0.6.5-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -263,3 +263,7 @@ Assign a compatible saved profile to an installed launchable package (one profil
 ## UI7: profile-first app selection
 
 Home > App profiles lists saved profiles with assigned app counts. Choose a profile, search installed launchable apps and select or deselect multiple packages. Existing selections are prechecked and retained across search filters. Done commits the entire membership in one preferences operation, with a confirmation before moving apps from another profile and a stale-assignment check. Other profiles' unrelated assignments remain unchanged. Previously assigned but uninstalled packages can be deselected, and orphaned entries remain removable. Launch app opens the saved assignment list and retains the existing reviewed, verified manual launch flow. No kernel writes occur when editing assignments; automatic switching remains deferred. Build and device validation pending.
+
+## UI7.1: familiar ONYX controls
+
+App assignment and launch pickers use recycled icon-first rows with installed app icons, app labels, package names and trailing selection indicators. Selected apps have an accent-tinted surface; the search field follows ONYX's rounded focus-outline pattern. App launch details also display the app icon. Shared Material 3 controls use rounded tonal backgrounds instead of repetitive outlines, with distinct selected/disabled states. Tunable selectors have a trailing dropdown chevron; Classic retains its outlined treatment. HYDRA's own colors, stored profiles, assignment behavior and validated kernel transactions are unchanged. No ONYX changes. Build and device visual/interaction testing pending.

@@ -46,6 +46,7 @@ public final class RecoveryJournal {
     synchronized String open(String bootId) throws IOException {
         ready=false;
         if (!validBoot(bootId)) throw new IOException("Boot identity unavailable");
+        boot=bootId;
         String raw=store.read();
         Map<String,Entry> loaded=new LinkedHashMap<>();
         String previous=null;
@@ -64,7 +65,6 @@ public final class RecoveryJournal {
                 }
             } catch(IllegalArgumentException e) { throw new IOException("Unreadable recovery journal",e); }
         }
-        boot=bootId;
         boolean expired=previous!=null && !previous.equals(boot);
         boolean interrupted=false;
         if (expired) loaded.clear();

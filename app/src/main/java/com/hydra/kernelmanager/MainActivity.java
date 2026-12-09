@@ -11,6 +11,7 @@ import android.widget.Toast;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import com.hydra.kernelmanager.hardware.HardwarePresentation;
+import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
 import com.hydra.kernelmanager.root.CpuGovernorTransaction;
@@ -145,7 +146,7 @@ public final class MainActivity extends AppCompatActivity {
         scroll.scrollTo(0, 0);
         switch (selected) {
             case CPU:
-                heading("CPU", "Processor and frequency policies");
+                heading("CPU", "Processor, frequency policies and scheduling");
                 renderDiscovery(CPU);
                 break;
             case GPU:
@@ -166,7 +167,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K4.6 / 0.4.5-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K5.1 / 0.5.0-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -189,7 +190,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         actions.addView(label("Captured: " + java.text.DateFormat.getDateTimeInstance()
                 .format(new java.util.Date(data.capturedAtMillis)), 12, R.color.hydra_muted, false));
-        if (section == CPU) showCpu(data.cpu);
+        if (section == CPU) { showCpu(data.cpu); showScheduling(data); }
         else if (section == GPU) showGpu(data.gpu);
         else showSystem(data);
     }
@@ -646,6 +647,35 @@ public final class MainActivity extends AppCompatActivity {
                 "no".equals(value) ? "Not writable" : "Unavailable";
     }
 
+    private void showScheduling(HardwareSnapshot data) {
+        LinearLayout summary = panel("CPU scheduling");
+        summary.addView(label("Read-only discovery of CPU groups, utilization clamps and scheduler tunables. "
+                + "Configured and effective CPU lists can differ. Missing nodes stay unavailable.",
+                13, R.color.hydra_muted, false));
+        metric(summary, "Discovered interfaces", Integer.toString(data.scheduling.size()));
+        if (data.scheduling.isEmpty()) {
+            metric(summary, "Status", "No matching readable interfaces");
+            return;
+        }
+        for (HardwareSnapshot.Device d : data.scheduling) {
+            String title;
+            if ("/sys/devices/system/cpu".equals(d.path)) title = "CPU topology";
+            else if (d.path.startsWith("/proc/sys/")) title = "Scheduler / " + basename(d.path);
+            else if (d.path.startsWith("/sys/devices/system/cpu/cpufreq/")) title = "Governor tunables / " + basename(d.path);
+            else title = "Control group / " + basename(d.path);
+            LinearLayout body = panel(title);
+            body.addView(label(d.path, 12, R.color.hydra_muted, false));
+            for (Map.Entry<String, String> field : d.fields.entrySet()) {
+                String key = field.getKey(), value = field.getValue();
+                boolean cpuMask = key.equals("possible") || key.equals("present") || key.equals("online")
+                        || key.equals("offline") || key.equals("cpus") || key.equals("cpuset.cpus")
+                        || key.equals("effective_cpus") || key.equals("cpuset.effective_cpus")
+                        || key.equals("cpuset.cpus.effective");
+                metric(body, key, cpuMask ? SchedulingPresentation.cpuSummary(value) : value);
+            }
+        }
+    }
+
     private void showSystem(HardwareSnapshot data) {
         if (data.memory.isEmpty()) card("Memory", "Not exposed", "No matching readable memory interface.");
         for (HardwareSnapshot.Device d : data.memory) {
@@ -971,7 +1001,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.4.5-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.5.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -1036,7 +1066,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.4.5-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

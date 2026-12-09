@@ -13,7 +13,15 @@ public final class GovernorTunableTransaction {
     public static final String ROOT="/sys/devices/system/cpu/cpufreq/";
     public enum Setting {
         HISPEED_FREQ("hispeed_freq"), HISPEED_LOAD("hispeed_load"),
-        UP_RATE("up_rate_limit_us"), DOWN_RATE("down_rate_limit_us");
+        UP_RATE("up_rate_limit_us"), DOWN_RATE("down_rate_limit_us"),
+        RTG_BOOST_FREQ("rtg_boost_freq"),
+        HISPEED_COND_FREQ("hispeed_cond_freq"),
+        ADAPTIVE_LEVEL_1("adaptive_level_1"),
+        ADAPTIVE_LOW_FREQ("adaptive_low_freq"),
+        ADAPTIVE_HIGH_FREQ("adaptive_high_freq"),
+        ADAPTIVE_LEVEL_2("adaptive_level_2"),
+        PREDICTIVE_LOAD("pl"),
+        BOOST("boost");
         public final String node;
         Setting(String node) { this.node=node; }
     }
@@ -28,16 +36,48 @@ public final class GovernorTunableTransaction {
     public static String policyPath(String path) {
         return supported(path)?path.substring(0,path.length()-"/walt".length()):null;
     }
+    public static Setting fromNode(String node) {
+        for (Setting setting:Setting.values()) if (setting.node.equals(node)) return setting;
+        return null;
+    }
+    public static boolean frequency(Setting s) {
+        return s==Setting.HISPEED_FREQ || s==Setting.RTG_BOOST_FREQ || s==Setting.HISPEED_COND_FREQ || s==Setting.ADAPTIVE_LEVEL_1 || s==Setting.ADAPTIVE_LOW_FREQ || s==Setting.ADAPTIVE_HIGH_FREQ || s==Setting.ADAPTIVE_LEVEL_2;
+    }
+    public static String label(Setting s) {
+        switch (s) {
+            case HISPEED_FREQ: return "Hispeed frequency";
+            case HISPEED_LOAD: return "Hispeed load";
+            case UP_RATE: return "Up rate limit";
+            case DOWN_RATE: return "Down rate limit";
+            case RTG_BOOST_FREQ: return "RTG boost frequency";
+            case HISPEED_COND_FREQ: return "Conditional hispeed frequency";
+            case ADAPTIVE_LEVEL_1: return "Adaptive level 1";
+            case ADAPTIVE_LOW_FREQ: return "Adaptive low frequency";
+            case ADAPTIVE_HIGH_FREQ: return "Adaptive high frequency";
+            case ADAPTIVE_LEVEL_2: return "Adaptive level 2";
+            case PREDICTIVE_LOAD: return "Predictive load";
+            case BOOST: return "Governor boost";
+            default: return s.node;
+        }
+    }
     private static long number(String raw) {
         if (raw==null || !raw.trim().matches("[0-9]{1,12}")) return -1;
         try { return Long.parseLong(raw.trim()); } catch (NumberFormatException e) { return -1; }
     }
     public static boolean valid(Setting s,String value) {
+        if (s==null || value==null) return false;
+        if (s==Setting.BOOST) {
+            try {
+                int boost=Integer.parseInt(value);
+                return Integer.toString(boost).equals(value) && boost>=-100 && boost<=1000;
+            } catch (NumberFormatException e) { return false; }
+        }
         long n=number(value);
-        if (s==null || n<0 || !Long.toString(n).equals(value)) return false;
+        if (n<0 || !Long.toString(n).equals(value)) return false;
+        if (frequency(s)) return n<=10000000;
         switch(s) {
-            case HISPEED_FREQ: return n<=10000000;
             case HISPEED_LOAD: return n<=100;
+            case PREDICTIVE_LOAD: return n<=1;
             default: return n<=1000000;
         }
     }
@@ -52,9 +92,23 @@ public final class GovernorTunableTransaction {
         }
         return Collections.unmodifiableList(new ArrayList<>(values));
     }
-    private static boolean permits(Setting s,String value,List<Long> steps) {
-        return valid(s,value) && (s!=Setting.HISPEED_FREQ || (!steps.isEmpty()
-                && ("0".equals(value) || steps.contains(number(value)))));
+    private static boolean permits(Setting s,String value,List<Long> steps,String low,String high) {
+        if (!valid(s,value)) return false;
+        if (!frequency(s)) return true;
+        if (steps.isEmpty()) return false;
+        long n=number(value);
+        if (n==0) return true;
+        // Legacy hispeed keeps its existing step-only contract. Other WALT
+        // thresholds may legitimately be off-table, including vendor originals.
+        if (s==Setting.HISPEED_FREQ) return steps.contains(n);
+        return n>=number(low) && n<=number(high);
+    }
+
+    public static boolean canRestore(HardwareSnapshot snapshot,HardwareSnapshot.Device d,Setting s,String original) {
+        if (choices(snapshot,d,s).isEmpty()) return false;
+        HardwareSnapshot.Device p=policy(snapshot,d.path);
+        String low=p.value("cpuinfo_min_freq"),high=p.value("cpuinfo_max_freq");
+        return permits(s,original,steps(p.value("scaling_available_frequencies"),low,high),low,high);
     }
     public static HardwareSnapshot.Device policy(HardwareSnapshot snapshot,String path) {
         String base=policyPath(path);
@@ -67,25 +121,29 @@ public final class GovernorTunableTransaction {
             return Collections.emptyList();
         HardwareSnapshot.Device policy=policy(snapshot,d.path);
         if (policy==null || !"walt".equals(policy.value("scaling_governor"))) return Collections.emptyList();
-        List<Long> steps=steps(policy.value("scaling_available_frequencies"),policy.value("cpuinfo_min_freq"),policy.value("cpuinfo_max_freq"));
+        String low=policy.value("cpuinfo_min_freq"),high=policy.value("cpuinfo_max_freq");
+        List<Long> steps=steps(policy.value("scaling_available_frequencies"),low,high);
         String current=d.value(s.node);
-        if (!permits(s,current,steps)) return Collections.emptyList();
+        if (!permits(s,current,steps,low,high)) return Collections.emptyList();
         TreeSet<Long> values=new TreeSet<>();
-        switch(s) {
-            case HISPEED_FREQ: values.add(0L); values.addAll(steps); break;
+        if (frequency(s)) { values.add(0L); values.addAll(steps); }
+        else switch(s) {
             case HISPEED_LOAD: for (long i=0;i<=100;i+=5) values.add(i); break;
+            case PREDICTIVE_LOAD: values.add(0L); values.add(1L); break;
+            case BOOST: for (long i=-100;i<=1000;i+=25) values.add(i); break;
             default: for (long n:new long[]{0,100,250,500,1000,2000,3000,5000,10000,20000,50000,100000}) values.add(n);
         }
-        values.add(number(current));
+        values.add(Long.parseLong(current));
         List<String> out=new ArrayList<>();
         for (long n:values) out.add(Long.toString(n));
         return Collections.unmodifiableList(out);
     }
     public static String display(Setting s,String value) {
         if (!valid(s,value)) return "Unavailable";
+        if (frequency(s)) return "0".equals(value)?"0 (kernel default)":HardwareSnapshotFrequency(value);
         switch(s) {
-            case HISPEED_FREQ: return "0".equals(value)?"0 (kernel default behavior)":HardwareSnapshotFrequency(value);
-            case HISPEED_LOAD: return value+"%";
+            case HISPEED_LOAD: case BOOST: return value+"%";
+            case PREDICTIVE_LOAD: return "1".equals(value)?"On":"Off";
             default: return value+" µs";
         }
     }
@@ -97,12 +155,12 @@ public final class GovernorTunableTransaction {
         final List<Long> steps;
         Live(Io io,String path,Setting s) throws IOException {
             String policy=policyPath(path);
-            String[] values=s==Setting.HISPEED_FREQ
+            String[] values=frequency(s)
                     ? io.readMany(policy+"/scaling_governor",path+"/"+s.node,policy+"/cpuinfo_min_freq",
                             policy+"/cpuinfo_max_freq",policy+"/scaling_available_frequencies")
                     : io.readMany(policy+"/scaling_governor",path+"/"+s.node);
             governor=values[0].trim(); current=values[1].trim();
-            if (s==Setting.HISPEED_FREQ) {
+            if (frequency(s)) {
                 low=values[2].trim(); high=values[3].trim(); steps=steps(values[4],low,high);
             } else { low=""; high=""; steps=Collections.emptyList(); }
         }
@@ -112,7 +170,7 @@ public final class GovernorTunableTransaction {
         }
         boolean ready(Setting s,String expected,String requested) {
             return "walt".equals(governor) && expected.equals(current)
-                    && permits(s,current,steps) && permits(s,requested,steps);
+                    && permits(s,current,steps,low,high) && permits(s,requested,steps,low,high);
         }
     }
     static SystemTuningTransaction.Result run(Io io,String path,Setting s,String expected,String requested) {

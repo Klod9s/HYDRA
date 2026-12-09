@@ -1868,7 +1868,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void profileError(RuntimeException e) {
-        Toast.makeText(this,e instanceof IllegalArgumentException?"Invalid profile or duplicate name":"Profile storage unavailable",Toast.LENGTH_LONG).show();
+        android.util.Log.w("HydraProfiles","Profile operation failed: "+e.getClass().getSimpleName()+": "+e.getMessage());
+        String message=e instanceof IllegalArgumentException?e.getMessage():"Profile storage unavailable";
+        Toast.makeText(this,message==null?"Profile operation failed":message,Toast.LENGTH_LONG).show();
     }
 
     private void renderProfiles() {
@@ -1877,9 +1879,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showProfiles() {
-        List<TuningProfile> saved;
-        try { saved=profiles().list(); }
+        ProfileStore.ReadResult result;
+        try { result=profiles().read(); }
         catch (RuntimeException e) { profileError(e); return; }
+        List<TuningProfile> saved=result.profiles;
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(8),dp(20),dp(12));
         RootController.State state=rootController.state().getValue();
@@ -1888,7 +1891,9 @@ public final class MainActivity extends AppCompatActivity {
         ScrollView listScroll=new ScrollView(this);
         LinearLayout list=vertical();
         listScroll.addView(list);
-        if (saved.isEmpty()) list.addView(label("No profiles yet",14,R.color.hydra_muted,false));
+        if (result.unreadable>0)
+            body.addView(label(result.unreadable+" unreadable profile(s) preserved. Check HydraProfiles logs.",13,R.color.hydra_muted,false));
+        if (saved.isEmpty()) list.addView(label(result.unreadable>0?"No readable profiles":"No profiles yet",14,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
         for (TuningProfile profile:saved) {
             choice(list,profile.name+"  •  "+profile.values.size()+" settings",false,()->{
@@ -2146,7 +2151,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.6.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.6.1-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

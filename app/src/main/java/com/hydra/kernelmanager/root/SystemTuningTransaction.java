@@ -45,8 +45,7 @@ public final class SystemTuningTransaction {
             this.requested = requested; this.observed = observed; this.companionChanged = companionChanged;
         }
     }
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean writable(String path) throws IOException;
         boolean write(String path, String value) throws IOException;
     }
@@ -134,17 +133,20 @@ public final class SystemTuningTransaction {
         String current, ratio, background, bytes, backgroundBytes;
         Scheduler scheduler;
         Live(Io io, String base, Setting setting) throws IOException {
-            String raw = io.read(base + "/" + setting.node).trim();
+            String[] values=setting.dirty()
+                    ?io.readMany(base+"/"+setting.node,VM+"/"+(setting==Setting.DIRTY_RATIO?"dirty_background_ratio":"dirty_ratio"),
+                            VM+"/dirty_bytes",VM+"/dirty_background_bytes")
+                    :new String[]{io.read(base+"/"+setting.node)};
+            String raw=values[0].trim();
             if (setting == Setting.SCHEDULER) {
                 scheduler = scheduler(raw); current = scheduler.current;
             } else {
                 long n = number(raw); current = n < 0 ? null : Long.toString(n);
             }
             if (setting.dirty()) {
-                ratio = setting == Setting.DIRTY_RATIO ? current : io.read(VM + "/dirty_ratio").trim();
-                background = setting == Setting.DIRTY_BACKGROUND_RATIO ? current : io.read(VM + "/dirty_background_ratio").trim();
-                bytes = io.read(VM + "/dirty_bytes").trim();
-                backgroundBytes = io.read(VM + "/dirty_background_bytes").trim();
+                ratio=setting==Setting.DIRTY_RATIO?current:values[1].trim();
+                background=setting==Setting.DIRTY_BACKGROUND_RATIO?current:values[1].trim();
+                bytes=values[2].trim(); backgroundBytes=values[3].trim();
             }
         }
         boolean permits(Setting s, String expected, String requested) {

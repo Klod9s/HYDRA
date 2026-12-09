@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K6.3a / 0.6.1-dev.** Early development, not a production kernel manager yet.
+**Status: K6.3b / 0.6.2-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -249,3 +249,7 @@ Home > Profiles opens the profile manager. Save selected pending edits directly 
 ## K6.3a: profile persistence recovery
 
 New profile preference values use a single-line encoded envelope. Existing v1 profiles remain readable, including whitespace-normalized records that pass the complete typed validation. Saves verify encoding and preference read-back. Unreadable records are preserved, logged under HydraProfiles, and shown as a count instead of blocking the entire manager. No automatic deletion, tuning writes, or data reset. The reported restart issue's exact cause is pending device logs and validation.
+
+## K6.3b: create profiles directly after launch
+
+New from current settings is available once root is connected, even before any tuning page has been visited. Choose categories, read only those categories and required dependencies on the existing root worker, and select settings to save. Previously discovered categories are initially selected (CPU is the default on a fresh launch). Pending edits can be saved directly without discovery; current-value capture does not silently discard pending edits. Startup remains lazy, and profile creation never writes kernel settings. Device testing pending.

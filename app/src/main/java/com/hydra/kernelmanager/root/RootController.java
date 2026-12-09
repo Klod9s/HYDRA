@@ -101,7 +101,7 @@ public final class RootController extends ViewModel {
     }
     private long batchStart;
     private void dispatchBatch(State current) {
-        if (batchIndex>=batchItems.size()) { finishBatch(current,true); return; }
+        if (batchIndex>=batchItems.size()) { verifyCompletedBatch(current); return; }
         BatchItem item=batchItems.get(batchIndex);
         boolean accepted=false;
         stepState=current;
@@ -167,10 +167,86 @@ public final class RootController extends ViewModel {
         long ceiling=GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(devfreq));
         return ceiling<=0 || requested<=ceiling;
     }
+    private void verifyCompletedBatch(State current) {
+        java.util.Map<String,String> expected=new java.util.LinkedHashMap<>();
+        for (BatchItem item:batchItems) {
+            if (!item.requested.equals(batchValue(current.snapshot,item.key))) {
+                batchLog.append("Earlier target changed during batch: ").append(item.key).append('\n');
+                invalidateBatchHistory(item.key);
+                finishBatch(new State(current.title,current.detail,false,current.connected,null),false);
+                return;
+            }
+            expected.put(item.key,item.requested);
+            int split=item.key.lastIndexOf('/');
+            String base=item.key.substring(0,split),node=item.key.substring(split+1);
+            if (CpusetTransaction.supported(base) && "cpus".equals(node))
+                expected.put(base+"/effective_cpus",item.requested);
+            if (UclampTransaction.supported(base)) {
+                for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
+                    addBatchCompanion(expected,current.snapshot,base+"/"+setting.node);
+            }
+            if (GovernorTunableTransaction.supported(base))
+                expected.put(GovernorTunableTransaction.policyPath(base)+"/scaling_governor","walt");
+            if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq")) {
+                addBatchCompanion(expected,current.snapshot,base+"/scaling_min_freq");
+                addBatchCompanion(expected,current.snapshot,base+"/scaling_max_freq");
+            }
+            if (GpuLimitTransaction.PATH.equals(base) && (node.equals("min_freq") || node.equals("max_freq"))) {
+                addBatchCompanion(expected,current.snapshot,base+"/min_freq");
+                addBatchCompanion(expected,current.snapshot,base+"/max_freq");
+            }
+            if (SystemTuningTransaction.VM.equals(base) && (node.equals("dirty_ratio") || node.equals("dirty_background_ratio")))
+                for (String field:new String[]{"dirty_ratio","dirty_background_ratio","dirty_bytes","dirty_background_bytes"})
+                    addBatchCompanion(expected,current.snapshot,base+"/"+field);
+        }
+        worker.execute(()->{
+            RootSession.Result result;
+            try { result=session.verifyBatchValues(current.snapshot,expected); }
+            catch (RuntimeException e) {
+                session.close(); result=new RootSession.Result(RootSession.Status.ERROR,"Final verification error.");
+            }
+            final RootSession.Result checked=result;
+            mainHandler.post(()->{
+                if (!batchRunning) return;
+                batchLog.append(checked.detail).append('\n');
+                if (checked.snapshot==null)
+                    for (BatchItem item:batchItems) invalidateBatchHistory(item.key);
+                boolean connected=checked.status==RootSession.Status.CONNECTED;
+                finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,checked.snapshot),
+                        checked.snapshot!=null && connected);
+            });
+        });
+    }
+
+    private static void addBatchCompanion(java.util.Map<String,String> expected,HardwareSnapshot snapshot,String key) {
+        String value=batchValue(snapshot,key);
+        if (value!=null && !"Unavailable".equals(value)) expected.putIfAbsent(key,value);
+    }
+
+    private void invalidateBatchHistory(String key) {
+        int split=key.lastIndexOf('/');
+        if (split<=0) return;
+        String base=key.substring(0,split),node=key.substring(split+1);
+        if (base.startsWith(GovernorTunableTransaction.ROOT+"policy") && base.matches(".*/policy[0-9]+")) {
+            try {
+                int policy=Integer.parseInt(base.substring(base.lastIndexOf("policy")+6));
+                for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) restoreHistory.invalidate(policy,field);
+            } catch (NumberFormatException ignored) {}
+        } else if (GpuLimitTransaction.PATH.equals(base)) {
+            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) gpuRestoreHistory.invalidate(field);
+        } else {
+            for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values())
+                if (setting.node.equals(node)) systemRestoreHistory.invalidateAffected(base,setting);
+            for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values())
+                if (field.node.equals(node) && SchedulingRestoreHistory.supported(base,field))
+                    schedulingRestoreHistory.invalidateAffected(base,field);
+        }
+    }
+
     private void finishBatch(State current,boolean success) {
         int count=batchItems.size();
         String detail="Batch / "+(success?"APPLIED":"STOPPED")+" — "+batchApplied+"/"+count
-                +" settings verified. "+(success?"":"Review logs; remaining settings were not attempted. No automatic rollback.")
+                +" settings verified individually. "+(success?"Final read-back passed.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
                 +"\n\n"+batchLog;
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";

@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: P1–P7 / 0.5.8-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.4 / 0.5.9-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -209,3 +209,7 @@ Copyright © 2026 Klod9s. GPL-3.0-or-later; see [LICENSE](LICENSE). No warranty.
 ## P1–P7: consolidated performance pass
 
 Manual writes now refresh only their relevant policy, device or group; WALT/governor changes and ZRAM retain broader dependent-scope refreshes where necessary. Batched kernel reads preserve live validation and verified read-back. Batch apply/restore uses scoped snapshots plus final target and companion verification; an uncertain result still requires a manual scan. Full hardware discovery remains explicit. Partial snapshots retain the full-scan timestamp and expose their refresh status in diagnostics. `adb logcat -d -s HydraPerf` reports operation timings and shell request counts. JVM regression tests cover scoped snapshot merging, missing interfaces and batch response framing. Device latency and compatibility require validation; no performance improvement percentage is assumed.
+
+## UI6.4: default batch workflow and restricted cpuset
+
+All reversible setting selections are staged by default. Two floating buttons above bottom navigation show pending Apply and eligible Restore counts across hardware tabs. Pending choices are marked on controls and preselected when reopening; choosing the live value removes a queued edit. Apply and Restore open a selectable review before writing; unselected pending edits are discarded on confirmation, as stated in the dialog. Scans/disconnects warn before discarding pending changes. Above-reported-ceiling KGSL changes retain their advisory and the reviewed ceiling check; ZRAM setup remains separate because initialization is not reversible. Restricted cpuset is now eligible for verified leaf-group editing with at least two online parent-allowed CPUs; root and other unsupported groups remain protected. Singleton batches use their existing transaction read-back and targeted refresh without a duplicate final batch check. Multi-item batches retain final verification. Restoration is session-scoped. No boot writes or background enforcement. Build and physical validation pending.

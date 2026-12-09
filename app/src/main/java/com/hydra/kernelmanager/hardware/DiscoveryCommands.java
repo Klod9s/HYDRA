@@ -48,7 +48,7 @@ public final class DiscoveryCommands {
             "for p in /sys/block/zram[0-9]*; do [ -d \"$p\" ] || continue; " +
             "emit MEM \"$p\" interface zram; " +
             "for k in disksize initstate comp_algorithm mm_stat; do " +
-            "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
+            "[ -r \"$p/$k\" ] || continue; v=; if IFS= read -r v < \"$p/$k\" 2>/dev/null || v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
             "[ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in disksize comp_algorithm; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; done; " ;
@@ -57,7 +57,7 @@ public final class DiscoveryCommands {
             "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
             "emit IO \"$p\" interface block; p=\"$p/queue\"; " +
             "for k in scheduler read_ahead_kb rotational; do " +
-            "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
+            "[ -r \"$p/$k\" ] || continue; v=; if IFS= read -r v < \"$p/$k\" 2>/dev/null || v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
             "[ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in scheduler read_ahead_kb; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit IO \"$p\" \"$k\"_writable \"$v\"; done; done; :";
@@ -167,6 +167,10 @@ public final class DiscoveryCommands {
         return command.replace("case \"$name\" in uid_*|",
                 "case \"$name\" in "+skip+"|uid_*|");
     }
+    private static final String WALT_POLICIES=SCHED_POLICIES.replace(
+            "for dir in /sys/devices/system/cpu/cpufreq/walt /sys/devices/system/cpu/cpufreq/schedutil "+
+            "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt /sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil;",
+            "for dir in /sys/devices/system/cpu/cpufreq/policy[0-9]*/walt;");
     private static final String ADVANCED_POLICIES=SCHED_POLICIES.replace(
             "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt ","");
 
@@ -177,7 +181,7 @@ public final class DiscoveryCommands {
             case GPU: return new String[]{GPU};
             case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
             case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS};
-            case GOVERNOR: return new String[]{CPU,SCHED_POLICIES};
+            case GOVERNOR: return new String[]{CPU,WALT_POLICIES};
             case ADVANCED: return new String[]{SCHED_GLOBAL,advancedGroupBatch("/dev/cpuset"),advancedGroupBatch("/dev/cpuctl"),
                     groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
                     groupBatch("/sys/fs/cgroup/cpu"),ADVANCED_POLICIES};
@@ -197,6 +201,7 @@ public final class DiscoveryCommands {
                 return new String[]{CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
                         "for p in '"+path+"'; do ")};
             case "WALT": return new String[]{CPU,SCHED_POLICIES};
+            case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES};
             case "GPU": return new String[]{GPU.substring(0,GPU.indexOf("for p in /sys/class/devfreq/*; do "))+":"};
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};

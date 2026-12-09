@@ -112,7 +112,7 @@ public final class DiscoveryCommands {
             "count=$((count+1)); [ \"$count\" -lt 12 ] || break; done; :";
 
     private static final String CPUSET_ACCESS = SCHED_HELPERS +
-            "for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background; do " +
+            "for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background /dev/cpuset/restricted; do " +
             "[ -f \"$dir/cpus\" ] || continue; " +
             "if [ -w \"$dir/cpus\" ]; then v=yes; else v=no; fi; emit SCHED \"$dir\" cpus_writable \"$v\"; " +
             "v=yes; if [ ! -r \"$dir\" ] || [ ! -x \"$dir\" ]; then v=no; fi; " +
@@ -149,11 +149,11 @@ public final class DiscoveryCommands {
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};
             case "CPUSET":
-                if (path==null || !path.matches("/dev/cpuset/(top-app|foreground|background|system-background)"))
+                if (path==null || !path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)"))
                     throw new IllegalArgumentException("Unsupported cpuset");
                 return new String[]{TOPOLOGY_REFRESH+"; "+SCHED_HELPERS+
                         "sched_fields /dev/cpuset "+GROUP_FIELDS+"; sched_fields '"+path+"' "+GROUP_FIELDS+"; "+
-                        CPUSET_ACCESS.replace("for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background; do ",
+                        CPUSET_ACCESS.replace("for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background /dev/cpuset/restricted; do ",
                                 "for dir in '"+path+"'; do ")};
             case "UCLAMP":
                 if (path==null || !path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)"))

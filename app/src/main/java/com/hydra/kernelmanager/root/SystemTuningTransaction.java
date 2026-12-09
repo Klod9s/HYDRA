@@ -35,9 +35,14 @@ public final class SystemTuningTransaction {
     public static final class Result {
         public final CpuLimitTransaction.Status status;
         public final String detail, original, requested, observed;
+        public final boolean companionChanged;
         Result(CpuLimitTransaction.Status status, String detail, String original, String requested, String observed) {
+            this(status, detail, original, requested, observed, false);
+        }
+        Result(CpuLimitTransaction.Status status, String detail, String original, String requested,
+                String observed, boolean companionChanged) {
             this.status = status; this.detail = detail; this.original = original;
-            this.requested = requested; this.observed = observed;
+            this.requested = requested; this.observed = observed; this.companionChanged = companionChanged;
         }
     }
     interface Io {
@@ -152,7 +157,8 @@ public final class SystemTuningTransaction {
         }
         boolean sameCompanions(Live other, Setting s) {
             if (!s.dirty()) return true;
-            return (s == Setting.DIRTY_RATIO ? background.equals(other.background) : ratio.equals(other.ratio))
+            return (s == Setting.DIRTY_RATIO ? java.util.Objects.equals(background, other.background)
+                    : java.util.Objects.equals(ratio, other.ratio))
                     && bytes.equals(other.bytes) && backgroundBytes.equals(other.backgroundBytes);
         }
     }
@@ -163,6 +169,10 @@ public final class SystemTuningTransaction {
         boolean attempted = false;
         try {
             Live first = new Live(io,base,setting); original = first.current;
+            if (setting.dirty() && !ratiosValid(first.ratio, first.background, first.bytes, first.backgroundBytes))
+                return new Result(CpuLimitTransaction.Status.REJECTED,
+                        "Current dirty-ratio mode or companion state is incompatible. Rescan.",
+                        original,requested,original,true);
             if (!expected.equals(original))
                 return new Result(CpuLimitTransaction.Status.REJECTED,
                         "Snapshot value " + expected + " differs from live value " + original + ". Rescan.",
@@ -176,8 +186,10 @@ public final class SystemTuningTransaction {
             if (!io.writable(path))
                 return new Result(CpuLimitTransaction.Status.REJECTED,"Node is not writable.",original,requested,original);
             Live fresh = new Live(io,base,setting);
-            if (!fresh.permits(setting,expected,requested) || !first.sameCompanions(fresh,setting))
-                return new Result(CpuLimitTransaction.Status.REJECTED,"Kernel state changed during validation. Rescan.",original,requested,fresh.current);
+            boolean companionChanged = !first.sameCompanions(fresh,setting);
+            if (!fresh.permits(setting,expected,requested) || companionChanged)
+                return new Result(CpuLimitTransaction.Status.REJECTED,"Kernel state changed during validation. Rescan.",
+                        original,requested,fresh.current,companionChanged);
             if (dryRun)
                 return new Result(CpuLimitTransaction.Status.READY,"Validated; no write performed.",original,requested,original);
             attempted = true;

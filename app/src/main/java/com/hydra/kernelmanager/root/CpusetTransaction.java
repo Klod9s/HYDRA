@@ -50,9 +50,6 @@ public final class CpusetTransaction {
     public static boolean validMask(String mask) {
         return mask != null && !mask.isEmpty() && mask.equals(normalize(mask));
     }
-    private static int minimum(String path) {
-        return (ROOT+"/top-app").equals(path) || (ROOT+"/foreground").equals(path) || (ROOT+"/restricted").equals(path) ? 2 : 1;
-    }
     public static HardwareSnapshot.Device find(HardwareSnapshot snapshot,String path) {
         if (snapshot != null) for (HardwareSnapshot.Device d : snapshot.scheduling)
             if (path.equals(d.path)) return d;
@@ -79,7 +76,6 @@ public final class CpusetTransaction {
     }
     public static boolean permits(String path,List<Integer> allowed,String requested) {
         return supported(path) && allowed != null && validMask(requested)
-                && SchedulingPresentation.cpuList(requested).size() >= minimum(path)
                 && allowed.containsAll(SchedulingPresentation.cpuList(requested));
     }
     private static final class Live {

@@ -172,6 +172,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, -1, requested, -1);
         StringBuilder trace = new StringBuilder();
         CpuLimitTransaction.Result result = CpuLimitTransaction.run(new CpuLimitTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String path) throws IOException {
                 Reply reply = transactionCommand("cat '" + path + "'");
                 if (reply.code != 0) {
@@ -223,6 +226,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, null, requested, null);
         StringBuilder trace = new StringBuilder();
         CpuGovernorTransaction.Result result = CpuGovernorTransaction.run(new CpuGovernorTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String path) throws IOException {
                 Reply reply = transactionCommand("cat '" + path + "'");
                 if (reply.code != 0) {
@@ -260,6 +266,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, -1, requested, -1);
         StringBuilder trace = new StringBuilder();
         GpuLimitTransaction.Result result = GpuLimitTransaction.run(new GpuLimitTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String path) throws IOException {
                 Reply reply = transactionCommand("cat '" + path + "'");
                 if (reply.code != 0) {
@@ -300,6 +309,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, null, requested, null);
         StringBuilder trace = new StringBuilder();
         CpuGovernorTransaction.Result result = GpuGovernorTransaction.run(new GpuGovernorTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String path) throws IOException {
                 Reply reply = transactionCommand("cat '" + path + "'");
                 if (reply.code != 0) {
@@ -348,6 +360,9 @@ public final class RootSession implements AutoCloseable {
         StringBuilder trace = new StringBuilder();
         trace.append("\nSnapshot expected=").append(expected);
         SystemTuningTransaction.Result result = SystemTuningTransaction.run(new SystemTuningTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String path) throws IOException {
                 Reply reply = transactionCommand("/system/bin/cat '" + path + "'");
                 if (reply.code != 0) {
@@ -437,6 +452,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, null, requested, null);
         StringBuilder trace = new StringBuilder();
         SystemTuningTransaction.Result result = CpusetTransaction.run(new CpusetTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String node) throws IOException {
                 Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
                 if (reply.code != 0) throw new IOException("Cpuset read failed: " + node);
@@ -484,6 +502,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, null, requested, null);
         StringBuilder trace = new StringBuilder();
         SystemTuningTransaction.Result result = UclampTransaction.run(new UclampTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String node) throws IOException {
                 Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
                 if (reply.code != 0) throw new IOException("Clamp read failed: " + node);
@@ -532,6 +553,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, null, requested, null);
         StringBuilder trace = new StringBuilder();
         SystemTuningTransaction.Result result = GovernorTunableTransaction.run(new GovernorTunableTransaction.Io() {
+            @Override public String[] readMany(String... paths) throws IOException {
+                return readTransactionNodes(paths);
+            }
             @Override public String read(String node) throws IOException {
                 Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
                 if (reply.code != 0) throw new IOException("Tunable read failed: " + node);
@@ -560,6 +584,40 @@ public final class RootSession implements AutoCloseable {
         if (text == null || text.trim().isEmpty()) return "(empty)";
         String clean = text.trim();
         return clean.length() <= 800 ? clean : clean.substring(0, 800) + "…";
+    }
+
+    /** One shell round trip per read phase, with strict positional framing. */
+    private String[] readTransactionNodes(String... paths) throws IOException {
+        if (paths==null || paths.length==0 || paths.length>16) throw new IOException("Invalid read batch.");
+        StringBuilder command=new StringBuilder("(");
+        for (int i=0;i<paths.length;i++) {
+            String path=paths[i];
+            if (path==null || path.length()>256 || !path.matches("/(?:sys|proc|dev)/[A-Za-z0-9_./-]+")
+                    || path.contains("/../") || path.endsWith("/.."))
+                throw new IOException("Invalid transaction node.");
+            command.append("v=$(/system/bin/cat '").append(path).append("' 2>/dev/null) || exit 1; ")
+                    .append("printf '%s\\t%s\\n' '").append(i).append("' \"$v\"; ");
+        }
+        command.append(")");
+        Reply reply=transactionCommand(command.toString());
+        if (reply.code!=0) throw new IOException("Batched kernel read failed.");
+        return parseReadBatch(reply.output,paths.length);
+    }
+
+    static String[] parseReadBatch(String output,int count) throws IOException {
+        if (output==null || count<1 || count>16) throw new IOException("Invalid read batch response.");
+        String[] lines=output.split("\\n",-1), values=new String[count];
+        int seen=0;
+        for (String line:lines) {
+            if (line.isEmpty() && seen==count) continue;
+            if (seen>=count || !line.startsWith(seen+"\t"))
+                throw new IOException("Malformed read batch response.");
+            String value=line.substring(line.indexOf('\t')+1).trim();
+            if (value.isEmpty()) throw new IOException("Empty kernel value.");
+            values[seen++]=value;
+        }
+        if (seen!=count) throw new IOException("Incomplete read batch response.");
+        return values;
     }
 
     private Reply transactionCommand(String command) throws IOException {

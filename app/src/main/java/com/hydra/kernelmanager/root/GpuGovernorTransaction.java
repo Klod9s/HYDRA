@@ -10,8 +10,7 @@ public final class GpuGovernorTransaction {
     static final String TARGET = GpuLimitTransaction.PATH + "/governor";
     static final String AVAILABLE = GpuLimitTransaction.PATH + "/available_governors";
 
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean writable(String path) throws IOException;
         boolean write(String path, String value) throws IOException;
     }
@@ -35,8 +34,9 @@ public final class GpuGovernorTransaction {
         String original = null;
         boolean attempted = false;
         try {
-            List<String> names = CpuGovernorTransaction.available(io.read(AVAILABLE));
-            original = io.read(TARGET).trim();
+            String[] initial=io.readMany(AVAILABLE,TARGET);
+            List<String> names=CpuGovernorTransaction.available(initial[0]);
+            original=initial[1].trim();
             if (!expected.equals(original) || !names.contains(original) || !names.contains(requested))
                 return result(CpuLimitTransaction.Status.REJECTED, "Stale or unsupported GPU governor. Rescan.",
                         original, requested, original);
@@ -45,8 +45,9 @@ public final class GpuGovernorTransaction {
             if (!io.writable(TARGET))
                 return result(CpuLimitTransaction.Status.REJECTED, "GPU governor node is not writable.",
                         original, requested, original);
-            List<String> fresh = CpuGovernorTransaction.available(io.read(AVAILABLE));
-            String freshGovernor = io.read(TARGET).trim();
+            String[] checked=io.readMany(AVAILABLE,TARGET);
+            List<String> fresh=CpuGovernorTransaction.available(checked[0]);
+            String freshGovernor=checked[1].trim();
             if (!fresh.contains(original) || !fresh.contains(requested) || !original.equals(freshGovernor))
                 return result(CpuLimitTransaction.Status.REJECTED, "GPU governor changed during validation. Rescan.",
                         original, requested, freshGovernor);

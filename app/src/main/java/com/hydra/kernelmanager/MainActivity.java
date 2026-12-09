@@ -24,6 +24,7 @@ import com.hydra.kernelmanager.root.SystemRestoreHistory;
 import com.hydra.kernelmanager.root.ZramTransaction;
 import com.hydra.kernelmanager.root.CpusetTransaction;
 import com.hydra.kernelmanager.root.UclampTransaction;
+import com.hydra.kernelmanager.root.GovernorTunableTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -169,7 +170,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K5.3 / 0.5.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K5.4 / 0.5.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -651,7 +652,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showScheduling(HardwareSnapshot data) {
         LinearLayout summary = panel("CPU scheduling");
-        summary.addView(label("Manual cpuset and utilization clamp controls for supported leaf groups. Other scheduler settings are read-only. "
+        summary.addView(label("Manual cpuset and utilization clamp controls for supported leaf groups. Selected per-policy WALT controls are available; other scheduler settings remain read-only. "
                 + "Configured and effective CPU lists can differ. Missing nodes stay unavailable.",
                 13, R.color.hydra_muted, false));
         metric(summary, "Discovered interfaces", Integer.toString(data.scheduling.size()));
@@ -677,7 +678,67 @@ public final class MainActivity extends AppCompatActivity {
             }
             if (CpusetTransaction.supported(d.path)) addCpusetControl(body,data,d);
             if (UclampTransaction.supported(d.path)) addUclampControls(body,data,d);
+            if (GovernorTunableTransaction.supported(d.path)) addGovernorTunableControls(body,data,d);
         }
+    }
+
+    private void addGovernorTunableControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {
+        RootController.State state=rootController.state().getValue();
+        for (GovernorTunableTransaction.Setting setting:GovernorTunableTransaction.Setting.values()) {
+            if (!d.fields.containsKey(setting.node)) continue;
+            String expected=d.value(setting.node);
+            List<String> choices=GovernorTunableTransaction.choices(snapshot,d,setting);
+            String name;
+            switch(setting) {
+                case HISPEED_FREQ: name="Hispeed frequency"; break;
+                case HISPEED_LOAD: name="Hispeed load"; break;
+                case UP_RATE: name="Up rate limit"; break;
+                default: name="Down rate limit"; break;
+            }
+            MaterialButton edit=choice(body,name+"  •  "+GovernorTunableTransaction.display(setting,expected),false,
+                    () -> selectGovernorTunable(snapshot,d.path,setting,name,expected,choices));
+            edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
+                    && choices.size()>1 && choices.contains(expected));
+        }
+        body.addView(label("Manual WALT tuning. Values and behavior depend on the kernel. "
+                +"Record originals; benchmark changes before keeping them.",
+                13,R.color.hydra_muted,false));
+        if (state!=null && state.detail.startsWith("WALT / "+d.path+" / "))
+            body.addView(label(state.detail,13,R.color.hydra_muted,false));
+    }
+
+    private void selectGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
+            String name,String expected,List<String> choices) {
+        int index=choices.indexOf(expected);
+        if (index<0 || choices.size()<2) return;
+        String[] options=new String[choices.size()];
+        for (int i=0;i<options.length;i++) options[i]=GovernorTunableTransaction.display(setting,choices.get(i));
+        final int[] selected={index};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(basename(GovernorTunableTransaction.policyPath(path))+" — "+name)
+                .setSingleChoiceItems(options,index,(d,which)->{
+                    selected[0]=which;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which!=index);
+                })
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Continue",(d,which)->{
+                    String requested=choices.get(selected[0]);
+                    if (expected.equals(requested)) return;
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Apply WALT tunable?")
+                            .setMessage(path+"/"+setting.node+"\n"+GovernorTunableTransaction.display(setting,expected)
+                                    +" → "+GovernorTunableTransaction.display(setting,requested)
+                                    +"\nThis may change responsiveness or power use. Some kernels share governor state.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Apply",(confirm,button)->{
+                                if (!rootController.applyGovernorTunable(snapshot,path,setting,expected,requested))
+                                    Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                            }).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        if (dialog.getListView()!=null) dialog.getListView().setSelection(index);
     }
 
     private void addUclampControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device group) {

@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K4.5 / 0.4.4-dev.** Early development, not a production kernel manager yet.
+**Status: K4.6 / 0.4.5-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -155,6 +155,10 @@ K4.3 passed all fifteen device checks. K4.4 captures /proc/swaps, initialization
 ## K4.5: system original-value restoration
 
 K4.4 passed all thirteen device checks; physical blank-device ZRAM writes remain unverified. K4.5 adds independent in-memory restoration histories for swappiness, dirty ratios, I/O scheduler and read-ahead, keyed by exact kernel path and setting. A verified edit records the original value and subsequent verified edits retain that original. Restore requires matching history and snapshot, valid live bounds, writability and explicit confirmation. A non-preset original read-ahead within the supported range remains restorable. Successful restoration removes its entry. Detected drift, missing values, byte-mode transition or uncertain outcomes block the affected restoration; uncertain dirty writes invalidate both ratio histories. Companion ratio conflicts temporarily disable otherwise valid restoration. CPU and GPU history remains separate. Eight unit tests cover history and eligibility. History is scoped to the controller lifetime, not persisted across process termination. No initialized ZRAM reset, automatic enforcement or apply-on-boot is introduced.
+
+## K4.6: final System validation and hardening
+
+K4.5 passed all seventeen device checks. K4.6 requires a complete counted swap-table snapshot, rejects malformed swap entries, and reads /proc/meminfo through cat before parsing the lines. Dirty-ratio transactions now carry explicit companion-state conflict evidence to restoration history even when a write was rejected. Both ratio histories become uncertain on that evidence; unrelated histories remain intact. A merely invalid requested ratio is not treated as external drift. Three additional regression tests and updated existing cases cover these checks. No additional tuning operations, swap resets, or background polling are introduced. K4 completion is subject to the final device regression pass; physical blank-ZRAM configuration and broader device compatibility remain outstanding.
 
 ## Roadmap
 

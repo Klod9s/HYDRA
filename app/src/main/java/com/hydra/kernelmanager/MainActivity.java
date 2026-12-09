@@ -67,7 +67,7 @@ public final class MainActivity extends AppCompatActivity {
     private String pendingDiagnostic;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
     private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
-    private MaterialButton groupsButton, logsButton;
+    private MaterialButton groupsButton, logsButton, batchButton;
     private TextView headerStatus;
     private String lastOperationDetail;
     private RootController.State previousState;
@@ -108,6 +108,11 @@ public final class MainActivity extends AppCompatActivity {
         groupsButton = headerAction(header, "Groups", "Open group navigation", this::showGroupNavigation);
         logsButton = headerAction(header, "Logs ⌄", "Show last operation details", this::showOperationLog);
         root.addView(header);
+        LinearLayout batchBar=new LinearLayout(this);
+        batchBar.setPadding(dp(16),0,dp(16),0);
+        batchButton=choice(batchBar,"Batch edits / restore",false,this::showBatchMenu);
+        batchButton.setGravity(Gravity.CENTER);
+        root.addView(batchBar);
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setFocusableInTouchMode(true);
@@ -185,7 +190,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "UI6.1 / 0.5.6-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "UI6.2 / 0.5.7-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
         updateHeader(rootController.state().getValue());
     }
@@ -213,7 +218,7 @@ public final class MainActivity extends AppCompatActivity {
     private static boolean isWriteDetail(String detail) {
         if (detail==null) return false;
         for (String prefix:new String[]{"CPU policy","GPU KGSL / ","Memory / ","Storage / ",
-                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / "})
+                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Batch / "})
             if (detail.startsWith(prefix)) return true;
         return false;
     }
@@ -223,6 +228,10 @@ public final class MainActivity extends AppCompatActivity {
         groupsButton.setVisibility(hardware?View.VISIBLE:View.GONE);
         groupsButton.setEnabled(!groupAnchors.isEmpty() && state!=null && state.snapshot!=null);
         logsButton.setEnabled(lastOperationDetail!=null);
+        batchButton.setVisibility(hardware?View.VISIBLE:View.GONE);
+        batchButton.setEnabled(state!=null && state.connected && !state.busy && state.snapshot!=null);
+        int pending=rootController.stagedItems().size();
+        batchButton.setText(rootController.isStaging()?"Staging on  •  "+pending+" pending  ⌄":"Batch edits / restore  ⌄");
         headerStatus.setText(state!=null && state.busy?"WORKING…":"KERNEL MANAGER / DEV BUILD");
     }
 
@@ -235,12 +244,12 @@ public final class MainActivity extends AppCompatActivity {
             boolean completed=previous!=null && previous.busy;
             lastOperationDetail=state.detail;
             if (completed) {
-                boolean applied=state.detail.contains(": APPLIED");
+                boolean applied=state.detail.startsWith("Batch / APPLIED") || (!state.detail.startsWith("Batch / ") && state.detail.contains(": APPLIED"));
                 boolean warning=state.snapshot==null || state.detail.contains("Refresh failed")
                         || state.detail.contains("changed after verification")
                         || state.detail.contains("Another policy changed")
                         || state.detail.contains("became unavailable");
-                String message=applied ? (warning?"Applied — check logs":"Settings applied")
+                String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — check logs":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — check logs";
                 Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
@@ -328,6 +337,101 @@ public final class MainActivity extends AppCompatActivity {
             window.setGravity(Gravity.END|Gravity.TOP);
             window.setLayout(Math.min(dp(340),getResources().getDisplayMetrics().widthPixels-dp(32)),-1);
         }
+    }
+
+    private boolean stageOrApply(HardwareSnapshot snapshot,String key,String from,String to,RootController.BatchAction action) {
+        if (!rootController.isStaging()) return action.run(rootController,snapshot);
+        boolean accepted=rootController.stage(snapshot,new RootController.BatchItem(key,key+"\n"+from+" → "+to,action));
+        if (accepted) {
+            updateHeader(rootController.state().getValue());
+            Toast.makeText(this,"Change staged — not applied",Toast.LENGTH_SHORT).show();
+        }
+        return accepted;
+    }
+
+    private String applyLabel() { return rootController.isStaging()?"Stage":"Apply"; }
+
+    private void showBatchMenu() {
+        RootController.State state=rootController.state().getValue();
+        if (state==null || state.busy || !state.connected || state.snapshot==null) return;
+        List<RootController.BatchItem> pending=rootController.stagedItems();
+        String[] options={rootController.isStaging()?"Stop staging (discard pending)":"Start staging edits",
+                "Review pending edits ("+pending.size()+")","Restore multiple settings","Discard pending edits"};
+        new MaterialAlertDialogBuilder(this).setTitle("Batch settings")
+                .setItems(options,(d,which)->{
+                    if (which==0) {
+                        if (rootController.isStaging()) discardStaged();
+                        else {
+                            rootController.setStaging(true);
+                            updateHeader(rootController.state().getValue());
+                            Toast.makeText(this,"Choose settings normally, then Stage. Review before writing.",Toast.LENGTH_LONG).show();
+                        }
+                    } else if (which==1) showBatchReview(state.snapshot,pending,false);
+                    else if (which==2) {
+                        if (!pending.isEmpty()) {
+                            Toast.makeText(this,"Apply or discard pending edits first.",Toast.LENGTH_SHORT).show();
+                        } else showBatchReview(state.snapshot,rootController.restoreCandidates(state.snapshot),true);
+                    } else discardStaged();
+                }).setNegativeButton("Close",null).show();
+    }
+
+    private void discardStaged() {
+        if (rootController.stagedItems().isEmpty()) {
+            rootController.clearStaged();
+            updateHeader(rootController.state().getValue());
+            return;
+        }
+        new MaterialAlertDialogBuilder(this).setTitle("Discard pending edits?")
+                .setMessage("Nothing has been written. All staged edits will be cleared.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Discard",(d,w)->{
+                    rootController.clearStaged();
+                    updateHeader(rootController.state().getValue());
+                }).show();
+    }
+
+    private void showBatchReview(HardwareSnapshot snapshot,List<RootController.BatchItem> items,boolean restore) {
+        if (items.isEmpty()) {
+            Toast.makeText(this,restore?"No eligible original values to restore":"No pending edits",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] descriptions=new String[items.size()];
+        boolean[] checked=new boolean[items.size()];
+        java.util.Arrays.fill(checked,true);
+        for (int i=0;i<items.size();i++) descriptions[i]=items.get(i).description;
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(restore?"Restore selected settings":"Review staged edits")
+                .setMultiChoiceItems(descriptions,checked,(d,which,value)->{
+                    checked[which]=value;
+                    boolean any=false;
+                    for (boolean b:checked) any|=b;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(any);
+                })
+                .setNeutralButton("Select / clear all",null)
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Continue",(d,w)->{
+                    java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
+                    for (int i=0;i<items.size();i++) if (checked[i]) selectedItems.add(items.get(i));
+                    if (selectedItems.isEmpty()) return;
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle((restore?"Restore ":"Apply ")+selectedItems.size()+" settings?")
+                            .setMessage("Settings run in displayed order. Each is validated and verified independently. "
+                                    +"A failure or conflict stops the batch; already applied changes remain. "
+                                    +(!restore?"Unselected staged edits are discarded when execution starts. ":"")
+                                    +"No automatic rollback.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton(restore?"Restore":"Apply",(confirm,button)->{
+                                if (!rootController.runBatch(snapshot,selectedItems))
+                                    Toast.makeText(this,"State changed. Reopen batch review.",Toast.LENGTH_SHORT).show();
+                            }).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+            boolean all=true;
+            for (boolean b:checked) all&=b;
+            java.util.Arrays.fill(checked,!all);
+            for (int i=0;i<checked.length;i++) dialog.getListView().setItemChecked(i,checked[i]);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(!all);
+        });
     }
 
     private void showOperationLog() {
@@ -530,10 +634,10 @@ public final class MainActivity extends AppCompatActivity {
                             .setEnabled(which != currentIndex);
                 })
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selectedIndex[0]);
                     if (requested.equals(current)) return;
-                    if (!rootController.applyCpuGovernor(snapshot, policy, current, requested))
+                    if (!stageOrApply(snapshot,"CPU policy"+policy+"/governor",current,requested,(c,fresh)->c.applyCpuGovernor(fresh,policy,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 })
                 .create();
@@ -567,11 +671,10 @@ public final class MainActivity extends AppCompatActivity {
                             .setEnabled(which != currentIndex);
                 })
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setPositiveButton(applyLabel(), (d, which) -> {
                     long requested = choices.values.get(selectedIndex[0]);
                     if (requested == choices.current) return;
-                    boolean accepted = rootController.applyCpuLimit(snapshot, choices.policy,
-                            limit, choices.current, requested);
+                    boolean accepted = stageOrApply(snapshot,"CPU policy"+choices.policy+"/"+limit,Long.toString(choices.current),Long.toString(requested),(c,fresh)->c.applyCpuLimit(fresh,choices.policy,limit,choices.current,requested));
                     if (!accepted) Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 })
                 .create();
@@ -734,10 +837,10 @@ public final class MainActivity extends AppCompatActivity {
                             .setEnabled(which != currentIndex);
                 })
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selectedIndex[0]);
                     if (requested.equals(current)) return;
-                    if (!rootController.applyGpuGovernor(snapshot, current, requested))
+                    if (!stageOrApply(snapshot,"GPU/governor",current,requested,(c,fresh)->c.applyGpuGovernor(fresh,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
@@ -783,7 +886,7 @@ public final class MainActivity extends AppCompatActivity {
                             .setEnabled(which != currentIndex);
                 })
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setPositiveButton(applyLabel(), (d, which) -> {
                     long requested = choices.get(selectedIndex[0]);
                     if (requested == current) return;
                     if (ceiling > 0 && requested > ceiling) {
@@ -793,7 +896,7 @@ public final class MainActivity extends AppCompatActivity {
                                         + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
                                         + "HYDRA will not modify thermal or power-level controls.")
                                 .setNegativeButton("Cancel", null)
-                                .setPositiveButton("Apply", (confirm, button) ->
+                                .setPositiveButton(applyLabel(), (confirm, button) ->
                                         submitGpuFrequency(snapshot, limit, current, requested))
                                 .show();
                     } else submitGpuFrequency(snapshot, limit, current, requested);
@@ -805,7 +908,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void submitGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Limit limit,
             long current, long requested) {
-        if (!rootController.applyGpuLimit(snapshot, limit, current, requested))
+        if (!stageOrApply(snapshot,"GPU/"+limit,Long.toString(current),Long.toString(requested),(c,fresh)->c.applyGpuLimit(fresh,limit,current,requested)))
             Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
     }
 
@@ -952,8 +1055,8 @@ public final class MainActivity extends AppCompatActivity {
                                     +" → "+GovernorTunableTransaction.display(setting,requested)
                                     +"\nThis may change responsiveness or power use. Some kernels share governor state.")
                             .setNegativeButton("Cancel",null)
-                            .setPositiveButton("Apply",(confirm,button)->{
-                                if (!rootController.applyGovernorTunable(snapshot,path,setting,expected,requested))
+                            .setPositiveButton(applyLabel(),(confirm,button)->{
+                                if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested)))
                                     Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                             }).show();
                 }).create();
@@ -1005,8 +1108,8 @@ public final class MainActivity extends AppCompatActivity {
                                     +" → "+UclampTransaction.display(setting,requested)
                                     +"\nThis affects tasks in the group and may change responsiveness or power use.")
                             .setNegativeButton("Cancel",null)
-                            .setPositiveButton("Apply",(confirm,button)->{
-                                if (!rootController.applyUclamp(snapshot,path,setting,expected,companion,requested))
+                            .setPositiveButton(applyLabel(),(confirm,button)->{
+                                if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyUclamp(fresh,path,setting,expected,companion,requested)))
                                     Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                             }).show();
                 }).create();
@@ -1061,8 +1164,8 @@ public final class MainActivity extends AppCompatActivity {
                                     + "\nThis affects every task in this group and may change responsiveness. "
                                     + "Restore is available after a verified change, if the original remains compatible.")
                             .setNegativeButton("Cancel",null)
-                            .setPositiveButton("Apply",(confirm,button) -> {
-                                if (!rootController.applyCpuset(snapshot,path,expected,requested))
+                            .setPositiveButton(applyLabel(),(confirm,button) -> {
+                                if (!stageOrApply(snapshot,path+"/cpus",expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))
                                     Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                             }).show();
                 }).create();
@@ -1293,10 +1396,10 @@ public final class MainActivity extends AppCompatActivity {
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != index);
                 })
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selected[0]);
                     if (current.equals(requested)) return;
-                    if (!rootController.applyStorageSetting(snapshot, queue, setting, current, requested))
+                    if (!stageOrApply(snapshot,queue+"/"+setting.node,current,requested,(c,fresh)->c.applyStorageSetting(fresh,queue,setting,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
@@ -1331,10 +1434,10 @@ public final class MainActivity extends AppCompatActivity {
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which != index);
                 })
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Apply", (d, which) -> {
+                .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selected[0]);
                     if (current.equals(requested)) return;
-                    if (!rootController.applyMemorySetting(snapshot, setting, current, requested))
+                    if (!stageOrApply(snapshot,"/proc/sys/vm/"+setting.node,current,requested,(c,fresh)->c.applyMemorySetting(fresh,setting,current,requested)))
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
@@ -1452,7 +1555,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
-        card("About HYDRA", "0.5.6-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.7-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

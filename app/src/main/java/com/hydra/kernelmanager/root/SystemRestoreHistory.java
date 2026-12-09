@@ -38,7 +38,7 @@ public final class SystemRestoreHistory {
     public synchronized void record(String base, SystemTuningTransaction.Setting setting,
             SystemTuningTransaction.Result result) {
         if (!SystemTuningTransaction.validBase(setting, base) || result == null) return;
-        if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+        if (result.companionChanged || result.status == CpuLimitTransaction.Status.UNCERTAIN) {
             invalidateAffected(base, setting);
             return;
         }

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class BatchVerificationTest {
+    @Test public void onlyAppliedAndCleanOutcomesCanContinue() {
+        assertTrue(RootController.isVerifiedBatchDetail("CPU policy0 / MAX: APPLIED — Verified."));
+        assertFalse(RootController.isVerifiedBatchDetail("CPU policy0 / MAX: REJECTED — No write."));
+        assertFalse(RootController.isVerifiedBatchDetail("CPU policy0 / MAX: UNCERTAIN — Lost response."));
+        assertFalse(RootController.isVerifiedBatchDetail("CPU policy0 / MAX: APPLIED — Verified.\nRefresh failed"));
+        assertFalse(RootController.isVerifiedBatchDetail("WALT / path: APPLIED — Verified.\nAnother policy changed"));
+        assertFalse(RootController.isVerifiedBatchDetail("Memory / swappiness: APPLIED — Verified.\nValue changed after verification"));
+        assertFalse(RootController.isVerifiedBatchDetail("Rejected.\nCPU policy0 / MAX: APPLIED — old trace"));
+    }
+
+    @Test public void refreshedValuesAreCanonicalAndExactPathScoped() {
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "CPU\t/sys/devices/system/cpu/cpufreq/policy0\tscaling_max_freq\t2016000\n"+
+                "CPU\t/sys/devices/system/cpu/cpufreq/policy2\tscaling_max_freq\t2323200\n"+
+                "IO\t/sys/block/sda/queue\tscheduler\tnone [mq-deadline] bfq\n"+
+                "SCHED\t/dev/cpuset/top-app\tcpus\t0,1-6\n"+
+                "SCHED\t/dev/cpuset/top-app\teffective_cpus\t0-6\n"+
+                "SCHED\t/dev/cpuctl/top-app\tcpu.uclamp.max\t100.00\n");
+        assertEquals("2016000",RootController.batchValue(snapshot,"/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"));
+        assertEquals("2323200",RootController.batchValue(snapshot,"/sys/devices/system/cpu/cpufreq/policy2/scaling_max_freq"));
+        assertEquals("mq-deadline",RootController.batchValue(snapshot,"/sys/block/sda/queue/scheduler"));
+        assertEquals("0-6",RootController.batchValue(snapshot,"/dev/cpuset/top-app/cpus"));
+        assertEquals("max",RootController.batchValue(snapshot,"/dev/cpuctl/top-app/cpu.uclamp.max"));
+        assertNull(RootController.batchValue(snapshot,"/sys/block/sdb/queue/scheduler"));
+    }
+
+    @Test public void effectiveMaskMismatchCannotVerifyBatchWrite() {
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "SCHED\t/dev/cpuset/top-app\tcpus\t0-7\n"+
+                "SCHED\t/dev/cpuset/top-app\teffective_cpus\t0-6\n");
+        assertNull(RootController.batchValue(snapshot,"/dev/cpuset/top-app/cpus"));
+    }
+
+    @Test public void gpuCeilingAdvisoryIsNotBypassedByBatch() {
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t873000000\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0/devfreq\tmin_freq\t264000000\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0/devfreq\tmax_freq\t873000000\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0/devfreq\tavailable_frequencies\t264000000 873000000 1150000000\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0/devfreq\tmin_freq_writable\tyes\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0/devfreq\tmax_freq_writable\tyes\n");
+        assertTrue(RootController.batchGpuFrequencyAllowed(snapshot,873000000));
+        assertFalse(RootController.batchGpuFrequencyAllowed(snapshot,1150000000));
+        assertFalse(RootController.batchGpuFrequencyAllowed(null,873000000));
+    }
+}

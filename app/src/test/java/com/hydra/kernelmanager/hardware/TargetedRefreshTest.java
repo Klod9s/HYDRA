@@ -38,6 +38,56 @@ public class TargetedRefreshTest {
         assertTrue(cmd.contains("for dir in '/dev/cpuset/restricted'; do"));
         assertFalse(cmd.contains("/dev/cpuset/top-app"));
     }
+    @Test public void lazyPagesStartEmptyAndRetainIndependentData() {
+        HardwareSnapshot blank=HardwareSnapshot.empty();
+        assertEquals(0L,blank.capturedAtMillis);
+        assertFalse(blank.loaded(HardwareSnapshot.Page.CPU));
+        HardwareSnapshot cpu=blank.loadedPage(HardwareSnapshot.Page.CPU,
+                HardwareSnapshot.parse("CPU\t"+P0+"\tscaling_min_freq\t100\n"));
+        assertTrue(cpu.loaded(HardwareSnapshot.Page.CPU));
+        assertFalse(cpu.loaded(HardwareSnapshot.Page.GPU));
+        HardwareSnapshot memory=cpu.loadedPage(HardwareSnapshot.Page.MEMORY,HardwareSnapshot.parse(
+                "MEM\t/proc/sys/vm\tswappiness\t60\n"));
+        assertSame(cpu.cpu,memory.cpu);
+        assertTrue(memory.loaded(HardwareSnapshot.Page.MEMORY));
+        HardwareSnapshot gpu=memory.loadedPage(HardwareSnapshot.Page.GPU,HardwareSnapshot.parse(""));
+        assertTrue(gpu.loaded(HardwareSnapshot.Page.GPU));
+        assertFalse(gpu.allPagesLoaded());
+        assertEquals("60",gpu.memory.get(0).value("swappiness"));
+    }
+    @Test public void zramReadPreservesVirtualMemoryAndStorage() {
+        HardwareSnapshot before=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.MEMORY,
+                HardwareSnapshot.parse("MEM\t/proc/sys/vm\tswappiness\t60\nMEM\t/proc/meminfo\tMemTotal\t100 kB\n"));
+        HardwareSnapshot after=before.loadedPage(HardwareSnapshot.Page.ZRAM,HardwareSnapshot.parse(
+                "MEM\t/proc/meminfo\tMemTotal\t100 kB\nMEM\t/sys/block/zram0\tinitstate\t1\n"));
+        assertTrue(after.loaded(HardwareSnapshot.Page.ZRAM));
+        assertSame(before.memory.get(0),after.memory.get(0));
+        assertSame(before.storage,after.storage);
+        assertFalse(after.loaded(HardwareSnapshot.Page.STORAGE));
+    }
+    @Test public void lazyGovernorReadsCpuDependencyAndPreservesOtherGroups() {
+        String path="/dev/cpuset/top-app";
+        HardwareSnapshot before=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPUSET,
+                HardwareSnapshot.parse("SCHED\t"+path+"\tcpus\t0-7\n"));
+        HardwareSnapshot after=before.loadedPage(HardwareSnapshot.Page.GOVERNOR,HardwareSnapshot.parse(
+                "CPU\t"+P0+"\tscaling_governor\twalt\nSCHED\t"+P0+"/walt\thispeed_load\t90\n"));
+        assertTrue(after.loaded(HardwareSnapshot.Page.CPU));
+        assertTrue(after.loaded(HardwareSnapshot.Page.GOVERNOR));
+        assertSame(before.scheduling.get(0),after.scheduling.get(0));
+        assertFalse(after.loaded(HardwareSnapshot.Page.ADVANCED));
+    }
+    @Test public void pageCommandsDoNotReadUnrelatedSubsystems() {
+        String memory=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.MEMORY)[0];
+        String zram=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.ZRAM)[0];
+        String storage=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.STORAGE)[0];
+        assertTrue(memory.contains("/proc/sys/vm/"));
+        assertFalse(memory.contains("/sys/block/"));
+        assertFalse(zram.contains("/proc/sys/vm/"));
+        assertFalse(zram.contains("/sys/block/*"));
+        assertFalse(storage.contains("/proc/meminfo"));
+        assertFalse(storage.contains("/proc/sys/vm/"));
+        assertTrue(HardwareSnapshot.parse("").allPagesLoaded());
+    }
     @Test public void commandPathsAreScopedAndValidated() {
         String cpu=DiscoveryCommands.refreshBatches("CPU",P4)[0];
         assertTrue(cpu.contains("for p in '"+P4+"'; do"));

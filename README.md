@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K5.7 / 0.5.14-dev.** Early development, not a production kernel manager yet.
+**Status: P8 / 0.5.15-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -233,3 +233,7 @@ CPU now has Frequencies, Cpuset, Uclamp, Governor and Advanced pages. The latter
 ## K5.7: expanded WALT governor controls
 
 Governor pages now offer RTG boost frequency, conditional hispeed frequency, adaptive low/high frequency and levels 1/2 (where exposed), predictive load and signed governor boost, alongside existing hispeed/rate controls. Options require the active WALT policy and a detected writable node. Frequency selectors use policy steps plus zero and preserve valid off-table current values and originals; restoration accepts exact in-bounds original thresholds. Predictive load is boolean and governor boost is bounded to -100..1000 per related Onyx WALT source. All edits use existing staged apply, verified live write/read-back, cross-policy refresh and session restore. Unknown/variant target-load tables, write-once zone configuration, global scheduler parameters and unsupported governors remain read-only pending dedicated validation. Stock HyperOS compatibility is not yet tested. Three regression tests cover new fields, valid restoration and invalid inputs.
+
+## P8: on-demand hardware discovery
+
+Startup establishes root without scanning hardware. CPU, GPU and System category pages discover their data on first visit, including required dependencies, and reuse the cached snapshot on subsequent visits. Discovery runs on the existing serialized root worker. Pending edits remain queued when unrelated pages load; a target that changes during discovery is removed with a notification. Existing live write validation and scoped refresh remain in effect. Home offers Collect full diagnostics; Settings retains explicit full refresh for troubleshooting or recovery. Cached exports identify discovered pages and whether the snapshot is incomplete or mixed-age. No background polling. Build and device timing validation pending.

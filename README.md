@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.7 / 0.5.13-dev.** Early development, not a production kernel manager yet.
+**Status: K5.7 / 0.5.14-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -229,3 +229,7 @@ Remove redundant subtitles, duplicate values, repeated compatibility explanation
 ## UI6.7: focused category pages
 
 CPU now has Frequencies, Cpuset, Uclamp, Governor and Advanced pages. The latter contains the remaining read-only scheduling interfaces. System has Memory, ZRAM and Storage pages. Category navigation stays above the scrollable content. Only the active category is rendered; each category retains its own scroll position during the activity lifetime and cached views are reused only for the same root state. Selected categories survive activity recreation. The existing group jump sidebar navigates cards in the active category. Pending edits and restoration reviews remain shared across all hardware pages. No changes to root transactions, scan policy or diagnostic exports. Build and physical validation pending.
+
+## K5.7: expanded WALT governor controls
+
+Governor pages now offer RTG boost frequency, conditional hispeed frequency, adaptive low/high frequency and levels 1/2 (where exposed), predictive load and signed governor boost, alongside existing hispeed/rate controls. Options require the active WALT policy and a detected writable node. Frequency selectors use policy steps plus zero and preserve valid off-table current values and originals; restoration accepts exact in-bounds original thresholds. Predictive load is boolean and governor boost is bounded to -100..1000 per related Onyx WALT source. All edits use existing staged apply, verified live write/read-back, cross-policy refresh and session restore. Unknown/variant target-load tables, write-once zone configuration, global scheduler parameters and unsupported governors remain read-only pending dedicated validation. Stock HyperOS compatibility is not yet tested. Three regression tests cover new fields, valid restoration and invalid inputs.

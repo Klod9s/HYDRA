@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K4.6 / 0.4.5-dev.** Early development, not a production kernel manager yet.
+**Status: K5.1 / 0.5.0-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -159,6 +159,10 @@ K4.4 passed all thirteen device checks; physical blank-device ZRAM writes remain
 ## K4.6: final System validation and hardening
 
 K4.5 passed all seventeen device checks. K4.6 requires a complete counted swap-table snapshot, rejects malformed swap entries, and reads /proc/meminfo through cat before parsing the lines. Dirty-ratio transactions now carry explicit companion-state conflict evidence to restoration history even when a write was rejected. Both ratio histories become uncertain on that evidence; unrelated histories remain intact. A merely invalid requested ratio is not treated as external drift. Three additional regression tests and updated existing cases cover these checks. No additional tuning operations, swap resets, or background polling are introduced. K4 completion is subject to the final device regression pass; physical blank-ZRAM configuration and broader device compatibility remain outstanding.
+
+## K5.1: read-only CPU scheduling discovery
+
+K4.6 passed all eleven device regression checks. The CPU tab now reports possible, present, online and offline CPU lists, exposed Android cpuset/cpu/schedtune and cgroup-v2 control groups, configured/effective masks, utilization clamp values, selected global scheduler and Qualcomm WALT nodes, and known WALT/schedutil governor tunables. The scanner uses bounded batches and complete cat reads; it prioritizes standard Android groups and scans only a bounded number of immediate children, not per-app/PID trees. Missing interfaces remain absent, and explicitly empty masks are preserved. Export includes a SCHEDULING section with raw paths and values. Four unit tests cover list parsing, malformed input and snapshot/diagnostic behavior. This phase never writes scheduling settings or moves tasks. Vendor-specific paths and deeply nested groups may require future adapters. Physical validation on other kernels remains outstanding.
 
 ## Roadmap
 

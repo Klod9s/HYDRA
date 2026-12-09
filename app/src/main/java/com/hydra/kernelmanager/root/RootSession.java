@@ -38,6 +38,10 @@ public final class RootSession implements AutoCloseable {
 
     private static final int MAX_LINES = 128, MAX_CHARS = 16384;
     private final ProcessFactory factory;
+    private final boolean allowDirect;
+    private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
+    private boolean directReadDisabled;
+    private final java.util.Set<String> shellWritePaths=new java.util.HashSet<>();
     private final long connectMs, commandMs;
     private Process process;
     private long commandCount;
@@ -47,10 +51,14 @@ public final class RootSession implements AutoCloseable {
     private ArrayBlockingQueue<Event> events;
 
     public RootSession() {
-        this(() -> new ProcessBuilder(android.os.Process.myUid()==0?"/system/bin/sh":"su").redirectErrorStream(true).start(), 30000, 3000);
+        this(() -> new ProcessBuilder(android.os.Process.myUid()==0?"/system/bin/sh":"su").redirectErrorStream(true).start(), 30000, 3000,true);
     }
 
     RootSession(ProcessFactory factory, long connectMs, long commandMs) {
+        this(factory,connectMs,commandMs,false);
+    }
+    private RootSession(ProcessFactory factory,long connectMs,long commandMs,boolean allowDirect){
+        this.allowDirect=allowDirect;
         this.factory = factory;
         this.connectMs = connectMs;
         this.commandMs = commandMs;
@@ -166,9 +174,37 @@ public final class RootSession implements AutoCloseable {
         } catch (Failure e) { return fail(e); }
     }
 
+    /** Automatic profiles can reuse discovered device topology, reading live typed nodes only. */
+    synchronized Result refreshProfileLive(HardwareSnapshot previous,com.hydra.kernelmanager.profiles.TuningProfile profile){
+        if(!directRoot() || previous==null || profile==null)return null;
+        return refreshLive(previous,ProfileLiveNodes.forProfile(previous,profile),"Profile live preflight");
+    }
+    private Result refreshLive(HardwareSnapshot previous,java.util.Set<String> nodes,String label){
+        if(nodes==null || nodes.isEmpty() || process==null || !process.isAlive())return null;
+        long start=System.nanoTime(),commands=commandCount;
+        try{
+            java.util.List<String> keys=new java.util.ArrayList<>(nodes);
+            java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
+            for(int i=0;i<keys.size();i+=16){
+                String[] paths=keys.subList(i,Math.min(i+16,keys.size())).toArray(new String[0]);
+                String[] raw=readTransactionNodes(paths);
+                for(int j=0;j<paths.length;j++)values.put(paths[j],raw[j]);
+            }
+            return new Result(Status.CONNECTED,label+": "+keys.size()+" nodes, "+
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
+                    (commandCount-commands)+" shell requests.",previous.withLiveFields(values));
+        }catch(IOException | RuntimeException ex){
+            return null; // Full discovery remains the compatibility path.
+        }
+    }
+
     /** Refresh only affected interfaces. Unrelated values retain their original scan age. */
     public synchronized Result refresh(HardwareSnapshot previous,String scope,String path) {
         if (previous==null) return new Result(Status.CONNECTED,"No baseline snapshot; scan first.");
+        if(directRoot()){
+            Result fast=refreshLive(previous,ProfileLiveNodes.forScope(previous,scope,path),"Targeted "+scope+" live refresh");
+            if(fast!=null)return fast;
+        }
         if (process==null || !process.isAlive()) {
             close(); return new Result(Status.DISCONNECTED,"Connect to root first.");
         }
@@ -234,6 +270,7 @@ public final class RootSession implements AutoCloseable {
             @Override public boolean write(String path, long value) throws IOException {
                 trace.append("\nWrite ").append(path).append(" = ").append(value);
                 try {
+                    if(tryDirectWrite(path,Long.toString(value),trace))return true;
                     Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                     trace.append("\nShell exit=").append(reply.code)
                             .append(" output=").append(shortOutput(reply.output));
@@ -324,6 +361,7 @@ public final class RootSession implements AutoCloseable {
             }
 
             @Override public boolean writable(String path) throws IOException {
+                if(directRoot() && new java.io.File(path).canWrite()){trace.append("\nDirect writable probe passed");return true;}
                 Reply reply = transactionCommand("test -w '" + path + "'");
                 trace.append("\nWritable probe exit=").append(reply.code);
                 return reply.code == 0;
@@ -331,6 +369,7 @@ public final class RootSession implements AutoCloseable {
 
             @Override public boolean write(String path, long value) throws IOException {
                 trace.append("\nWrite ").append(path).append(" = ").append(value);
+                if(tryDirectWrite(path,Long.toString(value),trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -409,16 +448,12 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String path) throws IOException {
-                Reply reply = transactionCommand("/system/bin/cat '" + path + "'");
-                if (reply.code != 0) {
-                    trace.append("\nRead exit=").append(reply.code).append(" ").append(shortOutput(reply.output));
-                    throw new IOException("System node read rejected.");
-                }
-                String value = reply.output.trim();
+                String value = readTransactionNodes(path)[0];
                 trace.append("\nRead ").append(path).append(" = ").append(shortOutput(value));
                 return value;
             }
             @Override public boolean writable(String path) throws IOException {
+                if(directRoot() && new java.io.File(path).canWrite()){trace.append("\nDirect writable probe passed");return true;}
                 Reply reply = transactionCommand("test -w '" + path + "'");
                 trace.append("\nWritable probe exit=").append(reply.code);
                 return reply.code == 0;
@@ -427,6 +462,7 @@ public final class RootSession implements AutoCloseable {
                 if (!path.equals(base + "/" + setting.node) || !SystemTuningTransaction.validValue(setting, value))
                     throw new IOException("Invalid system request.");
                 trace.append("\nWrite ").append(path).append(" = ").append(value);
+                if(tryDirectWrite(path,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -696,12 +732,21 @@ public final class RootSession implements AutoCloseable {
     /** One shell round trip per read phase, with strict positional framing. */
     private String[] readTransactionNodes(String... paths) throws IOException {
         if (paths==null || paths.length==0 || paths.length>16) throw new IOException("Invalid read batch.");
+        for(String path:paths)if(!validTransactionPath(path))throw new IOException("Invalid transaction node.");
+        if(directRoot() && !directReadDisabled){
+            try{
+                String[] values=new String[paths.length];
+                for(int i=0;i<paths.length;i++)values[i]=DirectKernelIo.read(paths[i]);
+                return values;
+            }catch(IOException | SecurityException ex){
+                // A read has no side effects; retry the entire batch using the verified shell.
+                directReadDisabled=true;
+                android.util.Log.i("HydraPerf","Direct kernel reads unavailable; shell fallback: "+ex.getClass().getSimpleName());
+            }
+        }
         StringBuilder command=new StringBuilder("(");
         for (int i=0;i<paths.length;i++) {
             String path=paths[i];
-            if (path==null || path.length()>256 || !path.matches("/(?:sys|proc|dev)/[A-Za-z0-9_./-]+")
-                    || path.contains("/../") || path.endsWith("/.."))
-                throw new IOException("Invalid transaction node.");
             command.append("v=$(/system/bin/cat '").append(path).append("' 2>/dev/null) || exit 1; ")
                     .append("printf '%s\\t%s\\n' '").append(i).append("' \"$v\"; ");
         }
@@ -709,6 +754,23 @@ public final class RootSession implements AutoCloseable {
         Reply reply=transactionCommand(command.toString());
         if (reply.code!=0) throw new IOException("Batched kernel read failed.");
         return parseReadBatch(reply.output,paths.length);
+    }
+
+    private static boolean validTransactionPath(String path){
+        return path!=null && path.length()<=256 && path.matches("/(?:sys|proc|dev)/[A-Za-z0-9_./-]+")
+                && !path.contains("/../") && !path.endsWith("/..");
+    }
+    private boolean tryDirectWrite(String path,String value,StringBuilder trace) throws IOException {
+        if(!directRoot() || shellWritePaths.contains(path))return false;
+        if(!validTransactionPath(path) || !value.matches("[A-Za-z0-9_-]{1,64}"))
+            throw new IOException("Invalid direct write");
+        if(DirectKernelIo.write(path,value)){
+            trace.append("\nDirect kernel write completed");
+            return true;
+        }
+        shellWritePaths.add(path);
+        trace.append("\nDirect open unavailable; shell fallback");
+        return false;
     }
 
     static String[] parseReadBatch(String output,int count) throws IOException {

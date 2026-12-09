@@ -185,6 +185,37 @@ public final class HardwareSnapshot {
         return new HardwareSnapshot(this,fresh,scope,path);
     }
 
+    /** Update only actually read existing nodes. Category discovery timestamps stay unchanged. */
+    public HardwareSnapshot withLiveFields(Map<String,String> values) {
+        return new HardwareSnapshot(this,values);
+    }
+    private HardwareSnapshot(HardwareSnapshot previous,Map<String,String> values){
+        Map<String,String> pending=new LinkedHashMap<>(values);
+        cpu=updateFields(previous.cpu,pending);gpu=updateFields(previous.gpu,pending);
+        memory=updateFields(previous.memory,pending);storage=updateFields(previous.storage,pending);
+        scheduling=updateFields(previous.scheduling,pending);
+        if(!pending.isEmpty())throw new IllegalArgumentException("Unknown live field");
+        capturedAtMillis=previous.capturedAtMillis;
+        lastRefreshMillis=System.currentTimeMillis();
+        partial=true;pageReadMillis=previous.pageReadMillis;sectionRefreshMillis=previous.sectionRefreshMillis;
+    }
+    private static List<Device> updateFields(List<Device> devices,Map<String,String> pending){
+        List<Device> out=new ArrayList<>();
+        for(Device d:devices){
+            Map<String,String> fields=new LinkedHashMap<>(d.fields);
+            for(String node:d.fields.keySet()){
+                String key=d.path+"/"+node;
+                if(pending.containsKey(key)){
+                    String value=pending.remove(key);
+                    if(value==null || value.isEmpty())throw new IllegalArgumentException("Empty live field");
+                    fields.put(node,value);
+                }
+            }
+            out.add(fields.equals(d.fields)?d:new Device(d.path,fields));
+        }
+        return Collections.unmodifiableList(out);
+    }
+
     private static List<Device> devices(Map<String, Map<String, String>> items) {
         List<Device> result = new ArrayList<>();
         if (items != null) items.forEach((path, fields) -> result.add(new Device(path, fields)));

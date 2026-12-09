@@ -558,12 +558,17 @@ public final class RootController extends ViewModel {
     public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.Consumer<HardwareSnapshot> completed) {
         if (profile==null) return false;
-        return prepareProfilePages(profile.pages(),completed);
+        if(!automaticMode)return prepareProfilePages(profile.pages(),completed);
+        return prepareProfilePages(profile.pages(),profile,completed);
     }
 
     /** Read selected categories for creating a profile, even on a fresh launch. */
     public boolean prepareProfilePages(java.util.Set<HardwareSnapshot.Page> requested,
             java.util.function.Consumer<HardwareSnapshot> completed) {
+        return prepareProfilePages(requested,null,completed);
+    }
+    private boolean prepareProfilePages(java.util.Set<HardwareSnapshot.Page> requested,
+            com.hydra.kernelmanager.profiles.TuningProfile profile,java.util.function.Consumer<HardwareSnapshot> completed){
         if (requested==null || requested.isEmpty() || requested.contains(null)) return false;
         final java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.copyOf(requested);
         if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM))
@@ -577,12 +582,16 @@ public final class RootController extends ViewModel {
             RootSession.Result result;
             HardwareSnapshot baseline=before.snapshot;
             try {
-                result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
-                for (HardwareSnapshot.Page page:pages) {
-                    result=session.discoverPage(baseline,page);
-                    android.util.Log.i("HydraPerf","Profile / "+result.detail);
-                    if (result.snapshot==null || result.status!=RootSession.Status.CONNECTED) break;
-                    baseline=result.snapshot;
+                result=profile==null?null:session.refreshProfileLive(baseline,profile);
+                if(result!=null)android.util.Log.i("HydraPerf","Profile / "+result.detail);
+                else {
+                    result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
+                    for (HardwareSnapshot.Page page:pages) {
+                        result=session.discoverPage(baseline,page);
+                        android.util.Log.i("HydraPerf","Profile / "+result.detail);
+                        if (result.snapshot==null || result.status!=RootSession.Status.CONNECTED) break;
+                        baseline=result.snapshot;
+                    }
                 }
                 if (result.snapshot!=null) reconcileHistory(result.snapshot);
             } catch (RuntimeException e) {

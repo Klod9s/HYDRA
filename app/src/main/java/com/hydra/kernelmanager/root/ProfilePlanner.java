@@ -252,8 +252,15 @@ public final class ProfilePlanner {
             result.changes.add(target.item());
             accepted.put(key,desired);
         }
-        // Governor switches are last: they can remove the current tunable directory.
-        result.changes.sort(Comparator.comparingInt(i->i.key.endsWith("/scaling_governor")?1:0));
+        // Stable sort: prioritize clocks without reordering paired min/max writes.
+        // Keep CPU governor changes last, since they can remove tunable directories.
+        result.changes.sort(Comparator.comparingInt(i->{
+            HardwareSnapshot.Page page=TuningProfile.page(i.key);
+            if(i.key.endsWith("/scaling_governor"))return 4;
+            if(page==HardwareSnapshot.Page.CPU || page==HardwareSnapshot.Page.GPU)return 0;
+            if(page==HardwareSnapshot.Page.GOVERNOR || page==HardwareSnapshot.Page.CPUSET || page==HardwareSnapshot.Page.UCLAMP)return 1;
+            return 2;
+        }));
         return result;
     }
 }

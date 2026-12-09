@@ -95,6 +95,12 @@ public final class RootController extends ViewModel {
         return true;
     }
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
+        return runBatch(snapshot,items,null);
+    }
+
+    /** Completion is delivered once, after final verification, on the main thread. */
+    public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
+            java.util.function.Consumer<Boolean> completion) {
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
@@ -103,12 +109,14 @@ public final class RootController extends ViewModel {
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
         clearStaged();
+        batchCompletion=completion;
         batchRunning=true;
         state.setValue(new State("Applying…","Batch / Validating selected settings…",true,true,snapshot));
         dispatchBatch(current);
         return true;
     }
     private long batchStart;
+    private java.util.function.Consumer<Boolean> batchCompletion;
     private void dispatchBatch(State current) {
         if (batchIndex>=batchItems.size()) {
             // One item already passed its transaction read-back and targeted refresh.
@@ -274,8 +282,11 @@ public final class RootController extends ViewModel {
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";
         android.util.Log.i("HydraPerf","Batch "+batchApplied+"/"+count+" in "+elapsed+" ms");
+        java.util.function.Consumer<Boolean> completion=batchCompletion;
+        batchCompletion=null;
         batchRunning=false; batchItems=null; batchLog=null;
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
+        if (completion!=null) completion.accept(success && current.connected && current.snapshot!=null);
     }
 
     /** Build a review list only from currently eligible, session-owned originals. */

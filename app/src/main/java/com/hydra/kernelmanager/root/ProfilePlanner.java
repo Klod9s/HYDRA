@@ -147,6 +147,52 @@ public final class ProfilePlanner {
         return result;
     }
 
+    /** Full launch read-back includes unchanged entries and dependent fields. */
+    public static Map<String,String> launchExpected(HardwareSnapshot snapshot,TuningProfile profile) {
+        if (snapshot==null || profile==null) return null;
+        Map<String,String> expected=new LinkedHashMap<>(profile.values);
+        for (Map.Entry<String,String> entry:profile.values.entrySet()) {
+            String key=entry.getKey(),value=entry.getValue();
+            if (!value.equals(RootController.batchValue(snapshot,key)) ||
+                    target(snapshot,key,value)==null) return null;
+            int split=key.lastIndexOf('/');
+            String base=key.substring(0,split),node=key.substring(split+1);
+            if (CpusetTransaction.supported(base) && "cpus".equals(node))
+                expected.put(base+"/effective_cpus",value);
+            if (GovernorTunableTransaction.supported(base)) {
+                String governor=GovernorTunableTransaction.policyPath(base)+"/scaling_governor";
+                String explicit=expected.get(governor);
+                if (explicit!=null && !"walt".equals(explicit)) return null;
+                expected.put(governor,"walt");
+            }
+            if (UclampTransaction.supported(base)) {
+                for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
+                    if (!companion(expected,snapshot,base+"/"+setting.node)) return null;
+            }
+            if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq")) {
+                if (!companion(expected,snapshot,base+"/scaling_min_freq") ||
+                        !companion(expected,snapshot,base+"/scaling_max_freq")) return null;
+            }
+            if (GpuLimitTransaction.PATH.equals(base) && (node.equals("min_freq") || node.equals("max_freq"))) {
+                if (!companion(expected,snapshot,base+"/min_freq") ||
+                        !companion(expected,snapshot,base+"/max_freq")) return null;
+            }
+            if (SystemTuningTransaction.VM.equals(base) && (node.equals("dirty_ratio") || node.equals("dirty_background_ratio"))) {
+                if (!companion(expected,snapshot,base+"/dirty_ratio") ||
+                        !companion(expected,snapshot,base+"/dirty_background_ratio")) return null;
+                expected.put(base+"/dirty_bytes","0");
+                expected.put(base+"/dirty_background_bytes","0");
+            }
+        }
+        return Collections.unmodifiableMap(expected);
+    }
+    private static boolean companion(Map<String,String> expected,HardwareSnapshot snapshot,String key) {
+        String value=RootController.batchValue(snapshot,key);
+        if (!TuningProfile.valid(key,value)) return false;
+        String existing=expected.putIfAbsent(key,value);
+        return existing==null || existing.equals(value);
+    }
+
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
     public static Review review(HardwareSnapshot snapshot,TuningProfile profile) {
         Review result=new Review();

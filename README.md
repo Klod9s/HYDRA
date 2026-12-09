@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.1 / 0.5.6-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.2 / 0.5.7-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -187,6 +187,10 @@ K5.5 passed all eighteen device checks. K5.6 preserves cpuset effective-mask/top
 ## UI6.1: pre-profile workflow refinements
 
 Before K6, the CPU, GPU and System tabs gain a header Groups button that opens a side navigation panel for the current tab. Each card has a distinct navigation anchor, including individual CPU policies, cpusets, utilization clamp groups and WALT policies. During manual writes the existing screen remains in place with tuning buttons disabled; the completed refresh restores the visible card and its offset, and retains expanded raw details. Inline transaction traces are removed from hardware cards; completion shows a short notification and the header Logs chevron opens the last transaction detail on demand. No change to root transactions or verification. K5.6 regression validation is still pending. Batch staging, multi-select restoration and faster batch refresh are separate follow-up work, not implemented in this build.
+
+## UI6.2: staged batch apply and restore
+
+UI6.1 passed all twelve device checks. The hardware tabs now include a batch menu. Start staging, select values with existing dialogs, and review selected pending edits before execution. The same node can be staged again to replace its pending request. Batch Restore lists eligible originals across CPU, GPU, memory, storage and scheduling. Review supports select/clear all and individual selection. Staging is bound to the current snapshot, expires on refresh, and is scoped to the controller lifetime. Starting a batch discards unselected pending edits. Batch operations run sequentially using existing validated transactions and full refreshes, keeping the UI busy until the final result. A failed or unverifiable item stops the batch, reports completed and remaining items, and does not automatically undo earlier writes. GPU requests above a reported ceiling and ZRAM setup remain individual operations. Dependent edits may require separate batches or reordering; choices are based on current verified state, not simulated pending state. Four new unit tests cover outcome classification and refreshed values. Full-scan reduction remains UI6.3 work; no speedup from fewer scans is claimed yet.
 
 ## Roadmap
 

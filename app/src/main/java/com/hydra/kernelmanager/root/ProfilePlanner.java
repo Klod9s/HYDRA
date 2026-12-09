@@ -147,23 +147,6 @@ public final class ProfilePlanner {
         return result;
     }
 
-    /** Recovery never adopts unverified or drifted entries. The normal transaction
-     * path rechecks the live target and its companions before any write. */
-    public static List<RootController.BatchItem> recoveryCandidates(HardwareSnapshot snapshot,
-            List<RecoveryJournal.Entry> entries) {
-        List<RootController.BatchItem> result=new ArrayList<>();
-        if (snapshot==null || entries==null) return result;
-        for (RecoveryJournal.Entry entry:entries) {
-            if (entry.phase!=RecoveryJournal.Phase.VERIFIED ||
-                    !entry.requested.equals(RootController.batchValue(snapshot,entry.key))) continue;
-            Target t=target(snapshot,entry.key,entry.original);
-            if (t==null || t.current.equals(t.desired)) continue;
-            // Reverting a governor can remove tunable directories; restore those first.
-            result.add(t.item());
-        }
-        result.sort(Comparator.comparingInt(i->i.key.endsWith("/scaling_governor")?1:0));
-        return result.size()>64?new ArrayList<>(result.subList(0,64)):result;
-    }
 
     /** Full launch read-back includes unchanged entries and dependent fields. */
     public static Map<String,String> launchExpected(HardwareSnapshot snapshot,TuningProfile profile) {

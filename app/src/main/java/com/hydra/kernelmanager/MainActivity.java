@@ -40,7 +40,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.lifecycle.ViewModelProvider;
 import com.hydra.kernelmanager.root.RootController;
-import com.hydra.kernelmanager.root.RecoveryJournal;
 import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.profiles.ProfileStore;
@@ -202,7 +201,6 @@ public final class MainActivity extends AppCompatActivity {
         }
         device = DeviceInfo.read();
         rootController = new ViewModelProvider(this).get(RootController.class);
-        rootController.initializeRecovery(getApplicationContext());
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         boolean light = (getResources().getConfiguration().uiMode &
                 Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
@@ -804,60 +802,6 @@ public final class MainActivity extends AppCompatActivity {
         if (snapshot!=null) showBatchReview(snapshot,rootController.stagedItems(),false);
     }
 
-    private void showRecovery() {
-        RootController.State state=rootController.state().getValue();
-        if (state==null || !state.connected || state.busy) return;
-        List<RecoveryJournal.Entry> entries=rootController.recoveryEntries();
-        boolean blocked=rootController.recoveryBlocked() || !rootController.recoveryReady();
-        LinearLayout body=vertical();
-        body.setPadding(dp(20),dp(8),dp(20),0);
-        body.addView(label(blocked?
-                "An interrupted write, changed value or storage error prevents safe recovery. No automatic restoration was attempted.":
-                "Original values are saved for this device boot. Review live settings before restoring.",
-                13,R.color.hydra_muted,false));
-        ScrollView sc=new ScrollView(this); LinearLayout list=vertical(); sc.addView(list);
-        for (RecoveryJournal.Entry entry:entries) {
-            String status=entry.phase==RecoveryJournal.Phase.VERIFIED?"Previously verified":"Uncertain — do not restore blindly";
-            TextView item=label(batchTitle(entry.key)+"\nOriginal: "+formatBatchValue(entry.key,entry.original)
-                    +"\nLast requested: "+formatBatchValue(entry.key,entry.requested)+"\n"+status,
-                    13,R.color.hydra_on_surface,false);
-            item.setPadding(0,dp(8),0,dp(8)); list.addView(item);
-        }
-        if (entries.isEmpty()) list.addView(label("Journal unavailable or empty",13,R.color.hydra_muted,false));
-        body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(320),dp(Math.max(1,entries.size())*100))));
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle("Recovery").setView(body).setNegativeButton("Close",null)
-                .setNeutralButton("Forget records",null).setPositiveButton("Review & restore",null).create();
-        dialog.show();
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(!blocked && !entries.isEmpty() && currentSnapshot()!=null);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-            if (!rootController.stagedItems().isEmpty()) {
-                Toast.makeText(this,"Apply or discard pending edits first.",Toast.LENGTH_LONG).show(); return;
-            }
-            if (rootController.prepareRecovery(fresh->{
-                if (isFinishing() || isDestroyed()) return;
-                if (fresh==null || currentSnapshot()!=fresh || rootController.recoveryBlocked()) {
-                    Toast.makeText(this,"Recovery needs review. No settings written.",Toast.LENGTH_LONG).show();
-                    showRecovery(); return;
-                }
-                List<RootController.BatchItem> items=rootController.restoreCandidates(fresh);
-                if (items.isEmpty()) {
-                    Toast.makeText(this,"No compatible original values to restore.",Toast.LENGTH_LONG).show();
-                    showRecovery(); return;
-                }
-                if (items.size()<rootController.recoveryEntries().size())
-                    Toast.makeText(this,"Only currently compatible originals are offered; remaining records are kept.",Toast.LENGTH_LONG).show();
-                showBatchReview(fresh,items,true);
-            })) dialog.dismiss();
-            else Toast.makeText(this,"Root is not ready. Refresh hardware and retry.",Toast.LENGTH_LONG).show();
-        });
-        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->
-                new MaterialAlertDialogBuilder(this).setTitle("Forget recovery records?")
-                        .setMessage("This permanently discards saved originals, including uncertain records. Current kernel settings will NOT be restored or changed. Reboot or check the values manually if needed.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Forget",(d,w)->{
-                            dialog.dismiss(); rootController.forgetRecovery();
-                        }).show());
-    }
 
     private void showRestoreReview() {
         HardwareSnapshot snapshot=currentSnapshot();
@@ -1950,14 +1894,6 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout body=panel("Profiles");
         choice(body,"Manage profiles",false,this::showProfiles);
         choice(body,"App profiles",false,this::showAppProfiles);
-        HardwareSnapshot snapshot=currentSnapshot();
-        RootController.State state=rootController.state().getValue();
-        if (state!=null && state.connected && !state.busy &&
-                (!rootController.recoveryReady() || !rootController.recoveryEntries().isEmpty())) {
-            int count=rootController.recoveryEntries().size();
-            choice(body,rootController.recoveryBlocked() || !rootController.recoveryReady()?
-                    "Recovery · Review required":"Recovery · "+count+" saved original(s)",false,this::showRecovery);
-        }
     }
 
     private void showProfiles() {

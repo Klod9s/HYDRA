@@ -82,14 +82,6 @@ public final class RootSession implements AutoCloseable {
         }
     }
 
-    /** Boot-scoped ownership must never survive a reboot. */
-    synchronized String bootIdentity() throws IOException {
-        if (process==null || !process.isAlive()) throw new IOException("Root not connected");
-        Reply reply=transactionCommand("/system/bin/cat /proc/sys/kernel/random/boot_id");
-        String boot=reply.output.trim();
-        if (reply.code!=0 || !RecoveryJournal.validBoot(boot)) throw new IOException("Boot identity unavailable");
-        return boot;
-    }
 
     /** Verify identity again and read the kernel release; never launches su implicitly. */
     public synchronized Result test() {

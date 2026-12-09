@@ -73,6 +73,7 @@ public final class RootController extends ViewModel {
         submit("Clearing recovery…",()->{
             try {
                 if (recovery==null) throw new java.io.IOException("Recovery unavailable");
+                for (RecoveryJournal.Entry entry:recoveryEntries()) invalidateBatchHistory(entry.key);
                 recovery.forget();
                 return new RootSession.Result(RootSession.Status.CONNECTED,"Recovery records forgotten. No kernel settings changed.");
             } catch(java.io.IOException e) {
@@ -353,59 +354,8 @@ public final class RootController extends ViewModel {
         java.util.List<BatchItem> out=new java.util.ArrayList<>();
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || snapshot==null || current.snapshot!=snapshot) return out;
-        for (HardwareSnapshot.Device d:snapshot.cpu) {
-            String prefix="/sys/devices/system/cpu/cpufreq/policy";
-            if (!d.path.startsWith(prefix)) continue;
-            final int policy;
-            try { policy=Integer.parseInt(d.path.substring(prefix.length())); } catch(NumberFormatException e) { continue; }
-            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
-                CpuRestoreHistory.Entry e=originalCpuValue(policy,field);
-                String node=field==CpuRestoreHistory.Field.MIN?"scaling_min_freq":field==CpuRestoreHistory.Field.MAX?"scaling_max_freq":"scaling_governor";
-                if (e==null || !e.canRestore(d.value(node))) continue;
-                boolean valid;
-                if (field==CpuRestoreHistory.Field.GOVERNOR)
-                    valid=CpuGovernorTransaction.available(d.value("scaling_available_governors")).contains(e.original);
-                else {
-                    try { valid=com.hydra.kernelmanager.hardware.CpuFrequencyChoices.from(d,
-                            field==CpuRestoreHistory.Field.MIN?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX)
-                            .values.contains(Long.parseLong(e.original)); }
-                    catch(NumberFormatException ex) { valid=false; }
-                }
-                if (valid) out.add(new BatchItem(d.path+"/"+node,"CPU policy "+policy+" / "+field+"\n"+e.lastApplied+" → "+e.original,e.original,
-                        (c,s)->c.restoreCpuValue(s,policy,field,e)));
-            }
-        }
-        for (HardwareSnapshot.Device d:snapshot.gpu) {
-            if (!GpuLimitTransaction.PATH.equals(d.path)) continue;
-            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
-                CpuRestoreHistory.Entry e=originalGpuValue(field);
-                if (!GpuRestoreHistory.eligible(d,field,e)) continue;
-                final long reviewedCeiling=batchGpuCeiling(snapshot);
-                if (field!=CpuRestoreHistory.Field.GOVERNOR) {
-                    try { if (!batchGpuFrequencyReviewed(snapshot,Long.parseLong(e.original),reviewedCeiling)) continue; }
-                    catch(NumberFormatException ex) { continue; }
-                }
-                out.add(new BatchItem(d.path+"/"+GpuRestoreHistory.node(field),"GPU / "+field+"\n"+e.lastApplied+" → "+e.original,e.original,
-                        (c,s)->(field==CpuRestoreHistory.Field.GOVERNOR || batchGpuFrequencyReviewed(s,Long.parseLong(e.original),reviewedCeiling)) && c.restoreGpuValue(s,field,e)));
-            }
-        }
-        java.util.List<HardwareSnapshot.Device> system=new java.util.ArrayList<>(snapshot.memory);
-        system.addAll(snapshot.storage);
-        for (HardwareSnapshot.Device d:system)
-            for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) {
-                CpuRestoreHistory.Entry e=originalSystemValue(d.path,setting);
-                if (SystemRestoreHistory.eligible(d,setting,e))
-                    out.add(new BatchItem(d.path+"/"+setting.node,d.path+" / "+setting.node+"\n"+e.lastApplied+" → "+e.original,e.original,
-                            (c,s)->c.restoreSystemValue(s,d.path,setting,e)));
-            }
-        for (HardwareSnapshot.Device d:snapshot.scheduling)
-            for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
-                CpuRestoreHistory.Entry e=originalSchedulingValue(d.path,field);
-                if (SchedulingRestoreHistory.eligible(snapshot,d,field,e))
-                    out.add(new BatchItem(d.path+"/"+field.node,d.path+" / "+field.node+"\n"+e.lastApplied+" → "+e.original,e.original,
-                            (c,s)->c.restoreSchedulingValue(s,d.path,field,e)));
-            }
-        return out;
+        if (!recoveryReady() || recoveryBlocked()) return out;
+        return ProfilePlanner.recoveryCandidates(snapshot,recoveryEntries());
     }
 
     public CpuRestoreHistory.Entry originalCpuValue(int policy, CpuRestoreHistory.Field field) {
@@ -460,10 +410,8 @@ public final class RootController extends ViewModel {
                 android.util.Log.i("HydraRecovery",notice+" Entries: "+recovery.entries().size());
                 return new RootSession.Result(RootSession.Status.CONNECTED,"Root connected. "+notice,HardwareSnapshot.empty());
             } catch(java.io.IOException e) {
-                session.close();
-                if (recoveryStore!=null) recoveryStore.close();
                 android.util.Log.w("HydraRecovery","Cannot open recovery journal: "+e.getMessage());
-                return new RootSession.Result(RootSession.Status.ERROR,"Recovery unavailable: "+e.getMessage()+". No writes allowed.");
+                return new RootSession.Result(RootSession.Status.CONNECTED,"Recovery unavailable: "+e.getMessage()+". No writes allowed.",HardwareSnapshot.empty());
             }
         }, false);
     }
@@ -511,6 +459,14 @@ public final class RootController extends ViewModel {
             });
         });
     }
+    public boolean prepareRecovery(java.util.function.Consumer<HardwareSnapshot> completed) {
+        if (!recoveryReady() || recoveryBlocked()) return false;
+        java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
+        for (RecoveryJournal.Entry entry:recoveryEntries())
+            if (entry.phase==RecoveryJournal.Phase.VERIFIED) pages.add(com.hydra.kernelmanager.profiles.TuningProfile.page(entry.key));
+        return !pages.isEmpty() && prepareProfilePages(pages,completed);
+    }
+
     /** Fresh read-only preflight of only the pages used by a profile. */
     public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.Consumer<HardwareSnapshot> completed) {

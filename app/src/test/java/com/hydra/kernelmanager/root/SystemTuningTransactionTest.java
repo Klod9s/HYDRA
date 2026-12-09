@@ -98,7 +98,21 @@ public class SystemTuningTransactionTest {
     }
     @Test public void companionChangesDuringValidationPreventWrite() {
         Fake f = new Fake(); f.changeBefore=true;
-        assertEquals(REJECTED,f.run(VM,DIRTY_RATIO,"20","30",false).status);
+        SystemTuningTransaction.Result result = f.run(VM,DIRTY_RATIO,"20","30",false);
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.companionChanged);
+        assertEquals(0,f.writes);
+    }
+
+    @Test public void byteModeEvidenceDiffersFromInvalidRequestedRatio() {
+        Fake f = new Fake();
+        SystemTuningTransaction.Result invalid = f.run(VM,DIRTY_RATIO,"20","10",false);
+        assertEquals(REJECTED,invalid.status);
+        assertFalse(invalid.companionChanged);
+        f.nodes.put(VM+"/dirty_bytes","8192");
+        SystemTuningTransaction.Result mode = f.run(VM,DIRTY_RATIO,"20","30",false);
+        assertEquals(REJECTED,mode.status);
+        assertTrue(mode.companionChanged);
         assertEquals(0,f.writes);
     }
     @Test public void schedulersUseBracketedCurrentAndListedChoices() {

@@ -110,7 +110,12 @@ public final class RootController extends ViewModel {
     }
     private long batchStart;
     private void dispatchBatch(State current) {
-        if (batchIndex>=batchItems.size()) { verifyCompletedBatch(current); return; }
+        if (batchIndex>=batchItems.size()) {
+            // One item already passed its transaction read-back and targeted refresh.
+            if (batchItems.size()==1) finishBatch(current,true);
+            else verifyCompletedBatch(current);
+            return;
+        }
         BatchItem item=batchItems.get(batchIndex);
         boolean accepted=false;
         stepState=current;
@@ -264,7 +269,7 @@ public final class RootController extends ViewModel {
     private void finishBatch(State current,boolean success) {
         int count=batchItems.size();
         String detail="Batch / "+(success?"APPLIED":"STOPPED")+" — "+batchApplied+"/"+count
-                +" settings verified individually. "+(success?"Final read-back passed.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
+                +" settings verified individually. "+(success?"Verified read-back passed.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
                 +"\n\n"+batchLog;
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";
@@ -895,7 +900,23 @@ public final class RootController extends ViewModel {
 
     public boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
             String expected,String companion,String requested) {
-        return applyUclamp(snapshot,path,setting,expected,companion,requested,false);
+        String checkedCompanion=companion;
+        if (dispatching && batchRunning && setting!=null) {
+            UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
+                    ?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
+            String key=path+"/"+other.node;
+            String actual=batchValue(snapshot,key);
+            if (!java.util.Objects.equals(actual,companion)) {
+                boolean reviewed=false;
+                for (int i=0;i<batchIndex;i++) {
+                    BatchItem previous=batchItems.get(i);
+                    if (key.equals(previous.key) && previous.requested.equals(actual)) { reviewed=true; break; }
+                }
+                if (!reviewed) return false;
+                checkedCompanion=actual;
+            }
+        }
+        return applyUclamp(snapshot,path,setting,expected,checkedCompanion,requested,false);
     }
 
     private boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,

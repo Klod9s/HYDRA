@@ -22,6 +22,8 @@ final class RootAutoProfileEngine {
     private boolean inFlight,stopping,finished,owned;
     private String failure;
     private String lastStatus;
+    private static final int MAX_STALE_RETRIES=2;
+    private int staleRetries;
     private final Runnable pumpLater=()->pump();
     RootAutoProfileEngine(Consumer<String> status){this.status=status;}
     void start(){root.connect();}
@@ -132,6 +134,18 @@ final class RootAutoProfileEngine {
             if(!success){
                 RootController.State failed=root.state().getValue();
                 if(failed!=null)Log.w("HydraRootProfiles",failed.detail);
+                // Earlier entries may already have been written. Never assume the
+                // last verified profile still represents the kernel after a partial batch.
+                applied=null;
+                if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null
+                        && staleRetries<MAX_STALE_RETRIES){
+                    staleRetries++;
+                    Log.i("HydraRootProfiles","CPU limit changed before write; rediscover and replan latest profile ("+staleRetries+"/"+MAX_STALE_RETRIES+")");
+                    // Keep inFlight set while waiting; foreground events update desired
+                    // but cannot start a parallel batch. Re-read before all remaining writes.
+                    main.postDelayed(()->{inFlight=false;pump();},150);
+                    return;
+                }
                 inFlight=false;fail("Profile write failed; current values retained");return;
             }
             verify(target);
@@ -141,7 +155,7 @@ final class RootAutoProfileEngine {
         if(!root.verifyProfileForLaunch(target,success->{
             inFlight=false;
             if(!success){fail("Profile verification failed; current values retained");return;}
-            applied=target;report("ACTIVE "+target.name);pump();
+            staleRetries=0;applied=target;report("ACTIVE "+target.name);pump();
         })){inFlight=false;fail("Verification rejected");}
     }
 }

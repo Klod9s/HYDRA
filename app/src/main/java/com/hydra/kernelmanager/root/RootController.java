@@ -144,6 +144,7 @@ public final class RootController extends ViewModel {
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
+        automaticCpuStale=false;
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
         clearStaged();
@@ -154,6 +155,9 @@ public final class RootController extends ViewModel {
         return true;
     }
     private long batchStart;
+    private volatile boolean automaticCpuStale;
+    /** True only after a CPU transaction stopped before attempting a write. */
+    public boolean canRetryAutomaticCpuStale() { return automaticCpuStale; }
     private java.util.function.Consumer<Boolean> batchCompletion;
     private void dispatchBatch(State current) {
         if (batchIndex>=batchItems.size()) {
@@ -568,12 +572,14 @@ public final class RootController extends ViewModel {
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
         CpuRestoreHistory.Field field = limit == CpuLimitTransaction.Limit.MIN ?
                 CpuRestoreHistory.Field.MIN : CpuRestoreHistory.Field.MAX;
+        final boolean automatic=automaticMode && batchRunning;
         String prefix = "CPU policy" + policy + " / " + limit.name() + ": ";
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
+                if(automatic && result.retryableBeforeWrite) automaticCpuStale=true;
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));
                 String detail = prefix + result.status + " — " + result.detail;

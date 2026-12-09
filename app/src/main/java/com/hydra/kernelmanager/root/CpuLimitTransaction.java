@@ -17,9 +17,14 @@ public final class CpuLimitTransaction {
         public final Status status;
         public final String detail;
         public final long original, requested, observed;
+        public final boolean retryableBeforeWrite;
         Result(Status status, String detail, long original, long requested, long observed) {
+            this(status,detail,original,requested,observed,false);
+        }
+        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite) {
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed;
+            this.retryableBeforeWrite=retryableBeforeWrite;
         }
     }
     interface Io extends KernelReadIo {
@@ -41,13 +46,15 @@ public final class CpuLimitTransaction {
             Set<Long> steps=steps(initial[2]);
             long min=positive(initial[3]), max=positive(initial[4]);
             original = limit == Limit.MIN ? min : max;
-            if (hardwareMin > hardwareMax || min > max || original != expected ||
+            if (hardwareMin > hardwareMax || min > max ||
                     requested < hardwareMin || requested > hardwareMax ||
                     original < hardwareMin || original > hardwareMax ||
                     !steps.contains(requested) || !steps.contains(original) ||
                     (limit == Limit.MIN && requested > max) ||
                     (limit == Limit.MAX && requested < min))
-                return result(Status.REJECTED, "Stale value, unsupported step or invalid bounds. Rescan.", original, requested, original);
+                return result(Status.REJECTED, "Unsupported frequency step or invalid live bounds. Rescan.", original, requested, original);
+            if (original != expected)
+                return stale("Snapshot value changed before write: expected="+expected+", live="+original+" kHz.",original,requested,original);
             if (original == requested)
                 return result(Status.UNCHANGED, "Already at requested value.", original, requested, original);
             if (dryRun)
@@ -57,7 +64,7 @@ public final class CpuLimitTransaction {
             String[] checked=io.readMany(base+Limit.MIN.node,base+Limit.MAX.node);
             long checkedMin=positive(checked[0]), checkedMax=positive(checked[1]);
             if (checkedMin != min || checkedMax != max)
-                return result(Status.REJECTED, "Limits changed during validation. Rescan. "
+                return stale("Limits changed during validation. Rescan. "
                         + "Initial min/max=" + min + "/" + max
                         + ", rechecked min/max=" + checkedMin + "/" + checkedMax + " kHz.",
                         original, requested, limit == Limit.MIN ? checkedMin : checkedMax);
@@ -111,6 +118,10 @@ public final class CpuLimitTransaction {
             try { result.add(positive(token)); } catch (IllegalArgumentException ignored) {}
         }
         return result;
+    }
+
+    private static Result stale(String detail,long original,long requested,long observed) {
+        return new Result(Status.REJECTED,detail,original,requested,observed,true);
     }
 
     private static Result result(Status status, String detail, long original, long requested, long observed) {

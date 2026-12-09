@@ -101,4 +101,36 @@ public class CpuLimitTransactionTest {
         assertEquals(UNCERTAIN, io.max(2054400, 2169600, false).status);
         assertEquals(1, io.writes);
     }
+
+    @Test public void staleSnapshotIsRetryableOnlyBeforeWrite() {
+        Fake io=new Fake();
+        CpuLimitTransaction.Result stale=io.max(1920000,2169600,false);
+        assertEquals(REJECTED,stale.status);
+        assertTrue(stale.retryableBeforeWrite);
+        assertEquals(0,io.writes);
+        CpuLimitTransaction.Result fresh=io.max(stale.observed,2169600,false);
+        assertEquals(APPLIED,fresh.status);
+        assertFalse(fresh.retryableBeforeWrite);
+        assertEquals(1,io.writes);
+    }
+    @Test public void invalidBoundsAndRejectedWritesAreNotRetryable() {
+        Fake io=new Fake();
+        assertFalse(io.max(1920000,3206400,false).retryableBeforeWrite);
+        io.reject=true;
+        assertFalse(io.max(2054400,2169600,false).retryableBeforeWrite);
+        assertEquals(1,io.writes);
+    }
+    @Test public void changingOppositeBeforeWriteRequiresFreshPlan() {
+        Fake io=new Fake(){
+            int reads;
+            @Override public String read(String path) throws IOException {
+                if(++reads==6)nodes.put("scaling_min_freq","787200");
+                return super.read(path);
+            }
+        };
+        CpuLimitTransaction.Result result=io.max(2054400,2169600,false);
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.retryableBeforeWrite);
+        assertEquals(0,io.writes);
+    }
 }

@@ -441,6 +441,53 @@ public final class RootSession implements AutoCloseable {
                 result.original,result.requested,result.observed);
     }
 
+    public synchronized SystemTuningTransaction.Result applyUclamp(String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested) {
+        if (!UclampTransaction.supported(path) || !UclampTransaction.permits(setting,expected,companion,requested))
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Invalid clamp request.", null, requested, null);
+        if (process == null || !process.isAlive()) {
+            close();
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Connect to root first.", null, requested, null);
+        }
+        Result verified = verify(commandMs);
+        if (verified.status != Status.CONNECTED)
+            return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    verified.detail, null, requested, null);
+        StringBuilder trace = new StringBuilder();
+        SystemTuningTransaction.Result result = UclampTransaction.run(new UclampTransaction.Io() {
+            @Override public String read(String node) throws IOException {
+                Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
+                if (reply.code != 0) throw new IOException("Clamp read failed: " + node);
+                trace.append("\nRead ").append(node).append(" = ").append(shortOutput(reply.output));
+                return reply.output.trim();
+            }
+            @Override public boolean writable(String node) throws IOException {
+                return transactionCommand("test -w '" + node + "'").code == 0;
+            }
+            @Override public boolean leaf(String group) throws IOException {
+                if (!path.equals(group)) return false;
+                Reply reply = transactionCommand("(d='" + group + "'; [ -r \"$d\" ] && [ -x \"$d\" ] || exit 1; "
+                        + "for child in \"$d/\"* \"$d/\".[!.]* \"$d/\"..?*; do "
+                        + "[ ! -d \"$child\" ] || exit 1; done; exit 0)");
+                return reply.code == 0;
+            }
+            @Override public boolean write(String node,String value) throws IOException {
+                if (!node.equals(path+"/"+setting.node) || !UclampTransaction.valid(setting,value))
+                    throw new IOException("Invalid clamp write.");
+                trace.append("\nWrite ").append(node).append(" = ").append(value);
+                Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
+                trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
+                return reply.code == 0;
+            }
+        },path,setting,expected,companion,requested);
+        trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
+                .append(" observed=").append(result.observed);
+        return new SystemTuningTransaction.Result(result.status,result.detail+trace,
+                result.original,result.requested,result.observed,result.companionChanged);
+    }
+
     private static String shortOutput(String text) {
         if (text == null || text.trim().isEmpty()) return "(empty)";
         String clean = text.trim();

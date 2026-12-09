@@ -172,7 +172,7 @@ public final class RootController extends ViewModel {
         for (BatchItem item:batchItems) {
             if (!item.requested.equals(batchValue(current.snapshot,item.key))) {
                 batchLog.append("Earlier target changed during batch: ").append(item.key).append('\n');
-                invalidateBatchHistory(item.key);
+                for (BatchItem affected:batchItems) invalidateBatchHistory(affected.key);
                 finishBatch(new State(current.title,current.detail,false,current.connected,null),false);
                 return;
             }
@@ -364,7 +364,7 @@ public final class RootController extends ViewModel {
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpuWrite", detail);
                 // Read actual kernel state after every attempt, never update from the requested value.
-                RootSession.Result refreshed = session.refresh(current.snapshot,"CPU",null);
+                RootSession.Result refreshed = session.refresh(current.snapshot,"CPU",GovernorTunableTransaction.ROOT+"policy"+policy);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -847,7 +847,7 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpusetWrite",detail);
-                RootSession.Result refreshed = session.refresh(snapshot,"CPUSET",null);
+                RootSession.Result refreshed = session.refresh(snapshot,"CPUSET",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -902,7 +902,7 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraUclampWrite",detail);
-                RootSession.Result refreshed=session.refresh(snapshot,"UCLAMP",null);
+                RootSession.Result refreshed=session.refresh(snapshot,"UCLAMP",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -1032,7 +1032,11 @@ public final class RootController extends ViewModel {
         state.setValue(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
         worker.execute(() -> {
             try {
+                long started=System.nanoTime(), commands=session.commandCount();
                 RootSession.Result result = operation.run();
+                android.util.Log.i("HydraPerf",title+" "+
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+" ms; "+
+                        (session.commandCount()-commands)+" shell requests");
                 reconcileHistory(result.snapshot);
                 publish(toState(result, retainPreviousSnapshot ? current.snapshot : null));
             } catch (RuntimeException e) {

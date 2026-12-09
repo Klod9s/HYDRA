@@ -46,7 +46,7 @@ public final class HardwareSnapshot {
         storage = scope.equals("IO") ? replace(previous.storage,fresh.storage,path,false) :
                 scope.equals("SYSTEM") ? fresh.storage : previous.storage;
         List<Device> sched = previous.scheduling;
-        if (scope.equals("CPU") || scope.equals("WALT"))
+        if (scope.equals("WALT"))
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu/cpufreq/",true);
         if (scope.equals("CPUSET")) {
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu",false);

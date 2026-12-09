@@ -433,16 +433,26 @@ public final class RootController extends ViewModel {
     /** Fresh read-only preflight of only the pages used by a profile. */
     public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.Consumer<HardwareSnapshot> completed) {
+        if (profile==null) return false;
+        return prepareProfilePages(profile.pages(),completed);
+    }
+
+    /** Read selected categories for creating a profile, even on a fresh launch. */
+    public boolean prepareProfilePages(java.util.Set<HardwareSnapshot.Page> requested,
+            java.util.function.Consumer<HardwareSnapshot> completed) {
+        if (requested==null || requested.isEmpty() || requested.contains(null)) return false;
+        final java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.copyOf(requested);
+        if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM))
+            return false;
+        if (pages.contains(HardwareSnapshot.Page.GOVERNOR)) pages.remove(HardwareSnapshot.Page.CPU);
         State before=state.getValue();
-        if (profile==null || completed==null || before==null || before.busy || !before.connected ||
+        if (completed==null || before==null || before.busy || !before.connected ||
                 before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
         state.setValue(new State("Loading profile…","Checking saved settings…",true,true,before.snapshot));
         worker.execute(()->{
             RootSession.Result result;
             HardwareSnapshot baseline=before.snapshot;
             try {
-                java.util.EnumSet<HardwareSnapshot.Page> pages=profile.pages();
-                if (pages.contains(HardwareSnapshot.Page.GOVERNOR)) pages.remove(HardwareSnapshot.Page.CPU);
                 result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
                 for (HardwareSnapshot.Page page:pages) {
                     result=session.discoverPage(baseline,page);

@@ -55,8 +55,7 @@ public final class GpuLimitTransaction {
         }
     }
 
-    interface Io {
-        String read(String path) throws IOException;
+    interface Io extends KernelReadIo {
         boolean writable(String path) throws IOException;
         boolean write(String path, long value) throws IOException;
     }
@@ -97,8 +96,8 @@ public final class GpuLimitTransaction {
         long original = -1;
         boolean attempted = false;
         try {
-            Capabilities live = capabilities(io.read(PATH + "/min_freq"), io.read(PATH + "/max_freq"),
-                    io.read(PATH + "/available_frequencies"), false, false);
+            String[] initial=io.readMany(PATH+"/min_freq",PATH+"/max_freq",PATH+"/available_frequencies");
+            Capabilities live=capabilities(initial[0],initial[1],initial[2],false,false);
             original = limit == Limit.MIN ? live.min : live.max;
             long opposite = limit == Limit.MIN ? live.max : live.min;
             if (!live.supported() || original != expected || !live.choices(limit).contains(requested))
@@ -108,9 +107,8 @@ public final class GpuLimitTransaction {
                 return result(CpuLimitTransaction.Status.UNCHANGED, "Already selected.", original, requested, original);
             if (!io.writable(target))
                 return result(CpuLimitTransaction.Status.REJECTED, "GPU limit node is not writable.", original, requested, original);
-            Capabilities fresh = capabilities(
-                    io.read(PATH + "/min_freq"), io.read(PATH + "/max_freq"),
-                    io.read(PATH + "/available_frequencies"), false, false);
+            String[] checked=io.readMany(PATH+"/min_freq",PATH+"/max_freq",PATH+"/available_frequencies");
+            Capabilities fresh=capabilities(checked[0],checked[1],checked[2],false,false);
             long freshTarget = limit == Limit.MIN ? fresh.min : fresh.max;
             long freshOther = limit == Limit.MIN ? fresh.max : fresh.min;
             if (!fresh.supported() || freshTarget != original || freshOther != opposite
@@ -122,8 +120,8 @@ public final class GpuLimitTransaction {
                 return result(CpuLimitTransaction.Status.READY, "Validated; no write performed.", original, requested, original);
             attempted = true;
             boolean written = io.write(target, requested);
-            long actual = number(io.read(target));
-            long otherActual = number(io.read(other));
+            String[] readback=io.readMany(target,other);
+            long actual=number(readback[0]),otherActual=number(readback[1]);
             if (actual <= 0 || otherActual != opposite)
                 return result(CpuLimitTransaction.Status.UNCERTAIN,
                         "GPU limit read-back incomplete or opposite limit changed. Rescan.", original, requested, actual);

@@ -194,7 +194,7 @@ public final class RootController extends ViewModel {
         }
     }
     private void advanceBatch(State completed) {
-        if (!batchRunning) return;
+        if (!batchRunning || worker.isShutdown()) return;
         BatchItem item=batchItems.get(batchIndex);
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
         String detail=completed.detail;
@@ -261,7 +261,7 @@ public final class RootController extends ViewModel {
             if (!item.requested.equals(batchValue(current.snapshot,item.key))) {
                 batchLog.append("Earlier target changed during batch: ").append(item.key).append('\n');
                 for (BatchItem affected:batchItems) invalidateBatchHistory(affected.key);
-                worker.execute(this::blockRecovery);
+                if (!worker.isShutdown()) worker.execute(this::blockRecovery);
                 finishBatch(new State(current.title,current.detail,false,current.connected,null),false);
                 return;
             }
@@ -300,7 +300,7 @@ public final class RootController extends ViewModel {
                 batchLog.append(checked.detail).append('\n');
                 if (checked.snapshot==null) {
                     for (BatchItem item:batchItems) invalidateBatchHistory(item.key);
-                    worker.execute(this::blockRecovery);
+                    if (!worker.isShutdown()) worker.execute(this::blockRecovery);
                 }
                 boolean connected=checked.status==RootSession.Status.CONNECTED;
                 finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,checked.snapshot),

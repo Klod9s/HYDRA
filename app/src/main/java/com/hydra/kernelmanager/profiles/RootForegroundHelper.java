@@ -16,7 +16,10 @@ public final class RootForegroundHelper {
     private final ForegroundBinderDump dump=new ForegroundBinderDump(true);
     private final ForegroundBinderDump activities=new ForegroundBinderDump(false);
     private String lastReported="";
+    private String lastStructured="";
+    private long lastIndependent;
     private final java.util.concurrent.atomic.AtomicLong events=new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicBoolean requested=new java.util.concurrent.atomic.AtomicBoolean();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
     private Object manager,listener;
     private IBinder binder;
@@ -25,7 +28,6 @@ public final class RootForegroundHelper {
     private long burst;
     private boolean registered;
     private long retryAt;
-    private long lastQuery;
     private volatile boolean closed;
     private static final String PREFIX="HYDRA_FG\t";
 
@@ -43,10 +45,19 @@ public final class RootForegroundHelper {
                 System.exit(0);
             },"HydraOwnerWatch");watchdog.setDaemon(true);watchdog.start();
             helper.worker.execute(helper::query);
-            helper.worker.scheduleWithFixedDelay(helper::safetyRead,2,2,TimeUnit.SECONDS);
-            // Parent owns the pipe; EOF also terminates the privileged process.
-            while (System.in.read()!=-1) {}
+            // Client requests fresh reads; EOF terminates the helper.
+            try(BufferedReader input=new BufferedReader(new InputStreamReader(System.in))) {
+                String line;
+                while ((line=input.readLine())!=null) {
+                    if ("Q".equals(line)) helper.requestFresh();
+                }
+            }
         } catch(Throwable e) {System.err.println("HYDRA_HELPER "+e.getClass().getSimpleName());} finally {System.exit(0);}
+    }
+
+    private void requestFresh() {
+        if(!requested.compareAndSet(false,true)) return;
+        worker.execute(()->{try{query();}finally{requested.set(false);}});
     }
 
     private synchronized void changed() {
@@ -62,11 +73,6 @@ public final class RootForegroundHelper {
             synchronized(this){pending=null;}
             query();
         },Math.max(0,Math.min(120,350-(now-burst))),TimeUnit.MILLISECONDS);
-    }
-
-    private void safetyRead() {
-        long now=SystemClock.elapsedRealtime();
-        if(now-lastQuery>=(registered?5000:1500)) query();
     }
 
     private void connect() throws Exception {
@@ -100,7 +106,6 @@ public final class RootForegroundHelper {
     }
 
     private void query() {
-        lastQuery=SystemClock.elapsedRealtime();
         String pkg="";
         try {
             connect();register();
@@ -111,6 +116,15 @@ public final class RootForegroundHelper {
             }
         } catch(Throwable e) {System.err.println("HYDRA_HELPER structured query: "+e.getClass().getSimpleName());}
         String transport=registered?"EVENT":"STRUCTURED";
+        long now=SystemClock.elapsedRealtime();
+        if(valid(pkg) && pkg.equals(lastStructured) && now-lastIndependent>=4000) {
+            lastIndependent=now;
+            String checked=activities.readPackage();
+            if(valid(checked) && !"com.android.systemui".equals(checked)) {
+                if(!pkg.equals(checked)) {pkg=checked;transport="ACTIVITY_BINDER";}
+            }
+        }
+        lastStructured=pkg;
         if(!valid(pkg) || "com.android.systemui".equals(pkg)) {
             try{pkg=activities.readPackage();transport="ACTIVITY_BINDER";}catch(Throwable ignored){pkg="";}
         }

@@ -17,6 +17,14 @@ final class ForegroundProbe implements AutoCloseable {
     private volatile Process fallbackProcess;
     private Thread fallbackThread;
     private long lastFallbackLog;
+    private final java.util.concurrent.ScheduledExecutorService watchdog=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"HydraForegroundWatch");t.setDaemon(true);return t;});
+    private volatile long replies;
+    private volatile String lastPackage="";
+    private volatile long lastPackageChange=SystemClock.elapsedRealtime();
+    private volatile long lastCheck;
+    private volatile long lastLog;
+    private volatile boolean checking;
+    private volatile long lastRequest;
     private volatile long lastReply=SystemClock.elapsedRealtime();
     private volatile long lastKnown=lastReply;
     ForegroundProbe(Context context,Handler main,Listener listener) {
@@ -26,16 +34,16 @@ final class ForegroundProbe implements AutoCloseable {
         long ticks=HelperProcessIdentity.readStartTime(pid);
         Thread reader=new Thread(()->read(apk,pid,ticks),"HydraForegroundPipe");
         reader.setDaemon(true);reader.start();
-        main.postDelayed(watch,3000);
+        watchdog.scheduleWithFixedDelay(this::watch,1,2,java.util.concurrent.TimeUnit.SECONDS);
     }
     private void read(String apk,int pid,long ticks) {
         try {
             if(ticks<0) throw new IOException("Owner identity unavailable");
-            String command="export CLASSPATH="+quote(apk)+"; exec /system/bin/app_process /system/bin "+
+            String command="export CLASSPATH="+quote(apk)+"; exec /system/bin/app_process /system/bin --nice-name=hydra_root_helper "+
                     RootForegroundHelper.class.getName()+" "+pid+" "+ticks;
             Process child=new ProcessBuilder("su","-c",command).redirectErrorStream(true).start();
             process=child;
-            if(closed){child.destroy();return;}
+            if(closed || fallback){child.destroy();return;}
             try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8))) {
                 String line;
                 while(!closed && !fallback && (line=in.readLine())!=null) {
@@ -43,10 +51,12 @@ final class ForegroundProbe implements AutoCloseable {
                     String[] fields=line.split("\\t",-1);
                     if(fields.length!=3) continue;
                     lastReply=SystemClock.elapsedRealtime();
+                    replies++;
                     String pkg=fields[2];
                     if(pkg.isEmpty() || "com.android.systemui".equals(pkg)) continue;
                     if(!pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) continue;
                     lastKnown=lastReply;
+                    if(!pkg.equals(lastPackage)){lastPackage=pkg;lastPackageChange=lastReply;}
                     main.post(()->{if(!closed && !fallback)listener.onPackage(pkg,fields[1]);});
                 }
             }
@@ -54,19 +64,62 @@ final class ForegroundProbe implements AutoCloseable {
         }catch(Exception e){if(!closed && !fallback)startFallback("Root foreground helper unavailable: "+e.getClass().getSimpleName());}
     }
     private static String quote(String s){return "'"+s.replace("'","'\\''")+"'";}
-    private final Runnable watch=new Runnable(){
-        @Override public void run(){
-            if(closed)return;
-            long now=SystemClock.elapsedRealtime();
-            if(!fallback && (now-lastReply>15000 || now-lastKnown>30000)) startFallback("Root helper returned no usable foreground.");
-            if(fallback && now-lastKnown>45000){fail("Foreground detection unavailable.");return;}
-            main.postDelayed(this,3000);
+    private void watch() {
+        if(closed)return;
+        long now=SystemClock.elapsedRealtime();
+        if(now-lastLog>=10000) {
+            lastLog=now;
+            android.util.Log.i("HydraForeground","Watch replies="+replies+" age="+(now-lastReply)+"ms last="+lastPackage+" fallback="+fallback);
         }
-    };
+        if(fallback) {
+            if(now-lastKnown>45000) fail("Foreground detection unavailable.");
+            return;
+        }
+        if(now-lastReply>8000 || now-lastKnown>15000) {
+            startFallback("No fresh usable root helper reply.");return;
+        }
+        Process child=process;
+        if(child!=null && !checking && now-lastRequest>=2000) {
+            lastRequest=now;
+            try {
+                child.getOutputStream().write(new byte[]{'Q',10});
+                child.getOutputStream().flush();
+            }catch(IOException e){startFallback("Foreground request pipe closed.");return;}
+        }
+        // A valid but unchanged package can be stale. Independently verify it
+        // every 8s while interactive; never treat missing results as a transition.
+        if(now-lastPackageChange>=5000 && now-lastCheck>=8000 && !checking) {
+            checking=true;lastCheck=now;
+            Thread verifier=new Thread(()->{
+                try {
+                    String before=lastPackage;
+                    String actual=readResumed();
+                    if(!closed && !fallback && !actual.isEmpty() && !actual.equals(before) && before.equals(lastPackage)) {
+                        android.util.Log.w("HydraForeground","Stale helper: "+before+" vs "+actual);
+                        startFallback("Independent foreground verification disagreed.");
+                    }
+                }catch(Exception e){android.util.Log.w("HydraForeground","Independent read failed: "+e.getClass().getSimpleName());}
+                finally{checking=false;}
+            },"HydraForegroundVerify");
+            verifier.setDaemon(true);verifier.start();
+        }
+    }
+
+    private String readResumed() throws IOException {
+        Process child=new ProcessBuilder("su","-c","dumpsys -t 2 activity activities 2>/dev/null | grep -E 'topResumedActivity=|mTopResumedActivity=|mResumedActivity[:=]|ResumedActivity:'").redirectErrorStream(true).start();
+        fallbackProcess=child;
+        java.util.concurrent.ScheduledFuture<?> timeout=watchdog.schedule(()->child.destroy(),3,java.util.concurrent.TimeUnit.SECONDS);
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8))) {
+            StringBuilder raw=new StringBuilder();
+            String line;
+            while(!closed && (line=in.readLine())!=null && raw.length()<32768)raw.append(line).append('\n');
+            return ForegroundDumpParser.parseTopResumed(raw.toString());
+        } finally {timeout.cancel(false);child.destroy();if(fallbackProcess==child)fallbackProcess=null;}
+    }
+
     // Legacy ONYX fallback. Keep it isolated from kernel writes and use only
     // if the root helper exits or never provides a usable foreground.
-    private void startFallback(String reason) {
-        main.post(()->{
+    private synchronized void startFallback(String reason) {
             if(closed || fallback)return;
             fallback=true;
             android.util.Log.w("HydraForeground",reason+" Using bounded dumpsys fallback.");
@@ -74,45 +127,36 @@ final class ForegroundProbe implements AutoCloseable {
             if(child!=null){try{child.getOutputStream().close();}catch(IOException ignored){}child.destroy();}
             fallbackThread=new Thread(this::fallbackLoop,"HydraForegroundFallback");
             fallbackThread.setDaemon(true);fallbackThread.start();
-        });
     }
 
     private void fallbackLoop() {
         while(!closed && fallback) {
-            Process child=null;
+            if(checking) {
+                try{Thread.sleep(100);}catch(InterruptedException e){return;}
+                continue;
+            }
             try {
-                child=new ProcessBuilder("su","-c","dumpsys -t 2 activity activities 2>/dev/null | grep -E 'topResumedActivity=|mTopResumedActivity=|mResumedActivity[:=]|ResumedActivity:'").redirectErrorStream(true).start();
-                fallbackProcess=child;
-                final Process running=child;
-                // Bound the process even if its output stream never closes.
-                Runnable timeout=()->{if(fallbackProcess==running)running.destroy();};
-                main.postDelayed(timeout,3000);
-                StringBuilder raw=new StringBuilder();
-                try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8))) {
-                    String line;
-                    while(!closed && (line=in.readLine())!=null && raw.length()<32768) raw.append(line).append('\n');
-                } finally {main.removeCallbacks(timeout);child.destroy();fallbackProcess=null;}
-                String pkg=ForegroundDumpParser.parseTopResumed(raw.toString());
-                if(pkg.isEmpty()) {
-                    long now=SystemClock.elapsedRealtime();
-                    if(now-lastFallbackLog>5000){lastFallbackLog=now;android.util.Log.w("HydraForeground","No unambiguous resumed activity in fallback");}
-                }
-                if(pkg!=null && !pkg.isEmpty() && !"com.android.systemui".equals(pkg)) {
+                String pkg=readResumed();
+                if(!pkg.isEmpty() && !"com.android.systemui".equals(pkg)) {
                     lastKnown=lastReply=SystemClock.elapsedRealtime();
-                    final String detected=pkg;
-                    main.post(()->{if(!closed && fallback)listener.onPackage(detected,"DUMPSYS");});
+                    replies++;
+                    if(!pkg.equals(lastPackage)){lastPackage=pkg;lastPackageChange=lastReply;}
+                    main.post(()->{if(!closed && fallback)listener.onPackage(pkg,"DUMPSYS");});
+                }else if(SystemClock.elapsedRealtime()-lastFallbackLog>5000) {
+                    lastFallbackLog=SystemClock.elapsedRealtime();
+                    android.util.Log.w("HydraForeground","No unambiguous resumed activity in fallback");
                 }
             }catch(Exception e){
                 long now=SystemClock.elapsedRealtime();
                 if(now-lastFallbackLog>5000){lastFallbackLog=now;android.util.Log.w("HydraForeground","Fallback query failed: "+e.getClass().getSimpleName());}
-            }finally{if(child!=null)child.destroy();fallbackProcess=null;}
+            }
             try{Thread.sleep(1000);}catch(InterruptedException e){return;}
         }
     }
 
     private void fail(String message){main.post(()->{if(!closed){close();listener.onFailure(message);}});}
     @Override public void close(){
-        closed=true;main.removeCallbacks(watch);
+        closed=true;watchdog.shutdownNow();
         Process legacy=fallbackProcess;if(legacy!=null)legacy.destroy();
         if(fallbackThread!=null)fallbackThread.interrupt();
         Process p=process;

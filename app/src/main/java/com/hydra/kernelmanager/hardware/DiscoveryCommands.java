@@ -30,8 +30,9 @@ public final class DiscoveryCommands {
             "emit GPU \"$p\" interface devfreq; fields GPU \"$p\" name governor available_governors " +
             "available_frequencies min_freq max_freq cur_freq;; esac; done; :";
     public static final String SYSTEM = HELPERS +
+            "if meminfo=$(/system/bin/cat /proc/meminfo 2>/dev/null); then printf '%s\\n' \"$meminfo\" | " +
             "while read -r k v unit rest; do case \"$k\" in " +
-            "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done < /proc/meminfo; " +
+            "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done; fi; " +
             // Integer proc sysctls can return EOF after the first short read.
             "for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; do " +
             "if v=$(/system/bin/cat \"/proc/sys/vm/$k\" 2>/dev/null); then " +
@@ -40,8 +41,8 @@ public final class DiscoveryCommands {
             "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " +
             "if swaps=$(/system/bin/cat /proc/swaps 2>/dev/null); then " +
             "printf '%s\\n' \"$swaps\" | (i=0; while IFS= read -r row; do " +
-            "emit MEM /proc/swaps row_$i \"$row\"; i=$((i+1)); done); " +
-            "emit MEM /proc/swaps complete yes; fi; " +
+            "emit MEM /proc/swaps row_$i \"$row\"; i=$((i+1)); done; " +
+            "emit MEM /proc/swaps row_count \"$i\"; emit MEM /proc/swaps complete yes); fi; " +
             "for p in /sys/block/zram[0-9]*; do [ -d \"$p\" ] || continue; " +
             "emit MEM \"$p\" interface zram; " +
             "for k in disksize initstate comp_algorithm mm_stat; do " +

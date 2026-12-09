@@ -200,6 +200,7 @@ public final class MainActivity extends AppCompatActivity {
         brand.addView(label("HYDRA", 26, R.color.hydra_primary, true));
         headerStatus = label("KERNEL MANAGER / DEV BUILD", 11, R.color.hydra_muted, true);
         brand.addView(headerStatus);
+        headerStatus.setVisibility(View.GONE);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
         groupsButton = headerAction(header, "Groups", "Open group navigation", this::showGroupNavigation);
         logsButton = headerAction(header, "Logs ⌄", "Show last operation details", this::showOperationLog);
@@ -308,28 +309,27 @@ public final class MainActivity extends AppCompatActivity {
         content.removeAllViews();
         switch (selected) {
             case CPU:
-                heading("CPU", "Processor, frequency policies and scheduling");
+                heading("CPU", "");
                 renderDiscovery(CPU);
                 break;
             case GPU:
-                heading("GPU", "Graphics device and frequency policies");
+                heading("GPU", "");
                 renderDiscovery(GPU);
                 break;
             case SYSTEM:
-                heading("System", "Memory, storage and scheduling");
+                heading("System", "");
                 renderDiscovery(SYSTEM);
-                card("Kernel", device.kernel, "Read-only system property");
+                card("Kernel", device.kernel, "");
                 break;
             case SETTINGS:
                 renderSettings();
                 break;
             default:
-                heading("Overview", "Device information and access");
+                heading("Overview", "");
                 renderRoot();
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
-                card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "UI6.5a / 0.5.11-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Kernel", device.kernel, "");
         }
         updateHeader(rootController.state().getValue());
         android.util.Log.i("HydraPerf","Render tab "+selected+": "+
@@ -386,7 +386,8 @@ public final class MainActivity extends AppCompatActivity {
         Map<String,String> pendingValues=new java.util.HashMap<>();
         for (RootController.BatchItem item:pending) pendingValues.put(item.key,item.requested);
         updatePendingLabels(content,pendingValues);
-        headerStatus.setText(state!=null && state.busy?"WORKING…":"KERNEL MANAGER / DEV BUILD");
+        headerStatus.setText("Working…");
+        headerStatus.setVisibility(state!=null && state.busy?View.VISIBLE:View.GONE);
     }
 
     private void onRootStateChanged(RootController.State state) {
@@ -476,7 +477,6 @@ public final class MainActivity extends AppCompatActivity {
         sidebar.setBackgroundColor(color(R.color.hydra_surface));
         sidebar.setPadding(dp(16),dp(20),dp(16),dp(16));
         sidebar.addView(label("Jump to group",22,R.color.hydra_on_surface,true));
-        sidebar.addView(label("Choose a section on this tab.",13,R.color.hydra_muted,false));
         ScrollView listScroll=new ScrollView(this);
         LinearLayout list=vertical();
         listScroll.addView(list);
@@ -629,8 +629,9 @@ public final class MainActivity extends AppCompatActivity {
         }
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(4),dp(20),0);
-        String note="Select settings to "+(restore?"restore":"apply")+". Writes are verified in displayed order; a failure stops the batch without undoing earlier writes.";
-        if (!restore) note+=" Unselected edits will be discarded on Apply.";
+        String note="A failed setting stops the batch; earlier changes remain.";
+        if (restore) note+=" Originals are session-only.";
+        if (!restore) note+=" Unselected edits are discarded.";
         else if (!rootController.stagedItems().isEmpty()) note+=" Restoring will discard pending edits.";
         body.addView(label(note,13,R.color.hydra_muted,false));
         if (!restore) {
@@ -749,13 +750,13 @@ public final class MainActivity extends AppCompatActivity {
         boolean expanded=expandedDetails.contains(key);
         raw.setVisibility(expanded?View.VISIBLE:View.GONE);
         if (expanded) populateRawDetails(raw,devices);
-        MaterialButton toggle=choice(body,expanded?"Hide raw details ⌃":"Show raw details ⌄",false,()->{});
+        MaterialButton toggle=choice(body,expanded?"Details ⌃":"Details ⌄",false,()->{});
         toggle.setOnClickListener(v->{
             boolean open=raw.getVisibility()==View.VISIBLE;
             if (!open && raw.getChildCount()==0) populateRawDetails(raw,devices);
             raw.setVisibility(open?View.GONE:View.VISIBLE);
             if (open) expandedDetails.remove(key); else expandedDetails.add(key);
-            toggle.setText(open?"Show raw details ⌄":"Hide raw details ⌃");
+            toggle.setText(open?"Details ⌄":"Details ⌃");
         });
         body.addView(raw);
     }
@@ -785,18 +786,6 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout body=boundPanel(title,signature);
             metric(body, "Cores", d.value("related_cpus"));
             metric(body, "Current", freq(d, "scaling_cur_freq", 1000));
-            metric(body, "Configured minimum", freq(d, "scaling_min_freq", 1000));
-            metric(body, "Configured maximum", freq(d, "scaling_max_freq", 1000));
-            metric(body, "Hardware minimum", freq(d, "cpuinfo_min_freq", 1000));
-            metric(body, "Hardware maximum", freq(d, "cpuinfo_max_freq", 1000));
-            metric(body, "Governor", d.value("scaling_governor"));
-            metric(body, "Driver", d.value("scaling_driver"));
-            List<Long> steps = HardwarePresentation.availableCpuSteps(d);
-            metric(body, "Listed frequency steps", steps.isEmpty() ? "Unavailable" : String.valueOf(steps.size()));
-            if (!steps.isEmpty()) {
-                metric(body, "Highest listed step", HardwarePresentation.frequency(
-                        String.valueOf(steps.get(steps.size() - 1)), 1000));
-            }
             addCpuControls(body, d);
             details(body, java.util.Collections.singletonList(d));
         }
@@ -812,7 +801,7 @@ public final class MainActivity extends AppCompatActivity {
         addGovernorButton(body, state, d);
         addRestoreControls(body, state, d);
         if (min.values.isEmpty() || max.values.isEmpty())
-            body.addView(label("Some limits cannot be edited: a valid frequency table and current listed value are required.",
+            body.addView(label("Frequency controls unavailable.",
                     13, R.color.hydra_muted, false));
     }
 
@@ -823,16 +812,9 @@ public final class MainActivity extends AppCompatActivity {
         if (!suffix.matches("0|[1-9][0-9]*")) return;
         final int policy;
         try { policy = Integer.parseInt(suffix); } catch (NumberFormatException e) { return; }
-        boolean headingAdded = false;
         for (CpuRestoreHistory.Field field : CpuRestoreHistory.Field.values()) {
             CpuRestoreHistory.Entry entry = rootController.originalCpuValue(policy, field);
             if (entry == null) continue;
-            if (!headingAdded) {
-                TextView heading = label("Original values • use Restore", 14, R.color.hydra_primary, true);
-                heading.setPadding(0, dp(10), 0, dp(4));
-                body.addView(heading);
-                headingAdded = true;
-            }
             String node = field == CpuRestoreHistory.Field.MIN ? "scaling_min_freq" :
                     field == CpuRestoreHistory.Field.MAX ? "scaling_max_freq" : "scaling_governor";
             String name = field == CpuRestoreHistory.Field.MIN ? "Minimum" :
@@ -850,18 +832,18 @@ public final class MainActivity extends AppCompatActivity {
                 try { supported = choices.values.contains(Long.parseLong(entry.original)); }
                 catch (NumberFormatException ignored) {}
             }
-            metric(body, name+" original",original);
 
             if (!allowed || !supported) {
                 String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked." :
                         entry.original.equals(actual) ? "Original value is already active." :
                         !allowed ? "Value differs from the last verified HYDRA write; restore blocked." :
                         "Original is outside the current valid choices. Adjust the other limit first if needed.";
-                body.addView(label(reason, 13, R.color.hydra_muted, false));
+                body.addView(label(name+" restore unavailable",13,R.color.hydra_muted,false));
+                // Keep the exact reason accessible without expanding the card.
+                body.getChildAt(body.getChildCount()-1).setContentDescription(name+" restore unavailable. "+reason);
+                body.getChildAt(body.getChildCount()-1).setTooltipText(reason);
             }
         }
-        if (headingAdded)
-            body.addView(label("Restoration history is kept for this session only.", 12, R.color.hydra_muted, false));
     }
 
     private void addGovernorButton(LinearLayout body, RootController.State state, HardwareSnapshot.Device d) {
@@ -965,7 +947,7 @@ public final class MainActivity extends AppCompatActivity {
                 List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
                 if (reuseCard(title,signature)) continue;
                 LinearLayout body=boundPanel(title,signature);
-                body.addView(label("Auxiliary bandwidth monitor, not a GPU core clock controller.", 14, R.color.hydra_muted, false));
+                metric(body,"Access","Read-only");
                 details(body, list);
                 continue;
             }
@@ -981,39 +963,26 @@ public final class MainActivity extends AppCompatActivity {
             if (kgsl != null) {
                 metric(body, "Current", freq(kgsl, "gpuclk", 1000000));
                 metric(body, "KGSL reported maximum", freq(kgsl, "max_gpuclk", 1000000));
-                metric(body, "Thermal power level", kgsl.value("thermal_pwrlevel"));
-                metric(body, "Maximum power level", kgsl.value("max_pwrlevel"));
-                metric(body, "Minimum power level", kgsl.value("min_pwrlevel"));
-                metric(body, "Throttling (raw)", kgsl.value("throttling"));
-                metric(body, "Temperature (raw)", kgsl.value("temp"));
-                metric(body, "KGSL minimum", freq(kgsl, "min_gpuclk", 1000000));
-                String available = HardwarePresentation.frequencyList(kgsl.value("gpu_available_frequencies"), 1000000);
-                body.addView(label("Available frequencies: " + available, 13, R.color.hydra_muted, false));
+
             }
             if (devfreq != null) {
-                metric(body, "Governor", devfreq.value("governor"));
                 // Linux devfreq normally uses Hz, but vendor nodes remain raw until validated.
                 if (kgsl != null) {
-                    metric(body, "Devfreq minimum", freq(devfreq, "min_freq", 1000000));
-                    metric(body, "Devfreq maximum", freq(devfreq, "max_freq", 1000000));
                     if (GpuLimitTransaction.PATH.equals(devfreq.path)) {
                         GpuLimitTransaction.Capabilities capability = GpuLimitTransaction.inspect(devfreq);
-                        metric(body, "GPU tuning compatibility", capability.supported() ? "Supported table" : "Read-only");
-                        metric(body, "Minimum node access", accessLabel(devfreq, "min_freq_writable"));
-                        metric(body, "Maximum node access", accessLabel(devfreq, "max_freq_writable"));
-                        metric(body, "Listed frequency steps", String.valueOf(capability.steps.size()));
                         long ceiling = GpuLimitTransaction.reportedCeiling(kgsl, capability);
-                        if (!capability.steps.isEmpty())
-                            metric(body, "Highest listed frequency", HardwarePresentation.frequency(
-                                    Long.toString(capability.steps.get(capability.steps.size() - 1)), 1000000));
                         if (ceiling > 0)
-                            body.addView(label("KGSL reports a maximum below the highest listed frequency. Higher requests may be constrained; this is not proof of overheating.",
-                                    13, R.color.hydra_muted, false));
+                            body.addView(label("Higher frequencies may be limited.",13,R.color.hydra_muted,false));
                         addGpuFrequencyControls(body, capability, ceiling);
                         addGpuGovernorControl(body, devfreq);
                         addGpuRestoreControls(body, devfreq, ceiling);
+                    } else {
+                        metric(body,"Minimum",freq(devfreq,"min_freq",1000000));
+                        metric(body,"Maximum",freq(devfreq,"max_freq",1000000));
+                        metric(body,"Governor",devfreq.value("governor"));
                     }
                 } else {
+                    metric(body,"Governor",devfreq.value("governor"));
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
                     metric(body, "Minimum (raw)", devfreq.value("min_freq"));
                     metric(body, "Maximum (raw)", devfreq.value("max_freq"));
@@ -1026,16 +995,9 @@ public final class MainActivity extends AppCompatActivity {
     private void addGpuRestoreControls(LinearLayout body, HardwareSnapshot.Device device, long ceiling) {
         RootController.State state = rootController.state().getValue();
         if (state == null || state.snapshot == null) return;
-        boolean headingAdded = false;
         for (CpuRestoreHistory.Field field : CpuRestoreHistory.Field.values()) {
             CpuRestoreHistory.Entry entry = rootController.originalGpuValue(field);
             if (entry == null) continue;
-            if (!headingAdded) {
-                TextView heading = label("Original values • use Restore", 14, R.color.hydra_primary, true);
-                heading.setPadding(0, dp(10), 0, dp(4));
-                body.addView(heading);
-                headingAdded = true;
-            }
             String name = field == CpuRestoreHistory.Field.MIN ? "Minimum" :
                     field == CpuRestoreHistory.Field.MAX ? "Maximum" : "Governor";
             String original = field == CpuRestoreHistory.Field.GOVERNOR ? entry.original :
@@ -1047,7 +1009,6 @@ public final class MainActivity extends AppCompatActivity {
             }
             final boolean aboveCeiling = above;
             boolean allowed = GpuRestoreHistory.eligible(device, field, entry);
-            metric(body, name+" original",original);
 
             if (!allowed) {
                 String actual = device.value(GpuRestoreHistory.node(field));
@@ -1055,14 +1016,12 @@ public final class MainActivity extends AppCompatActivity {
                         entry.original.equals(actual) ? "Original value is already active." :
                         !entry.canRestore(actual) ? "Current value differs from the last verified HYDRA write." :
                         "Original value is not currently available or the node is not writable. Check the other limit.";
-                body.addView(label(reason, 13, R.color.hydra_muted, false));
-            } else if (aboveCeiling) {
-                body.addView(label("Original frequency is above the reported KGSL maximum.",
-                        13, R.color.hydra_muted, false));
+                body.addView(label(name+" restore unavailable",13,R.color.hydra_muted,false));
+                // Keep the exact reason accessible without expanding the card.
+                body.getChildAt(body.getChildCount()-1).setContentDescription(name+" restore unavailable. "+reason);
+                body.getChildAt(body.getChildCount()-1).setTooltipText(reason);
             }
         }
-        if (headingAdded)
-            body.addView(label("Restoration history is kept for this session only.", 12, R.color.hydra_muted, false));
     }
 
     private void addGpuGovernorControl(LinearLayout body, HardwareSnapshot.Device device) {
@@ -1070,16 +1029,14 @@ public final class MainActivity extends AppCompatActivity {
         if (state == null || state.snapshot == null) return;
         List<String> governors = GpuGovernorTransaction.choices(device);
         String current = device.value("governor");
-        metric(body, "Governor node access", accessLabel(device, "governor_writable"));
-        metric(body, "Available governors", governors.isEmpty() ? "Unavailable" : String.valueOf(governors.size()));
         MaterialButton button = choice(body, "Governor  •  " + current, false,
                 () -> selectGpuGovernor(currentSnapshot(), current, governors));
         bindPending(button,GpuLimitTransaction.PATH+"/governor");
         button.setEnabled(state.connected && !state.busy && GpuGovernorTransaction.canEdit(device));
         String reason = governors.isEmpty() || !governors.contains(current)
-                ? "No valid governor list or current governor."
-                : governors.size() == 1 ? "Only one GPU governor is exposed by this kernel."
-                : !"yes".equals(device.value("governor_writable")) ? "GPU governor node is not writable." : null;
+                ? "Governor unavailable."
+                : governors.size() == 1 ? "Only one governor available."
+                : !"yes".equals(device.value("governor_writable")) ? "Governor is read-only." : null;
         if (reason != null) body.addView(label(reason, 13, R.color.hydra_muted, false));
     }
 
@@ -1120,10 +1077,10 @@ public final class MainActivity extends AppCompatActivity {
             button.setEnabled(state.connected && !state.busy && caps.canEdit(limit));
         }
         if (!caps.supported())
-            body.addView(label("GPU tuning requires both current limits to be valid listed frequencies.",
+            body.addView(label("Frequency controls unavailable.",
                     13, R.color.hydra_muted, false));
         else if (!caps.minWritable || !caps.maxWritable)
-            body.addView(label("A GPU limit node is not writable. HYDRA does not change node permissions.",
+            body.addView(label("Some frequency controls are read-only.",
                     13, R.color.hydra_muted, false));
     }
 
@@ -1189,15 +1146,8 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showScheduling(HardwareSnapshot data) {
-        LinearLayout summary = panel("CPU scheduling");
-        summary.addView(label("Manual cpuset and utilization clamp controls for supported leaf groups. Selected per-policy WALT controls are available; other scheduler settings remain read-only. "
-                + "Configured and effective CPU lists can differ. Missing nodes stay unavailable.",
-                13, R.color.hydra_muted, false));
-        metric(summary, "Discovered interfaces", Integer.toString(data.scheduling.size()));
-        if (data.scheduling.isEmpty()) {
-            metric(summary, "Status", "No matching readable interfaces");
-            return;
-        }
+        if (data.scheduling.isEmpty()) return;
+        heading("Scheduling","");
         for (HardwareSnapshot.Device d : data.scheduling) {
             String title;
             if ("/sys/devices/system/cpu".equals(d.path)) title = "CPU topology";
@@ -1215,35 +1165,33 @@ public final class MainActivity extends AppCompatActivity {
             List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
-            body.addView(label(d.path, 12, R.color.hydra_muted, false));
-            for (Map.Entry<String, String> field : d.fields.entrySet()) {
-                String key = field.getKey(), value = field.getValue();
-                boolean cpuMask = key.equals("possible") || key.equals("present") || key.equals("online")
-                        || key.equals("offline") || key.equals("cpus") || key.equals("cpuset.cpus")
-                        || key.equals("effective_cpus") || key.equals("cpuset.effective_cpus")
-                        || key.equals("cpuset.cpus.effective");
-                metric(body, key, cpuMask ? SchedulingPresentation.cpuSummary(value) : value);
+            if (CpusetTransaction.supported(d.path)) {
+                metric(body,"Allowed CPUs",SchedulingPresentation.cpuSummary(d.value("cpus")));
+                if (!CpusetTransaction.normalize(d.value("cpus")).equals(CpusetTransaction.normalize(d.value("effective_cpus"))))
+                    metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value("effective_cpus")));
+                addCpusetControl(body,data,d);
+            } else if (UclampTransaction.supported(d.path)) {
+                addUclampControls(body,data,d);
+            } else if (GovernorTunableTransaction.supported(d.path)) {
+                addGovernorTunableControls(body,data,d);
+            } else if (CpusetTransaction.TOPOLOGY.equals(d.path)) {
+                metric(body,"Online CPUs",SchedulingPresentation.cpuSummary(d.value("online")));
+                metric(body,"Possible CPUs",SchedulingPresentation.cpuSummary(d.value("possible")));
+            } else {
+                if (d.fields.containsKey("cpus")) metric(body,"Allowed CPUs",SchedulingPresentation.cpuSummary(d.value("cpus")));
+                metric(body,"Access","Read-only");
             }
-            if (CpusetTransaction.supported(d.path)) addCpusetControl(body,data,d);
-            if (UclampTransaction.supported(d.path)) addUclampControls(body,data,d);
-            if (GovernorTunableTransaction.supported(d.path)) addGovernorTunableControls(body,data,d);
             addSchedulingRestoreControls(body,data,d);
+            details(body,java.util.Collections.singletonList(d));
         }
     }
 
     private void addSchedulingRestoreControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {
         RootController.State state=rootController.state().getValue();
-        boolean headingAdded=false;
         for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
             if (!SchedulingRestoreHistory.supported(d.path,field)) continue;
             CpuRestoreHistory.Entry entry=rootController.originalSchedulingValue(d.path,field);
             if (entry==null) continue;
-            if (!headingAdded) {
-                TextView heading=label("Original values • use Restore",14,R.color.hydra_primary,true);
-                heading.setPadding(0,dp(10),0,dp(4));
-                body.addView(heading);
-                headingAdded=true;
-            }
             String name;
             switch(field) {
                 case CPUSET: name="Allowed CPUs"; break;
@@ -1257,18 +1205,18 @@ public final class MainActivity extends AppCompatActivity {
             String original=field.clamp!=null?UclampTransaction.display(field.clamp,entry.original)
                     :field.walt!=null?GovernorTunableTransaction.display(field.walt,entry.original):entry.original;
             boolean eligible=SchedulingRestoreHistory.eligible(snapshot,d,field,entry);
-            metric(body,name+" original",original);
 
             if (!eligible) {
                 String reason=entry.uncertain?"Previous write or value ownership uncertain; restoration blocked."
                         :!entry.canRestore(SchedulingRestoreHistory.current(d,field))
                         ?"Current value differs from the last verified HYDRA write."
                         :"Original value is incompatible with the current topology, clamp boundary, governor or node access.";
-                body.addView(label(reason,13,R.color.hydra_muted,false));
+                body.addView(label(name+" restore unavailable",13,R.color.hydra_muted,false));
+                // Keep the exact reason accessible without expanding the card.
+                body.getChildAt(body.getChildCount()-1).setContentDescription(name+" restore unavailable. "+reason);
+                body.getChildAt(body.getChildCount()-1).setTooltipText(reason);
             }
         }
-        if (headingAdded) body.addView(label("Restoration history is kept for this session only.",
-                12,R.color.hydra_muted,false));
     }
 
     private void addGovernorTunableControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {
@@ -1290,9 +1238,6 @@ public final class MainActivity extends AppCompatActivity {
             edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
                     && choices.size()>1 && choices.contains(expected));
         }
-        body.addView(label("Manual WALT tuning. Values and behavior depend on the kernel. "
-                +"Benchmark changes before keeping them.",
-                13,R.color.hydra_muted,false));
     }
 
     private void selectGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
@@ -1337,9 +1282,6 @@ public final class MainActivity extends AppCompatActivity {
             edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
                     && choices.size()>1 && choices.contains(expected));
         }
-        body.addView(label("Group-wide scheduling hints, not actual CPU usage or hard frequency limits. "
-                +"Parent clamps and kernel policy can constrain the effective result.",
-                13,R.color.hydra_muted,false));
     }
 
     private void selectUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
@@ -1378,10 +1320,7 @@ public final class MainActivity extends AppCompatActivity {
         bindPending(edit,group.path+"/cpus");
         edit.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && !allowed.isEmpty());
-        if (allowed.isEmpty()) body.addView(label("Protected: requires writable leaf group, complete topology and matching effective mask.",
-                13,R.color.hydra_muted,false));
-        else body.addView(label("Manual group-wide change. Android or vendor services may overwrite it.",
-                13,R.color.hydra_muted,false));
+        if (allowed.isEmpty()) body.addView(label("Read-only or unavailable",13,R.color.hydra_muted,false));
     }
 
     private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
@@ -1435,20 +1374,13 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body, "Total swap", HardwarePresentation.memoryKiB(d.value("SwapTotal")));
                 metric(body, "Free swap", HardwarePresentation.memoryKiB(d.value("SwapFree")));
             } else if ("/proc/sys/vm".equals(d.path)) {
-                metric(body, "Swappiness", d.value("swappiness"));
-                metric(body, "Dirty ratio", percent(d.value("dirty_ratio")));
-                metric(body, "Dirty background ratio", percent(d.value("dirty_background_ratio")));
-                metric(body, "Dirty bytes", d.value("dirty_bytes"));
-                metric(body, "Dirty background bytes", d.value("dirty_background_bytes"));
-                systemCompatibility(body, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS);
-                systemCompatibility(body, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO);
-                systemCompatibility(body, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO);
                 addMemoryControl(body, data, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS, "");
                 addMemoryControl(body, data, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO, "%");
                 addMemoryControl(body, data, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO, "%");
                 addSystemRestoreControls(body, data, d, false);
-                body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground.",
-                        13, R.color.hydra_muted, false));
+                if (!SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_RATIO)
+                        || !SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO))
+                    body.addView(label("Dirty ratio controls unavailable.",13,R.color.hydra_muted,false));
             } else if ("/proc/swaps".equals(d.path)) {
                 String table = ZramTransaction.swapTable(data);
                 body.addView(label(table == null ? "Swap status unavailable." : table,
@@ -1468,22 +1400,12 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout body=boundPanel(title,signature);
             for (HardwareSnapshot.Device d : group.getValue()) {
                 if (!d.path.endsWith("/queue")) continue;
-                metric(body, "Schedulers", d.value("scheduler"));
-                String readAhead = d.value("read_ahead_kb");
-                metric(body, "Read-ahead", "Unavailable".equals(readAhead) ? readAhead : readAhead + " KiB");
-                metric(body, "Rotational", d.value("rotational"));
-                SystemTuningTransaction.Scheduler scheduler = SystemTuningTransaction.scheduler(d.value("scheduler"));
-                metric(body, "Active scheduler", scheduler.current == null ? "Unavailable" : scheduler.current);
-                systemCompatibility(body, d, "Scheduler", SystemTuningTransaction.Setting.SCHEDULER);
-                systemCompatibility(body, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD);
                 if (!SystemTuningTransaction.supportedQueue(d.path))
-                    body.addView(label("This block device type remains read-only.", 13, R.color.hydra_muted, false));
+                    metric(body,"Access","Read-only");
                 else {
                     addStorageControl(body, data, d, "I/O scheduler", SystemTuningTransaction.Setting.SCHEDULER, "");
                     addStorageControl(body, data, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD, " KiB");
                     addSystemRestoreControls(body, data, d, true);
-                    body.addView(label("Changes apply only to this queue.",
-                            13, R.color.hydra_muted, false));
                 }
             }
             details(body, group.getValue());
@@ -1501,9 +1423,6 @@ public final class MainActivity extends AppCompatActivity {
         metric(body, "Initialization", "1".equals(init) ? "Initialized" :
                 "0".equals(init) ? "Uninitialized" : "Unknown");
         metric(body, "Current compression", algorithm == null ? "Unavailable" : algorithm);
-        metric(body, "Available compression", device.value("comp_algorithm"));
-        metric(body, "Algorithm node access", accessLabel(device, "comp_algorithm_writable"));
-        metric(body, "Size node access", accessLabel(device, "disksize_writable"));
         String[] stats = device.value("mm_stat").trim().split("\\s+");
         if (stats.length >= 3) {
             metric(body, "Original data", HardwarePresentation.bytes(stats[0]));
@@ -1511,10 +1430,8 @@ public final class MainActivity extends AppCompatActivity {
             metric(body, "RAM used", HardwarePresentation.bytes(stats[2]));
         }
         boolean blank = swap == ZramTransaction.SwapState.INACTIVE && "0".equals(size) && "0".equals(init);
-        body.addView(label(blank
-                ? "Choose compression before initializing size. Initializing does not activate swap. HYDRA cannot undo size initialization in this build."
-                : "Protected: only confirmed inactive, uninitialized ZRAM devices can be configured. HYDRA will not disable swap or reset a device.",
-                13, R.color.hydra_muted, false));
+        if (!blank) metric(body,"Access","Read-only");
+        else body.addView(label("Choose compression before size.",13,R.color.hydra_muted,false));
         RootController.State state = rootController.state().getValue();
         for (ZramTransaction.Setting setting : ZramTransaction.Setting.values()) {
             String current = ZramTransaction.current(device, setting);
@@ -1572,19 +1489,12 @@ public final class MainActivity extends AppCompatActivity {
     private void addSystemRestoreControls(LinearLayout body, HardwareSnapshot snapshot,
             HardwareSnapshot.Device device, boolean storage) {
         RootController.State state = rootController.state().getValue();
-        boolean headingAdded = false;
         for (SystemTuningTransaction.Setting setting : SystemTuningTransaction.Setting.values()) {
             boolean isStorage = setting == SystemTuningTransaction.Setting.SCHEDULER
                     || setting == SystemTuningTransaction.Setting.READ_AHEAD;
             if (isStorage != storage) continue;
             CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
             if (entry == null) continue;
-            if (!headingAdded) {
-                TextView heading = label("Original values • use Restore", 14, R.color.hydra_primary, true);
-                heading.setPadding(0, dp(10), 0, dp(4));
-                body.addView(heading);
-                headingAdded = true;
-            }
             String name;
             String suffix = "";
             switch (setting) {
@@ -1596,19 +1506,18 @@ public final class MainActivity extends AppCompatActivity {
             }
             String original = entry.original + suffix;
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
-            metric(body,name+" original",original);
 
             if (!eligible) {
                 String actual = SystemTuningTransaction.currentValue(device, setting);
                 String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked."
                         : !entry.canRestore(actual) ? "Current value differs from the last verified HYDRA write."
                         : "Original value is unavailable or incompatible with the current mode, companion ratio, or node access.";
-                body.addView(label(reason, 13, R.color.hydra_muted, false));
+                body.addView(label(name+" restore unavailable",13,R.color.hydra_muted,false));
+                // Keep the exact reason accessible without expanding the card.
+                body.getChildAt(body.getChildCount()-1).setContentDescription(name+" restore unavailable. "+reason);
+                body.getChildAt(body.getChildCount()-1).setTooltipText(reason);
             }
         }
-        if (headingAdded)
-            body.addView(label("Restoration history is kept for this session only.",
-                    12, R.color.hydra_muted, false));
     }
 
     private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
@@ -1714,7 +1623,6 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State state = rootController.state().getValue();
         if (state == null || state.snapshot == null) return;
         LinearLayout body = panel("Hardware diagnostics");
-        body.addView(label("Export the last captured snapshot, including raw kernel paths and values.", 14, R.color.hydra_muted, false));
         choice(body, "Copy diagnostics", false, () -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard != null) {
@@ -1773,22 +1681,23 @@ public final class MainActivity extends AppCompatActivity {
         TextView status = label(state.title, 21, R.color.hydra_on_surface, true);
         status.setPadding(0, dp(8), 0, dp(5));
         body.addView(status);
-        TextView detail = label(isWriteDetail(state.detail) ? state.title : state.detail, 14, R.color.hydra_muted, false);
-        detail.setPadding(0, 0, 0, dp(8));
-        body.addView(detail);
+        if (!state.busy && (!state.connected || state.snapshot==null) && !isWriteDetail(state.detail)) {
+            TextView detail=label(state.detail,14,R.color.hydra_muted,false);
+            detail.setPadding(0,0,0,dp(8));
+            body.addView(detail);
+        }
         if (!state.connected) {
             choice(body, "Connect to root", false, rootController::connect)
                     .setEnabled(!state.busy);
         } else {
             if (state.snapshot==null && !state.busy)
                 choice(body,"Retry",false,this::scanWithPendingWarning);
-            else if (state.snapshot!=null)
-                body.addView(label("Hardware detected automatically.",13,R.color.hydra_muted,false));
+
         }
     }
 
     private void renderSettings() {
-        heading("Settings", "Personalize HYDRA");
+        heading("Settings", "");
         LinearLayout style = panel("Interface style");
         choice(style, "Material 3", !classic, () -> changeStyle(Appearance.MATERIAL));
         choice(style, "Classic", classic, () -> changeStyle(Appearance.CLASSIC));
@@ -1803,11 +1712,10 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State rootState=rootController.state().getValue();
         LinearLayout advanced=panel("Root & troubleshooting");
         boolean ready=rootState!=null && rootState.connected && !rootState.busy;
-        advanced.addView(label("Hardware loads automatically. Refresh only if kernel capabilities or external settings change.",13,R.color.hydra_muted,false));
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.5.11-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.12-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {
@@ -1840,9 +1748,11 @@ public final class MainActivity extends AppCompatActivity {
 
     private void heading(String title, String subtitle) {
         content.addView(label(title, 27, R.color.hydra_on_surface, true));
-        TextView description = label(subtitle, 14, R.color.hydra_muted, false);
-        description.setPadding(0, dp(4), 0, dp(16));
-        content.addView(description);
+        if (!subtitle.isEmpty()) {
+            TextView description=label(subtitle,14,R.color.hydra_muted,false);
+            description.setPadding(0,dp(4),0,dp(12));
+            content.addView(description);
+        } else content.getChildAt(content.getChildCount()-1).setPadding(0,0,0,dp(12));
     }
 
     private LinearLayout panel(String title) {
@@ -1870,7 +1780,7 @@ public final class MainActivity extends AppCompatActivity {
         TextView metric = label(value, 21, R.color.hydra_on_surface, true);
         metric.setPadding(0, dp(8), 0, dp(5));
         body.addView(metric);
-        body.addView(label(description, 14, R.color.hydra_muted, false));
+        if (!description.isEmpty()) body.addView(label(description, 14, R.color.hydra_muted, false));
     }
 
     private LinearLayout vertical() {

@@ -121,7 +121,7 @@ public final class AutoProfileService extends Service {
     }
     private void sendStop(){
         commands.execute(()->{
-            try{if(output!=null){output.write("STOP");output.newLine();output.flush();}}
+            try{if(output!=null){output.write("STOP\n");output.flush();}}
             catch(IOException e){main.post(()->finish("Error · stop delivery failed",true));}
         });
     }

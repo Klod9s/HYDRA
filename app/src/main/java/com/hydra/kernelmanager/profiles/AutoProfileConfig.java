@@ -17,15 +17,18 @@ final class AutoProfileConfig {
         if(!assignments.isEmpty()) AutoProfilePlan.assignedKeys(this.profiles,this.assignments,device);
     }
     void write(BufferedWriter out) throws IOException {
-        out.write("CONFIG "+profiles.size()+" "+assignments.size());out.newLine();
-        for(TuningProfile p:profiles){out.write(p.encodeStored());out.newLine();}
-        for(Map.Entry<String,String> e:assignments.entrySet()){out.write(e.getKey()+" "+e.getValue());out.newLine();}
+        out.write("CONFIG "+profiles.size()+" "+assignments.size());out.write('\n');
+        for(TuningProfile p:profiles){out.write(p.encodeStored());out.write('\n');}
+        for(Map.Entry<String,String> e:assignments.entrySet()){out.write(e.getKey()+" "+e.getValue());out.write('\n');}
         out.flush();
     }
     static AutoProfileConfig read(BufferedReader in,String header,String device) throws IOException {
+        if(header==null)throw new EOFException("Missing configuration header");
         String[] parts=header.split(" ",-1);
         if(parts.length!=3 || !"CONFIG".equals(parts[0]))throw new IOException("Invalid configuration");
-        int n=Integer.parseInt(parts[1]),m=Integer.parseInt(parts[2]);
+        final int n,m;
+        try { n=Integer.parseInt(parts[1]);m=Integer.parseInt(parts[2]); }
+        catch(NumberFormatException e){throw new IOException("Invalid configuration counts",e);}
         if(n<0 || n>TuningProfile.MAX_PROFILES || m<0 || m>AppAssignments.MAX_ASSIGNMENTS)throw new IOException("Configuration too large");
         List<TuningProfile> profiles=new ArrayList<>();Set<String> ids=new HashSet<>();
         for(int i=0;i<n;i++){
@@ -46,7 +49,10 @@ final class AutoProfileConfig {
     static String line(BufferedReader in) throws IOException {
         StringBuilder b=new StringBuilder();
         for(int ch;(ch=in.read())!=-1;){
-            if(ch=='\n')return b.toString();
+            if(ch=='\n'){
+                if(b.length()>0 && b.charAt(b.length()-1)=='\r')b.setLength(b.length()-1);
+                return b.toString();
+            }
             if(b.length()>=MAX_LINE)throw new IOException("Oversized protocol line");
             b.append((char)ch);
         }

@@ -27,6 +27,22 @@ public class ProfilePlannerTest {
         assertEquals("60",values.get(SWAP));
         assertEquals(3,values.size());
     }
+    @Test public void launchRequiresAllSettingsAndTheirCompanions() {
+        Map<String,String> values=new LinkedHashMap<>();
+        values.put(SWAP,"60");
+        values.put(VM+"/dirty_ratio","20");
+        TuningProfile p=TuningProfile.create("Game","onyx",values);
+        Map<String,String> expected=ProfilePlanner.launchExpected(memory(),p);
+        assertNotNull(expected);
+        assertEquals("60",expected.get(SWAP));
+        assertEquals("20",expected.get(VM+"/dirty_ratio"));
+        assertEquals("10",expected.get(VM+"/dirty_background_ratio"));
+        assertEquals("0",expected.get(VM+"/dirty_bytes"));
+        assertEquals("0",expected.get(VM+"/dirty_background_bytes"));
+        values.put(SWAP,"100");
+        assertNull(ProfilePlanner.launchExpected(memory(),TuningProfile.create("Game","onyx",values)));
+        assertNull(ProfilePlanner.launchExpected(HardwareSnapshot.empty(),p));
+    }
     @Test public void captureRespectsExplicitCategorySelection() {
         HardwareSnapshot snapshot=memory();
         assertEquals(3,ProfilePlanner.capture(snapshot,EnumSet.of(HardwareSnapshot.Page.MEMORY)).size());

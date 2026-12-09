@@ -87,12 +87,22 @@ public class GovernorTunableTransactionTest {
     }
     @Test public void staleGovernorAndUnavailableNodesAreRejected() {
         Fake f=new Fake(); f.stale=true;
-        assertEquals(REJECTED,f.run(HISPEED_LOAD,"90","95").status);
+        SystemTuningTransaction.Result conflict=f.run(HISPEED_LOAD,"90","95");
+        assertEquals(REJECTED,conflict.status);
+        assertTrue(conflict.companionChanged);
         Fake g=new Fake(); g.nodes.remove(POLICY+"/scaling_available_frequencies");
         assertEquals(REJECTED,g.run(HISPEED_FREQ,"1075200","614400").status);
         Fake h=new Fake(); h.denied=true;
         assertEquals(REJECTED,h.run(UP_RATE,"0","500").status);
         assertEquals(0,f.writes+g.writes+h.writes);
+    }
+    @Test public void alreadyChangedGovernorRetainsConflictEvidence() {
+        Fake f=new Fake();
+        f.nodes.put(POLICY+"/scaling_governor","schedutil");
+        SystemTuningTransaction.Result conflict=f.run(HISPEED_LOAD,"90","95");
+        assertEquals(REJECTED,conflict.status);
+        assertTrue(conflict.companionChanged);
+        assertEquals(0,f.writes);
     }
     @Test public void ineffectiveAndLostWritesNeverRetry() {
         Fake f=new Fake(); f.ineffective=true;

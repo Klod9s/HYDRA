@@ -64,12 +64,18 @@ public final class DiscoveryCommands {
     private static final String ZRAM = MEMINFO + ZRAM_NODES;
     public static final String SYSTEM = MEMORY + ZRAM_NODES + STORAGE;
 
-    // Read complete node values with the same reader used by system transactions.
+    // Single-line sysfs/cgroup attributes can be read without starting a cat
+    // process. A short read/EOF falls back to cat; proc sysctl nodes always use
+    // cat because some handlers truncate after the first byte on shell read.
     private static final String SCHED_HELPERS = HELPERS +
             "sched_fields() { sf_path=\"$1\"; shift; for sf_key in \"$@\"; do " +
-            "if [ -f \"$sf_path/$sf_key\" ] && sf_value=$(/system/bin/cat \"$sf_path/$sf_key\" 2>/dev/null); then " +
+            "[ -f \"$sf_path/$sf_key\" ] || continue; sf_value=; " +
+            "case \"$sf_path/$sf_key\" in /proc/*|*/target_loads|*/zone_max_util_pct) " +
+            "sf_value=$(/system/bin/cat \"$sf_path/$sf_key\" 2>/dev/null) || continue;; " +
+            "*) if ! IFS= read -r sf_value < \"$sf_path/$sf_key\" 2>/dev/null; then " +
+            "sf_value=$(/system/bin/cat \"$sf_path/$sf_key\" 2>/dev/null) || continue; fi;; esac; " +
             "[ -n \"$sf_value\" ] || sf_value='<empty>'; " +
-            "emit SCHED \"$sf_path\" \"$sf_key\" \"$sf_value\"; fi; done; }; ";
+            "emit SCHED \"$sf_path\" \"$sf_key\" \"$sf_value\"; done; }; ";
 
     private static final String GROUP_FIELDS =
             "cpus cpuset.cpus effective_cpus cpuset.effective_cpus cpuset.cpus.effective " +
@@ -141,17 +147,40 @@ public final class DiscoveryCommands {
     private static final String TOPOLOGY_REFRESH = SCHED_HELPERS +
             "sched_fields /sys/devices/system/cpu possible present online offline; :";
 
+    // Only supported groups plus their parent are necessary on editable pages.
+    private static String editableGroups(String root, boolean cpuset) {
+        String groups=cpuset?"top-app foreground background system-background restricted":
+                "top-app foreground background system-background";
+        return SCHED_HELPERS+"sched_fields '"+root+"' "+GROUP_FIELDS+"; "+
+                "for group in "+groups+"; do dir='"+root+"/'\"$group\"; "+
+                "[ -d \"$dir\" ] || continue; sched_fields \"$dir\" "+GROUP_FIELDS+"; done; :";
+    }
+
+    // Advanced must not repeat the editable WALT and group scans. Its own
+    // snapshot merge preserves the fields/access flags of already loaded pages.
+    private static String advancedGroupBatch(String root) {
+        String command=groupBatch(root);
+        String skip=root.equals("/dev/cpuset")
+                ?"top-app|foreground|background|system-background|restricted"
+                :root.equals("/dev/cpuctl")?"top-app|foreground|background|system-background":null;
+        if (skip==null) return command;
+        return command.replace("case \"$name\" in uid_*|",
+                "case \"$name\" in "+skip+"|uid_*|");
+    }
+    private static final String ADVANCED_POLICIES=SCHED_POLICIES.replace(
+            "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt ","");
+
     /** First visit reads only the active page and its required dependencies. */
     public static String[] pageBatches(HardwareSnapshot.Page page) {
         switch (page) {
             case CPU: return new String[]{CPU};
             case GPU: return new String[]{GPU};
-            case CPUSET: return new String[]{TOPOLOGY_REFRESH,groupBatch("/dev/cpuset"),CPUSET_ACCESS};
-            case UCLAMP: return new String[]{groupBatch("/dev/cpuctl"),UCLAMP_ACCESS};
+            case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
+            case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS};
             case GOVERNOR: return new String[]{CPU,SCHED_POLICIES};
-            case ADVANCED: return new String[]{SCHED_GLOBAL,groupBatch("/dev/cpuset"),groupBatch("/dev/cpuctl"),
+            case ADVANCED: return new String[]{SCHED_GLOBAL,advancedGroupBatch("/dev/cpuset"),advancedGroupBatch("/dev/cpuctl"),
                     groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
-                    groupBatch("/sys/fs/cgroup/cpu"),SCHED_POLICIES};
+                    groupBatch("/sys/fs/cgroup/cpu"),ADVANCED_POLICIES};
             case MEMORY: return new String[]{MEMORY+":"};
             case ZRAM: return new String[]{ZRAM+":"};
             case STORAGE: return new String[]{STORAGE};

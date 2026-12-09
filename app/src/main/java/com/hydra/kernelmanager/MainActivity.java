@@ -597,7 +597,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         String stamp="Full scan: "+java.text.DateFormat.getDateTimeInstance()
                 .format(new java.util.Date(data.capturedAtMillis));
-        if (data.lastRefreshMillis!=data.capturedAtMillis)
+        if (data.partial)
             stamp+=" • affected settings refreshed; other values cached";
         actions.addView(label(stamp,12,R.color.hydra_muted,false));
         if (section == CPU) { showCpu(data.cpu); showScheduling(data); }

@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: K5.4 / 0.5.3-dev.** Early development, not a production kernel manager yet.
+**Status: K5.5 / 0.5.4-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -175,6 +175,10 @@ K5.2 passed all sixteen device checks. K5.3 exposes manual minimum and maximum u
 ## K5.4: selected WALT governor tunables
 
 K5.3 passed all sixteen device checks. K5.4 adds manual hispeed frequency, hispeed load, and upward/downward rate-limit controls for writable per-policy WALT nodes. The active governor must be WALT; hispeed frequency uses the policy's verified hardware frequency table (plus zero), load uses percentages and rate limits use microseconds. Preset choices retain the current value. The transaction validates the active governor and live original, writes only the selected node and verifies read-back. A subsequent scan reports changes or missing values in other discovered policies; kernel implementations may share governor state. Global scheduler, migration, adaptive frequency and schedutil tunables remain read-only. No background enforcement. Five simulated tests cover validation and failure handling. Record originals before editing; non-preset originals may require manual restoration until K5.5. Logs: `adb logcat -d -s HydraWaltWrite`.
+
+## K5.5: scheduling original-value restoration
+
+K5.4 passed all sixteen device checks. K5.5 adds independent session-scoped restoration history for cpuset masks, minimum/maximum utilization clamps and the four supported per-policy WALT tunables. Verified edits retain the first original until restored. Restore uses the existing live validation and read-back transactions, with explicit confirmation. Non-preset decimal clamps, hispeed loads and rate limits can be restored within validated bounds; hispeed frequencies must remain valid kernel-listed steps. Offline CPUs or incompatible companion clamps block restoration. Missing values, observed drift, governor changes and uncertain writes invalidate affected ownership. Companion-clamp conflicts invalidate both histories; observed cross-policy WALT changes invalidate that field's restoration history across policies. No continuous monitoring, automatic enforcement or persistent history is introduced. Eight additional unit tests cover eligibility and ownership. K5.6 remains the final regression/hardening phase.
 
 ## Roadmap
 

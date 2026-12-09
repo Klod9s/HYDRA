@@ -291,6 +291,7 @@ public final class MainActivity extends AppCompatActivity {
         render();
         rootController.state().observe(this, this::onRootStateChanged);
         rootController.startAutomatically();
+        requestActivePage();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -353,6 +354,23 @@ public final class MainActivity extends AppCompatActivity {
         openPage();
     }
 
+    private HardwareSnapshot.Page activeDiscoveryPage() {
+        if (selected==CPU) return new HardwareSnapshot.Page[]{
+                HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.CPUSET,HardwareSnapshot.Page.UCLAMP,
+                HardwareSnapshot.Page.GOVERNOR,HardwareSnapshot.Page.ADVANCED}[cpuPage];
+        if (selected==SYSTEM) return new HardwareSnapshot.Page[]{
+                HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.ZRAM,HardwareSnapshot.Page.STORAGE}[systemPage];
+        return selected==GPU?HardwareSnapshot.Page.GPU:null;
+    }
+
+    private void requestActivePage() {
+        // Post outside LiveData dispatch; resolve the active page at execution time.
+        content.post(()->{
+            if (!isFinishing() && !isDestroyed())
+                rootController.ensurePage(activeDiscoveryPage(),false);
+        });
+    }
+
     private void openPage() {
         int target=pageKey();
         RootController.State current=rootController.state().getValue();
@@ -372,6 +390,7 @@ public final class MainActivity extends AppCompatActivity {
             render();
             position=pageScrollPositions.getOrDefault(target,0);
         }
+        requestActivePage();
         final int generation=renderGeneration;
         scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
@@ -473,7 +492,10 @@ public final class MainActivity extends AppCompatActivity {
         if (state==null) return;
         RootController.State previous=previousState;
         previousState=state;
+        // Keep detached pages only while their bound immutable state matches.
         if (previous!=state) cachedTabs.clear();
+        if (!state.busy && state.detail.contains("Pending edits changed externally:"))
+            Toast.makeText(this,"Some pending values changed outside HYDRA. Review your edits.",Toast.LENGTH_LONG).show();
         boolean operation=isWriteDetail(state.detail);
         if (operation && !state.busy) {
             boolean completed=previous!=null && previous.busy;
@@ -498,6 +520,7 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         updateHeader(state);
+        if (!state.busy) requestActivePage();
     }
 
     private void disableContentButtons(View view) {
@@ -816,6 +839,20 @@ public final class MainActivity extends AppCompatActivity {
                     actions.addView(label(state.detail,13,R.color.hydra_muted,false));
                 choice(actions,state.connected?"Retry":"Connect to root",false,
                         state.connected?this::scanWithPendingWarning:rootController::connect);
+            }
+            return;
+        }
+        HardwareSnapshot.Page page=activeDiscoveryPage();
+        if (page!=null && !data.loaded(page)) {
+            LinearLayout actions=panel(state.busy?"Loading…":"Hardware");
+            if (state.busy) {
+                android.widget.ProgressBar progress=new android.widget.ProgressBar(this);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(32),dp(32));
+                lp.gravity=Gravity.CENTER_HORIZONTAL;
+                lp.topMargin=dp(12); lp.bottomMargin=dp(12);
+                actions.addView(progress,lp);
+            } else {
+                choice(actions,"Retry",false,()->rootController.ensurePage(page,true));
             }
             return;
         }
@@ -1691,16 +1728,19 @@ public final class MainActivity extends AppCompatActivity {
 
     private void renderDiagnostic() {
         RootController.State state = rootController.state().getValue();
-        if (state == null || state.snapshot == null) return;
+        if (state == null || !state.connected) return;
         LinearLayout body = panel("Hardware diagnostics");
-        choice(body, "Copy diagnostics", false, () -> {
+        if (state.snapshot==null || state.snapshot.capturedAtMillis==0 || state.snapshot.partial)
+            choice(body,"Collect full diagnostics",false,this::scanWithPendingWarning).setEnabled(!state.busy);
+        if (state.snapshot==null || state.snapshot.pageReadMillis.isEmpty()) return;
+        choice(body, state.snapshot.partial?"Copy cached diagnostics":"Copy diagnostics", false, () -> {
             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (clipboard != null) {
                 clipboard.setPrimaryClip(ClipData.newPlainText("HYDRA diagnostics", diagnostic(state.snapshot)));
                 Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show();
             }
         });
-        choice(body, "Export TXT", false, () -> {
+        choice(body, state.snapshot.partial?"Export cached TXT":"Export TXT", false, () -> {
             pendingDiagnostic = diagnostic(state.snapshot);
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -1785,7 +1825,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.5.14-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.15-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

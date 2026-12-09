@@ -584,6 +584,54 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
+            String expected,String requested) {
+        State current=state.getValue();
+        if (current==null || current.busy || !current.connected || worker.isShutdown()
+                || snapshot==null || current.snapshot!=snapshot || !GovernorTunableTransaction.supported(path)
+                || !GovernorTunableTransaction.valid(setting,expected) || !GovernorTunableTransaction.valid(setting,requested)
+                || expected.equals(requested)) return false;
+        HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+        if (d==null || !expected.equals(d.value(setting.node))
+                || !GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)) return false;
+        String prefix="WALT / "+path+" / "+setting.node+": ";
+        state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        worker.execute(() -> {
+            try {
+                SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested);
+                String detail=prefix+result.status+" — "+result.detail;
+                android.util.Log.i("HydraWaltWrite",detail);
+                RootSession.Result refreshed=session.scan();
+                boolean connected=refreshed.status==RootSession.Status.CONNECTED;
+                HardwareSnapshot next=refreshed.snapshot;
+                reconcileHistory(next);
+                if (next==null) detail+="\nRefresh failed: "+refreshed.detail;
+                if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
+                    HardwareSnapshot.Device group=CpusetTransaction.find(next,path);
+                    if (group==null || !requested.equals(group.value(setting.node)))
+                        detail+="\nTunable changed after verification.";
+                    for (HardwareSnapshot.Device previous:snapshot.scheduling) {
+                        if (path.equals(previous.path) || !GovernorTunableTransaction.supported(previous.path)
+                                || !previous.fields.containsKey(setting.node)) continue;
+                        HardwareSnapshot.Device after=CpusetTransaction.find(next,previous.path);
+                        if (after==null || !previous.value(setting.node).equals(after.value(setting.node)))
+                            detail+="\nAnother policy changed or became unavailable: "+previous.path;
+                    }
+                }
+                if (result.status==CpuLimitTransaction.Status.UNCERTAIN) {
+                    next=null;
+                    detail+="\nScan manually before making another change.";
+                }
+                android.util.Log.i("HydraWaltWrite",detail);
+                state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

@@ -3,7 +3,11 @@ package com.hydra.kernelmanager.profiles;
 
 import android.app.*;
 import android.content.*;
-import android.os.*;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import java.lang.Process;
 import android.util.Log;
 import com.hydra.kernelmanager.HydraApplication;
 import com.hydra.kernelmanager.MainActivity;

@@ -1060,7 +1060,7 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraWaltWrite",detail);
-                RootSession.Result refreshed=session.refresh(snapshot,"WALT",null);
+                RootSession.Result refreshed=session.refresh(snapshot,"WALT_TUNABLE",null);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));

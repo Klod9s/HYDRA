@@ -139,13 +139,29 @@ public final class DiscoveryCommands {
     /** Only fixed scopes or strictly validated block queue paths are accepted. */
     public static String[] refreshBatches(String scope,String path) {
         switch (scope) {
-            case "CPU": return new String[]{CPU};
+            case "CPU":
+                if (path==null || !path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})"))
+                    throw new IllegalArgumentException("Unsupported CPU policy");
+                return new String[]{CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
+                        "for p in '"+path+"'; do ")};
             case "WALT": return new String[]{CPU,SCHED_POLICIES};
-            case "GPU": return new String[]{GPU};
+            case "GPU": return new String[]{GPU.substring(0,GPU.indexOf("for p in /sys/class/devfreq/*; do "))+":"};
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};
-            case "CPUSET": return new String[]{TOPOLOGY_REFRESH,groupBatch("/dev/cpuset"),CPUSET_ACCESS};
-            case "UCLAMP": return new String[]{groupBatch("/dev/cpuctl"),UCLAMP_ACCESS};
+            case "CPUSET":
+                if (path==null || !path.matches("/dev/cpuset/(top-app|foreground|background|system-background)"))
+                    throw new IllegalArgumentException("Unsupported cpuset");
+                return new String[]{TOPOLOGY_REFRESH+"; "+SCHED_HELPERS+
+                        "sched_fields /dev/cpuset "+GROUP_FIELDS+"; sched_fields '"+path+"' "+GROUP_FIELDS+"; "+
+                        CPUSET_ACCESS.replace("for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background; do ",
+                                "for dir in '"+path+"'; do ")};
+            case "UCLAMP":
+                if (path==null || !path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)"))
+                    throw new IllegalArgumentException("Unsupported clamp group");
+                return new String[]{SCHED_HELPERS+
+                        "sched_fields /dev/cpuctl "+GROUP_FIELDS+"; sched_fields '"+path+"' "+GROUP_FIELDS+"; "+
+                        UCLAMP_ACCESS.replace("for dir in /dev/cpuctl/top-app /dev/cpuctl/foreground /dev/cpuctl/background /dev/cpuctl/system-background; do ",
+                                "for dir in '"+path+"'; do ")};
             case "IO":
                 if (path==null || !path.matches("/sys/block/(sd[a-z]+|mmcblk[0-9]+|nvme[0-9]+n[0-9]+|vd[a-z]+)/queue"))
                     throw new IllegalArgumentException("Unsupported queue");

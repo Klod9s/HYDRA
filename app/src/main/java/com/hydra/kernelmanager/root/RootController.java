@@ -38,13 +38,175 @@ public final class RootController extends ViewModel {
 
     public LiveData<State> state() { return state; }
 
+    @FunctionalInterface public interface BatchAction {
+        boolean run(RootController controller,HardwareSnapshot snapshot);
+    }
+    public static final class BatchItem {
+        public final String key,description;
+        private final BatchAction action;
+        public BatchItem(String key,String description,BatchAction action) {
+            this.key=key; this.description=description; this.action=action;
+        }
+    }
+    private final java.util.LinkedHashMap<String,BatchItem> staged=new java.util.LinkedHashMap<>();
+    private HardwareSnapshot stagedSnapshot;
+    private boolean staging;
+    private volatile boolean batchRunning;
+    private boolean dispatching;
+    private State stepState;
+    private java.util.List<BatchItem> batchItems;
+    private int batchIndex, batchApplied;
+    private StringBuilder batchLog;
+    private final android.os.Handler mainHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private State currentState() { return dispatching?stepState:state.getValue(); }
+    private void beginStep(State value) {
+        if (dispatching) stepState=value; else state.setValue(value);
+    }
+    private void publish(State value) {
+        if (batchRunning) mainHandler.post(()->advanceBatch(value));
+        else state.postValue(value);
+    }
+    public boolean isStaging() { return staging; }
+    public void setStaging(boolean enabled) { staging=enabled; }
+    public java.util.List<BatchItem> stagedItems() {
+        State current=state.getValue();
+        if (current==null || current.snapshot!=stagedSnapshot) { staged.clear(); stagedSnapshot=null; }
+        return new java.util.ArrayList<>(staged.values());
+    }
+    public boolean stage(HardwareSnapshot snapshot,BatchItem item) {
+        State current=state.getValue();
+        if (current==null || current.busy || !current.connected || snapshot==null
+                || current.snapshot!=snapshot || item==null || !staging) return false;
+        stagedItems();
+        if (!staged.containsKey(item.key) && staged.size()>=64) return false;
+        stagedSnapshot=snapshot;
+        staged.put(item.key,item);
+        return true;
+    }
+    public void clearStaged() { staged.clear(); stagedSnapshot=null; staging=false; }
+    public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
+        State current=state.getValue();
+        if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
+                || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
+        java.util.HashSet<String> keys=new java.util.HashSet<>();
+        for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
+        batchItems=new java.util.ArrayList<>(items);
+        batchIndex=0; batchApplied=0; batchLog=new StringBuilder();
+        clearStaged();
+        batchRunning=true;
+        state.setValue(new State("Applying…","Batch / Validating selected settings…",true,true,snapshot));
+        dispatchBatch(current);
+        return true;
+    }
+    private void dispatchBatch(State current) {
+        if (batchIndex>=batchItems.size()) { finishBatch(current,true); return; }
+        BatchItem item=batchItems.get(batchIndex);
+        boolean accepted=false;
+        stepState=current;
+        dispatching=true;
+        try { accepted=item.action.run(this,current.snapshot); }
+        catch (RuntimeException e) { batchLog.append("Dispatch error: ").append(e.getClass().getSimpleName()).append('\n'); }
+        finally { dispatching=false; stepState=null; }
+        if (!accepted) {
+            batchLog.append(item.description).append("\nNot started: stale or incompatible setting.\n");
+            finishBatch(current,false);
+        }
+    }
+    private void advanceBatch(State completed) {
+        if (!batchRunning) return;
+        BatchItem item=batchItems.get(batchIndex);
+        batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
+        String detail=completed.detail;
+        // Individual transaction verification and refresh are unchanged in UI6.2.
+        boolean success=completed.connected && completed.snapshot!=null && detail.contains(": APPLIED — ")
+                && !detail.contains("Refresh failed") && !detail.contains("after verification")
+                && !detail.contains("Another policy changed") && !detail.contains("no longer present")
+                && !detail.contains("became unavailable");
+        if (!success) { finishBatch(completed,false); return; }
+        batchApplied++; batchIndex++;
+        dispatchBatch(completed);
+    }
+    private void finishBatch(State current,boolean success) {
+        int count=batchItems.size();
+        String detail="Batch / "+(success?"APPLIED":"STOPPED")+" — "+batchApplied+"/"+count
+                +" settings verified. "+(success?"":"Review logs; remaining settings were not attempted. No automatic rollback.")
+                +"\n\n"+batchLog;
+        batchRunning=false; batchItems=null; batchLog=null;
+        state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
+    }
+
+    /** Build a review list only from currently eligible, session-owned originals. */
+    public java.util.List<BatchItem> restoreCandidates(HardwareSnapshot snapshot) {
+        java.util.List<BatchItem> out=new java.util.ArrayList<>();
+        State current=state.getValue();
+        if (current==null || current.busy || !current.connected || snapshot==null || current.snapshot!=snapshot) return out;
+        for (HardwareSnapshot.Device d:snapshot.cpu) {
+            String prefix="/sys/devices/system/cpu/cpufreq/policy";
+            if (!d.path.startsWith(prefix)) continue;
+            final int policy;
+            try { policy=Integer.parseInt(d.path.substring(prefix.length())); } catch(NumberFormatException e) { continue; }
+            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
+                CpuRestoreHistory.Entry e=originalCpuValue(policy,field);
+                String node=field==CpuRestoreHistory.Field.MIN?"scaling_min_freq":field==CpuRestoreHistory.Field.MAX?"scaling_max_freq":"scaling_governor";
+                if (e==null || !e.canRestore(d.value(node))) continue;
+                boolean valid;
+                if (field==CpuRestoreHistory.Field.GOVERNOR)
+                    valid=CpuGovernorTransaction.available(d.value("scaling_available_governors")).contains(e.original);
+                else {
+                    try { valid=com.hydra.kernelmanager.hardware.CpuFrequencyChoices.from(d,
+                            field==CpuRestoreHistory.Field.MIN?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX)
+                            .values.contains(Long.parseLong(e.original)); }
+                    catch(NumberFormatException ex) { valid=false; }
+                }
+                if (valid) out.add(new BatchItem(d.path+"/"+node,"CPU policy "+policy+" / "+field+"\n"+e.lastApplied+" → "+e.original,
+                        (c,s)->c.restoreCpuValue(s,policy,field,e)));
+            }
+        }
+        for (HardwareSnapshot.Device d:snapshot.gpu) {
+            if (!GpuLimitTransaction.PATH.equals(d.path)) continue;
+            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
+                CpuRestoreHistory.Entry e=originalGpuValue(field);
+                if (!GpuRestoreHistory.eligible(d,field,e)) continue;
+                // Frequency restores requiring a KGSL ceiling advisory remain individual operations.
+                if (field!=CpuRestoreHistory.Field.GOVERNOR) {
+                    HardwareSnapshot.Device kgsl=null;
+                    for (HardwareSnapshot.Device x:snapshot.gpu)
+                        if ("/sys/class/kgsl/kgsl-3d0".equals(x.path)) kgsl=x;
+                    long ceiling=GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(d));
+                    try { if (ceiling<=0 || Long.parseLong(e.original)>ceiling) continue; }
+                    catch(NumberFormatException ex) { continue; }
+                }
+                out.add(new BatchItem(d.path+"/"+GpuRestoreHistory.node(field),"GPU / "+field+"\n"+e.lastApplied+" → "+e.original,
+                        (c,s)->c.restoreGpuValue(s,field,e)));
+            }
+        }
+        java.util.List<HardwareSnapshot.Device> system=new java.util.ArrayList<>(snapshot.memory);
+        system.addAll(snapshot.storage);
+        for (HardwareSnapshot.Device d:system)
+            for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) {
+                CpuRestoreHistory.Entry e=originalSystemValue(d.path,setting);
+                if (SystemRestoreHistory.eligible(d,setting,e))
+                    out.add(new BatchItem(d.path+"/"+setting.node,d.path+" / "+setting.node+"\n"+e.lastApplied+" → "+e.original,
+                            (c,s)->c.restoreSystemValue(s,d.path,setting,e)));
+            }
+        for (HardwareSnapshot.Device d:snapshot.scheduling)
+            for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
+                CpuRestoreHistory.Entry e=originalSchedulingValue(d.path,field);
+                if (SchedulingRestoreHistory.eligible(snapshot,d,field,e))
+                    out.add(new BatchItem(d.path+"/"+field.node,d.path+" / "+field.node+"\n"+e.lastApplied+" → "+e.original,
+                            (c,s)->c.restoreSchedulingValue(s,d.path,field,e)));
+            }
+        return out;
+    }
+
     public CpuRestoreHistory.Entry originalCpuValue(int policy, CpuRestoreHistory.Field field) {
         return restoreHistory.get(policy, field);
     }
 
     public boolean restoreCpuValue(HardwareSnapshot snapshot, int policy, CpuRestoreHistory.Field field,
             CpuRestoreHistory.Entry expectedEntry) {
-        State current = state.getValue();
+        State current = currentState();
         CpuRestoreHistory.Entry entry = restoreHistory.get(policy, field);
         if (entry == null || entry != expectedEntry || entry.uncertain || current == null ||
                 current.snapshot != snapshot || snapshot == null || !current.connected || current.busy) return false;
@@ -71,13 +233,13 @@ public final class RootController extends ViewModel {
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
         CpuRestoreHistory.Field field = limit == CpuLimitTransaction.Limit.MIN ?
                 CpuRestoreHistory.Field.MIN : CpuRestoreHistory.Field.MAX;
         String prefix = "CPU policy" + policy + " / " + limit.name() + ": ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
@@ -110,12 +272,12 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 restoreHistory.invalidate(policy, field);
                 session.close();
-                state.postValue(new State("Root error", prefix +
+                publish(new State("Root error", prefix +
                         "Outcome unknown: " + e.getClass().getSimpleName() +
                         ". Reconnect and scan before further changes.", false, false));
             }
@@ -124,11 +286,11 @@ public final class RootController extends ViewModel {
     }
 
     public boolean applyCpuGovernor(HardwareSnapshot expectedSnapshot, int policy, String expected, String requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
         String prefix = "CPU policy" + policy + " / Governor: ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 CpuGovernorTransaction.Result result = session.cpuGovernor(policy, expected, requested);
@@ -157,12 +319,12 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 restoreHistory.invalidate(policy, CpuRestoreHistory.Field.GOVERNOR);
                 session.close();
-                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                publish(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
             }
         });
@@ -175,7 +337,7 @@ public final class RootController extends ViewModel {
 
     public boolean restoreGpuValue(HardwareSnapshot snapshot, CpuRestoreHistory.Field field,
             CpuRestoreHistory.Entry expectedEntry) {
-        State current = state.getValue();
+        State current = currentState();
         if (field == null || current == null || !current.connected || current.busy ||
                 snapshot == null || current.snapshot != snapshot || worker.isShutdown()) return false;
         CpuRestoreHistory.Entry entry = gpuRestoreHistory.get(field);
@@ -195,7 +357,7 @@ public final class RootController extends ViewModel {
 
     public boolean applyGpuLimit(HardwareSnapshot expectedSnapshot, GpuLimitTransaction.Limit limit,
             long expected, long requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (limit == null || current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
         boolean eligible = false;
@@ -209,7 +371,7 @@ public final class RootController extends ViewModel {
         }
         if (!eligible) return false;
         String prefix = "GPU KGSL / " + limit.name() + ": ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 GpuLimitTransaction.Result result = session.gpuLimit(limit, expected, requested, false);
@@ -238,12 +400,12 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 gpuRestoreHistory.invalidate(GpuRestoreHistory.field(limit));
                 session.close();
-                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                publish(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
             }
         });
@@ -251,7 +413,7 @@ public final class RootController extends ViewModel {
     }
 
     public boolean applyGpuGovernor(HardwareSnapshot expectedSnapshot, String expected, String requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot
                 || !CpuGovernorTransaction.validName(expected) || !CpuGovernorTransaction.validName(requested)
@@ -266,7 +428,7 @@ public final class RootController extends ViewModel {
         }
         if (!eligible) return false;
         String prefix = "GPU KGSL / Governor: ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 CpuGovernorTransaction.Result result = session.gpuGovernor(expected, requested);
@@ -295,12 +457,12 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected",
+                publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 gpuRestoreHistory.invalidate(CpuRestoreHistory.Field.GOVERNOR);
                 session.close();
-                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                publish(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
             }
         });
@@ -314,7 +476,7 @@ public final class RootController extends ViewModel {
 
     public boolean restoreSystemValue(HardwareSnapshot snapshot, String base, SystemTuningTransaction.Setting setting,
             CpuRestoreHistory.Entry expectedEntry) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot == null || current.snapshot != snapshot || !SystemTuningTransaction.validBase(setting, base))
             return false;
@@ -328,7 +490,7 @@ public final class RootController extends ViewModel {
 
     public boolean applyMemorySetting(HardwareSnapshot expectedSnapshot, SystemTuningTransaction.Setting setting,
             String expected, String requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (setting == null || setting.storage || current == null || current.busy || !current.connected
                 || worker.isShutdown() || current.snapshot == null || current.snapshot != expectedSnapshot
                 || !SystemTuningTransaction.validValue(setting, expected)
@@ -344,7 +506,7 @@ public final class RootController extends ViewModel {
         }
         if (!eligible) return false;
         String prefix = "Memory / " + setting.node + ": ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result = session.systemTuning(
@@ -376,11 +538,11 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
+                publish(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 systemRestoreHistory.invalidateAffected(SystemTuningTransaction.VM, setting);
                 session.close();
-                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                publish(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
             }
         });
@@ -394,7 +556,7 @@ public final class RootController extends ViewModel {
 
     private boolean applyStorageSetting(HardwareSnapshot expectedSnapshot, String queue,
             SystemTuningTransaction.Setting setting, String expected, String requested, boolean restoring) {
-        State current = state.getValue();
+        State current = currentState();
         if (setting == null || !setting.storage || !SystemTuningTransaction.supportedQueue(queue)
                 || current == null || current.busy || !current.connected || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot
@@ -413,7 +575,7 @@ public final class RootController extends ViewModel {
         }
         if (!eligible) return false;
         String prefix = "Storage / " + queue + " / " + setting.node + ": ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result = session.systemTuning(queue, setting, expected, requested, false);
@@ -441,11 +603,11 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
+                publish(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 systemRestoreHistory.invalidateAffected(queue, setting);
                 session.close();
-                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                publish(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
             }
         });
@@ -454,7 +616,7 @@ public final class RootController extends ViewModel {
 
     public boolean configureZram(HardwareSnapshot expectedSnapshot, String path,
             ZramTransaction.Setting setting, String expected, String requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || current.busy || !current.connected || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot
                 || !ZramTransaction.validPath(path) || !ZramTransaction.validRequest(setting, requested)
@@ -469,7 +631,7 @@ public final class RootController extends ViewModel {
         }
         if (!eligible) return false;
         String prefix = "ZRAM / " + path + " / " + setting.node + ": ";
-        state.setValue(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
+        beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result = session.configureZram(path, setting, expected, requested);
@@ -492,10 +654,10 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
-                state.postValue(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
+                publish(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
                 session.close();
-                state.postValue(new State("Root error", prefix + "Outcome unknown: "
+                publish(new State("Root error", prefix + "Outcome unknown: "
                         + e.getClass().getSimpleName() + ". Reconnect and scan before further changes.", false, false));
             }
         });
@@ -508,7 +670,7 @@ public final class RootController extends ViewModel {
 
     public boolean restoreSchedulingValue(HardwareSnapshot snapshot,String path,SchedulingRestoreHistory.Field field,
             CpuRestoreHistory.Entry expectedEntry) {
-        State current=state.getValue();
+        State current=currentState();
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !SchedulingRestoreHistory.supported(path,field))
             return false;
@@ -525,7 +687,7 @@ public final class RootController extends ViewModel {
     }
 
     public boolean applyCpuset(HardwareSnapshot snapshot, String path, String expected, String requested) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot == null || current.snapshot != snapshot || !CpusetTransaction.supported(path)
                 || !CpusetTransaction.validMask(expected) || expected.equals(requested)) return false;
@@ -534,7 +696,7 @@ public final class RootController extends ViewModel {
         if (group == null || !expected.equals(CpusetTransaction.normalize(group.value("cpus")))
                 || !CpusetTransaction.permits(path,allowed,requested)) return false;
         String prefix = "Cpuset / " + path + ": ";
-        state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed);
@@ -556,11 +718,11 @@ public final class RootController extends ViewModel {
                     next = null;
                     detail += "\nScan manually before making another change.";
                 }
-                state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
                 schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.CPUSET);
                 session.close();
-                state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+                publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
             }
         });
         return true;
@@ -573,7 +735,7 @@ public final class RootController extends ViewModel {
 
     private boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
             String expected,String companion,String requested,boolean restoring) {
-        State current=state.getValue();
+        State current=currentState();
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !UclampTransaction.supported(path)
                 || !UclampTransaction.permits(setting,expected,companion,requested) || expected.equals(requested)) return false;
@@ -585,7 +747,7 @@ public final class RootController extends ViewModel {
                 || !(UclampTransaction.choices(d,setting).contains(requested)
                         || (restoring && !UclampTransaction.choices(d,setting).isEmpty()))) return false;
         String prefix="Uclamp / "+path+" / "+setting.node+": ";
-        state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested);
@@ -609,11 +771,11 @@ public final class RootController extends ViewModel {
                     next=null;
                     detail+="\nScan manually before making another change.";
                 }
-                state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
                 schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                 session.close();
-                state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+                publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
             }
         });
         return true;
@@ -626,7 +788,7 @@ public final class RootController extends ViewModel {
 
     private boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
             String expected,String requested,boolean restoring) {
-        State current=state.getValue();
+        State current=currentState();
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !GovernorTunableTransaction.supported(path)
                 || !GovernorTunableTransaction.valid(setting,expected) || !GovernorTunableTransaction.valid(setting,requested)
@@ -637,7 +799,7 @@ public final class RootController extends ViewModel {
                         || (restoring && setting!=GovernorTunableTransaction.Setting.HISPEED_FREQ
                             && !GovernorTunableTransaction.choices(snapshot,d,setting).isEmpty()))) return false;
         String prefix="WALT / "+path+" / "+setting.node+": ";
-        state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested);
@@ -669,11 +831,11 @@ public final class RootController extends ViewModel {
                     detail+="\nScan manually before making another change.";
                 }
                 android.util.Log.i("HydraWaltWrite",detail);
-                state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
                 schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                 session.close();
-                state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+                publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
             }
         });
         return true;
@@ -710,17 +872,17 @@ public final class RootController extends ViewModel {
     }
 
     private void submit(String title, Operation operation, boolean retainPreviousSnapshot) {
-        State current = state.getValue();
+        State current = currentState();
         if (current == null || current.busy || worker.isShutdown()) return;
         state.setValue(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
         worker.execute(() -> {
             try {
                 RootSession.Result result = operation.run();
                 reconcileHistory(result.snapshot);
-                state.postValue(toState(result, retainPreviousSnapshot ? current.snapshot : null));
+                publish(toState(result, retainPreviousSnapshot ? current.snapshot : null));
             } catch (RuntimeException e) {
                 session.close();
-                state.postValue(new State("Root error", e.getClass().getSimpleName(), false, false));
+                publish(new State("Root error", e.getClass().getSimpleName(), false, false));
             }
         });
     }

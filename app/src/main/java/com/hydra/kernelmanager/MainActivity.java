@@ -23,6 +23,7 @@ import com.hydra.kernelmanager.root.SystemTuningTransaction;
 import com.hydra.kernelmanager.root.SystemRestoreHistory;
 import com.hydra.kernelmanager.root.ZramTransaction;
 import com.hydra.kernelmanager.root.CpusetTransaction;
+import com.hydra.kernelmanager.root.UclampTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -168,7 +169,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K5.2 / 0.5.1-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K5.3 / 0.5.2-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -650,7 +651,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showScheduling(HardwareSnapshot data) {
         LinearLayout summary = panel("CPU scheduling");
-        summary.addView(label("Manual cpuset selection for supported leaf groups. Other scheduler settings are read-only. "
+        summary.addView(label("Manual cpuset and utilization clamp controls for supported leaf groups. Other scheduler settings are read-only. "
                 + "Configured and effective CPU lists can differ. Missing nodes stay unavailable.",
                 13, R.color.hydra_muted, false));
         metric(summary, "Discovered interfaces", Integer.toString(data.scheduling.size()));
@@ -675,7 +676,63 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body, key, cpuMask ? SchedulingPresentation.cpuSummary(value) : value);
             }
             if (CpusetTransaction.supported(d.path)) addCpusetControl(body,data,d);
+            if (UclampTransaction.supported(d.path)) addUclampControls(body,data,d);
         }
+    }
+
+    private void addUclampControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device group) {
+        RootController.State state=rootController.state().getValue();
+        for (UclampTransaction.Setting setting:UclampTransaction.Setting.values()) {
+            UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
+                    ? UclampTransaction.Setting.MAX : UclampTransaction.Setting.MIN;
+            String expected=UclampTransaction.normalize(setting,group.value(setting.node));
+            String companion=UclampTransaction.normalize(other,group.value(other.node));
+            List<String> choices=UclampTransaction.choices(group,setting);
+            String name=setting==UclampTransaction.Setting.MIN?"Minimum utilization":"Maximum utilization";
+            MaterialButton edit=choice(body,name+"  •  "+UclampTransaction.display(setting,expected),false,
+                    () -> selectUclamp(snapshot,group.path,setting,name,expected,companion,choices));
+            edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
+                    && choices.size()>1 && choices.contains(expected));
+        }
+        body.addView(label("Group-wide scheduling hints, not actual CPU usage or hard frequency limits. "
+                +"Parent clamps and kernel policy can constrain the effective result. Record originals before editing.",
+                13,R.color.hydra_muted,false));
+        if (state!=null && state.detail.startsWith("Uclamp / "+group.path+" / "))
+            body.addView(label(state.detail,13,R.color.hydra_muted,false));
+    }
+
+    private void selectUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
+            String name,String expected,String companion,List<String> choices) {
+        int index=choices.indexOf(expected);
+        if (index<0 || choices.size()<2) return;
+        String[] options=new String[choices.size()];
+        for (int i=0;i<options.length;i++) options[i]=UclampTransaction.display(setting,choices.get(i));
+        final int[] selected={index};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(basename(path)+" — "+name)
+                .setSingleChoiceItems(options,index,(d,which)->{
+                    selected[0]=which;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which!=index);
+                })
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Continue",(d,which)->{
+                    String requested=choices.get(selected[0]);
+                    if (!UclampTransaction.permits(setting,expected,companion,requested) || expected.equals(requested)) return;
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Apply utilization clamp?")
+                            .setMessage(path+"/"+setting.node+"\n"+UclampTransaction.display(setting,expected)
+                                    +" → "+UclampTransaction.display(setting,requested)
+                                    +"\nThis affects tasks in the group and may change responsiveness or power use.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Apply",(confirm,button)->{
+                                if (!rootController.applyUclamp(snapshot,path,setting,expected,companion,requested))
+                                    Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                            }).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        if (dialog.getListView()!=null) dialog.getListView().setSelection(index);
     }
 
     private void addCpusetControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device group) {

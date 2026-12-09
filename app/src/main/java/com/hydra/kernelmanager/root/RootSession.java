@@ -113,7 +113,15 @@ public final class RootSession implements AutoCloseable {
             Reply system = execute(DiscoveryCommands.SYSTEM, 5000);
             if (cpu.code != 0 || gpu.code != 0 || system.code != 0)
                 return new Result(Status.CONNECTED, "Scan failed; scan again before editing.");
-            HardwareSnapshot snapshot = HardwareSnapshot.parse(cpu.output, gpu.output, system.output);
+            java.util.List<String> outputs = new java.util.ArrayList<>();
+            outputs.add(cpu.output); outputs.add(gpu.output); outputs.add(system.output);
+            for (String command : DiscoveryCommands.schedulingBatches()) {
+                Reply scheduling = execute(command, 5000);
+                if (scheduling.code != 0)
+                    return new Result(Status.CONNECTED, "Scheduling scan failed; scan again before editing.");
+                outputs.add(scheduling.output);
+            }
+            HardwareSnapshot snapshot = HardwareSnapshot.parse(outputs.toArray(new String[0]));
             return new Result(Status.CONNECTED, "Hardware scan complete.", snapshot);
         } catch (Failure e) {
             return fail(e);

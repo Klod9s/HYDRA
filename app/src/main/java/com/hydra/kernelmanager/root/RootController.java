@@ -50,7 +50,6 @@ public final class RootController extends ViewModel {
     }
     private final java.util.LinkedHashMap<String,BatchItem> staged=new java.util.LinkedHashMap<>();
     private HardwareSnapshot stagedSnapshot;
-    private boolean staging;
     private volatile boolean batchRunning;
     private boolean dispatching;
     private State stepState;
@@ -67,8 +66,6 @@ public final class RootController extends ViewModel {
         if (batchRunning) mainHandler.post(()->advanceBatch(value));
         else state.postValue(value);
     }
-    public boolean isStaging() { return staging; }
-    public void setStaging(boolean enabled) { staging=enabled; }
     public java.util.List<BatchItem> stagedItems() {
         State current=state.getValue();
         if (current==null || current.snapshot!=stagedSnapshot) { staged.clear(); stagedSnapshot=null; }
@@ -77,14 +74,26 @@ public final class RootController extends ViewModel {
     public boolean stage(HardwareSnapshot snapshot,BatchItem item) {
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || snapshot==null
-                || current.snapshot!=snapshot || item==null || !staging) return false;
+                || current.snapshot!=snapshot || item==null) return false;
         stagedItems();
         if (!staged.containsKey(item.key) && staged.size()>=64) return false;
         stagedSnapshot=snapshot;
         staged.put(item.key,item);
         return true;
     }
-    public void clearStaged() { staged.clear(); stagedSnapshot=null; staging=false; }
+    public void clearStaged() { staged.clear(); stagedSnapshot=null; }
+    public String pendingValue(String key) {
+        stagedItems();
+        BatchItem item=staged.get(key);
+        return item==null?null:item.requested;
+    }
+    public boolean removePending(HardwareSnapshot snapshot,String key) {
+        State current=state.getValue();
+        if (current==null || current.busy || !current.connected || current.snapshot!=snapshot || snapshot==null) return false;
+        stagedItems();
+        staged.remove(key);
+        return true;
+    }
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()

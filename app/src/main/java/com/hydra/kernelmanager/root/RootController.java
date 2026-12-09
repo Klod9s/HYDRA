@@ -541,6 +541,49 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested) {
+        State current=state.getValue();
+        if (current==null || current.busy || !current.connected || worker.isShutdown()
+                || snapshot==null || current.snapshot!=snapshot || !UclampTransaction.supported(path)
+                || !UclampTransaction.permits(setting,expected,companion,requested) || expected.equals(requested)) return false;
+        HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+        UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
+                ? UclampTransaction.Setting.MAX : UclampTransaction.Setting.MIN;
+        if (d==null || !expected.equals(UclampTransaction.normalize(setting,d.value(setting.node)))
+                || !companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
+                || !UclampTransaction.choices(d,setting).contains(requested)) return false;
+        String prefix="Uclamp / "+path+" / "+setting.node+": ";
+        state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        worker.execute(() -> {
+            try {
+                SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested);
+                String detail=prefix+result.status+" — "+result.detail;
+                android.util.Log.i("HydraUclampWrite",detail);
+                RootSession.Result refreshed=session.scan();
+                boolean connected=refreshed.status==RootSession.Status.CONNECTED;
+                HardwareSnapshot next=refreshed.snapshot;
+                reconcileHistory(next);
+                if (next==null) detail+="\nRefresh failed: "+refreshed.detail;
+                if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
+                    HardwareSnapshot.Device group=CpusetTransaction.find(next,path);
+                    if (group==null || !requested.equals(UclampTransaction.normalize(setting,group.value(setting.node)))
+                            || !companion.equals(UclampTransaction.normalize(other,group.value(other.node))))
+                        detail+="\nClamp state changed after verification.";
+                }
+                if (result.status==CpuLimitTransaction.Status.UNCERTAIN) {
+                    next=null;
+                    detail+="\nScan manually before making another change.";
+                }
+                state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
+            } catch (RuntimeException e) {
+                session.close();
+                state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+            }
+        });
+        return true;
+    }
+
     public void disconnect() {
         submit("Disconnecting…", () -> {
             session.close();

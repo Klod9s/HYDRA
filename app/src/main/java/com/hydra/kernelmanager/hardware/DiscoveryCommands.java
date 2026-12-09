@@ -104,7 +104,12 @@ public final class DiscoveryCommands {
             "/sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil; do [ -d \"$dir\" ] || continue; " +
             "sched_fields \"$dir\" rate_limit_us up_rate_limit_us down_rate_limit_us hispeed_freq " +
             "hispeed_load target_loads pl rtg_boost_freq adaptive_low_freq adaptive_high_freq " +
-            "adaptive_level_1 adaptive_level_2; count=$((count+1)); [ \"$count\" -lt 12 ] || break; done; :";
+            "adaptive_level_1 adaptive_level_2; " +
+            "case \"$dir\" in */policy[0-9]*/walt) " +
+            "for k in hispeed_freq hispeed_load up_rate_limit_us down_rate_limit_us; do " +
+            "[ -f \"$dir/$k\" ] || continue; if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit SCHED \"$dir\" \"$k\"_writable \"$v\"; done;; esac; " +
+            "count=$((count+1)); [ \"$count\" -lt 12 ] || break; done; :";
 
     private static final String CPUSET_ACCESS = SCHED_HELPERS +
             "for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background; do " +

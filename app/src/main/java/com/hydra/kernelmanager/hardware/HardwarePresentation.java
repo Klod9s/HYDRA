@@ -88,6 +88,7 @@ public final class HardwarePresentation {
         append(out, "GPU", snapshot.gpu);
         append(out, "MEMORY", snapshot.memory);
         append(out, "STORAGE", snapshot.storage);
+        append(out, "SCHEDULING", snapshot.scheduling);
         return out.toString();
     }
 

@@ -586,6 +586,54 @@ public final class RootSession implements AutoCloseable {
         return clean.length() <= 800 ? clean : clean.substring(0, 800) + "…";
     }
 
+    /** Final batch check: read only reviewed targets and their required companion nodes. */
+    synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected) {
+        if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>256)
+            return new Result(Status.CONNECTED,"Invalid final batch verification request.");
+        if (process==null || !process.isAlive()) {
+            close(); return new Result(Status.DISCONNECTED,"Root disconnected during batch.");
+        }
+        Result verified=verify(commandMs);
+        if (verified.status!=Status.CONNECTED) return verified;
+        long start=System.nanoTime(), commands=commandCount;
+        java.util.List<String> keys=new java.util.ArrayList<>(expected.keySet());
+        try {
+            for (int i=0;i<keys.size();i+=16) {
+                String[] paths=keys.subList(i,Math.min(i+16,keys.size())).toArray(new String[0]);
+                String[] values=readTransactionNodes(paths);
+                for (int j=0;j<paths.length;j++) {
+                    String actual=canonicalBatchValue(paths[j],values[j]);
+                    if (!java.util.Objects.equals(expected.get(paths[j]),actual))
+                        return new Result(Status.CONNECTED,"Final batch verification mismatch: "+paths[j]
+                                +" expected="+expected.get(paths[j])+" observed="+actual+". Scan hardware before editing.");
+                }
+            }
+            return new Result(Status.CONNECTED,"Final batch read-back: "+keys.size()+" nodes, "
+                    +TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",snapshot);
+        } catch (IOException | RuntimeException e) {
+            boolean connected=process!=null && process.isAlive();
+            return new Result(connected?Status.CONNECTED:Status.DISCONNECTED,"Final batch verification failed: "+e.getMessage());
+        }
+    }
+
+    static String canonicalBatchValue(String path,String raw) {
+        if (path==null || raw==null) return null;
+        int split=path.lastIndexOf('/');
+        if (split<=0) return null;
+        String base=path.substring(0,split),node=path.substring(split+1);
+        if (CpusetTransaction.supported(base) && ("cpus".equals(node) || "effective_cpus".equals(node))) {
+            String mask=CpusetTransaction.normalize(raw);
+            return mask.isEmpty()?null:mask;
+        }
+        if (UclampTransaction.supported(base))
+            for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
+                if (setting.node.equals(node)) return UclampTransaction.normalize(setting,raw);
+        if (SystemTuningTransaction.supportedQueue(base) && "scheduler".equals(node))
+            return SystemTuningTransaction.scheduler(raw).current;
+        String value=raw.trim();
+        return value.isEmpty() || "Unavailable".equals(value)?null:value;
+    }
+
     /** One shell round trip per read phase, with strict positional framing. */
     private String[] readTransactionNodes(String... paths) throws IOException {
         if (paths==null || paths.length==0 || paths.length>16) throw new IOException("Invalid read batch.");

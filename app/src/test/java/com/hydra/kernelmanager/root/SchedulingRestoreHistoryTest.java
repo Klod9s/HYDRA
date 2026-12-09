@@ -144,6 +144,23 @@ public class SchedulingRestoreHistoryTest {
         assertFalse(h.get(WALT,UP_RATE).uncertain);
         assertFalse(h.get(TOP,CPUSET).uncertain);
     }
+    @Test public void transientSchedulingConflictsCannotRegainOwnershipOnMatchingScan() {
+        SchedulingRestoreHistory h=new SchedulingRestoreHistory();
+        h.record(TOP,CPUSET,applied("0-7","0-6"));
+        h.record(WALT,HISPEED_LOAD,applied("90","95"));
+        h.record(WALT,UP_RATE,applied("0","500"));
+        h.record(WALT2,UP_RATE,applied("0","500"));
+        h.record(CLAMP,UCLAMP_MIN,applied("0.00","10.00"));
+        h.record(TOP,CPUSET,new SystemTuningTransaction.Result(REJECTED,"","0-6","0-5","0-6",true));
+        h.record(WALT,HISPEED_LOAD,new SystemTuningTransaction.Result(REJECTED,"","95","90","95",true));
+        assertTrue(h.get(WALT,UP_RATE).uncertain);
+        assertFalse(h.get(WALT2,UP_RATE).uncertain);
+        h.observe(standard());
+        assertTrue(h.get(TOP,CPUSET).uncertain);
+        assertTrue(h.get(WALT,HISPEED_LOAD).uncertain);
+        assertTrue(h.get(WALT,UP_RATE).uncertain);
+        assertFalse(h.get(CLAMP,UCLAMP_MIN).uncertain);
+    }
     @Test public void missingNodesAndUnsupportedPathsAreNotRestorable() {
         SchedulingRestoreHistory h=new SchedulingRestoreHistory();
         h.record(ROOT,CPUSET,applied("0-7","0-6"));

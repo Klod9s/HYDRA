@@ -23,6 +23,23 @@ public final class SchedulingPresentation {
         return Collections.unmodifiableList(new ArrayList<>(cpus));
     }
 
+    /** cpufreq exposes related_cpus as whitespace-separated IDs; cpuset uses ranges. */
+    public static String policyCores(String raw) {
+        if (raw==null || raw.length()>8192) return "Unavailable";
+        String normalized=raw.trim().replaceAll("\\s*,\\s*",",").replaceAll("\\s+",",");
+        List<Integer> cpus=cpuList(normalized);
+        if (cpus.isEmpty()) return "Unavailable";
+        StringBuilder out=new StringBuilder();
+        for (int i=0;i<cpus.size();) {
+            int start=cpus.get(i),end=start;
+            while (++i<cpus.size() && cpus.get(i)==end+1) end=cpus.get(i);
+            if (out.length()>0) out.append(", ");
+            out.append(start);
+            if (end!=start) out.append("–").append(end);
+        }
+        return out.toString();
+    }
+
     public static String cpuSummary(String raw) {
         if ("<empty>".equals(raw)) return "Empty / inherited where applicable";
         List<Integer> cpus = cpuList(raw);

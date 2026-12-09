@@ -2,8 +2,6 @@
 package com.hydra.kernelmanager;
 
 import android.content.res.ColorStateList;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -82,10 +80,9 @@ public final class MainActivity extends AppCompatActivity {
     private String pendingDiagnostic;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
     private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
-    private MaterialButton groupsButton, logsButton;
+    private MaterialButton groupsButton;
     private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab;
     private LinearLayout floatingActions;
-    private String lastOperationDetail;
     private RootController.State previousState;
     private int renderGeneration;
     private static final class TabViews {
@@ -195,7 +192,6 @@ public final class MainActivity extends AppCompatActivity {
             systemPage=Math.max(0,Math.min(SYSTEM_PAGES.length-1,state.getInt("systemPage",0)));
             pendingDiagnostic = state.getString("pendingDiagnostic");
             pendingProfileExport=state.getString("pendingProfileExport");
-            lastOperationDetail = state.getString("lastOperationDetail");
             java.util.ArrayList<String> expanded = state.getStringArrayList("expandedDetails");
             if (expanded != null) expandedDetails.addAll(expanded);
         }
@@ -217,8 +213,15 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout brand = vertical();
         brand.addView(label("HYDRA", 26, R.color.hydra_primary, true));
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
-        groupsButton = headerAction(header, "Groups", "Open group navigation", this::showGroupNavigation);
-        logsButton = headerAction(header, "Logs ⌄", "Show last operation details", this::showOperationLog);
+        groupsButton = headerAction(header, "", "Open group navigation", this::showGroupNavigation);
+        groupsButton.setIconResource(R.drawable.ic_groups);
+        groupsButton.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        groupsButton.setIconSize(dp(22));
+        groupsButton.setIconPadding(0);
+        groupsButton.setGravity(Gravity.CENTER);
+        groupsButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        groupsButton.setMinWidth(dp(48));
+        groupsButton.setMinimumWidth(dp(48));
         root.addView(header);
         categoryTabs=new com.google.android.material.tabs.TabLayout(this);
         categoryTabs.setBackgroundColor(color(R.color.hydra_surface));
@@ -310,7 +313,6 @@ public final class MainActivity extends AppCompatActivity {
         out.putInt("systemPage",systemPage);
         out.putString("pendingDiagnostic", pendingDiagnostic);
         out.putString("pendingProfileExport",pendingProfileExport);
-        out.putString("lastOperationDetail", lastOperationDetail);
         out.putStringArrayList("expandedDetails", new java.util.ArrayList<>(expandedDetails));
         super.onSaveInstanceState(out);
     }
@@ -530,7 +532,6 @@ public final class MainActivity extends AppCompatActivity {
         boolean hardware=selected==CPU || selected==GPU || selected==SYSTEM;
         groupsButton.setVisibility(hardware?View.VISIBLE:View.GONE);
         groupsButton.setEnabled(!groupAnchors.isEmpty() && state!=null && state.snapshot!=null);
-        logsButton.setEnabled(lastOperationDetail!=null);
         boolean ready=state!=null && state.connected && !state.busy && state.snapshot!=null;
         List<RootController.BatchItem> pending=rootController.stagedItems();
         int restores=ready?rootController.restoreCandidates(state.snapshot).size():0;
@@ -563,15 +564,14 @@ public final class MainActivity extends AppCompatActivity {
         boolean operation=isWriteDetail(state.detail);
         if (operation && !state.busy) {
             boolean completed=previous!=null && previous.busy;
-            lastOperationDetail=state.detail;
             if (completed) {
                 boolean applied=state.detail.startsWith("Batch / APPLIED") || (!state.detail.startsWith("Batch / ") && state.detail.contains(": APPLIED"));
                 boolean warning=state.snapshot==null || state.detail.contains("Refresh failed")
                         || state.detail.contains("changed after verification")
                         || state.detail.contains("Another policy changed")
                         || state.detail.contains("became unavailable");
-                String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — check logs":"Settings applied")
-                        :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — check logs";
+                String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
+                        :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
                 Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
         }
@@ -690,18 +690,68 @@ public final class MainActivity extends AppCompatActivity {
     private String applyLabel() { return "Done"; }
 
     private static final class PendingLabel {
-        final String key,base;
-        PendingLabel(String key,String base) { this.key=key; this.base=base; }
+        final String key, name, original;
+        final TextView value;
+        PendingLabel(String key,String name,String original,TextView value) {
+            this.key=key; this.name=name; this.original=original; this.value=value;
+        }
+    }
+
+    // Preserve the actual MaterialButton for focus, click handling, and busy-state protection.
+    private final class ControlButton extends MaterialButton {
+        View visual;
+        ControlButton() {
+            super(MainActivity.this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        }
+        @Override public void setEnabled(boolean enabled) {
+            super.setEnabled(enabled);
+            if (visual!=null) visual.setAlpha(enabled?1f:.45f);
+        }
     }
 
     private void bindPending(MaterialButton button,String key) {
-        button.setTag(new PendingLabel(key,button.getText().toString()));
-        button.setIconResource(R.drawable.ic_dropdown);
-        button.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-        button.setIconSize(dp(20));
-        button.setIconTint(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_muted),color(R.color.hydra_card),.45f),
-                        color(R.color.hydra_muted)}));
+        String[] parts=button.getText().toString().split("  •  ",2);
+        String name=parts[0],value=parts.length==2?parts[1]:"";
+        TextView displayed=splitControl(button,name,value);
+        button.setTag(new PendingLabel(key,name,value,displayed));
+    }
+
+    private TextView splitControl(MaterialButton button,String name,String value) {
+        LinearLayout parent=(LinearLayout)button.getParent();
+        int index=parent.indexOfChild(button);
+        parent.removeView(button);
+        android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
+        LinearLayout visual=new LinearLayout(this);
+        visual.setGravity(Gravity.CENTER_VERTICAL);
+        visual.setPadding(dp(12),dp(12),dp(12),dp(12));
+        visual.setMinimumHeight(dp(52));
+        visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        TextView left=label(name,14,R.color.hydra_on_surface,false);
+        visual.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView right=label(value,14,R.color.hydra_on_surface,true);
+        right.setGravity(Gravity.END);
+        right.setPadding(dp(8),0,dp(8),0);
+        visual.addView(right,new LinearLayout.LayoutParams(0,-2,0.85f));
+        android.widget.ImageView arrow=new android.widget.ImageView(this);
+        arrow.setImageResource(R.drawable.ic_dropdown);
+        arrow.setColorFilter(color(R.color.hydra_muted));
+        visual.addView(arrow,new LinearLayout.LayoutParams(dp(20),dp(20)));
+        button.setText("");
+        button.setIcon(null);
+        button.setContentDescription(name+(value.isEmpty()?"":", "+value));
+        button.setMinimumHeight(dp(52));
+        button.setInsetTop(0);
+        button.setInsetBottom(0);
+        frame.addView(button,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        frame.addView(visual,new android.widget.FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL));
+        if (button instanceof ControlButton) {
+            ((ControlButton)button).visual=visual;
+            visual.setAlpha(button.isEnabled()?1f:.45f);
+        }
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.topMargin=dp(5);
+        parent.addView(frame,index,lp);
+        return right;
     }
 
     private void updatePendingLabels(View view,Map<String,String> values) {
@@ -709,8 +759,10 @@ public final class MainActivity extends AppCompatActivity {
             MaterialButton button=(MaterialButton)view;
             PendingLabel binding=(PendingLabel)view.getTag();
             String value=values.get(binding.key);
-            String text=binding.base+(value==null?"":"\n→ "+formatBatchValue(binding.key,value)+" (pending)");
-            if (!text.contentEquals(button.getText())) button.setText(text);
+            String shown=value==null?binding.original:
+                    (binding.original.isEmpty()?"":binding.original+" → ")+formatBatchValue(binding.key,value);
+            binding.value.setText(shown);
+            button.setContentDescription(binding.name+(shown.isEmpty()?"":", "+shown)+(value==null?"":", pending"));
         }
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group=(android.view.ViewGroup)view;
@@ -936,17 +988,6 @@ public final class MainActivity extends AppCompatActivity {
         update.run();
     }
 
-    private void showOperationLog() {
-        if (lastOperationDetail==null) return;
-        ScrollView logScroll=new ScrollView(this);
-        TextView log=label(lastOperationDetail,13,R.color.hydra_on_surface,false);
-        log.setTextIsSelectable(true);
-        log.setPadding(dp(20),dp(12),dp(20),dp(12));
-        logScroll.addView(log);
-        new MaterialAlertDialogBuilder(this).setTitle("Last operation")
-                .setView(logScroll).setPositiveButton("Close",null).show();
-    }
-
     private void renderDiscovery(int section) {
         RootController.State state=rootController.state().getValue();
         if (state==null) return;
@@ -992,6 +1033,7 @@ public final class MainActivity extends AppCompatActivity {
         TextView val = label(value, 15, R.color.hydra_on_surface, true);
         val.setGravity(Gravity.END);
         row.addView(key, new LinearLayout.LayoutParams(0, -2, 1f));
+        val.setPadding(dp(12),0,0,0);
         row.addView(val, new LinearLayout.LayoutParams(0, -2, 1.15f));
         body.addView(row);
     }
@@ -1002,13 +1044,19 @@ public final class MainActivity extends AppCompatActivity {
         boolean expanded=expandedDetails.contains(key);
         raw.setVisibility(expanded?View.VISIBLE:View.GONE);
         if (expanded) populateRawDetails(raw,devices);
-        MaterialButton toggle=choice(body,expanded?"Details ⌃":"Details ⌄",false,()->{});
+        MaterialButton toggle=choice(body,"Details",false,()->{});
+        toggle.setIconResource(expanded?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+        toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        toggle.setIconSize(dp(20));
+        toggle.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
+        toggle.setContentDescription(expanded?"Details, expanded":"Details, collapsed");
         toggle.setOnClickListener(v->{
             boolean open=raw.getVisibility()==View.VISIBLE;
             if (!open && raw.getChildCount()==0) populateRawDetails(raw,devices);
             raw.setVisibility(open?View.GONE:View.VISIBLE);
             if (open) expandedDetails.remove(key); else expandedDetails.add(key);
-            toggle.setText(open?"Details ⌄":"Details ⌃");
+            toggle.setIconResource(open?R.drawable.ic_dropdown:R.drawable.ic_dropdown_up);
+            toggle.setContentDescription(open?"Details, collapsed":"Details, expanded");
         });
         body.addView(raw);
     }
@@ -1036,8 +1084,8 @@ public final class MainActivity extends AppCompatActivity {
             List<Object> signature=cardSignature(rootController.state().getValue().snapshot,java.util.Collections.singletonList(d));
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
-            metric(body, "Cores", d.value("related_cpus"));
-            metric(body, "Current (snapshot)", freq(d, "scaling_cur_freq", 1000));
+            metric(body, "Cores", SchedulingPresentation.policyCores(d.value("related_cpus")));
+            metric(body, "Current frequency", freq(d, "scaling_cur_freq", 1000));
             addCpuControls(body, d);
             details(body, java.util.Collections.singletonList(d));
         }
@@ -1549,7 +1597,7 @@ public final class MainActivity extends AppCompatActivity {
         List<Integer> allowed = CpusetTransaction.allowed(snapshot,group);
         String expected = CpusetTransaction.normalize(group.value("cpus"));
         RootController.State state = rootController.state().getValue();
-        MaterialButton edit = choice(body,"Edit allowed CPUs",false,
+        MaterialButton edit = choice(body,"Allowed CPUs  •  "+SchedulingPresentation.policyCores(expected),false,
                 () -> selectCpuset(currentSnapshot(),group.path,expected,allowed));
         bindPending(edit,group.path+"/cpus");
         edit.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
@@ -1680,6 +1728,7 @@ public final class MainActivity extends AppCompatActivity {
             String name = setting == ZramTransaction.Setting.ALGORITHM ? "Compression algorithm" : "Initialize disk size";
             MaterialButton button = choice(body, name, false,
                     () -> selectZramValue(currentSnapshot(), device.path, name, setting, current, choices));
+            splitControl(button,name,setting==ZramTransaction.Setting.SIZE?HardwarePresentation.bytes(current):current==null?"Unavailable":current);
             button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                     && current != null && !choices.isEmpty() &&
                     (setting == ZramTransaction.Setting.SIZE || (choices.size() > 1 && choices.contains(current))));
@@ -1848,35 +1897,31 @@ public final class MainActivity extends AppCompatActivity {
     private String basename(String path) { return path.substring(path.lastIndexOf('/') + 1); }
 
     private void renderDiagnostic() {
-        RootController.State state = rootController.state().getValue();
-        if (state == null || !state.connected) return;
-        LinearLayout body = panel("Hardware diagnostics");
-        if (state.snapshot==null || state.snapshot.capturedAtMillis==0 || state.snapshot.partial)
-            choice(body,"Collect full diagnostics",false,this::scanWithPendingWarning).setEnabled(!state.busy);
-        if (state.snapshot==null || state.snapshot.pageReadMillis.isEmpty()) return;
-        choice(body, state.snapshot.partial?"Copy cached diagnostics":"Copy diagnostics", false, () -> {
-            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (clipboard != null) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("HYDRA diagnostics", diagnostic(state.snapshot)));
-                Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show();
-            }
-        });
-        choice(body, state.snapshot.partial?"Export cached TXT":"Export TXT", false, () -> {
-            pendingDiagnostic = diagnostic(state.snapshot);
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        RootController.State state=rootController.state().getValue();
+        if (state==null || !state.connected) return;
+        LinearLayout body=panel("Hardware diagnostics");
+        choice(body,"Collect full diagnostics",false,this::scanWithPendingWarning).setEnabled(!state.busy);
+        boolean full=state.snapshot!=null && !state.snapshot.partial && state.snapshot.capturedAtMillis>0;
+        MaterialButton export=choice(body,"Export TXT",false,()->{
+            RootController.State latest=rootController.state().getValue();
+            if (latest==null || latest.busy || latest.snapshot==null || latest.snapshot.partial) return;
+            pendingDiagnostic=diagnostic(latest.snapshot);
+            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("text/plain");
-            intent.putExtra(Intent.EXTRA_TITLE, "hydra-diagnostics.txt");
-            try { startActivityForResult(intent, SAVE_DIAGNOSTIC); }
+            intent.putExtra(Intent.EXTRA_TITLE,"hydra-diagnostics.txt");
+            try { startActivityForResult(intent,SAVE_DIAGNOSTIC); }
             catch (android.content.ActivityNotFoundException e) {
-                pendingDiagnostic = null;
-                Toast.makeText(this, "No document picker available", Toast.LENGTH_SHORT).show();
+                pendingDiagnostic=null;
+                Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
             }
         });
+        export.setEnabled(full && !state.busy);
+        if (!full) export.setTooltipText("Collect full diagnostics first");
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.5.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
+        return "HYDRA 0.7.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
                 + HardwarePresentation.diagnostic(snapshot);
     }
@@ -2776,8 +2821,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private MaterialButton choice(LinearLayout parent, String text, boolean checked, Runnable action) {
-        MaterialButton button = new MaterialButton(this, null,
-                com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        MaterialButton button = new ControlButton();
         button.setText(text);
         button.setSelected(checked);
         button.setContentDescription(checked ? text + ", selected" : text);

@@ -13,6 +13,16 @@ public class SchedulingPresentationTest {
         assertEquals("0-3 (4 CPUs)",SchedulingPresentation.cpuSummary("0-3"));
     }
 
+    @Test public void policyCoresAreReadableWithoutInventingTopology() {
+        assertEquals("0–1",SchedulingPresentation.policyCores("0 1"));
+        assertEquals("2–4",SchedulingPresentation.policyCores("2 3 4"));
+        assertEquals("5–6",SchedulingPresentation.policyCores("5 6"));
+        assertEquals("7",SchedulingPresentation.policyCores("7"));
+        assertEquals("0–1, 4, 7",SchedulingPresentation.policyCores("7 1 0 4"));
+        assertEquals("0–2, 5",SchedulingPresentation.policyCores("0-2, 5"));
+        assertEquals("Unavailable",SchedulingPresentation.policyCores("Unavailable"));
+    }
+
     @Test public void malformedAndUnboundedListsAreRejected() {
         for (String value : new String[]{"", "Unavailable", "4-2", "0-999999",
                 "0,","-1","0-1024","1;id","1,,2","<empty>"})

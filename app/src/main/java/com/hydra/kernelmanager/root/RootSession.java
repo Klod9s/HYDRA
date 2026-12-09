@@ -34,6 +34,8 @@ public final class RootSession implements AutoCloseable {
     private final ProcessFactory factory;
     private final long connectMs, commandMs;
     private Process process;
+    private long commandCount;
+    synchronized long commandCount() { return commandCount; }
     private BufferedWriter writer;
     private Thread reader;
     private ArrayBlockingQueue<Event> events;
@@ -123,6 +125,31 @@ public final class RootSession implements AutoCloseable {
             }
             HardwareSnapshot snapshot = HardwareSnapshot.parse(outputs.toArray(new String[0]));
             return new Result(Status.CONNECTED, "Hardware scan complete.", snapshot);
+        } catch (Failure e) {
+            return fail(e);
+        }
+    }
+
+    /** Refresh only affected interfaces. Unrelated values retain their original scan age. */
+    public synchronized Result refresh(HardwareSnapshot previous,String scope,String path) {
+        if (previous==null) return new Result(Status.CONNECTED,"No baseline snapshot; scan first.");
+        if (process==null || !process.isAlive()) {
+            close(); return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        long start=System.nanoTime(), commands=commandCount;
+        Result verified=verify(commandMs);
+        if (verified.status!=Status.CONNECTED) return verified;
+        try {
+            java.util.List<String> outputs=new java.util.ArrayList<>();
+            for (String command:DiscoveryCommands.refreshBatches(scope,path)) {
+                Reply reply=execute(command,5000);
+                if (reply.code!=0) return new Result(Status.CONNECTED,"Targeted "+scope+" refresh failed.");
+                outputs.add(reply.output);
+            }
+            HardwareSnapshot fresh=HardwareSnapshot.parse(outputs.toArray(new String[0]));
+            HardwareSnapshot merged=previous.refreshed(fresh,scope,path);
+            return new Result(Status.CONNECTED,"Targeted "+scope+" refresh: "+
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",merged);
         } catch (Failure e) {
             return fail(e);
         }
@@ -550,6 +577,7 @@ public final class RootSession implements AutoCloseable {
     }
 
     private Reply execute(String fixedCommand, long timeout) throws Failure {
+        commandCount++;
         final String marker = "__HYDRA_" + UUID.randomUUID().toString().replace("-", "") + "__:";
         final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
         try {

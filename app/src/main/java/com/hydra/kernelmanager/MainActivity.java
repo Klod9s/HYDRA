@@ -515,10 +515,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setMinimumWidth(0);
         button.setPadding(dp(10),0,dp(10),0);
         button.setCornerRadius(dp(classic?8:16));
-        button.setStrokeColor(ColorStateList.valueOf(dialogBorder()));
-        button.setStrokeWidth(dp(1));
-        button.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
-        button.setTextColor(color(R.color.hydra_on_surface));
+        outlineButton(button,false);
         button.setOnClickListener(v->click.run());
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,dp(48));
         params.leftMargin=dp(4);
@@ -719,11 +716,16 @@ public final class MainActivity extends AppCompatActivity {
     private void bindPending(MaterialButton button,String key) {
         String[] parts=button.getText().toString().split("  •  ",2);
         String name=parts[0],value=parts.length==2?parts[1]:"";
-        TextView displayed=splitControl(button,name,value);
+        boolean numeric=key.equals("/proc/sys/vm/swappiness") || key.equals("/proc/sys/vm/dirty_ratio") || key.equals("/proc/sys/vm/dirty_background_ratio");
+        TextView displayed=splitControl(button,name,value,!numeric);
         button.setTag(new PendingLabel(key,name,value,displayed));
     }
 
     private TextView splitControl(MaterialButton button,String name,String value) {
+        return splitControl(button,name,value,true);
+    }
+
+    private TextView splitControl(MaterialButton button,String name,String value,boolean showChevron) {
         LinearLayout parent=(LinearLayout)button.getParent();
         int index=parent.indexOfChild(button);
         parent.removeView(button);
@@ -737,12 +739,12 @@ public final class MainActivity extends AppCompatActivity {
         visual.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
         TextView right=label(value,14,R.color.hydra_on_surface,true);
         right.setGravity(Gravity.END);
-        right.setPadding(dp(8),0,dp(8),0);
+        right.setPadding(dp(8),0,showChevron?dp(8):0,0);
         visual.addView(right,new LinearLayout.LayoutParams(0,-2,0.85f));
         android.widget.ImageView arrow=new android.widget.ImageView(this);
         arrow.setImageResource(R.drawable.ic_dropdown);
         arrow.setColorFilter(color(R.color.hydra_muted));
-        visual.addView(arrow,new LinearLayout.LayoutParams(dp(20),dp(20)));
+        if (showChevron) visual.addView(arrow,new LinearLayout.LayoutParams(dp(20),dp(20)));
         button.setText("");
         button.setIcon(null);
         button.setContentDescription(name+(value.isEmpty()?"":", "+value));
@@ -870,7 +872,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private int dialogBorder() {
         boolean dark=(getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        return dark?0xff777777:0xffaaaaaa;
+        return dark?0xffffffff:0xff000000;
     }
 
     private void minimalDialogSurface(androidx.appcompat.app.AlertDialog dialog) {
@@ -899,7 +901,7 @@ public final class MainActivity extends AppCompatActivity {
             if (b==null) continue;
             boolean primary=id==android.content.DialogInterface.BUTTON_POSITIVE;
             int surface=color(R.color.hydra_surface), ink=color(R.color.hydra_on_surface);
-            int fill=primary?ink:surface;
+            int fill=surface;
             android.graphics.drawable.GradientDrawable normal=roundedSurface(fill,dialogBorder(),6);
             android.graphics.drawable.GradientDrawable disabled=roundedSurface(surface,dialogBorder(),6);
             android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
@@ -909,7 +911,7 @@ public final class MainActivity extends AppCompatActivity {
                     ColorStateList.valueOf(0x33777777),states,null));
             b.setBackgroundTintList(null);
             b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                    new int[]{color(R.color.hydra_muted),primary?surface:ink}));
+                    new int[]{color(R.color.hydra_muted),ink}));
             b.setAllCaps(false);
             b.setMinHeight(dp(44));
             b.setMinimumHeight(dp(44));
@@ -1052,11 +1054,7 @@ public final class MainActivity extends AppCompatActivity {
             b.setTextSize(14);
             b.setGravity(Gravity.CENTER);
         }
-        int ink=color(R.color.hydra_on_surface),surface=color(R.color.hydra_surface);
-        confirm.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{surface,ink}));
-        confirm.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),surface}));
+        outlineButton(confirm,false);
         LinearLayout.LayoutParams actionParams=new LinearLayout.LayoutParams(-1,-2);
         actionParams.topMargin=dp(14);
         body.addView(actions,actionParams);
@@ -3018,37 +3016,35 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private MaterialButton choice(LinearLayout parent, String text, boolean checked, Runnable action) {
-        MaterialButton button = new ControlButton();
+        MaterialButton button=new ControlButton();
         button.setText(text);
         button.setSelected(checked);
-        button.setContentDescription(checked ? text + ", selected" : text);
+        button.setContentDescription(checked?text+", selected":text);
         button.setAllCaps(false);
-        button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        button.setTextColor(color(checked ? R.color.hydra_primary : R.color.hydra_on_surface));
-        button.setStrokeColor(ColorStateList.valueOf(color(checked ? R.color.hydra_primary : R.color.hydra_outline)));
+        button.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        outlineButton(button,checked);
         button.setCornerRadius(dp(6));
-        button.setStrokeWidth(dp(1));
-        button.setBackgroundTintList(ColorStateList.valueOf(color(checked?R.color.hydra_card:R.color.hydra_surface)));
         button.setMinHeight(dp(46));
-        if (!classic) {
-            int surface=color(R.color.hydra_surface);
-            int primary=color(R.color.hydra_primary);
-            int fill=checked?tone(color(R.color.hydra_card),.24f):surface;
-            int disabled=androidx.core.graphics.ColorUtils.blendARGB(surface,color(R.color.hydra_card),.55f);
-            button.setBackgroundTintList(new ColorStateList(
-                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                    new int[]{disabled,fill}));
-            button.setStrokeWidth(0);
-            button.setTextColor(new ColorStateList(
-                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                    new int[]{androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_muted),disabled,.45f),
-                            checked?primary:color(R.color.hydra_on_surface)}));
-            button.setRippleColor(ColorStateList.valueOf(android.graphics.Color.argb(35,
-                    android.graphics.Color.red(primary),android.graphics.Color.green(primary),android.graphics.Color.blue(primary))));
-        }
-        button.setOnClickListener(v -> action.run());
-        parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
+        button.setOnClickListener(v->action.run());
+        parent.addView(button,new LinearLayout.LayoutParams(-1,-2));
         return button;
+    }
+
+    private void outlineButton(MaterialButton button,boolean checked) {
+        int ink=color(R.color.hydra_on_surface);
+        int disabled=androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100);
+        ColorStateList foreground=new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{disabled,ink});
+        button.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+        button.setStrokeColor(foreground);
+        button.setStrokeWidth(dp(1));
+        button.setTextColor(foreground);
+        button.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink,24)));
+        button.setElevation(0);
+        button.setStateListAnimator(null);
+        if (checked) button.setBackgroundTintList(ColorStateList.valueOf(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(ink,20)));
     }
 
     private void heading(String title, String subtitle) {

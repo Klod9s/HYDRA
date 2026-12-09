@@ -58,6 +58,40 @@ public class ProfileExchangeTest {
         assertEquals("20",rows.get(C).right);
     }
 
+    @Test public void multiSelectReplacesOnlyChosenProfileMembership() {
+        String a=UUID.randomUUID().toString(), b=UUID.randomUUID().toString();
+        Map<String,String> before=new LinkedHashMap<>();
+        before.put("com.example.old",a);
+        before.put("com.example.keep",a);
+        before.put("com.example.move",b);
+        before.put("com.example.other",b);
+        Map<String,String> next=AppAssignments.membership(before,a,
+                new HashSet<>(Arrays.asList("com.example.keep","com.example.move","com.example.new")));
+        assertFalse(next.containsKey("com.example.old"));
+        assertEquals(a,next.get("com.example.keep"));
+        assertEquals(a,next.get("com.example.move"));
+        assertEquals(a,next.get("com.example.new"));
+        assertEquals(b,next.get("com.example.other"));
+        assertEquals(b,before.get("com.example.move"));
+        Map<String,String> cleared=AppAssignments.membership(next,a,Collections.emptySet());
+        assertEquals(Collections.singletonMap("com.example.other",b),cleared);
+    }
+
+    @Test public void multiSelectRejectsInvalidPackagesAndOverLimit() {
+        String a=UUID.randomUUID().toString(),b=UUID.randomUUID().toString();
+        Map<String,String> before=new HashMap<>();
+        for (int i=0;i<AppAssignments.MAX_ASSIGNMENTS;i++) before.put("com.example.app"+i,b);
+        try {
+            AppAssignments.membership(before,a,Collections.singleton("com.example.new"));
+            fail("Accepted excess assignments");
+        } catch(IllegalArgumentException expected) {}
+        try {
+            AppAssignments.membership(Collections.emptyMap(),a,Collections.singleton("com.example;id"));
+            fail("Accepted invalid package");
+        } catch(IllegalArgumentException expected) {}
+        assertEquals(AppAssignments.MAX_ASSIGNMENTS,before.size());
+    }
+
     @Test public void assignmentsAcceptPackagesAndProfileIdsNotCommands() {
         assertTrue(AppAssignments.validPackage("com.example.game"));
         assertFalse(AppAssignments.validPackage("com.example.game;id"));

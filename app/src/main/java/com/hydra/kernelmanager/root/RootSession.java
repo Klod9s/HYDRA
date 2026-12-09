@@ -141,15 +141,21 @@ public final class RootSession implements AutoCloseable {
         if (verified.status!=Status.CONNECTED) return verified;
         try {
             java.util.List<String> outputs=new java.util.ArrayList<>();
+            int batch=0;
+            StringBuilder batchTimes=new StringBuilder();
             for (String command:DiscoveryCommands.pageBatches(page)) {
+                long batchStart=System.nanoTime();
                 Reply reply=execute(command,5000);
+                // Keep this Android-independent; emit component timings in the returned detail.
+                batchTimes.append(++batch).append('=')
+                        .append(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart)).append("ms ");
                 if (reply.code!=0) return new Result(Status.CONNECTED,"Could not load "+page+". Retry.");
                 outputs.add(reply.output);
             }
             HardwareSnapshot merged=previous.loadedPage(page,HardwareSnapshot.parse(outputs.toArray(new String[0])));
             return new Result(Status.CONNECTED,"Loaded "+page+": "+
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
-                    (commandCount-commands)+" shell requests.",merged);
+                    (commandCount-commands)+" shell requests. Batches: "+batchTimes,merged);
         } catch (Failure e) { return fail(e); }
     }
 

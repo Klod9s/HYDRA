@@ -17,6 +17,32 @@ final class ForegroundDumpParser {
             + "grep -E '^[[:space:]]*Display:[[:space:]]*mDisplayId=|^[[:space:]]*mCurrentFocus=|^[[:space:]]*mFocusedApp='";
     private ForegroundDumpParser() {}
 
+    static String parseTopResumed(String raw) {
+        if (raw==null) return "";
+        String top="", resumed="";
+        boolean ambiguous=false;
+        for (String line:raw.split("\\n")) {
+            String s=line.trim();
+            boolean isTop=s.startsWith("topResumedActivity=") || s.startsWith("mTopResumedActivity=");
+            boolean isResumed=s.startsWith("mResumedActivity:") || s.startsWith("mResumedActivity=")
+                    || s.startsWith("ResumedActivity:");
+            if (!isTop && !isResumed) continue;
+            Matcher m=COMPONENT.matcher(s);
+            if (!m.find()) continue;
+            String pkg=m.group(1);
+            if ("com.android.systemui".equals(pkg)) continue;
+            if (isTop) {
+                if (!top.isEmpty() && !top.equals(pkg)) return "";
+                top=pkg;
+            } else {
+                if (!resumed.isEmpty() && !resumed.equals(pkg)) ambiguous=true;
+                resumed=pkg;
+            }
+        }
+        return !top.isEmpty()?top:ambiguous?"":resumed;
+    }
+
+
     /** Only inspect the requested WindowManager display section. */
     static String parseDisplay(String dump, int displayId) {
         if (dump == null || displayId < 0) return "";

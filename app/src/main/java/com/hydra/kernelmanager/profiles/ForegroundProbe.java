@@ -58,7 +58,7 @@ final class ForegroundProbe implements AutoCloseable {
         @Override public void run(){
             if(closed)return;
             long now=SystemClock.elapsedRealtime();
-            if(!fallback && (now-lastReply>8000 || now-lastKnown>10000)) startFallback("Root helper returned no usable foreground.");
+            if(!fallback && (now-lastReply>15000 || now-lastKnown>30000)) startFallback("Root helper returned no usable foreground.");
             if(fallback && now-lastKnown>45000){fail("Foreground detection unavailable.");return;}
             main.postDelayed(this,3000);
         }
@@ -81,7 +81,7 @@ final class ForegroundProbe implements AutoCloseable {
         while(!closed && fallback) {
             Process child=null;
             try {
-                child=new ProcessBuilder("su","-c","dumpsys -t 2 window displays 2>/dev/null | grep -E 'mCurrentFocus=|mFocusedApp='").redirectErrorStream(true).start();
+                child=new ProcessBuilder("su","-c","dumpsys -t 2 activity activities 2>/dev/null | grep -E 'topResumedActivity=|mTopResumedActivity=|mResumedActivity[:=]|ResumedActivity:'").redirectErrorStream(true).start();
                 fallbackProcess=child;
                 final Process running=child;
                 // Bound the process even if its output stream never closes.
@@ -92,7 +92,11 @@ final class ForegroundProbe implements AutoCloseable {
                     String line;
                     while(!closed && (line=in.readLine())!=null && raw.length()<32768) raw.append(line).append('\n');
                 } finally {main.removeCallbacks(timeout);child.destroy();fallbackProcess=null;}
-                String pkg=ForegroundDumpParser.parse(raw.toString(),true);
+                String pkg=ForegroundDumpParser.parseTopResumed(raw.toString());
+                if(pkg.isEmpty()) {
+                    long now=SystemClock.elapsedRealtime();
+                    if(now-lastFallbackLog>5000){lastFallbackLog=now;android.util.Log.w("HydraForeground","No unambiguous resumed activity in fallback");}
+                }
                 if(pkg!=null && !pkg.isEmpty() && !"com.android.systemui".equals(pkg)) {
                     lastKnown=lastReply=SystemClock.elapsedRealtime();
                     final String detected=pkg;

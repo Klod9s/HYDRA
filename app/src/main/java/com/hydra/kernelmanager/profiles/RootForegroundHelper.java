@@ -14,6 +14,9 @@ public final class RootForegroundHelper {
         Thread t=new Thread(r,"HydraTaskQuery"); t.setDaemon(true); return t;
     });
     private final ForegroundBinderDump dump=new ForegroundBinderDump(true);
+    private final ForegroundBinderDump activities=new ForegroundBinderDump(false);
+    private String lastReported="";
+    private final java.util.concurrent.atomic.AtomicLong events=new java.util.concurrent.atomic.AtomicLong();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
     private Object manager,listener;
     private IBinder binder;
@@ -48,6 +51,7 @@ public final class RootForegroundHelper {
 
     private synchronized void changed() {
         if (closed) return;
+        events.incrementAndGet();
         long now=SystemClock.elapsedRealtime();
         if (pending==null || pending.isDone()) burst=now;
         else {
@@ -106,11 +110,20 @@ public final class RootForegroundHelper {
                 if(top instanceof ComponentName) pkg=((ComponentName)top).getPackageName();
             }
         } catch(Throwable e) {System.err.println("HYDRA_HELPER structured query: "+e.getClass().getSimpleName());}
-        if(!valid(pkg)) {
-            try{pkg=dump.readPackage();}catch(Throwable ignored){pkg="";}
+        String transport=registered?"EVENT":"STRUCTURED";
+        if(!valid(pkg) || "com.android.systemui".equals(pkg)) {
+            try{pkg=activities.readPackage();transport="ACTIVITY_BINDER";}catch(Throwable ignored){pkg="";}
+        }
+        if(!valid(pkg) || "com.android.systemui".equals(pkg)) {
+            try{pkg=dump.readPackage();transport="WINDOW_BINDER";}catch(Throwable ignored){pkg="";}
         }
         if(!valid(pkg)) pkg="";
-        out.println(PREFIX+(registered?"EVENT":"FALLBACK")+"\t"+pkg);
+        String report=transport+":"+(pkg.isEmpty()?"unknown":pkg);
+        if(!report.equals(lastReported)) {
+            System.err.println("HYDRA_HELPER foreground="+report+" callbacks="+events.get());
+            lastReported=report;
+        }
+        out.println(PREFIX+transport+"\t"+pkg);
         out.flush();
     }
 

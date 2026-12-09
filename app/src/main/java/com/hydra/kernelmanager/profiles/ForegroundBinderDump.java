@@ -61,7 +61,7 @@ final class ForegroundBinderDump {
             }
             String dump = new String(output.toByteArray(), StandardCharsets.UTF_8);
             return displayId >= 0 ? ForegroundDumpParser.parseDisplay(dump, displayId)
-                    : ForegroundDumpParser.parse(dump, rootFocus);
+                    : rootFocus ? ForegroundDumpParser.parse(dump, true) : ForegroundDumpParser.parseTopResumed(dump);
         } catch (Exception | LinkageError failure) {
             service = null;
             Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException

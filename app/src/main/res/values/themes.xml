@@ -5,6 +5,9 @@
         <item name="colorSecondary">@color/hydra_primary</item>
         <item name="colorSurface">@color/hydra_surface</item>
         <item name="colorOnSurface">@color/hydra_on_surface</item>
+        <item name="colorControlActivated">@color/hydra_primary</item>
+        <item name="colorControlNormal">@color/hydra_muted</item>
+        <item name="android:colorBackground">@color/hydra_surface</item>
         <item name="android:windowBackground">@color/hydra_surface</item>
     </style>
     <style name="Theme.Hydra.Classic" parent="Theme.MaterialComponents.DayNight.NoActionBar">
@@ -13,6 +16,9 @@
         <item name="colorSecondary">@color/hydra_primary</item>
         <item name="colorSurface">@color/hydra_surface</item>
         <item name="colorOnSurface">@color/hydra_on_surface</item>
+        <item name="colorControlActivated">@color/hydra_primary</item>
+        <item name="colorControlNormal">@color/hydra_muted</item>
+        <item name="android:colorBackground">@color/hydra_surface</item>
         <item name="android:windowBackground">@color/hydra_surface</item>
     </style>
 </resources>

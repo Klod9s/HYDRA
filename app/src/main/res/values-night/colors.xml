@@ -1,9 +1,9 @@
 <resources>
-    <color name="hydra_primary">#80D9A3</color>
-    <color name="hydra_on_primary">#063820</color>
-    <color name="hydra_surface">#101713</color>
-    <color name="hydra_on_surface">#E1EAE2</color>
-    <color name="hydra_card">#1B2820</color>
-    <color name="hydra_muted">#A8BBAE</color>
-    <color name="hydra_outline">#3D5645</color>
+    <color name="hydra_primary">#F5F5F5</color>
+    <color name="hydra_on_primary">#101010</color>
+    <color name="hydra_surface">#101010</color>
+    <color name="hydra_on_surface">#F5F5F5</color>
+    <color name="hydra_card">#191919</color>
+    <color name="hydra_muted">#B0B0B0</color>
+    <color name="hydra_outline">#353535</color>
 </resources>

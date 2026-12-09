@@ -185,8 +185,8 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     @Override protected void onCreate(Bundle state) {
-        classic = Appearance.CLASSIC.equals(Appearance.style(this));
-        setTheme(classic ? R.style.Theme_Hydra_Classic : R.style.Theme_Hydra);
+        classic = true; // One monochrome interface, matching ONYX Minimal.
+        setTheme(R.style.Theme_Hydra_Classic);
         getDelegate().setLocalNightMode(Appearance.nightMode(this));
         super.onCreate(state);
         if (state != null) {
@@ -247,17 +247,17 @@ public final class MainActivity extends AppCompatActivity {
         floatingActions=new LinearLayout(this);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
         restoreFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
-        restoreFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_NORMAL);
+        restoreFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
         restoreFab.setImageResource(R.drawable.ic_restore_tuning);
         restoreFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
         restoreFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         restoreFab.setOnClickListener(v->showRestoreReview());
         floatingActions.addView(restoreFab,new LinearLayout.LayoutParams(-2,-2));
         applyFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
-        applyFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_NORMAL);
+        applyFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
         applyFab.setImageResource(R.drawable.ic_apply_tuning);
         applyFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
-        applyFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
+        applyFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_primary)));
         applyFab.setOnClickListener(v->showApplyReview());
         LinearLayout.LayoutParams applyParams=new LinearLayout.LayoutParams(-2,-2);
         applyParams.leftMargin=dp(10);
@@ -535,8 +535,9 @@ public final class MainActivity extends AppCompatActivity {
         List<RootController.BatchItem> pending=rootController.stagedItems();
         int restores=ready?rootController.restoreCandidates(state.snapshot).size():0;
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
-        // Reserve space even when there are no queued changes; the last card stays reachable.
-        content.setPadding(dp(16),dp(8),dp(16),dp(hardware?100:20));
+        applyFab.setVisibility(pending.isEmpty()?View.GONE:View.VISIBLE);
+        restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
+        content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (!pending.isEmpty() || restores>0)?76:20));
         applyFab.setContentDescription("Apply pending settings ("+pending.size()+")");
         restoreFab.setContentDescription("Restore changed settings ("+restores+")");
         applyFab.setTooltipText("Apply pending settings ("+pending.size()+")");
@@ -810,48 +811,70 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showBatchReview(HardwareSnapshot snapshot,List<RootController.BatchItem> items,boolean restore) {
         if (items.isEmpty()) {
-            Toast.makeText(this,restore?"No eligible original values to restore":"No pending edits",Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,restore?"Nothing to restore":"No pending changes",Toast.LENGTH_SHORT).show();
             return;
         }
         LinearLayout body=vertical();
-        body.setPadding(dp(20),dp(4),dp(20),0);
-        String note="A failed setting stops the batch; earlier changes remain.";
-        if (restore) note+=" Originals are retained for the current device boot.";
-        else if (items.stream().anyMatch(item->item.key.startsWith("/dev/cpuset/")))
-            note+=" CPU masks affect every task in the selected group.";
-        if (!restore) note+=" Unselected edits are discarded.";
-        else if (!rootController.stagedItems().isEmpty()) note+=" Restoring will discard pending edits.";
-        body.addView(label(note,13,R.color.hydra_muted,false));
+        body.setPadding(dp(20),0,dp(20),0);
+        LinearLayout toolbar=new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        MaterialButton select=headerAction(toolbar,"Clear all","Toggle all settings",()->{});
+        MaterialButton save=null, discard=null;
         if (!restore) {
-            MaterialButton discard=choice(body,"Discard all pending edits",false,()->{});
-            discard.setId(View.generateViewId());
-            choice(body,"Save as profile",false,()->{});
+            save=headerAction(toolbar,"Save profile","Save selected settings as profile",()->{});
+            discard=headerAction(toolbar,"Discard","Discard pending settings",()->{});
         }
+        body.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
+
         ScrollView reviewScroll=new ScrollView(this);
+        reviewScroll.setFillViewport(false);
         LinearLayout list=vertical();
         reviewScroll.addView(list);
-        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(88*items.size()))));
+        int screenHeight=getResources().getDisplayMetrics().heightPixels;
+        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,
+                Math.min(Math.min(dp(360),screenHeight/3),dp(72*items.size()))));
         java.util.ArrayList<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
-        for (RootController.BatchItem item:items) {
-            com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
+        for (int i=0;i<items.size();i++) {
+            RootController.BatchItem item=items.get(i);
             String from=RootController.batchValue(snapshot,item.key);
-            String display=batchTitle(item.key)+"\n"+formatBatchValue(item.key,from)+" → "+formatBatchValue(item.key,item.requested);
-            if (item.key.startsWith(GpuLimitTransaction.PATH+"/") &&
+            String name=batchTitle(item.key);
+            String change=formatBatchValue(item.key,from)+" → "+formatBatchValue(item.key,item.requested);
+            boolean gpuWarning=item.key.startsWith(GpuLimitTransaction.PATH+"/") &&
                     (item.key.endsWith("/min_freq") || item.key.endsWith("/max_freq")) &&
-                    !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(item.requested)))
-                display+="\nAbove reported KGSL maximum; vendor constraints may apply.";
-            check.setText(display);
-            check.setTextSize(14);
-            check.setTextColor(color(R.color.hydra_on_surface));
-            check.setPadding(0,dp(8),0,dp(8));
+                    !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(item.requested));
+            LinearLayout row=new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(64));
+            row.setPadding(0,dp(6),0,dp(6));
+            com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
+            check.setButtonTintList(new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
             check.setChecked(true);
-            list.addView(check,new LinearLayout.LayoutParams(-1,-2));
+            check.setContentDescription(name+", "+change+(gpuWarning?", above reported GPU maximum":""));
+            row.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            LinearLayout detail=vertical();
+            detail.addView(label(name,14,R.color.hydra_on_surface,true));
+            TextView value=label(change,13,R.color.hydra_muted,false);
+            value.setPadding(0,dp(3),0,0);
+            detail.addView(value);
+            if (gpuWarning) detail.addView(label("Above reported GPU maximum",12,R.color.hydra_muted,false));
+            row.addView(detail,new LinearLayout.LayoutParams(0,-2,1f));
+            detail.setOnClickListener(v->check.setChecked(!check.isChecked()));
+            list.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            if (i+1<items.size()) {
+                View line=new View(this);
+                line.setBackgroundColor(color(R.color.hydra_outline));
+                list.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+            }
             checks.add(check);
         }
+        TextView note=label("",12,R.color.hydra_muted,false);
+        note.setPadding(0,dp(8),0,0);
+        body.addView(note);
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(restore?"Restore changed settings":"Review pending changes")
+                .setTitle(restore?"Restore":"Apply")
                 .setView(body)
-                .setNeutralButton("Select / clear all",null)
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton(restore?"Restore":"Apply",(d,w)->{
                     java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
@@ -860,8 +883,8 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
+        final MaterialButton saveButton=save;
         if (!restore) {
-            MaterialButton save=(MaterialButton)body.getChildAt(2);
             save.setOnClickListener(v->{
                 if (currentSnapshot()!=snapshot) {
                     Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show(); return;
@@ -874,10 +897,8 @@ public final class MainActivity extends AppCompatActivity {
                 dialog.dismiss();
                 showProfileEditor(null,values,true);
             });
-            MaterialButton discard=(MaterialButton)body.getChildAt(1);
             discard.setOnClickListener(v->new MaterialAlertDialogBuilder(this)
-                    .setTitle("Discard all pending edits?")
-                    .setMessage("No kernel values will be changed.")
+                    .setTitle("Discard pending changes?")
                     .setNegativeButton("Cancel",null)
                     .setPositiveButton("Discard",(d,w)->{
                         rootController.clearStaged();
@@ -887,13 +908,26 @@ public final class MainActivity extends AppCompatActivity {
         }
         Runnable update=()->{
             int count=0;
-            for (com.google.android.material.checkbox.MaterialCheckBox check:checks) if (check.isChecked()) count++;
+            boolean cpuset=false,profileEligible=false;
+            for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
+                count++;
+                RootController.BatchItem item=items.get(i);
+                cpuset|=item.key.startsWith("/dev/cpuset/");
+                profileEligible|=TuningProfile.valid(item.key,item.requested);
+            }
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(count>0);
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setText((restore?"Restore":"Apply")+" ("+count+")");
+            select.setText(count==checks.size()?"Clear all":"Select all");
+            if (saveButton!=null) saveButton.setEnabled(profileEligible);
+            String warning=count>1?"Stops on failure; earlier changes remain.":"";
+            if (cpuset) warning+=(warning.isEmpty()?"":"\n")+"CPU masks affect the whole group.";
+            if ((!restore && count<checks.size()) || (restore && !rootController.stagedItems().isEmpty()))
+                warning+=(warning.isEmpty()?"":"\n")+(restore?"Pending changes will be discarded.":"Unselected changes will be discarded.");
+            note.setText(warning);
+            note.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
         };
         for (com.google.android.material.checkbox.MaterialCheckBox check:checks)
             check.setOnCheckedChangeListener((v,checked)->update.run());
-        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+        select.setOnClickListener(v->{
             boolean all=true;
             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) all&=check.isChecked();
             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) check.setChecked(!all);
@@ -2716,9 +2750,6 @@ public final class MainActivity extends AppCompatActivity {
 
     private void renderSettings() {
         heading("Settings", "");
-        LinearLayout style = panel("Interface style");
-        choice(style, "Material 3", !classic, () -> changeStyle(Appearance.MATERIAL));
-        choice(style, "Classic", classic, () -> changeStyle(Appearance.CLASSIC));
         LinearLayout night = panel("Color mode");
         int mode = Appearance.nightMode(this);
         choice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
@@ -2736,12 +2767,6 @@ public final class MainActivity extends AppCompatActivity {
         card("About HYDRA", "0.7.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
-    private void changeStyle(String value) {
-        if (value.equals(Appearance.style(this))) return;
-        Appearance.setStyle(this, value);
-        recreate();
-    }
-
     private void changeNight(int value) {
         if (value == Appearance.nightMode(this)) return;
         Appearance.setNightMode(this, value);
@@ -2753,12 +2778,16 @@ public final class MainActivity extends AppCompatActivity {
     private MaterialButton choice(LinearLayout parent, String text, boolean checked, Runnable action) {
         MaterialButton button = new MaterialButton(this, null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        button.setText(checked ? text + "  •  Selected" : text);
+        button.setText(text);
+        button.setSelected(checked);
+        button.setContentDescription(checked ? text + ", selected" : text);
         button.setAllCaps(false);
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         button.setTextColor(color(checked ? R.color.hydra_primary : R.color.hydra_on_surface));
         button.setStrokeColor(ColorStateList.valueOf(color(checked ? R.color.hydra_primary : R.color.hydra_outline)));
-        button.setCornerRadius(dp(classic ? 8 : 18));
+        button.setCornerRadius(dp(6));
+        button.setStrokeWidth(dp(1));
+        button.setBackgroundTintList(ColorStateList.valueOf(color(checked?R.color.hydra_card:R.color.hydra_surface)));
         button.setMinHeight(dp(46));
         if (!classic) {
             int surface=color(R.color.hydra_surface);
@@ -2792,7 +2821,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private LinearLayout panel(String title) {
         MaterialCardView card = new MaterialCardView(this);
-        card.setRadius(dp(classic ? 8 : 22));
+        card.setRadius(dp(6));
         card.setCardElevation(0);
         card.setCardBackgroundColor(color(R.color.hydra_card));
         card.setStrokeWidth(dp(classic ? 1 : 0));
@@ -2801,7 +2830,7 @@ public final class MainActivity extends AppCompatActivity {
         String anchor=nextAnchor(title);
         body.setTag(anchor);
         groupAnchors.put(anchor,card);
-        body.setPadding(dp(16), dp(14), dp(16), dp(14));
+        body.setPadding(dp(14), dp(14), dp(14), dp(14));
         body.addView(label(title, 15, R.color.hydra_primary, true));
         card.addView(body);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);

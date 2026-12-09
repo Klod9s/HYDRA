@@ -11,18 +11,34 @@ public final class ProfileStore {
     public ProfileStore(Context context) {
         prefs=context.getApplicationContext().getSharedPreferences("tuning_profiles_v1",Context.MODE_PRIVATE);
     }
-    public List<TuningProfile> list() {
-        List<TuningProfile> out=new ArrayList<>();
-        for (Map.Entry<String,?> e:prefs.getAll().entrySet()) {
-            if (!(e.getValue() instanceof String)) throw new IllegalStateException("Invalid profile storage");
-            TuningProfile p=TuningProfile.decode((String)e.getValue());
-            if (!p.id.equals(e.getKey())) throw new IllegalStateException("Invalid profile ID");
-            out.add(p);
+    public static final class ReadResult {
+        public final List<TuningProfile> profiles;
+        public final int unreadable;
+        private ReadResult(List<TuningProfile> profiles,int unreadable) {
+            this.profiles=Collections.unmodifiableList(profiles);
+            this.unreadable=unreadable;
         }
-        if (out.size()>TuningProfile.MAX_PROFILES) throw new IllegalStateException("Too many profiles");
-        out.sort(Comparator.comparing((TuningProfile p)->p.name,String.CASE_INSENSITIVE_ORDER).thenComparing(p->p.id));
-        return Collections.unmodifiableList(out);
     }
+    public ReadResult read() {
+        List<TuningProfile> out=new ArrayList<>();
+        int unreadable=0;
+        for (Map.Entry<String,?> e:prefs.getAll().entrySet()) {
+            try {
+                if (!(e.getValue() instanceof String)) throw new IllegalArgumentException("Invalid stored profile type");
+                TuningProfile p=TuningProfile.decodeStored((String)e.getValue());
+                if (!p.id.equals(e.getKey())) throw new IllegalArgumentException("Stored profile ID mismatch");
+                out.add(p);
+            } catch (IllegalArgumentException ex) {
+                unreadable++;
+                // No saved names, values or raw records in logcat.
+                android.util.Log.w("HydraProfiles","Unreadable profile: "+ex.getClass().getSimpleName()+": "+ex.getMessage());
+            }
+        }
+        out.sort(Comparator.comparing((TuningProfile p)->p.name,String.CASE_INSENSITIVE_ORDER).thenComparing(p->p.id));
+        return new ReadResult(out,unreadable);
+    }
+    public List<TuningProfile> list() { return read().profiles; }
+
     public boolean save(TuningProfile profile) {
         List<TuningProfile> all=list();
         boolean found=false;
@@ -30,8 +46,15 @@ public final class ProfileStore {
             if (p.id.equals(profile.id)) found=true;
             else if (p.name.equalsIgnoreCase(profile.name)) throw new IllegalArgumentException("Profile name already exists");
         }
-        if (!found && all.size()>=TuningProfile.MAX_PROFILES) throw new IllegalArgumentException("Profile limit reached");
-        return prefs.edit().putString(profile.id,profile.encode()).commit();
+        if (!found && prefs.contains(profile.id)) throw new IllegalArgumentException("Unreadable profile already has this ID");
+        if (!found && prefs.getAll().size()>=TuningProfile.MAX_PROFILES) throw new IllegalArgumentException("Profile limit reached");
+        String encoded=profile.encodeStored();
+        TuningProfile checked=TuningProfile.decodeStored(encoded);
+        if (!profile.encode().equals(checked.encode())) throw new IllegalStateException("Profile encoding verification failed");
+        if (!prefs.edit().putString(profile.id,encoded).commit()) return false;
+        TuningProfile persisted=TuningProfile.decodeStored(prefs.getString(profile.id,null));
+        if (!profile.encode().equals(persisted.encode())) throw new IllegalStateException("Profile save verification failed");
+        return true;
     }
     public boolean delete(TuningProfile profile) {
         if (profile==null || !prefs.contains(profile.id)) return false;

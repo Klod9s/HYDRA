@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.6 / 0.5.12-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.7 / 0.5.13-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -225,3 +225,7 @@ All supported leaf cpusets now permit a single online parent-allowed CPU. Empty 
 ## UI6.6: simpler tuning screens
 
 Remove redundant subtitles, duplicate values, repeated compatibility explanations and inline eligible restoration originals. The tuning selectors display the current values; original values are reviewed in Restore. Raw CPU, GPU, scheduling and System data remain available under collapsed Details and in diagnostic exports. Unavailable restoration reasons remain accessible via tooltip and accessibility description. Keep concise constraint warnings, ZRAM confirmation and batch confirmation. The root transaction backend is unchanged. Compilation and device validation pending.
+
+## UI6.7: focused category pages
+
+CPU now has Frequencies, Cpuset, Uclamp, Governor and Advanced pages. The latter contains the remaining read-only scheduling interfaces. System has Memory, ZRAM and Storage pages. Category navigation stays above the scrollable content. Only the active category is rendered; each category retains its own scroll position during the activity lifetime and cached views are reused only for the same root state. Selected categories survive activity recreation. The existing group jump sidebar navigates cards in the active category. Pending edits and restoration reviews remain shared across all hardware pages. No changes to root transactions, scan policy or diagnostic exports. Build and physical validation pending.

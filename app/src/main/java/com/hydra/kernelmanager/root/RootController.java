@@ -274,6 +274,7 @@ public final class RootController extends ViewModel {
     }
     /** An already matching GPU limit needs no write or ceiling override. */
     public static boolean automaticGpuTargetAllowed(HardwareSnapshot snapshot,String key,String requested) {
+        if(snapshot==null)return false;
         if(!GpuLimitTransaction.PATH.concat("/min_freq").equals(key) &&
                 !GpuLimitTransaction.PATH.concat("/max_freq").equals(key))return false;
         if(!com.hydra.kernelmanager.profiles.TuningProfile.valid(key,requested))return false;

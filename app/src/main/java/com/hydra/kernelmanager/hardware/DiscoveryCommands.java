@@ -73,9 +73,9 @@ public final class DiscoveryCommands {
 
     private static String groupBatch(String root) {
         return SCHED_HELPERS + "root='" + root + "'; if [ -d \"$root\" ]; then " +
-                "count=0; seen='|'; for dir in \"$root\" \"$root/top-app\" \"$root/foreground\" " +
+                "count=0; examined=0; seen='|'; for dir in \"$root\" \"$root/top-app\" \"$root/foreground\" " +
                 "\"$root/background\" \"$root/system-background\" \"$root/restricted\" \"$root/\"*; do " +
-                "[ -d \"$dir\" ] || continue; name=$(basename \"$dir\"); " +
+                "[ -d \"$dir\" ] || continue; name=${dir##*/}; examined=$((examined+1)); [ \"$examined\" -le 128 ] || break; " +
                 "case \"$name\" in uid_*|pid_*|app_*|user_*|session-*|*'|'*) continue;; esac; " +
                 "case \"$seen\" in *\"|$dir|\"*) continue;; esac; seen=\"$seen$dir|\"; " +
                 "if [ -f \"$dir/cpus\" ] || [ -f \"$dir/cpuset.cpus\" ] || " +

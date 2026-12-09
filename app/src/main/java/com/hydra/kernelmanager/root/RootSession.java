@@ -130,6 +130,29 @@ public final class RootSession implements AutoCloseable {
         }
     }
 
+    /** First visit discovery. Successful empty results still count as loaded. */
+    public synchronized Result discoverPage(HardwareSnapshot previous,HardwareSnapshot.Page page) {
+        if (previous==null || page==null) return new Result(Status.CONNECTED,"Discovery page unavailable.");
+        if (process==null || !process.isAlive()) {
+            close(); return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        long start=System.nanoTime(), commands=commandCount;
+        Result verified=verify(commandMs);
+        if (verified.status!=Status.CONNECTED) return verified;
+        try {
+            java.util.List<String> outputs=new java.util.ArrayList<>();
+            for (String command:DiscoveryCommands.pageBatches(page)) {
+                Reply reply=execute(command,5000);
+                if (reply.code!=0) return new Result(Status.CONNECTED,"Could not load "+page+". Retry.");
+                outputs.add(reply.output);
+            }
+            HardwareSnapshot merged=previous.loadedPage(page,HardwareSnapshot.parse(outputs.toArray(new String[0])));
+            return new Result(Status.CONNECTED,"Loaded "+page+": "+
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
+                    (commandCount-commands)+" shell requests.",merged);
+        } catch (Failure e) { return fail(e); }
+    }
+
     /** Refresh only affected interfaces. Unrelated values retain their original scan age. */
     public synchronized Result refresh(HardwareSnapshot previous,String scope,String path) {
         if (previous==null) return new Result(Status.CONNECTED,"No baseline snapshot; scan first.");

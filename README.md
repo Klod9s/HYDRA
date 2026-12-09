@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.2 / 0.5.7-dev.** Early development, not a production kernel manager yet.
+**Status: P1–P7 / 0.5.8-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -205,3 +205,7 @@ UI6.1 passed all twelve device checks. The hardware tabs now include a batch men
 ## License
 
 Copyright © 2026 Klod9s. GPL-3.0-or-later; see [LICENSE](LICENSE). No warranty.
+
+## P1–P7: consolidated performance pass
+
+Manual writes now refresh only their relevant policy, device or group; WALT/governor changes and ZRAM retain broader dependent-scope refreshes where necessary. Batched kernel reads preserve live validation and verified read-back. Batch apply/restore uses scoped snapshots plus final target and companion verification; an uncertain result still requires a manual scan. Full hardware discovery remains explicit. Partial snapshots retain the full-scan timestamp and expose their refresh status in diagnostics. `adb logcat -d -s HydraPerf` reports operation timings and shell request counts. JVM regression tests cover scoped snapshot merging, missing interfaces and batch response framing. Device latency and compatibility require validation; no performance improvement percentage is assumed.

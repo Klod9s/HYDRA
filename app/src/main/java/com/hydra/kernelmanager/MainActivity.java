@@ -294,6 +294,7 @@ public final class MainActivity extends AppCompatActivity {
     private void showGroupNavigation() {
         if (groupAnchors.isEmpty()) return;
         android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout sidebar=vertical();
         sidebar.setBackgroundColor(color(R.color.hydra_surface));
         sidebar.setPadding(dp(16),dp(20),dp(16),dp(16));
@@ -1095,7 +1096,6 @@ public final class MainActivity extends AppCompatActivity {
                 addSystemRestoreControls(body, data, d, false);
                 body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground.",
                         13, R.color.hydra_muted, false));
-                RootController.State memoryState = rootController.state().getValue();
             } else if ("/proc/swaps".equals(d.path)) {
                 body = panel("Active swap devices");
                 String table = ZramTransaction.swapTable(data);
@@ -1131,7 +1131,6 @@ public final class MainActivity extends AppCompatActivity {
                     addSystemRestoreControls(body, data, d, true);
                     body.addView(label("Changes apply only to this queue.",
                             13, R.color.hydra_muted, false));
-                    RootController.State storageState = rootController.state().getValue();
                 }
             }
             details(body, group.getValue());

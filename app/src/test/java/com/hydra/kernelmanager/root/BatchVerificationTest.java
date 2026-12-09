@@ -50,5 +50,8 @@ public class BatchVerificationTest {
         assertTrue(RootController.batchGpuFrequencyAllowed(snapshot,873000000));
         assertFalse(RootController.batchGpuFrequencyAllowed(snapshot,1150000000));
         assertFalse(RootController.batchGpuFrequencyAllowed(null,873000000));
+        assertTrue(RootController.batchGpuFrequencyReviewed(snapshot,1150000000,873000000));
+        assertFalse(RootController.batchGpuFrequencyReviewed(snapshot,1150000000,0));
+        assertFalse(RootController.batchGpuFrequencyReviewed(snapshot,1150000000,900000000));
     }
 }

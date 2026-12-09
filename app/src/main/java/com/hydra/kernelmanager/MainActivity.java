@@ -82,12 +82,13 @@ public final class MainActivity extends AppCompatActivity {
     private int renderGeneration;
     private static final class TabViews {
         final RootController.State state;
+        final List<Object> signature;
         final java.util.ArrayList<View> children=new java.util.ArrayList<>();
         final java.util.LinkedHashMap<String,View> anchors=new java.util.LinkedHashMap<>();
         final java.util.LinkedHashMap<String,CardBinding> bindings=new java.util.LinkedHashMap<>();
         final int scrollY;
-        TabViews(RootController.State state,LinearLayout content,Map<String,View> groups,Map<String,CardBinding> cards,int scrollY) {
-            this.state=state; this.scrollY=scrollY;
+        TabViews(RootController.State state,LinearLayout content,Map<String,View> groups,Map<String,CardBinding> cards,int scrollY,List<Object> signature) {
+            this.state=state; this.scrollY=scrollY; this.signature=signature;
             for (int i=0;i<content.getChildCount();i++) children.add(content.getChildAt(i));
             anchors.putAll(groups); bindings.putAll(cards);
         }
@@ -336,13 +337,57 @@ public final class MainActivity extends AppCompatActivity {
         } finally { updatingCategories=false; }
     }
 
+    // Cache detached views by the data and restore entries they actually use,
+    // rather than by the identity of an unrelated page's snapshot.
+    private List<Object> pageSignature(RootController.State state,int key) {
+        if (state==null || state.busy || !state.connected || state.snapshot==null) return null;
+        HardwareSnapshot data=state.snapshot;
+        HardwareSnapshot.Page page;
+        switch(key) {
+            case 20: page=HardwareSnapshot.Page.CPU; break;
+            case 21: page=HardwareSnapshot.Page.CPUSET; break;
+            case 22: page=HardwareSnapshot.Page.UCLAMP; break;
+            case 23: page=HardwareSnapshot.Page.GOVERNOR; break;
+            case 24: page=HardwareSnapshot.Page.ADVANCED; break;
+            case 30: page=HardwareSnapshot.Page.GPU; break;
+            case 40: page=HardwareSnapshot.Page.MEMORY; break;
+            case 41: page=HardwareSnapshot.Page.ZRAM; break;
+            case 42: page=HardwareSnapshot.Page.STORAGE; break;
+            default: return null;
+        }
+        if (!data.loaded(page)) return null;
+        List<HardwareSnapshot.Device> devices=new java.util.ArrayList<>();
+        switch(page) {
+            case CPU: devices.addAll(data.cpu); break;
+            case GPU: devices.addAll(data.gpu); break;
+            case STORAGE: devices.addAll(data.storage); break;
+            case MEMORY: case ZRAM:
+                for (HardwareSnapshot.Device d:data.memory) {
+                    boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
+                    if ((page==HardwareSnapshot.Page.ZRAM)==swap) devices.add(d);
+                }
+                break;
+            default:
+                for (HardwareSnapshot.Device d:data.scheduling) {
+                    int category=CpusetTransaction.supported(d.path)?21:
+                            UclampTransaction.supported(d.path)?22:
+                            GovernorTunableTransaction.supported(d.path)?23:24;
+                    if (category==key) devices.add(d);
+                }
+        }
+        return cardSignature(data,devices);
+    }
+
     private void rememberPage() {
         if (renderedPage!=pageKey()) return;
         int position=scroll.getScrollY();
         pageScrollPositions.put(renderedPage,position);
         RootController.State current=rootController.state().getValue();
-        if (current!=null && !current.busy && renderedState==current)
-            cachedTabs.put(renderedPage,new TabViews(current,content,groupAnchors,cardBindings,position));
+        if (current!=null && !current.busy && renderedState==current) {
+            List<Object> signature=pageSignature(current,renderedPage);
+            if (signature!=null)
+                cachedTabs.put(renderedPage,new TabViews(current,content,groupAnchors,cardBindings,position,signature));
+        }
     }
 
     private void switchCategory(int index) {
@@ -376,7 +421,9 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State current=rootController.state().getValue();
         TabViews cached=cachedTabs.remove(target);
         final int position;
-        if (cached!=null && cached.state==current && current!=null && !current.busy) {
+        long cacheStart=System.nanoTime();
+        List<Object> signature=pageSignature(current,target);
+        if (cached!=null && signature!=null && signature.equals(cached.signature)) {
             renderGeneration++;
             content.removeAllViews();
             groupAnchors.clear();
@@ -386,8 +433,12 @@ public final class MainActivity extends AppCompatActivity {
             renderedTab=selected; renderedPage=target; renderedState=current;
             position=cached.scrollY;
             updateHeader(current);
+            android.util.Log.i("HydraPerf","Cache page "+target+": "+
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-cacheStart)+" ms; "+
+                    cached.bindings.size()+" cards retained");
         } else {
-            render();
+            previousCards=cached==null?java.util.Collections.emptyMap():cached.bindings;
+            try { render(); } finally { previousCards=java.util.Collections.emptyMap(); }
             position=pageScrollPositions.getOrDefault(target,0);
         }
         requestActivePage();
@@ -492,8 +543,9 @@ public final class MainActivity extends AppCompatActivity {
         if (state==null) return;
         RootController.State previous=previousState;
         previousState=state;
-        // Keep detached pages only while their bound immutable state matches.
-        if (previous!=state) cachedTabs.clear();
+        // Disconnect or uncertain outcomes invalidate every detached control.
+        // Otherwise verify each page against its current dependencies when opened.
+        if (!state.connected || state.snapshot==null) cachedTabs.clear();
         if (!state.busy && state.detail.contains("Pending edits changed externally:"))
             Toast.makeText(this,"Some pending values changed outside HYDRA. Review your edits.",Toast.LENGTH_LONG).show();
         boolean operation=isWriteDetail(state.detail);
@@ -512,7 +564,10 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         if (renderedState!=state) {
-            if (state.busy && operation && previous!=null && previous.snapshot==state.snapshot) {
+            HardwareSnapshot.Page active=activeDiscoveryPage();
+            if (state.busy && active!=null && state.snapshot!=null && state.snapshot.loaded(active)
+                    && previous!=null && previous.snapshot==state.snapshot
+                    && renderedPage==pageKey() && renderedState==previous) {
                 disableContentButtons(content);
             } else {
                 restoreTemporarilyDisabled();
@@ -1825,7 +1880,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.5.15-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.5.16-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {

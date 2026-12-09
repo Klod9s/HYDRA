@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.4 / 0.5.9-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.5 / 0.5.10-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -12,9 +12,9 @@ Modern, lightweight Android kernel manager — an independent companion project 
 - Read-only Android device and kernel version information.
 - Explicit root connection using a persistent `su` process, verified with `id -u`.
 - Read-only connection test, disconnect, bounded output, command timeouts and fresh reconnect after a failure.
-- Root session survives configuration changes; it closes when the Activity is permanently destroyed. No automatic root prompts, boot receivers, background services or polling. Manual CPU limit and governor writes are available.
+- Root session survives configuration changes; it closes when the Activity is permanently destroyed. Root is requested once on app startup, subject to the root manager's grant. No boot receivers, background services or polling. Manual CPU limit and governor writes are available.
 
-CPU, GPU and System show an on-demand, cached read-only snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. CPU and Qualcomm KGSL frequency summaries use MHz; other GPU frequency nodes remain raw until their units are validated. Memory summaries use GiB. Raw values are available under expandable details.
+CPU, GPU and System automatically load a cached snapshot of matching kernel interfaces. Missing nodes are not replaced with fake values. CPU and Qualcomm KGSL frequency summaries use MHz; other GPU frequency nodes remain raw until their units are validated. Memory summaries use GiB. Raw values are available under expandable details.
 
 ## Build
 
@@ -213,3 +213,7 @@ Manual writes now refresh only their relevant policy, device or group; WALT/gove
 ## UI6.4: default batch workflow and restricted cpuset
 
 All reversible setting selections are staged by default. Two floating buttons above bottom navigation show pending Apply and eligible Restore counts across hardware tabs. Pending choices are marked on controls and preselected when reopening; choosing the live value removes a queued edit. Apply and Restore open a selectable review before writing; unselected pending edits are discarded on confirmation, as stated in the dialog. Scans/disconnects warn before discarding pending changes. Above-reported-ceiling KGSL changes retain their advisory and the reviewed ceiling check; ZRAM setup remains separate because initialization is not reversible. Restricted cpuset is now eligible for verified leaf-group editing with at least two online parent-allowed CPUs; root and other unsupported groups remain protected. Singleton batches use their existing transaction read-back and targeted refresh without a duplicate final batch check. Multi-item batches retain final verification. Restoration is session-scoped. No boot writes or background enforcement. Build and physical validation pending.
+
+## UI6.5: simplified startup and icon actions
+
+Opening HYDRA requests root once per controller lifetime, then automatically discovers hardware on the existing root worker. A root denial or failed discovery offers an explicit retry rather than continuously prompting. Successful hardware pages no longer display discovery cards or scan controls. Manual refresh, root test and disconnect remain in Settings > Root & troubleshooting. Refresh and disconnect warn before discarding staged edits. Apply and Restore are compact icon-only floating buttons with accessibility descriptions and tooltips; review dialogs and pending labels are unchanged. No background polling or automatic tuning. Compilation and physical validation pending.

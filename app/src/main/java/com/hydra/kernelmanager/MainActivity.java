@@ -873,6 +873,26 @@ public final class MainActivity extends AppCompatActivity {
         return dark?0xff777777:0xffaaaaaa;
     }
 
+    private void minimalDialogSurface(androidx.appcompat.app.AlertDialog dialog) {
+        android.view.Window window=dialog.getWindow();
+        if (window==null) return;
+        int surface=color(R.color.hydra_surface);
+        android.graphics.drawable.GradientDrawable panel=roundedSurface(surface,color(R.color.hydra_outline),10);
+        window.setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(panel,dp(16)));
+        window.setLayout(-1,-2);
+        View parent=dialog.findViewById(androidx.appcompat.R.id.parentPanel);
+        if (parent!=null) parent.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+    }
+
+    private android.graphics.drawable.Drawable minimalSelection(boolean selected) {
+        int surface=color(R.color.hydra_surface),ink=color(R.color.hydra_on_surface);
+        android.graphics.drawable.GradientDrawable fill=selected?roundedSurface(
+                androidx.core.graphics.ColorUtils.blendARGB(surface,ink,.10f),ink,6):null;
+        return new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink,32)),
+                fill,roundedSurface(android.graphics.Color.WHITE,0,6));
+    }
+
     private void styleDialogActions(androidx.appcompat.app.AlertDialog dialog) {
         for (int id:new int[]{android.content.DialogInterface.BUTTON_NEGATIVE,android.content.DialogInterface.BUTTON_POSITIVE}) {
             android.widget.Button b=dialog.getButton(id);
@@ -903,6 +923,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog) {
+        minimalDialogSurface(dialog);
         styleDialogActions(dialog);
         android.widget.ListView list=dialog.getListView();
         if (list==null) return;
@@ -923,8 +944,7 @@ public final class MainActivity extends AppCompatActivity {
                 row.setMinimumHeight(dp(52));
                 boolean active=list.isItemChecked(position);
                 int ink=color(R.color.hydra_on_surface);
-                row.setBackground(roundedSurface(active?color(R.color.hydra_card):color(R.color.hydra_surface),
-                        active?ink:color(R.color.hydra_outline),6));
+                row.setBackground(minimalSelection(active));
                 TextView title=label(getItem(position),15,R.color.hydra_on_surface,active);
                 row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
                 TextView marker=label(active?"✓":"",17,R.color.hydra_on_surface,true);
@@ -936,6 +956,8 @@ public final class MainActivity extends AppCompatActivity {
                 return wrapper;
             }
         };
+        list.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        list.setSelector(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
         list.setDivider(null);
         list.setDividerHeight(0);
         list.setPadding(0,dp(6),0,dp(6));
@@ -958,7 +980,8 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         LinearLayout body=vertical();
-        body.setPadding(dp(20),0,dp(20),0);
+        body.setPadding(dp(20),dp(18),dp(20),dp(18));
+        body.addView(label(restore?"Restore":"Apply",22,R.color.hydra_on_surface,true));
         LinearLayout toolbar=new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         MaterialButton select=headerAction(toolbar,"Clear all","Toggle all settings",()->{});
@@ -967,7 +990,10 @@ public final class MainActivity extends AppCompatActivity {
             save=headerAction(toolbar,"Save profile","Save selected settings as profile",()->{});
             discard=headerAction(toolbar,"Discard","Discard pending settings",()->{});
         }
-        body.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams toolbarParams=new LinearLayout.LayoutParams(-1,-2);
+        toolbarParams.topMargin=dp(8);
+        toolbarParams.bottomMargin=dp(8);
+        body.addView(toolbar,toolbarParams);
 
         ScrollView reviewScroll=new ScrollView(this);
         reviewScroll.setFillViewport(false);
@@ -977,6 +1003,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,
                 Math.min(Math.min(dp(360),screenHeight/3),dp(72*items.size()))));
         java.util.ArrayList<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
+        java.util.ArrayList<LinearLayout> rows=new java.util.ArrayList<>();
         for (int i=0;i<items.size();i++) {
             RootController.BatchItem item=items.get(i);
             String from=RootController.batchValue(snapshot,item.key);
@@ -988,7 +1015,8 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout row=new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(dp(64));
-            row.setPadding(0,dp(6),0,dp(6));
+            row.setPadding(dp(6),dp(6),dp(10),dp(6));
+            row.setBackground(minimalSelection(true));
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
             check.setButtonTintList(new ColorStateList(
                     new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
@@ -1004,29 +1032,46 @@ public final class MainActivity extends AppCompatActivity {
             if (gpuWarning) detail.addView(label("Above reported GPU maximum",12,R.color.hydra_muted,false));
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1f));
             detail.setOnClickListener(v->check.setChecked(!check.isChecked()));
-            list.addView(row,new LinearLayout.LayoutParams(-1,-2));
-            if (i+1<items.size()) {
-                View line=new View(this);
-                line.setBackgroundColor(color(R.color.hydra_outline));
-                list.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
-            }
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
+            rowParams.bottomMargin=dp(6);
+            list.addView(row,rowParams);
+            rows.add(row);
             checks.add(check);
         }
         TextView note=label("",12,R.color.hydra_muted,false);
         note.setPadding(0,dp(8),0,0);
         body.addView(note);
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(restore?"Restore":"Apply")
-                .setView(body)
-                .setNegativeButton("Cancel",null)
-                .setPositiveButton(restore?"Restore":"Apply",(d,w)->{
-                    java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
-                    for (int i=0;i<items.size();i++) if (checks.get(i).isChecked()) selectedItems.add(items.get(i));
-                    if (!selectedItems.isEmpty() && !rootController.runBatch(snapshot,selectedItems))
-                        Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show();
-                }).create();
+        LinearLayout actions=new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        MaterialButton cancel=headerAction(actions,"Cancel","Cancel",()->{});
+        MaterialButton confirm=headerAction(actions,restore?"Restore":"Apply",restore?"Restore":"Apply",()->{});
+        for (MaterialButton b:new MaterialButton[]{cancel,confirm}) {
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1f);
+            p.setMarginStart(dp(4)); p.setMarginEnd(dp(4));
+            b.setLayoutParams(p);
+            b.setTextSize(14);
+            b.setGravity(Gravity.CENTER);
+        }
+        int ink=color(R.color.hydra_on_surface),surface=color(R.color.hydra_surface);
+        confirm.setBackgroundTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{surface,ink}));
+        confirm.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{color(R.color.hydra_muted),surface}));
+        LinearLayout.LayoutParams actionParams=new LinearLayout.LayoutParams(-1,-2);
+        actionParams.topMargin=dp(14);
+        body.addView(actions,actionParams);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setView(body).create();
         dialog.show();
-        styleDialogActions(dialog);
+        minimalDialogSurface(dialog);
+        cancel.setOnClickListener(v->dialog.dismiss());
+        confirm.setOnClickListener(v->{
+            java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
+            for (int k=0;k<items.size();k++) if (checks.get(k).isChecked()) selectedItems.add(items.get(k));
+            if (selectedItems.isEmpty()) return;
+            dialog.dismiss();
+            if (!rootController.runBatch(snapshot,selectedItems))
+                Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show();
+        });
         final MaterialButton saveButton=save;
         if (!restore) {
             save.setOnClickListener(v->{
@@ -1059,7 +1104,8 @@ public final class MainActivity extends AppCompatActivity {
                 cpuset|=item.key.startsWith("/dev/cpuset/");
                 profileEligible|=TuningProfile.valid(item.key,item.requested);
             }
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(count>0);
+            confirm.setEnabled(count>0);
+            for (int k=0;k<checks.size();k++) rows.get(k).setBackground(minimalSelection(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
             if (saveButton!=null) saveButton.setEnabled(profileEligible);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";

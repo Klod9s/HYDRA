@@ -864,7 +864,7 @@ public final class RootController extends ViewModel {
                 SystemTuningTransaction.Result result = session.configureZram(path, setting, expected, requested);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraZramWrite", detail);
-                RootSession.Result refreshed = session.refresh(current.snapshot,"SYSTEM",null);
+                RootSession.Result refreshed = session.refresh(current.snapshot,"ZRAM",null);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));

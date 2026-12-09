@@ -698,7 +698,9 @@ public final class MainActivity extends AppCompatActivity {
         button.setIconResource(R.drawable.ic_dropdown);
         button.setIconGravity(MaterialButton.ICON_GRAVITY_END);
         button.setIconSize(dp(20));
-        button.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
+        button.setIconTint(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_muted),color(R.color.hydra_card),.45f),
+                        color(R.color.hydra_muted)}));
     }
 
     private void updatePendingLabels(View view,Map<String,String> values) {
@@ -2184,12 +2186,22 @@ public final class MainActivity extends AppCompatActivity {
             packages.sort(java.util.Comparator.comparing((String p)->apps.get(p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
             LinearLayout body=vertical();
             body.setPadding(dp(20),dp(8),dp(20),0);
-            com.google.android.material.textfield.TextInputLayout searchBox=new com.google.android.material.textfield.TextInputLayout(this);
-            searchBox.setHint("Search apps");
-            com.google.android.material.textfield.TextInputEditText search=new com.google.android.material.textfield.TextInputEditText(this);
+            android.widget.EditText search=new androidx.appcompat.widget.AppCompatEditText(this);
             search.setSingleLine(true);
-            searchBox.addView(search,new LinearLayout.LayoutParams(-1,-2));
-            body.addView(searchBox);
+            search.setHint("Search apps or package names");
+            search.setTextSize(14);
+            search.setTextColor(color(R.color.hydra_on_surface));
+            search.setHintTextColor(color(R.color.hydra_muted));
+            search.setPadding(dp(14),dp(10),dp(14),dp(10));
+            search.setMinHeight(dp(46));
+            android.graphics.drawable.StateListDrawable searchBackground=new android.graphics.drawable.StateListDrawable();
+            searchBackground.addState(new int[]{android.R.attr.state_focused},
+                    roundedSurface(color(R.color.hydra_surface),color(R.color.hydra_primary),classic?8:22));
+            searchBackground.addState(new int[]{},
+                    roundedSurface(color(R.color.hydra_surface),color(R.color.hydra_outline),classic?8:22));
+            search.setBackgroundTintList(null);
+            search.setBackground(searchBackground);
+            body.addView(search,new LinearLayout.LayoutParams(-1,-2));
             TextView count=label("",13,R.color.hydra_muted,false);
             count.setPadding(0,dp(8),0,dp(4)); body.addView(count);
             android.widget.ListView list=new android.widget.ListView(this);

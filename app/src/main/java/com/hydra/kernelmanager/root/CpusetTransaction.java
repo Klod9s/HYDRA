@@ -114,12 +114,14 @@ public final class CpusetTransaction {
         try {
             Live first = new Live(io,path); original = first.current;
             if (!first.ready(expected,path,requested,offered) || !io.leaf(path) || !io.writable(path+"/cpus"))
-                return result(CpuLimitTransaction.Status.REJECTED,"Current mask, topology, leaf or node access changed. Rescan.",original,requested,original);
+                return result(CpuLimitTransaction.Status.REJECTED,"Current mask, topology, leaf or node access changed. Rescan.",original,requested,original,
+                        !first.current.equals(first.effective));
             if (expected.equals(requested))
                 return result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
             Live fresh = new Live(io,path);
             if (!first.matches(fresh) || !fresh.ready(expected,path,requested,offered) || !io.leaf(path))
-                return result(CpuLimitTransaction.Status.REJECTED,"Cpuset state changed during validation.",original,requested,fresh.current);
+                return result(CpuLimitTransaction.Status.REJECTED,"Cpuset state changed during validation.",original,requested,fresh.current,
+                        !first.matches(fresh) || !fresh.current.equals(fresh.effective));
             attempted = true;
             boolean written = io.write(path+"/cpus",requested);
             Live after = new Live(io,path);
@@ -136,6 +138,10 @@ public final class CpusetTransaction {
     }
     private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
             String original,String requested,String observed) {
-        return new SystemTuningTransaction.Result(status,detail,original,requested,observed);
+        return result(status,detail,original,requested,observed,false);
+    }
+    private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
+            String original,String requested,String observed,boolean companionChanged) {
+        return new SystemTuningTransaction.Result(status,detail,original,requested,observed,companionChanged);
     }
 }

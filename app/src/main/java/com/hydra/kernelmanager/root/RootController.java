@@ -430,6 +430,43 @@ public final class RootController extends ViewModel {
             });
         });
     }
+    /** Fresh read-only preflight of only the pages used by a profile. */
+    public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
+            java.util.function.Consumer<HardwareSnapshot> completed) {
+        State before=state.getValue();
+        if (profile==null || completed==null || before==null || before.busy || !before.connected ||
+                before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
+        state.setValue(new State("Loading profile…","Checking saved settings…",true,true,before.snapshot));
+        worker.execute(()->{
+            RootSession.Result result;
+            HardwareSnapshot baseline=before.snapshot;
+            try {
+                java.util.EnumSet<HardwareSnapshot.Page> pages=profile.pages();
+                if (pages.contains(HardwareSnapshot.Page.GOVERNOR)) pages.remove(HardwareSnapshot.Page.CPU);
+                result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
+                for (HardwareSnapshot.Page page:pages) {
+                    result=session.discoverPage(baseline,page);
+                    android.util.Log.i("HydraPerf","Profile / "+result.detail);
+                    if (result.snapshot==null || result.status!=RootSession.Status.CONNECTED) break;
+                    baseline=result.snapshot;
+                }
+                if (result.snapshot!=null) reconcileHistory(result.snapshot);
+            } catch (RuntimeException e) {
+                session.close();
+                result=new RootSession.Result(RootSession.Status.ERROR,"Profile preflight failed.");
+            }
+            final RootSession.Result checked=result;
+            mainHandler.post(()->{
+                if (worker.isShutdown()) return;
+                // A failed read is not a reviewable snapshot.
+                State next=toState(checked,checked.snapshot==null?before.snapshot:null);
+                state.setValue(next);
+                completed.accept(checked.snapshot);
+            });
+        });
+        return true;
+    }
+
     public void test() { submit("Testing…", session::test); }
     public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
@@ -776,6 +813,11 @@ public final class RootController extends ViewModel {
         return applyStorageSetting(expectedSnapshot, queue, setting, expected, requested, false);
     }
 
+    boolean applyProfileStorage(HardwareSnapshot snapshot,String queue,SystemTuningTransaction.Setting setting,
+            String expected,String requested) {
+        return applyStorageSetting(snapshot,queue,setting,expected,requested,true);
+    }
+
     private boolean applyStorageSetting(HardwareSnapshot expectedSnapshot, String queue,
             SystemTuningTransaction.Setting setting, String expected, String requested, boolean restoring) {
         State current = currentState();
@@ -964,6 +1006,14 @@ public final class RootController extends ViewModel {
 
     public boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
             String expected,String companion,String requested) {
+        return applyReviewedUclamp(snapshot,path,setting,expected,companion,requested,false);
+    }
+    boolean applyProfileUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested) {
+        return applyReviewedUclamp(snapshot,path,setting,expected,companion,requested,true);
+    }
+    private boolean applyReviewedUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested,boolean allowExact) {
         String checkedCompanion=companion;
         if (dispatching && batchRunning && setting!=null) {
             UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
@@ -980,7 +1030,7 @@ public final class RootController extends ViewModel {
                 checkedCompanion=actual;
             }
         }
-        return applyUclamp(snapshot,path,setting,expected,checkedCompanion,requested,false);
+        return applyUclamp(snapshot,path,setting,expected,checkedCompanion,requested,allowExact);
     }
 
     private boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
@@ -1038,6 +1088,11 @@ public final class RootController extends ViewModel {
     public boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
             String expected,String requested) {
         return applyGovernorTunable(snapshot,path,setting,expected,requested,false);
+    }
+
+    boolean applyProfileTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
+            String expected,String requested) {
+        return applyGovernorTunable(snapshot,path,setting,expected,requested,true);
     }
 
     private boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,

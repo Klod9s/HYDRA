@@ -53,7 +53,8 @@ public final class ZramTransaction {
         for (int i=1; i<lines.length; i++) {
             if (lines[i].trim().isEmpty()) continue;
             String[] row = lines[i].trim().split("\\s+");
-            if (row.length != 5 || number(row[2]) < 0 || number(row[3]) < 0
+            if (row.length != 5 || !("partition".equals(row[1]) || "file".equals(row[1]))
+                    || number(row[2]) <= 0 || number(row[3]) < 0 || number(row[3]) > number(row[2])
                     || !row[4].matches("-?[0-9]+")) { unknown = true; continue; }
             if (row[0].equals("/dev/block/"+name) || row[0].equals("/dev/"+name))
                 return SwapState.ACTIVE;
@@ -67,9 +68,15 @@ public final class ZramTransaction {
         if (snapshot == null) return null;
         for (HardwareSnapshot.Device d : snapshot.memory) {
             if (!SWAPS.equals(d.path) || !"yes".equals(d.value("complete"))) continue;
+            long count = number(d.value("row_count"));
+            if (count < 1 || count > 128) return null;
             StringBuilder out = new StringBuilder();
-            for (int i=0; d.fields.containsKey("row_"+i); i++)
-                out.append(d.value("row_"+i)).append('\n');
+            for (int i=0; i<count; i++) {
+                String row = d.fields.get("row_"+i);
+                if (row == null || row.trim().isEmpty()) return null;
+                out.append(row).append('\n');
+            }
+            if (d.fields.containsKey("row_"+count)) return null;
             return out.toString();
         }
         return null;

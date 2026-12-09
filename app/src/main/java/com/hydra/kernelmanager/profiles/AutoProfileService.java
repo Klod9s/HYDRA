@@ -21,26 +21,22 @@ public final class AutoProfileService extends Service {
     private static volatile boolean active;
     private static volatile String status="Off";
     private final Handler main=new Handler(Looper.getMainLooper());
-    private HandlerThread pollThread;
-    private Handler pollHandler;
     private ForegroundProbe probe;
     private RootController root;
     private AutoProfilePlan plan;
     private volatile boolean owned;
     private boolean inFlight,stopping,ending;
     private String failure;
-    private TuningProfile desired,applied,candidate;
-    private long candidateSince;
+    private TuningProfile desired,applied;
+    private String lastPackage;
     private SharedPreferences profilePrefs,assignmentPrefs;
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->
-            main.post(()->abort("Profiles changed. Start automatic switching again."));
+            main.post(()->{if(owned && !ending){stopping=true;if(plan!=null)desired=plan.fallback;updateStatus("Profiles changed · stopping");pump();}});
 
     public static boolean isActive() { return active; }
     public static String status() { return status; }
-    public static boolean hasUsageAccess(Context context) { return ForegroundProbe.hasAccess(context); }
-    public static void start(Context context,String defaultId) {
-        Intent intent=new Intent(context,AutoProfileService.class).setAction(START).putExtra("default",defaultId)
-                .putExtra("requestedAt",System.currentTimeMillis());
+    public static void start(Context context) {
+        Intent intent=new Intent(context,AutoProfileService.class).setAction(START);
         androidx.core.content.ContextCompat.startForegroundService(context,intent);
     }
     public static void stop(Context context) {
@@ -53,8 +49,8 @@ public final class AutoProfileService extends Service {
         if (STOP.equals(intent.getAction())) {
             if (!owned) stopSelf();
             else {
-                stopping=true; desired=plan.fallback;
-                updateStatus("Stopping · applying default");
+                stopping=true; if(plan!=null) desired=plan.fallback;
+                updateStatus("Stopping · restoring normal values");
                 pump();
             }
             return START_NOT_STICKY;
@@ -67,9 +63,12 @@ public final class AutoProfileService extends Service {
             if (Build.VERSION.SDK_INT>=34)
                 startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
-            if (!hasUsageAccess(this)) throw new IllegalArgumentException("Usage access is required.");
-            plan=AutoProfilePlan.create(new ProfileStore(this).list(),new AppAssignments(this).list(),
-                    intent.getStringExtra("default"),Build.DEVICE+" | "+DeviceInfo.read().kernel,getPackageName());
+            java.util.List<TuningProfile> saved=new ProfileStore(this).list();
+            Map<String,String> assignments=new AppAssignments(this).list();
+            String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+            java.util.Set<String> keys=AutoProfilePlan.assignedKeys(saved,assignments,device);
+            java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
+            for(String key:keys) pages.add(TuningProfile.page(key));
             root=((HydraApplication)getApplication()).rootController();
             if (!root.beginAutomaticMode()) throw new IllegalStateException("Root is busy or pending edits exist.");
             owned=true; active=true;
@@ -77,47 +76,42 @@ public final class AutoProfileService extends Service {
             assignmentPrefs=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
             profilePrefs.registerOnSharedPreferenceChangeListener(changed);
             assignmentPrefs.registerOnSharedPreferenceChangeListener(changed);
-            probe=new ForegroundProbe(this,intent.getLongExtra("requestedAt",System.currentTimeMillis()));
-            pollThread=new HandlerThread("HydraForeground");
-            pollThread.start();
-            pollHandler=new Handler(pollThread.getLooper());
-            desired=plan.fallback;
-            candidate=desired;
-            candidateSince=SystemClock.elapsedRealtime();
-            updateStatus("Starting automatic profiles");
-            pollHandler.post(poll);
-            pump();
+            inFlight=true;
+            if(!root.prepareProfilePages(pages,snapshot->{
+                inFlight=false;
+                if(!owned || ending) return;
+                if(failure!=null || stopping){finish("Off",failure!=null);return;}
+                try {
+                    if(snapshot==null) throw new IllegalStateException("Could not capture current settings.");
+                    Map<String,String> baseline=new java.util.LinkedHashMap<>();
+                    for(String key:keys) baseline.put(key,RootController.batchValue(snapshot,key));
+                    plan=AutoProfilePlan.fromBaseline(saved,assignments,device,getPackageName(),baseline);
+                    // Do not write anything before a confirmed foreground result.
+                    applied=plan.fallback;
+                    updateStatus("Waiting for foreground app");
+                    probe=new ForegroundProbe(this,main,new ForegroundProbe.Listener(){
+                        @Override public void onPackage(String pkg,String transport){observe(pkg,transport);}
+                        @Override public void onFailure(String reason){abort(reason);}
+                    });
+                }catch(RuntimeException e){abort(e.getMessage()==null?"Could not capture current settings.":e.getMessage());}
+            })){inFlight=false;abort("Could not read current settings.");}
         } catch (RuntimeException e) {
             abort(e.getMessage()==null?"Could not start automatic profiles.":e.getMessage());
         }
         return START_NOT_STICKY;
     }
 
-    private final Runnable poll=new Runnable() {
-        @Override public void run() {
-            if (!owned) return;
-            final ForegroundProbe.Observation observation;
-            try { observation=probe.read(); }
-            catch (RuntimeException e) {
-                main.post(()->abort("Foreground detection failed.")); return;
-            }
-            main.post(()->observe(observation));
-            if (owned) pollHandler.postDelayed(this,observation.locked?2000:1000);
-        }
-    };
-
-    private void observe(ForegroundProbe.Observation observation) {
-        if (!owned || ending) return;
-        if (!observation.available) { abort("Usage access unavailable."); return; }
+    private void observe(String pkg,String transport) {
+        if (!owned || ending || plan==null) return;
         if (stopping || failure!=null) { pump(); return; }
-        TuningProfile next=observation.locked?plan.fallback:plan.forPackage(observation.pkg);
-        long now=SystemClock.elapsedRealtime();
-        if (observation.locked) {
-            candidate=next; candidateSince=now; desired=next;
-        } else if (!AutoProfilePlan.sameValues(candidate,next)) {
-            candidate=next; candidateSince=now;
-        } else if (now-candidateSince>=500) {
-            desired=next;
+        PowerManager power=getSystemService(PowerManager.class);
+        KeyguardManager keyguard=getSystemService(KeyguardManager.class);
+        if(power==null || keyguard==null) return;
+        boolean locked=!power.isInteractive() || keyguard.isKeyguardLocked();
+        TuningProfile next=locked?plan.fallback:plan.forPackage(pkg);
+        if(!pkg.equals(lastPackage) || !AutoProfilePlan.sameValues(desired,next)) {
+            android.util.Log.i("HydraProfiles","Foreground "+pkg+" via "+transport+" → "+next.name);
+            lastPackage=pkg; desired=next;
         }
         pump();
     }
@@ -125,13 +119,14 @@ public final class AutoProfileService extends Service {
     private void pump() {
         if (ending || inFlight) return;
         if (failure!=null) { finish("Stopped · "+failure,true); return; }
-        if (!owned) return;
+        if (!owned || plan==null || desired==null) return;
         RootController.State state=root.state().getValue();
         if (state==null || !state.connected) { abort("Root disconnected."); return; }
         if (state.busy) return;
         if (state.snapshot==null) { abort("Kernel state needs a manual refresh."); return; }
         if (AutoProfilePlan.sameValues(applied,desired)) {
-            if (stopping) finish("Off · default last verified",false);
+            if (stopping) finish("Off · normal values",false);
+            else updateStatus("Active · "+desired.name);
             return;
         }
         final TuningProfile target=desired;
@@ -238,7 +233,7 @@ public final class AutoProfileService extends Service {
         owned=false; active=false;
         if (profilePrefs!=null) profilePrefs.unregisterOnSharedPreferenceChangeListener(changed);
         if (assignmentPrefs!=null) assignmentPrefs.unregisterOnSharedPreferenceChangeListener(changed);
-        if (pollThread!=null) pollThread.quitSafely();
+        if (probe!=null) probe.close();
         if (wasOwned && root!=null) root.endAutomaticMode();
     }
 

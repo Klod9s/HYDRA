@@ -39,6 +39,35 @@ public final class AutoProfilePlan {
         return new AutoProfilePlan(fallback,result);
     }
 
+    /** Capture only keys that assigned profiles can modify. No saved default needed. */
+    public static Set<String> assignedKeys(List<TuningProfile> profiles,Map<String,String> assignments,String device) {
+        Map<String,TuningProfile> byId=new HashMap<>();
+        for(TuningProfile p:profiles) byId.put(p.id,p);
+        Set<String> keys=new LinkedHashSet<>();
+        for(String id:assignments.values()) {
+            TuningProfile p=byId.get(id);
+            if(p==null || !p.device.equals(device)) throw new IllegalArgumentException("Remove incompatible or missing assignments first.");
+            keys.addAll(p.values.keySet());
+        }
+        if(keys.isEmpty() || keys.size()>TuningProfile.MAX_SETTINGS)
+            throw new IllegalArgumentException("Assign apps with at most 64 distinct settings.");
+        return keys;
+    }
+
+    public static AutoProfilePlan fromBaseline(List<TuningProfile> profiles,Map<String,String> assignments,
+            String device,String ownPackage,Map<String,String> baseline) {
+        Set<String> keys=assignedKeys(profiles,assignments,device);
+        Map<String,String> values=new LinkedHashMap<>();
+        for(String key:keys) {
+            String value=baseline.get(key);
+            if(!TuningProfile.valid(key,value)) throw new IllegalArgumentException("Could not capture current setting: "+key);
+            values.put(key,value);
+        }
+        TuningProfile fallback=TuningProfile.create("Normal",device,values);
+        List<TuningProfile> all=new ArrayList<>(profiles);all.add(fallback);
+        return create(all,assignments,fallback.id,device,ownPackage);
+    }
+
     public TuningProfile forPackage(String pkg) {
         TuningProfile profile=pkg==null?null:effective.get(pkg);
         return profile==null?fallback:profile;

@@ -17,6 +17,7 @@ android {
     }
 }
 dependencies {
+    compileOnly(project(":task-listener-stubs"))
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core:1.15.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel:2.6.2")

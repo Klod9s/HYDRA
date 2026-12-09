@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "HYDRA"
-include(":app")
+include(":app", ":task-listener-stubs")

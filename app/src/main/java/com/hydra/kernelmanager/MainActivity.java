@@ -79,7 +79,7 @@ public final class MainActivity extends AppCompatActivity {
     private AppAssignments appAssignments;
     private String pendingProfileExport;
     private String pendingDiagnostic;
-    private String pendingAutomaticDefault;
+    private boolean pendingAutomaticStart;
     private static final int NOTIFICATION_PERMISSION=7410;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
     private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
@@ -2557,8 +2557,22 @@ public final class MainActivity extends AppCompatActivity {
             ScrollView sc=new ScrollView(this); LinearLayout list=vertical(); sc.addView(list);
             if (saved.isEmpty()) list.addView(label("Create a profile first",14,R.color.hydra_muted,false));
             final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
-            choice(body,"Automatic switching · "+(AutoProfileService.isActive()?"On":"Off"),false,()->{
-                holder[0].dismiss(); showAutomaticProfiles();
+            LinearLayout switchRow=new LinearLayout(this);
+            switchRow.setGravity(Gravity.CENTER_VERTICAL);
+            switchRow.addView(label("App profiles",15,R.color.hydra_on_surface,true),
+                    new LinearLayout.LayoutParams(0,-2,1f));
+            androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
+            toggle.setChecked(AutoProfileService.isActive());
+            toggle.setContentDescription("Enable app profiles");
+            toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+            switchRow.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
+            body.addView(switchRow,new LinearLayout.LayoutParams(-1,dp(48)));
+            toggle.setOnCheckedChangeListener((v,enabled)->{
+                holder[0].dismiss();
+                if(enabled) startAutomaticProfiles();
+                else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}
             });
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
@@ -2570,7 +2584,7 @@ public final class MainActivity extends AppCompatActivity {
                         (compatible?"":" • Different kernel"),false,()->{
                     holder[0].dismiss(); chooseAssignedApp(profile);
                 });
-                button.setEnabled(compatible);
+                button.setEnabled(compatible && !AutoProfileService.isActive());
             }
             // Keep orphaned assignments removable even when a profile is unreadable.
             for (Map.Entry<String,String> entry:assigned.entrySet()) {
@@ -2581,7 +2595,7 @@ public final class MainActivity extends AppCompatActivity {
                 });
             }
             body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,list.getChildCount())*72))));
-            body.addView(label("Profiles affect device-wide kernel settings.",13,R.color.hydra_muted,false));
+            if(AutoProfileService.isActive()) body.addView(label("Turn off to edit assignments.",13,R.color.hydra_muted,false));
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
             holder[0].show();
@@ -2590,84 +2604,34 @@ public final class MainActivity extends AppCompatActivity {
         } catch(RuntimeException e) { profileError(e); }
     }
 
-    private void showAutomaticProfiles() {
-        LinearLayout body=vertical();
-        body.setPadding(dp(20),dp(8),dp(20),dp(8));
-        TextView status=label(AutoProfileService.status(),14,R.color.hydra_muted,false);
-        body.addView(status);
-        final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
-        if (AutoProfileService.isActive()) {
-            body.addView(label("Stopping normally applies the default profile.",13,R.color.hydra_muted,false));
-            choice(body,"Stop automatic switching",false,()->{
-                try { AutoProfileService.stop(this); holder[0].dismiss(); }
-                catch (RuntimeException e) { profileError(e); }
-            });
-        } else if (!AutoProfileService.hasUsageAccess(this)) {
-            body.addView(label("Usage access identifies the foreground app. No usage history is saved.",13,R.color.hydra_muted,false));
-            choice(body,"Grant usage access",false,()->{
-                holder[0].dismiss();
-                try { startActivity(new Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)); }
-                catch (RuntimeException e) { profileError(e); }
-            });
-        } else {
-            body.addView(label("Choose a default profile. It applies outside assigned apps and must cover every setting used by them.",13,R.color.hydra_muted,false));
-            try {
-                List<TuningProfile> saved=profiles().list();
-                Map<String,String> assigned=assignments().list();
-                LinearLayout list=vertical();
-                ScrollView sc=new ScrollView(this);
-                sc.addView(list);
-                int count=0;
-                for (TuningProfile fallback:saved) {
-                    try {
-                        AutoProfilePlan.create(saved,assigned,fallback.id,profileDevice(),getPackageName());
-                    } catch (IllegalArgumentException invalid) { continue; }
-                    count++;
-                    choice(list,fallback.name+"  •  Start",false,()->{
-                        holder[0].dismiss(); startAutomaticProfiles(fallback.id);
-                    });
-                }
-                if (count==0) body.addView(label("No suitable default. Assign an app and save a default containing the same settings.",13,R.color.hydra_muted,false));
-                else body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(300),dp(count*52))));
-            } catch (RuntimeException e) { profileError(e); return; }
-        }
-        holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Automatic switching").setView(body)
-                .setNegativeButton("Back",(d,w)->showAppProfiles()).create();
-        holder[0].show();
-        minimalDialogSurface(holder[0]);
-        styleDialogActions(holder[0]);
-    }
-
-    private void startAutomaticProfiles(String defaultId) {
+    private void startAutomaticProfiles() {
         RootController.State state=rootController.state().getValue();
         if (state==null || state.busy || !state.connected || state.snapshot==null ||
                 !rootController.stagedItems().isEmpty() || rootController.automaticMode()) {
-            Toast.makeText(this,"Connect to root and apply or discard pending edits first.",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,"Connect root and clear pending edits first.",Toast.LENGTH_LONG).show();
             return;
         }
-        if (!AutoProfileService.hasUsageAccess(this)) { showAutomaticProfiles(); return; }
+        try { AutoProfilePlan.assignedKeys(profiles().list(),assignments().list(),profileDevice()); }
+        catch(RuntimeException e) { profileError(e);return; }
         if (android.os.Build.VERSION.SDK_INT>=33 &&
                 checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            pendingAutomaticDefault=defaultId;
+            pendingAutomaticStart=true;
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFICATION_PERMISSION);
             return;
         }
-        launchAutomaticProfiles(defaultId);
+        launchAutomaticProfiles();
     }
 
-    private void launchAutomaticProfiles(String defaultId) {
-        try {
-            AutoProfileService.start(this,defaultId);
-            Toast.makeText(this,"Starting automatic switching",Toast.LENGTH_SHORT).show();
-        } catch (RuntimeException e) { profileError(e); }
+    private void launchAutomaticProfiles() {
+        try { AutoProfileService.start(this); }
+        catch(RuntimeException e) { profileError(e); }
     }
 
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults);
-        if (requestCode==NOTIFICATION_PERMISSION && pendingAutomaticDefault!=null) {
-            String id=pendingAutomaticDefault;
-            pendingAutomaticDefault=null;
-            if (!isFinishing() && !isDestroyed()) launchAutomaticProfiles(id);
+        if(requestCode==NOTIFICATION_PERMISSION && pendingAutomaticStart) {
+            pendingAutomaticStart=false;
+            if(!isFinishing() && !isDestroyed()) launchAutomaticProfiles();
         }
     }
 

@@ -24,6 +24,62 @@ public final class RootController extends ViewModel {
     }
 
     private final RootSession session = new RootSession();
+    private RecoveryStore recoveryStore;
+    private RecoveryJournal recovery;
+    /** Activity provides application context before root startup. */
+    public void initializeRecovery(android.content.Context context) {
+        if (recovery!=null) return;
+        recoveryStore=new RecoveryStore(context);
+        recovery=new RecoveryJournal(recoveryStore);
+    }
+    public java.util.List<RecoveryJournal.Entry> recoveryEntries() {
+        return recovery==null?java.util.Collections.emptyList():recovery.entries();
+    }
+    public boolean recoveryReady() { return recovery!=null && recovery.ready(); }
+    public boolean recoveryBlocked() { return recovery!=null && recovery.hasBlocked(); }
+
+    private boolean journalBegin(String prefix,HardwareSnapshot snapshot,String key,String before,String requested) {
+        try {
+            if (recovery==null) throw new java.io.IOException("Recovery unavailable");
+            recovery.begin(key,before,requested);
+            return true;
+        } catch(java.io.IOException e) {
+            android.util.Log.w("HydraRecovery","Write blocked before dispatch: "+e.getMessage());
+            publish(new State("Connected",prefix+"REJECTED — "+e.getMessage()+". No kernel write attempted.",
+                    false,true,snapshot));
+            return false;
+        }
+    }
+    private boolean journalFinish(String key,CpuLimitTransaction.Status status,boolean companionChanged,
+            String detail,HardwareSnapshot snapshot) {
+        try {
+            boolean safe= !companionChanged && snapshot!=null && !detail.contains("Refresh failed")
+                    && !detail.contains("after verification") && !detail.contains("Another policy changed")
+                    && !detail.contains("no longer present") && !detail.contains("became unavailable");
+            recovery.finish(key,safe && status==CpuLimitTransaction.Status.APPLIED,
+                    safe && (status==CpuLimitTransaction.Status.REJECTED || status==CpuLimitTransaction.Status.UNCHANGED
+                            || status==CpuLimitTransaction.Status.ROLLED_BACK),snapshot);
+            return !recovery.hasBlocked();
+        } catch(java.io.IOException | RuntimeException e) {
+            android.util.Log.w("HydraRecovery","Journal finalization failed: "+e.getMessage());
+            return false;
+        }
+    }
+    private void blockRecovery() {
+        if (recovery!=null) try { recovery.blockAll(); }
+        catch(java.io.IOException e) { android.util.Log.w("HydraRecovery","Could not mark recovery blocked"); }
+    }
+    public void forgetRecovery() {
+        submit("Clearing recovery…",()->{
+            try {
+                if (recovery==null) throw new java.io.IOException("Recovery unavailable");
+                recovery.forget();
+                return new RootSession.Result(RootSession.Status.CONNECTED,"Recovery records forgotten. No kernel settings changed.");
+            } catch(java.io.IOException e) {
+                return new RootSession.Result(RootSession.Status.CONNECTED,"Could not clear recovery: "+e.getMessage());
+            }
+        });
+    }
     private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
     private final GpuRestoreHistory gpuRestoreHistory = new GpuRestoreHistory();
     private final SystemRestoreHistory systemRestoreHistory = new SystemRestoreHistory();
@@ -204,6 +260,7 @@ public final class RootController extends ViewModel {
             if (!item.requested.equals(batchValue(current.snapshot,item.key))) {
                 batchLog.append("Earlier target changed during batch: ").append(item.key).append('\n');
                 for (BatchItem affected:batchItems) invalidateBatchHistory(affected.key);
+                worker.execute(this::blockRecovery);
                 finishBatch(new State(current.title,current.detail,false,current.connected,null),false);
                 return;
             }
@@ -240,8 +297,10 @@ public final class RootController extends ViewModel {
             mainHandler.post(()->{
                 if (!batchRunning) return;
                 batchLog.append(checked.detail).append('\n');
-                if (checked.snapshot==null)
+                if (checked.snapshot==null) {
                     for (BatchItem item:batchItems) invalidateBatchHistory(item.key);
+                    worker.execute(this::blockRecovery);
+                }
                 boolean connected=checked.status==RootSession.Status.CONNECTED;
                 finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,checked.snapshot),
                         checked.snapshot!=null && connected);
@@ -394,7 +453,18 @@ public final class RootController extends ViewModel {
         submit("Connecting…", () -> {
             RootSession.Result connected=session.connect();
             if (connected.status!=RootSession.Status.CONNECTED) return connected;
-            return new RootSession.Result(RootSession.Status.CONNECTED,"Root connected.",HardwareSnapshot.empty());
+            try {
+                if (recoveryStore==null || recovery==null) throw new java.io.IOException("Recovery unavailable");
+                recoveryStore.acquire();
+                String notice=recovery.open(session.bootIdentity());
+                android.util.Log.i("HydraRecovery",notice+" Entries: "+recovery.entries().size());
+                return new RootSession.Result(RootSession.Status.CONNECTED,"Root connected. "+notice,HardwareSnapshot.empty());
+            } catch(java.io.IOException e) {
+                session.close();
+                if (recoveryStore!=null) recoveryStore.close();
+                android.util.Log.w("HydraRecovery","Cannot open recovery journal: "+e.getMessage());
+                return new RootSession.Result(RootSession.Status.ERROR,"Recovery unavailable: "+e.getMessage()+". No writes allowed.");
+            }
         }, false);
     }
 
@@ -533,6 +603,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=GovernorTunableTransaction.ROOT+"policy"+policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq");
+                if (!journalBegin(prefix,current.snapshot,recoveryKey,Long.toString(expected),Long.toString(requested))) return;
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false);
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));
@@ -566,9 +638,14 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,false,detail,snapshot)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    snapshot=null;
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                blockRecovery();
                 restoreHistory.invalidate(policy, field);
                 session.close();
                 publish(new State("Root error", prefix +
@@ -588,6 +665,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=GovernorTunableTransaction.ROOT+"policy"+policy+"/scaling_governor";
+                if (!journalBegin(prefix,current.snapshot,recoveryKey,expected,requested)) return;
                 CpuGovernorTransaction.Result result = session.cpuGovernor(policy, expected, requested);
                 restoreHistory.record(policy, CpuRestoreHistory.Field.GOVERNOR, result.status,
                         result.original, result.requested, result.observed);
@@ -617,9 +696,14 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,false,detail,snapshot)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    snapshot=null;
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                blockRecovery();
                 restoreHistory.invalidate(policy, CpuRestoreHistory.Field.GOVERNOR);
                 session.close();
                 publish(new State("Root error", prefix + "Outcome unknown: "
@@ -673,6 +757,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq");
+                if (!journalBegin(prefix,current.snapshot,recoveryKey,Long.toString(expected),Long.toString(requested))) return;
                 GpuLimitTransaction.Result result = session.gpuLimit(limit, expected, requested, false);
                 gpuRestoreHistory.record(limit, result);
                 String detail = prefix + result.status + " — " + result.detail;
@@ -702,9 +788,14 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,false,detail,snapshot)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    snapshot=null;
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                blockRecovery();
                 gpuRestoreHistory.invalidate(GpuRestoreHistory.field(limit));
                 session.close();
                 publish(new State("Root error", prefix + "Outcome unknown: "
@@ -734,6 +825,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=GpuLimitTransaction.PATH+"/governor";
+                if (!journalBegin(prefix,current.snapshot,recoveryKey,expected,requested)) return;
                 CpuGovernorTransaction.Result result = session.gpuGovernor(expected, requested);
                 gpuRestoreHistory.recordGovernor(result);
                 String detail = prefix + result.status + " — " + result.detail;
@@ -763,9 +856,14 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,false,detail,snapshot)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    snapshot=null;
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected",
                         detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                blockRecovery();
                 gpuRestoreHistory.invalidate(CpuRestoreHistory.Field.GOVERNOR);
                 session.close();
                 publish(new State("Root error", prefix + "Outcome unknown: "
@@ -816,6 +914,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=SystemTuningTransaction.VM+"/"+setting.node;
+                if (!journalBegin(prefix,current.snapshot,recoveryKey,expected,requested)) return;
                 SystemTuningTransaction.Result result = session.systemTuning(
                         SystemTuningTransaction.VM, setting, expected, requested, false);
                 systemRestoreHistory.record(SystemTuningTransaction.VM, setting, result);
@@ -848,8 +948,13 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,result.companionChanged,detail,snapshot)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    snapshot=null;
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                blockRecovery();
                 systemRestoreHistory.invalidateAffected(SystemTuningTransaction.VM, setting);
                 session.close();
                 publish(new State("Root error", prefix + "Outcome unknown: "
@@ -894,6 +999,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=queue+"/"+setting.node;
+                if (!journalBegin(prefix,current.snapshot,recoveryKey,expected,requested)) return;
                 SystemTuningTransaction.Result result = session.systemTuning(queue, setting, expected, requested, false);
                 systemRestoreHistory.record(queue, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
@@ -922,8 +1029,13 @@ public final class RootController extends ViewModel {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,result.companionChanged,detail,snapshot)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    snapshot=null;
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected", detail, false, connected, snapshot));
             } catch (RuntimeException e) {
+                blockRecovery();
                 systemRestoreHistory.invalidateAffected(queue, setting);
                 session.close();
                 publish(new State("Root error", prefix + "Outcome unknown: "
@@ -954,6 +1066,10 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                if (!recoveryReady() || recoveryBlocked()) {
+                    publish(new State("Connected",prefix+"REJECTED — Recovery review required. No kernel write attempted.",
+                            false,true,current.snapshot)); return;
+                }
                 SystemTuningTransaction.Result result = session.configureZram(path, setting, expected, requested);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraZramWrite", detail);
@@ -1023,6 +1139,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=path+"/cpus";
+                if (!journalBegin(prefix,snapshot,recoveryKey,expected,requested)) return;
                 SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
@@ -1045,8 +1163,13 @@ public final class RootController extends ViewModel {
                     next = null;
                     detail += "\nScan manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,result.companionChanged,detail,next)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    next=null;
+                }
                 publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
+                blockRecovery();
                 schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.CPUSET);
                 session.close();
                 publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
@@ -1102,6 +1225,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=path+"/"+setting.node;
+                if (!journalBegin(prefix,snapshot,recoveryKey,expected,requested)) return;
                 SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
@@ -1126,8 +1251,13 @@ public final class RootController extends ViewModel {
                     next=null;
                     detail+="\nScan manually before making another change.";
                 }
+                if (!journalFinish(recoveryKey,result.status,result.companionChanged,detail,next)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    next=null;
+                }
                 publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
+                blockRecovery();
                 schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                 session.close();
                 publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
@@ -1162,6 +1292,8 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
+                String recoveryKey=path+"/"+setting.node;
+                if (!journalBegin(prefix,snapshot,recoveryKey,expected,requested)) return;
                 SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
@@ -1194,8 +1326,13 @@ public final class RootController extends ViewModel {
                     detail+="\nScan manually before making another change.";
                 }
                 android.util.Log.i("HydraWaltWrite",detail);
+                if (!journalFinish(recoveryKey,result.status,result.companionChanged,detail,next)) {
+                    detail+="\nRecovery review required. Further writes blocked until recovery is resolved.";
+                    next=null;
+                }
                 publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
+                blockRecovery();
                 schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                 session.close();
                 publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
@@ -1213,6 +1350,8 @@ public final class RootController extends ViewModel {
 
     private void reconcileHistory(HardwareSnapshot snapshot) {
         if (snapshot == null) return;
+        if (recovery!=null) try { recovery.observe(snapshot); }
+        catch(java.io.IOException e) { android.util.Log.w("HydraRecovery","Could not persist observed drift"); }
         gpuRestoreHistory.observe(snapshot);
         systemRestoreHistory.observe(snapshot);
         schedulingRestoreHistory.observe(snapshot);
@@ -1271,9 +1410,16 @@ public final class RootController extends ViewModel {
     }
 
     @Override protected void onCleared() {
-        worker.shutdownNow();
+        worker.shutdown();
         // Never wait for a root permission prompt or process teardown on the UI thread.
-        Thread cleanup = new Thread(session::close, "HydraRootCleanup");
+        Thread cleanup = new Thread(()->{
+            // Wait for the serialized worker to finish before releasing the journal owner.
+            try {
+                while (!worker.awaitTermination(1,java.util.concurrent.TimeUnit.SECONDS)) {}
+            } catch(InterruptedException e) { Thread.currentThread().interrupt(); return; }
+            session.close();
+            if (recoveryStore!=null) recoveryStore.close();
+        }, "HydraRootCleanup");
         cleanup.setDaemon(true);
         cleanup.start();
     }

@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.profiles;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.root.*;
+import java.util.*;
+import java.util.function.Consumer;
+
+/** Same planner, root worker and verified transactions as the UI, owned by UID 0.
+ * All state transitions on the helper's main looper; foreground query worker never writes. */
+final class RootAutoProfileEngine {
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final RootController root=new RootController();
+    private final Consumer<String> status;
+    private AutoProfileConfig requested,loaded;
+    private AutoProfilePlan plan;
+    private TuningProfile applied,desired;
+    private String foreground;
+    private boolean inFlight,stopping,finished,owned;
+    private String failure;
+    private final Runnable pumpLater=()->pump();
+    RootAutoProfileEngine(Consumer<String> status){this.status=status;}
+    void start(){root.connect();}
+    void configure(AutoProfileConfig config){
+        if(finished || stopping)return;
+        requested=config;
+        if(plan!=null)desired=plan.fallback;
+        pump();
+    }
+    void foreground(String pkg){
+        if(finished || pkg==null || pkg.isEmpty() || "com.android.systemui".equals(pkg))return;
+        foreground=pkg;
+        if(plan!=null && loaded==requested && !stopping)desired=plan.forPackage(pkg);
+        pump();
+    }
+    void stop(){stopping=true;if(plan!=null)desired=plan.fallback;pump();}
+    private void report(String s){Log.i("HydraRootProfiles",s);status.accept(s);}
+    private void fail(String why){failure=why;pump();}
+    private void finish(String message){
+        if(finished)return;finished=true;main.removeCallbacks(pumpLater);
+        report(message);
+        // Terminal status is emitted by a separate writer; allow it to drain.
+        main.postDelayed(()->System.exit(0),750);
+    }
+    private void pump(){
+        if(finished || inFlight)return;
+        if(failure!=null){finish("ERROR "+failure);return;}
+        RootController.State state=root.state().getValue();
+        if(state==null || state.busy){main.removeCallbacks(pumpLater);main.postDelayed(pumpLater,100);return;}
+        if(!state.connected){finish("ERROR Root disconnected");return;}
+        if(!owned){
+            if(!root.beginAutomaticMode()){finish("ERROR Root unavailable");return;}
+            owned=true;
+        }
+        if(plan==null){
+            if(stopping){finish("STOPPED Normal");return;}
+            if(requested!=null)load(requested);
+            return;
+        }
+        if(desired==null)return;
+        if(AutoProfilePlan.sameValues(applied,desired)){
+            if(stopping){finish("STOPPED Normal");return;}
+            if(loaded!=requested){load(requested);return;}
+            return;
+        }
+        TuningProfile target=desired;
+        inFlight=true;report("APPLYING "+target.name);
+        if(!root.prepareProfile(target,snapshot->preflight(target,snapshot))){
+            inFlight=false;fail("Profile discovery rejected");
+        }
+    }
+    private void load(AutoProfileConfig config){
+        if(config==null || config.assignments.isEmpty()){finish("STOPPED No assigned apps");return;}
+        try{
+            Set<String> keys=AutoProfilePlan.assignedKeys(config.profiles,config.assignments,config.device);
+            EnumSet<HardwareSnapshot.Page> pages=EnumSet.noneOf(HardwareSnapshot.Page.class);
+            for(String key:keys)pages.add(TuningProfile.page(key));
+            inFlight=true;
+            if(!root.prepareProfilePages(pages,snapshot->{
+                inFlight=false;
+                if(snapshot==null){fail("Baseline discovery failed");return;}
+                if(stopping){pump();return;}
+                if(config!=requested){pump();return;}
+                try{
+                    Map<String,String> baseline=new LinkedHashMap<>();
+                    for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
+                    plan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
+                    loaded=config;applied=plan.fallback;
+                    desired=foreground==null?null:plan.forPackage(foreground);
+                    report("READY "+config.assignments.size()+" app assignments");
+                    pump();
+                }catch(RuntimeException e){fail("Baseline incompatible: "+e.getMessage());}
+            })){inFlight=false;fail("Baseline discovery rejected");}
+        }catch(RuntimeException e){inFlight=false;fail("Invalid configuration: "+e.getMessage());}
+    }
+    private void preflight(TuningProfile target,HardwareSnapshot snapshot){
+        if(failure!=null || !AutoProfilePlan.sameValues(target,desired)){inFlight=false;pump();return;}
+        if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
+        for(Map.Entry<String,String> e:target.values.entrySet()){
+            String key=e.getKey();
+            if((key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq"))
+                    && !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(e.getValue()))){
+                inFlight=false;fail("GPU frequency exceeds reported maximum");return;
+            }
+        }
+        ProfilePlanner.Review review=ProfilePlanner.review(snapshot,target);
+        if(!review.blocked.isEmpty()){inFlight=false;fail("Incompatible setting: "+review.blocked.get(0));return;}
+        if(review.changes.isEmpty()){verify(target);return;}
+        if(!root.runAutomaticBatch(snapshot,review.changes,success->{
+            if(!success){inFlight=false;fail("Profile write failed; current values retained");return;}
+            verify(target);
+        })){inFlight=false;fail("Profile batch rejected");}
+    }
+    private void verify(TuningProfile target){
+        if(!root.verifyProfileForLaunch(target,success->{
+            inFlight=false;
+            if(!success){fail("Profile verification failed; current values retained");return;}
+            applied=target;report("ACTIVE "+target.name);pump();
+        })){inFlight=false;fail("Verification rejected");}
+    }
+}

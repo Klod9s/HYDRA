@@ -41,7 +41,7 @@ public final class RootSession implements AutoCloseable {
     private ArrayBlockingQueue<Event> events;
 
     public RootSession() {
-        this(() -> new ProcessBuilder("su").redirectErrorStream(true).start(), 30000, 3000);
+        this(() -> new ProcessBuilder(android.os.Process.myUid()==0?"/system/bin/sh":"su").redirectErrorStream(true).start(), 30000, 3000);
     }
 
     RootSession(ProcessFactory factory, long connectMs, long commandMs) {

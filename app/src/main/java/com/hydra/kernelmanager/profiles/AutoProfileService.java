@@ -4,274 +4,157 @@ package com.hydra.kernelmanager.profiles;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.util.Log;
 import com.hydra.kernelmanager.HydraApplication;
 import com.hydra.kernelmanager.MainActivity;
 import com.hydra.kernelmanager.R;
-import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.model.DeviceInfo;
-import com.hydra.kernelmanager.root.*;
-import java.util.Map;
+import com.hydra.kernelmanager.root.RootController;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
 
-/** Opt-in, non-sticky app switching. Uses the same serialized root controller as the UI. */
+/** UI owner of the opt-in session; all automatic writes run in the guarded root helper. */
 public final class AutoProfileService extends Service {
-    private static final String START="com.hydra.kernelmanager.AUTO_START";
-    private static final String STOP="com.hydra.kernelmanager.AUTO_STOP";
+    private static final String START="com.hydra.kernelmanager.AUTO_START",STOP="com.hydra.kernelmanager.AUTO_STOP";
     private static final String CHANNEL="automatic_profiles";
     private static final int NOTIFICATION=7401;
     private static volatile boolean active;
     private static volatile String status="Off";
     private final Handler main=new Handler(Looper.getMainLooper());
-    private ForegroundProbe probe;
+    private final ExecutorService commands=Executors.newSingleThreadExecutor();
     private RootController root;
-    private AutoProfilePlan plan;
-    private volatile boolean owned;
-    private boolean inFlight,stopping,ending,reloading;
-    private int configVersion;
-    private String failure;
-    private TuningProfile desired,applied;
-    private String lastPackage;
-    private SharedPreferences profilePrefs,assignmentPrefs;
-    private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->
-            main.post(()->{
-                if(!owned || ending || stopping) return;
-                configVersion++;
-                reloading=true;
-                if(plan!=null) desired=plan.fallback;
-                updateStatus("Updating assignments");
-                pump();
-            });
-
-    public static boolean isActive() { return active; }
-    public static String status() { return status; }
-    public static void start(Context context) {
-        Intent intent=new Intent(context,AutoProfileService.class).setAction(START);
-        androidx.core.content.ContextCompat.startForegroundService(context,intent);
+    private volatile Process process;
+    private volatile BufferedWriter output;
+    private volatile boolean closing;
+    private boolean stopping,owned;
+    private SharedPreferences profiles,assignments;
+    private final Runnable reload=()->sendConfig();
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->{
+        main.removeCallbacks(reload);main.postDelayed(reload,150);
+    };
+    public static boolean isActive(){return active;}
+    public static String status(){return status;}
+    public static void start(Context context){
+        androidx.core.content.ContextCompat.startForegroundService(context,new Intent(context,AutoProfileService.class).setAction(START));
     }
-    public static void stop(Context context) {
+    public static void stop(Context context){
         context.startService(new Intent(context,AutoProfileService.class).setAction(STOP));
     }
-
-    @Override public IBinder onBind(Intent intent) { return null; }
-    @Override public int onStartCommand(Intent intent,int flags,int startId) {
-        if (intent==null) { stopSelf(); return START_NOT_STICKY; }
-        if (STOP.equals(intent.getAction())) {
-            if (!owned) stopSelf();
-            else {
-                stopping=true; reloading=false; if(plan!=null) desired=plan.fallback;
-                updateStatus("Stopping · restoring normal values");
-                pump();
-            }
+    @Override public IBinder onBind(Intent intent){return null;}
+    @Override public int onStartCommand(Intent intent,int flags,int id){
+        if(intent==null){stopSelf();return START_NOT_STICKY;}
+        if(STOP.equals(intent.getAction())){
+            if(!owned){stopSelf();return START_NOT_STICKY;}
+            if(!stopping){stopping=true;update("Stopping…");main.removeCallbacks(reload);sendStop();}
             return START_NOT_STICKY;
         }
-        if (!START.equals(intent.getAction()) || owned || ending) return START_NOT_STICKY;
-        try {
+        if(!START.equals(intent.getAction()) || owned || closing)return START_NOT_STICKY;
+        try{
             NotificationManager manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Automatic profiles",NotificationManager.IMPORTANCE_LOW));
             manager.cancel(NOTIFICATION+1);
-            if (Build.VERSION.SDK_INT>=34)
-                startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
             root=((HydraApplication)getApplication()).rootController();
-            if (!root.beginAutomaticMode()) throw new IllegalStateException("Root is busy or pending edits exist.");
-            owned=true; active=true;
-            profilePrefs=getSharedPreferences("tuning_profiles_v1",MODE_PRIVATE);
-            assignmentPrefs=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
-            profilePrefs.registerOnSharedPreferenceChangeListener(changed);
-            assignmentPrefs.registerOnSharedPreferenceChangeListener(changed);
-            loadAssignments();
-        } catch (RuntimeException e) {
-            abort(e.getMessage()==null?"Could not start automatic profiles.":e.getMessage());
-        }
+            if(!root.beginAutomaticMode())throw new IllegalStateException("Root busy or pending edits");
+            owned=true;active=true;update("Starting root profile engine");
+            profiles=getSharedPreferences("tuning_profiles_v1",MODE_PRIVATE);
+            assignments=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
+            profiles.registerOnSharedPreferenceChangeListener(changed);
+            assignments.registerOnSharedPreferenceChangeListener(changed);
+            AutoProfileConfig initial=config();
+            String apk=getApplicationInfo().sourceDir;
+            int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
+            if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
+            commands.execute(()->launch(apk,pid,ticks,initial));
+        }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);}
         return START_NOT_STICKY;
     }
-
-    private void loadAssignments() {
-        if(!owned || ending) return;
-        if(stopping) {finish("Off · normal values",false);return;}
-        if(probe!=null){probe.close();probe=null;}
-        plan=null;desired=null;applied=null;lastPackage=null;
-        reloading=false;
-        final int version=configVersion;
-        try {
-            java.util.List<TuningProfile> saved=new ProfileStore(this).list();
-            Map<String,String> assignments=new AppAssignments(this).list();
-            if(assignments.isEmpty()) {finish("Off · no assigned apps",false);return;}
-            String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-            java.util.Set<String> keys=AutoProfilePlan.assignedKeys(saved,assignments,device);
-            java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
-            for(String key:keys) pages.add(TuningProfile.page(key));
-            inFlight=true;
-            if(!root.prepareProfilePages(pages,snapshot->{
-                inFlight=false;
-                if(!owned || ending) return;
-                if(failure!=null){pump();return;}
-                if(stopping){finish("Off",false);return;}
-                if(version!=configVersion){loadAssignments();return;}
-                try {
-                    if(snapshot==null) throw new IllegalStateException("Could not capture current settings.");
-                    Map<String,String> baseline=new java.util.LinkedHashMap<>();
-                    for(String key:keys) baseline.put(key,RootController.batchValue(snapshot,key));
-                    plan=AutoProfilePlan.fromBaseline(saved,assignments,device,getPackageName(),baseline);
-                    applied=plan.fallback;
-                    android.util.Log.i("HydraProfiles","Loaded "+assignments.size()+" app assignments, "+keys.size()+" settings");
-                    updateStatus("Waiting for foreground app");
-                    probe=new ForegroundProbe(this,main,new ForegroundProbe.Listener(){
-                        @Override public void onPackage(String pkg,String transport){observe(pkg,transport);}
-                        @Override public void onFailure(String reason){abort(reason);}
-                    });
-                }catch(RuntimeException e){abort(e.getMessage()==null?"Could not capture current settings.":e.getMessage());}
-            })){inFlight=false;abort("Could not read current settings.");}
-        }catch(RuntimeException e){inFlight=false;abort(e.getMessage()==null?"Could not load app profiles.":e.getMessage());}
+    private AutoProfileConfig config(){
+        return new AutoProfileConfig(new ProfileStore(this).list(),new AppAssignments(this).list(),Build.DEVICE+" | "+DeviceInfo.read().kernel);
     }
-
-    private void observe(String pkg,String transport) {
-        if (!owned || ending || plan==null) return;
-        if (stopping || reloading || failure!=null) { pump(); return; }
-        PowerManager power=getSystemService(PowerManager.class);
-        KeyguardManager keyguard=getSystemService(KeyguardManager.class);
-        if(power==null || keyguard==null) return;
-        boolean locked=!power.isInteractive() || keyguard.isKeyguardLocked();
-        TuningProfile next=locked?plan.fallback:plan.forPackage(pkg);
-        if(!pkg.equals(lastPackage) || !AutoProfilePlan.sameValues(desired,next)) {
-            android.util.Log.i("HydraProfiles","Foreground "+pkg+" via "+transport+" → "+next.name);
-            lastPackage=pkg; desired=next;
-        }
-        pump();
+    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial){
+        try{
+            String cmd="CLASSPATH="+quote(apk)+" exec /system/bin/app_process /system/bin --nice-name=hydra_root_helper "+
+                    RootForegroundHelper.class.getName()+" "+pid+" "+ticks;
+            Process child=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
+            process=child;
+            if(closing){child.destroy();return;}
+            output=new BufferedWriter(new OutputStreamWriter(child.getOutputStream(),StandardCharsets.UTF_8));
+            Thread reader=new Thread(()->read(child),"HydraRootStatus");reader.setDaemon(true);reader.start();
+            initial.write(output);
+        }catch(Exception e){main.post(()->finish("Error · root helper start failed",true));}
     }
-
-    private final Runnable retryPump=()->pump();
-
-    private void pump() {
-        if (ending || inFlight) return;
-        if (failure!=null) { finish("Stopped · "+failure,true); return; }
-        if (!owned || plan==null || desired==null) return;
-        RootController.State state=root.state().getValue();
-        if (state==null || !state.connected) { abort("Root disconnected."); return; }
-        if (state.busy) {main.removeCallbacks(retryPump);main.postDelayed(retryPump,250);return;}
-        if (state.snapshot==null) { abort("Kernel state needs a manual refresh."); return; }
-        if (AutoProfilePlan.sameValues(applied,desired)) {
-            if (stopping) finish("Off · normal values",false);
-            else if(reloading) loadAssignments();
-            else updateStatus("Active · "+desired.name);
-            return;
-        }
-        final TuningProfile target=desired;
-        inFlight=true;
-        updateStatus("Applying "+target.name);
-        if (!root.prepareProfile(target,snapshot->preflight(target,snapshot))) {
-            inFlight=false; abort("Could not read profile settings.");
-        }
-    }
-
-    private void preflight(TuningProfile target,HardwareSnapshot snapshot) {
-        if (!owned || ending) return;
-        if (failure!=null || !AutoProfilePlan.sameValues(target,desired)) {
-            inFlight=false; pump(); return;
-        }
-        RootController.State state=root.state().getValue();
-        if (snapshot==null || state==null || state.snapshot!=snapshot || !state.connected) {
-            inFlight=false; abort("Profile preflight failed."); return;
-        }
-        for (Map.Entry<String,String> e:target.values.entrySet()) {
-            String key=e.getKey();
-            if (key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq")) {
-                if (!RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(e.getValue()))) {
-                    inFlight=false; abort("GPU frequency exceeds the reported maximum."); return;
-                }
+    private static String quote(String s){return "'"+s.replace("'","'\\''")+"'";}
+    private void read(Process child){
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8))){
+            String line;
+            while((line=in.readLine())!=null && !closing){
+                if(!line.startsWith("HYDRA_STATUS\t"))continue;
+                String message=line.substring("HYDRA_STATUS\t".length());
+                main.post(()->receive(message));
             }
-        }
-        ProfilePlanner.Review review=ProfilePlanner.review(snapshot,target);
-        if (!review.blocked.isEmpty()) {
-            inFlight=false; abort("Incompatible setting in "+target.name+"."); return;
-        }
-        if (review.changes.isEmpty()) { verify(target); return; }
-        if (!root.runAutomaticBatch(snapshot,review.changes,success->{
-            if (!owned || ending) return;
-            if (!success) { inFlight=false; abort("Profile write or verification failed."); return; }
-            if (failure!=null) { inFlight=false; pump(); return; }
-            verify(target);
-        })) {
-            inFlight=false; abort("Profile could not be applied.");
-        }
+        }catch(IOException ignored){}
+        main.post(()->{if(!closing)finish("Error · root helper exited; current values retained",true);});
     }
-
-    private void verify(TuningProfile target) {
-        if (!root.verifyProfileForLaunch(target,success->{
-            if (!owned || ending) return;
-            inFlight=false;
-            if (!success) { abort("Profile verification failed."); return; }
-            applied=target;
-            updateStatus("Active · "+target.name);
-            android.util.Log.i("HydraProfiles","Verified profile "+target.name);
-            pump();
-        })) {
-            inFlight=false; abort("Profile read-back unavailable.");
-        }
+    private void receive(String message){
+        if(closing)return;
+        if(message.startsWith("STOPPED ")){finish("Off · "+message.substring(8),false);return;}
+        if(message.startsWith("ERROR ")){finish("Error · "+message.substring(6),true);return;}
+        if(!stopping)update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
     }
-
-    private void abort(String reason) {
-        if (ending) return;
-        if (failure==null) failure=reason;
-        if (!inFlight) finish("Stopped · "+failure,true);
+    private void sendConfig(){
+        if(closing || stopping)return;
+        try{
+            AutoProfileConfig next=config();
+            commands.execute(()->{
+                try{if(!closing && output!=null)next.write(output);}
+                catch(IOException e){main.post(()->finish("Error · configuration delivery failed",true));}
+            });
+            update("Updating assignments");
+        }catch(RuntimeException e){update("Invalid assignments · "+e.getMessage());sendStop();}
     }
-
-    private void updateStatus(String next) {
-        if (next.equals(status)) return;
-        status=next;
-        try { getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(next)); }
-        catch (RuntimeException ignored) {}
+    private void sendStop(){
+        commands.execute(()->{
+            try{if(output!=null){output.write("STOP");output.newLine();output.flush();}}
+            catch(IOException e){main.post(()->finish("Error · stop delivery failed",true));}
+        });
     }
-
-    private Notification notification(String message) {
+    private void update(String next){
+        status=next;Log.i("HydraProfiles",next);
+        try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(next));}catch(RuntimeException ignored){}
+    }
+    private Notification notification(String message){
         int flags=PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE;
-        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),flags);
+        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),flags);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,AutoProfileService.class).setAction(STOP),flags);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_cpu)
-                .setContentTitle("HYDRA · Automatic profiles").setContentText(message)
-                .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_cpu).setContentTitle("HYDRA · App profiles")
+                .setContentText(message).setOnlyAlertOnce(true).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
+                .setContentIntent(open).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
     }
-
-    private void finish(String message,boolean failed) {
-        if (ending) return;
-        ending=true;
-        status=message;
-        release();
+    private void finish(String message,boolean error){
+        if(closing)return;
+        status=message;Log.i("HydraProfiles",message);release();
         stopForeground(STOP_FOREGROUND_REMOVE);
-        if (failed) {
-            android.util.Log.w("HydraProfiles",message);
-            try {
-                PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                        PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-                Notification notice=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_cpu)
-                        .setContentTitle("HYDRA · Automatic switching stopped").setContentText(message)
-                        .setStyle(new Notification.BigTextStyle().bigText(message)).setAutoCancel(true)
-                        .setContentIntent(open).build();
-                getSystemService(NotificationManager.class).notify(NOTIFICATION+1,notice);
-            } catch (RuntimeException ignored) {}
-        }
+        if(error)try{
+            getSystemService(NotificationManager.class).notify(NOTIFICATION+1,new Notification.Builder(this,CHANNEL)
+                .setSmallIcon(R.drawable.ic_cpu).setContentTitle("HYDRA · App profiles stopped").setContentText(message).setAutoCancel(true).build());
+        }catch(RuntimeException ignored){}
         stopSelf();
     }
-
-    private void release() {
-        boolean wasOwned=owned;
-        owned=false; active=false;
-        main.removeCallbacks(retryPump);
-        if (profilePrefs!=null) profilePrefs.unregisterOnSharedPreferenceChangeListener(changed);
-        if (assignmentPrefs!=null) assignmentPrefs.unregisterOnSharedPreferenceChangeListener(changed);
-        if (probe!=null) probe.close();
-        if (wasOwned && root!=null) root.endAutomaticMode();
-    }
-
-    @Override public void onDestroy() {
-        if (!ending) {
-            status="Stopped · current kernel values retained";
-            ending=true;
+    private void release(){
+        if(closing)return;closing=true;active=false;main.removeCallbacks(reload);
+        if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
+        if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
+        Process child=process;
+        // EOF tells the helper to terminate. Never wait on a pipe on the UI thread.
+        if(child!=null){
+            Thread cleanup=new Thread(()->{try{child.getOutputStream().close();}catch(IOException ignored){}child.destroy();},"HydraProfileClose");
+            cleanup.setDaemon(true);cleanup.start();
         }
-        release();
-        main.removeCallbacksAndMessages(null);
-        super.onDestroy();
+        commands.shutdownNow();
+        if(owned && root!=null){owned=false;root.endAutomaticMode();root.refreshAfterAutomaticMode();}
     }
+    @Override public void onDestroy(){release();super.onDestroy();}
 }

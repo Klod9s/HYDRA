@@ -2559,7 +2559,8 @@ public final class MainActivity extends AppCompatActivity {
             final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
             LinearLayout switchRow=new LinearLayout(this);
             switchRow.setGravity(Gravity.CENTER_VERTICAL);
-            switchRow.addView(label("Enabled",15,R.color.hydra_on_surface,true),
+            TextView switchLabel=label(AutoProfileService.isActive()?"Enabled":"Disabled",15,R.color.hydra_on_surface,true);
+            switchRow.addView(switchLabel,
                     new LinearLayout.LayoutParams(0,-2,1f));
             androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
             toggle.setChecked(AutoProfileService.isActive());
@@ -2570,6 +2571,7 @@ public final class MainActivity extends AppCompatActivity {
             switchRow.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
             body.addView(switchRow,new LinearLayout.LayoutParams(-1,dp(48)));
             toggle.setOnCheckedChangeListener((v,enabled)->{
+                switchLabel.setText(enabled?"Enabled":"Disabled");
                 holder[0].dismiss();
                 if(enabled) startAutomaticProfiles();
                 else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}

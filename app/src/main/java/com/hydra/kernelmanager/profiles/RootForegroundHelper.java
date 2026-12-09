@@ -21,6 +21,11 @@ public final class RootForegroundHelper {
     private final java.util.concurrent.atomic.AtomicLong events=new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicBoolean requested=new java.util.concurrent.atomic.AtomicBoolean();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
+    private final ArrayBlockingQueue<String> statuses=new ArrayBlockingQueue<>(16);
+    private RootAutoProfileEngine engine;
+    private android.os.Handler main;
+    private final java.util.concurrent.atomic.AtomicReference<String> latest=new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicBoolean delivery=new java.util.concurrent.atomic.AtomicBoolean();
     private Object manager,listener;
     private IBinder binder;
     private Method focused,unregister;
@@ -36,23 +41,56 @@ public final class RootForegroundHelper {
         try {
             int pid=Integer.parseInt(args[0]);long ticks=Long.parseLong(args[1]);
             if (!HelperProcessIdentity.matches(pid,ticks)) {System.err.println("HYDRA_HELPER owner identity mismatch");return;}
+            if(android.os.Looper.getMainLooper()==null)android.os.Looper.prepareMainLooper();
             RootForegroundHelper helper=new RootForegroundHelper();
+            helper.main=new android.os.Handler(android.os.Looper.getMainLooper());
+            helper.engine=new RootAutoProfileEngine(helper::status);
             helper.worker.setRemoveOnCancelPolicy(true);
             Thread watchdog=new Thread(()->{
-                while (HelperProcessIdentity.matches(pid,ticks)) {
-                    try {Thread.sleep(3000);} catch(InterruptedException e){return;}
+                while(HelperProcessIdentity.matches(pid,ticks)){
+                    try{Thread.sleep(3000);}catch(InterruptedException e){return;}
                 }
+                android.util.Log.w("HydraRootProfiles","Owner gone; exiting");
                 System.exit(0);
             },"HydraOwnerWatch");watchdog.setDaemon(true);watchdog.start();
+            Thread writer=new Thread(()->{
+                try{while(true){helper.out.println("HYDRA_STATUS\t"+helper.statuses.take());helper.out.flush();}}
+                catch(InterruptedException ignored){}
+            },"HydraProfileStatus");writer.setDaemon(true);writer.start();
+            helper.engine.start();
             helper.worker.execute(helper::query);
-            // Client requests fresh reads; EOF terminates the helper.
-            try(BufferedReader input=new BufferedReader(new InputStreamReader(System.in))) {
-                String line;
-                while ((line=input.readLine())!=null) {
-                    if ("Q".equals(line)) helper.requestFresh();
-                }
-            }
+            helper.worker.scheduleWithFixedDelay(helper::requestFresh,2,2,TimeUnit.SECONDS);
+            Thread reader=new Thread(()->{
+                try(BufferedReader input=new BufferedReader(new InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8))){
+                    String device=android.os.Build.DEVICE+" | "+System.getProperty("os.version","Unavailable");
+                    String line;
+                    while((line=AutoProfileConfig.line(input))!=null){
+                        if("STOP".equals(line)){helper.main.post(()->helper.engine.stop());continue;}
+                        AutoProfileConfig cfg=AutoProfileConfig.read(input,line,device);
+                        helper.main.post(()->helper.engine.configure(cfg));
+                    }
+                }catch(Exception e){android.util.Log.w("HydraRootProfiles","Config pipe: "+e.getClass().getSimpleName());}
+                // Owner loss is not permission to keep tuning.
+                System.exit(0);
+            },"HydraProfileConfig");reader.setDaemon(true);reader.start();
+            android.os.Looper.loop();
         } catch(Throwable e) {System.err.println("HYDRA_HELPER "+e.getClass().getSimpleName());} finally {System.exit(0);}
+    }
+
+    private void status(String message) {
+        String safe=message.replace('\n',' ').replace('\r',' ');
+        if(!statuses.offer(safe)){statuses.poll();statuses.offer(safe);}
+    }
+    private void deliver(String pkg) {
+        if(!valid(pkg) || "com.android.systemui".equals(pkg))return;
+        latest.set(pkg);
+        if(delivery.compareAndSet(false,true))main.post(this::deliverLatest);
+    }
+    private void deliverLatest(){
+        String pkg=latest.getAndSet(null);
+        if(pkg!=null)engine.foreground(pkg);
+        delivery.set(false);
+        if(latest.get()!=null && delivery.compareAndSet(false,true))main.post(this::deliverLatest);
     }
 
     private void requestFresh() {
@@ -95,7 +133,7 @@ public final class RootForegroundHelper {
             listener=new HydraTaskStackListener(this::changed);
             type.getMethod("registerTaskStackListener",callback).invoke(manager,listener);
             registered=true;
-            System.err.println("HYDRA_HELPER task listener registered");
+            android.util.Log.i("HydraRootProfiles","Task listener registered");
         } catch(Throwable e) {
             System.err.println("HYDRA_HELPER task listener unavailable: "+e.getClass().getSimpleName());
             if(listener!=null && unregister!=null && manager!=null) {
@@ -134,11 +172,10 @@ public final class RootForegroundHelper {
         if(!valid(pkg)) pkg="";
         String report=transport+":"+(pkg.isEmpty()?"unknown":pkg);
         if(!report.equals(lastReported)) {
-            System.err.println("HYDRA_HELPER foreground="+report+" callbacks="+events.get());
+            android.util.Log.i("HydraRootProfiles","Foreground "+report+" callbacks="+events.get());
             lastReported=report;
         }
-        out.println(PREFIX+transport+"\t"+pkg);
-        out.flush();
+        deliver(pkg);
     }
 
     private static boolean valid(String pkg) {

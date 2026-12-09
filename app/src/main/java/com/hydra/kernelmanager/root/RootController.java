@@ -49,6 +49,13 @@ public final class RootController extends ViewModel {
         state.setValue(current);
         return true;
     }
+    public void refreshAfterAutomaticMode() {
+        State current=state.getValue();
+        if(current==null || current.busy || !current.connected) return;
+        // Never expose cached pre-helper values as current after another process wrote them.
+        failedPages.clear();
+        state.setValue(new State("Connected","Kernel settings will refresh on demand.",false,true,HardwareSnapshot.empty()));
+    }
     public void endAutomaticMode() {
         if (!automaticMode) return;
         automaticMode=false;
@@ -1239,6 +1246,7 @@ public final class RootController extends ViewModel {
     }
 
     public void disconnect() {
+        if(automaticMode) return;
         submit("Disconnecting…", () -> {
             session.close();
             return new RootSession.Result(RootSession.Status.DISCONNECTED, "Root session closed.");

@@ -102,6 +102,38 @@ public final class TuningProfile {
         if (out.length()>MAX_ENCODED) throw new IllegalArgumentException("Profile too large");
         return out.toString();
     }
+    /**
+     * Keep preference values on one ASCII line. The payload remains the same
+     * validated versioned profile record; old v1 preference values are readable.
+     */
+    public String encodeStored() {
+        return "HYDRA-STORED-1:"+enc(encode());
+    }
+
+    public static TuningProfile decodeStored(String stored) {
+        if (stored==null || stored.length()>MAX_ENCODED*2)
+            throw new IllegalArgumentException("Invalid stored profile length");
+        if (stored.startsWith("HYDRA-STORED-1:"))
+            return decode(dec(stored.substring("HYDRA-STORED-1:".length())));
+        try { return decode(stored); }
+        catch (IllegalArgumentException original) {
+            // Some serializers may normalize line endings or whitespace.
+            // V1 fields contain no whitespace (paths and Base64 tokens), so
+            // rebuilding the delimiters is unambiguous. Still validate every
+            // entry, the UUID, duplicate keys and all bounds via decode().
+            if (stored.length()>MAX_ENCODED) throw original;
+            String[] tokens=stored.trim().split("\\s+");
+            if (tokens.length<6 || tokens.length>4+MAX_SETTINGS*2 ||
+                    (tokens.length-4)%2!=0 || !"HYDRA-PROFILE-1".equals(tokens[0]))
+                throw original;
+            StringBuilder normalized=new StringBuilder();
+            for (int i=0;i<4;i++) normalized.append(tokens[i]).append('\n');
+            for (int i=4;i<tokens.length;i+=2)
+                normalized.append(tokens[i]).append('\t').append(tokens[i+1]).append('\n');
+            return decode(normalized.toString());
+        }
+    }
+
     public static TuningProfile decode(String data) {
         if (data==null || data.length()>MAX_ENCODED) throw new IllegalArgumentException("Invalid profile data");
         String[] lines=data.split("\n",-1);

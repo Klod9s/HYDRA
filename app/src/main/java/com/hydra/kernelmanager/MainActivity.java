@@ -76,16 +76,96 @@ public final class MainActivity extends AppCompatActivity {
         final RootController.State state;
         final java.util.ArrayList<View> children=new java.util.ArrayList<>();
         final java.util.LinkedHashMap<String,View> anchors=new java.util.LinkedHashMap<>();
+        final java.util.LinkedHashMap<String,CardBinding> bindings=new java.util.LinkedHashMap<>();
         final int scrollY;
-        TabViews(RootController.State state,LinearLayout content,Map<String,View> groups,int scrollY) {
+        TabViews(RootController.State state,LinearLayout content,Map<String,View> groups,Map<String,CardBinding> cards,int scrollY) {
             this.state=state; this.scrollY=scrollY;
             for (int i=0;i<content.getChildCount();i++) children.add(content.getChildAt(i));
-            anchors.putAll(groups);
+            anchors.putAll(groups); bindings.putAll(cards);
         }
     }
     private final java.util.Map<Integer,TabViews> cachedTabs=new java.util.HashMap<>();
     private int renderedTab=-1;
     private RootController.State renderedState;
+    private static final class CardBinding {
+        final View view;
+        final List<Object> signature;
+        CardBinding(View view,List<Object> signature) { this.view=view; this.signature=signature; }
+    }
+    private final java.util.Map<String,CardBinding> cardBindings=new java.util.LinkedHashMap<>();
+    private java.util.Map<String,CardBinding> previousCards=java.util.Collections.emptyMap();
+    private final java.util.IdentityHashMap<View,Boolean> temporarilyDisabled=new java.util.IdentityHashMap<>();
+    private int reusedCards;
+
+    // Called at dialog opening, never at confirmation. The dialog remains snapshot-bound.
+    private HardwareSnapshot currentSnapshot() {
+        RootController.State state=rootController.state().getValue();
+        return state==null || state.busy || !state.connected ? null : state.snapshot;
+    }
+
+    private List<Object> cardSignature(HardwareSnapshot data,List<HardwareSnapshot.Device> devices) {
+        List<Object> signature=new java.util.ArrayList<>();
+        RootController.State state=rootController.state().getValue();
+        signature.add(state!=null && state.connected && !state.busy);
+        for (HardwareSnapshot.Device d:devices) {
+            signature.add(d.path); signature.add(d.fields);
+            if (d.path.matches("/sys/devices/system/cpu/cpufreq/policy[0-9]+")) {
+                try {
+                    int policy=Integer.parseInt(basename(d.path).substring(6));
+                    for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values())
+                        signature.add(rootController.originalCpuValue(policy,field));
+                } catch (NumberFormatException ignored) {}
+            }
+            if (GpuLimitTransaction.PATH.equals(d.path))
+                for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values())
+                    signature.add(rootController.originalGpuValue(field));
+            if (SystemTuningTransaction.VM.equals(d.path) || d.path.endsWith("/queue"))
+                for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values())
+                    signature.add(rootController.originalSystemValue(d.path,setting));
+            for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values())
+                if (SchedulingRestoreHistory.supported(d.path,field))
+                    signature.add(rootController.originalSchedulingValue(d.path,field));
+            if (CpusetTransaction.supported(d.path)) {
+                signature.add(fieldsAt(data.scheduling,CpusetTransaction.ROOT));
+                signature.add(fieldsAt(data.scheduling,CpusetTransaction.TOPOLOGY));
+            }
+            if (GovernorTunableTransaction.supported(d.path))
+                signature.add(fieldsAt(data.cpu,GovernorTunableTransaction.policyPath(d.path)));
+            if (ZramTransaction.validPath(d.path)) {
+                signature.add(fieldsAt(data.memory,"/proc/swaps"));
+                signature.add(fieldsAt(data.memory,"/proc/meminfo"));
+            }
+            if ("/proc/swaps".equals(d.path)) signature.add(ZramTransaction.swapTable(data));
+        }
+        return signature;
+    }
+
+    private static Map<String,String> fieldsAt(List<HardwareSnapshot.Device> devices,String path) {
+        for (HardwareSnapshot.Device d:devices) if (d.path.equals(path)) return d.fields;
+        return java.util.Collections.emptyMap();
+    }
+
+    private String nextAnchor(String title) {
+        String key=title;
+        for (int i=2;groupAnchors.containsKey(key);i++) key=title+" ("+i+")";
+        return key;
+    }
+
+    private boolean reuseCard(String title,List<Object> signature) {
+        String key=nextAnchor(title);
+        CardBinding old=previousCards.get(key);
+        if (old==null || !old.signature.equals(signature) || old.view.getParent()!=null) return false;
+        content.addView(old.view);
+        groupAnchors.put(key,old.view); cardBindings.put(key,old); reusedCards++;
+        return true;
+    }
+
+    private LinearLayout boundPanel(String title,List<Object> signature) {
+        LinearLayout body=panel(title);
+        String key=String.valueOf(body.getTag());
+        cardBindings.put(key,new CardBinding(groupAnchors.get(key),signature));
+        return body;
+    }
 
     @Override protected void onCreate(Bundle state) {
         classic = Appearance.CLASSIC.equals(Appearance.style(this));
@@ -155,7 +235,7 @@ public final class MainActivity extends AppCompatActivity {
             if (target==selected && renderedTab==target) return true;
             RootController.State current=rootController.state().getValue();
             if (renderedTab==selected && current!=null && !current.busy && renderedState==current)
-                cachedTabs.put(selected,new TabViews(current,content,groupAnchors,scroll.getScrollY()));
+                cachedTabs.put(selected,new TabViews(current,content,groupAnchors,cardBindings,scroll.getScrollY()));
             selected=target;
             TabViews cached=cachedTabs.remove(target);
             if (cached!=null && cached.state==current && !current.busy) {
@@ -164,6 +244,7 @@ public final class MainActivity extends AppCompatActivity {
                 groupAnchors.clear();
                 for (View child:cached.children) content.addView(child);
                 groupAnchors.putAll(cached.anchors);
+                cardBindings.clear(); cardBindings.putAll(cached.bindings);
                 renderedTab=target; renderedState=current;
                 updateHeader(current);
                 final int generation=renderGeneration;
@@ -201,6 +282,7 @@ public final class MainActivity extends AppCompatActivity {
         renderGeneration++;
         renderedTab=selected; renderedState=rootController.state().getValue();
         groupAnchors.clear();
+        cardBindings.clear(); reusedCards=0;
         content.removeAllViews();
         switch (selected) {
             case CPU:
@@ -229,7 +311,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         updateHeader(rootController.state().getValue());
         android.util.Log.i("HydraPerf","Render tab "+selected+": "+
-                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-renderStart)+" ms");
+                java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-renderStart)+" ms; "+reusedCards+" cards reused");
     }
 
     private MaterialButton headerAction(LinearLayout parent,String text,String description,Runnable click) {
@@ -295,17 +377,29 @@ public final class MainActivity extends AppCompatActivity {
         if (selected!=SETTINGS && renderedState!=state) {
             if (state.busy && operation && previous!=null && previous.snapshot==state.snapshot) {
                 disableContentButtons(content);
-            } else renderPreservingPosition();
+            } else {
+                restoreTemporarilyDisabled();
+                renderPreservingPosition();
+            }
         }
         updateHeader(state);
     }
 
     private void disableContentButtons(View view) {
-        if (view instanceof MaterialButton) view.setEnabled(false);
+        if (view instanceof MaterialButton) {
+            if (!temporarilyDisabled.containsKey(view)) temporarilyDisabled.put(view,view.isEnabled());
+            view.setEnabled(false);
+        }
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group=(android.view.ViewGroup)view;
             for (int i=0;i<group.getChildCount();i++) disableContentButtons(group.getChildAt(i));
         }
+    }
+
+    private void restoreTemporarilyDisabled() {
+        for (Map.Entry<View,Boolean> entry:temporarilyDisabled.entrySet())
+            entry.getKey().setEnabled(entry.getValue());
+        temporarilyDisabled.clear();
     }
 
     private void renderPreservingPosition() {
@@ -323,7 +417,8 @@ public final class MainActivity extends AppCompatActivity {
         final String key=anchor;
         final int delta=offset;
         final int tab=selected;
-        render();
+        previousCards=renderedTab==selected?new java.util.LinkedHashMap<>(cardBindings):java.util.Collections.emptyMap();
+        try { render(); } finally { previousCards=java.util.Collections.emptyMap(); }
         final int generation=renderGeneration;
         scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
@@ -558,7 +653,10 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         for (HardwareSnapshot.Device d : devices) {
-            LinearLayout body = panel("CPU / " + basename(d.path));
+            String title="CPU / "+basename(d.path);
+            List<Object> signature=cardSignature(rootController.state().getValue().snapshot,java.util.Collections.singletonList(d));
+            if (reuseCard(title,signature)) continue;
+            LinearLayout body=boundPanel(title,signature);
             metric(body, "Cores", d.value("related_cpus"));
             metric(body, "Current", freq(d, "scaling_cur_freq", 1000));
             metric(body, "Configured minimum", freq(d, "scaling_min_freq", 1000));
@@ -626,16 +724,19 @@ public final class MainActivity extends AppCompatActivity {
                 try { supported = choices.values.contains(Long.parseLong(entry.original)); }
                 catch (NumberFormatException ignored) {}
             }
-            MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () ->
-                    new MaterialAlertDialogBuilder(this)
+            MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () -> {
+                HardwareSnapshot dialogSnapshot=currentSnapshot();
+                if (dialogSnapshot==null) return;
+                new MaterialAlertDialogBuilder(this)
                             .setTitle("Restore " + name.toLowerCase(java.util.Locale.ROOT) + "?")
                             .setMessage("Policy " + policy + " will be restored to " + original
                                     + ". Only this setting will be written; other settings are not automatically reset.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Restore", (dialog, which) -> {
-                                if (!rootController.restoreCpuValue(state.snapshot, policy, field, entry))
+                                if (!rootController.restoreCpuValue(dialogSnapshot, policy, field, entry))
                                     Toast.makeText(this, "State changed. Scan and check the current value.", Toast.LENGTH_SHORT).show();
-                            }).show());
+                            }).show();
+            });
             restore.setEnabled(state.connected && !state.busy && allowed && supported);
             if (!allowed || !supported) {
                 String reason = entry.uncertain ? "Previous write outcome or value ownership uncertain; restoration is blocked." :
@@ -662,7 +763,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         final int policyId = policy;
         MaterialButton button = choice(body, "Governor  •  " + current, false,
-                () -> selectGovernor(state.snapshot, policyId, current, choices));
+                () -> selectGovernor(currentSnapshot(), policyId, current, choices));
         button.setEnabled(state.connected && !state.busy && policyId >= 0 &&
                 choices.contains(current) && choices.size() > 1);
     }
@@ -697,7 +798,7 @@ public final class MainActivity extends AppCompatActivity {
         String name = limit == CpuLimitTransaction.Limit.MIN ? "Minimum frequency" : "Maximum frequency";
         String current = HardwarePresentation.frequency(Long.toString(choices.current), 1000);
         MaterialButton button = choice(body, name + "  •  " + current, false,
-                () -> selectFrequency(state.snapshot, choices, limit, name));
+                () -> selectFrequency(currentSnapshot(), choices, limit, name));
         button.setEnabled(state.connected && !state.busy && choices.values.size() > 1);
     }
 
@@ -742,7 +843,10 @@ public final class MainActivity extends AppCompatActivity {
                 if (HardwarePresentation.isGpuBandwidthMonitor(d)) bandwidth = true;
             }
             if (bandwidth) {
-                LinearLayout body = panel("GPU bandwidth / " + basename(group.getKey()));
+                String title="GPU bandwidth / "+basename(group.getKey());
+                List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
+                if (reuseCard(title,signature)) continue;
+                LinearLayout body=boundPanel(title,signature);
                 body.addView(label("Auxiliary bandwidth monitor, not a GPU core clock controller.", 14, R.color.hydra_muted, false));
                 details(body, list);
                 continue;
@@ -752,7 +856,10 @@ public final class MainActivity extends AppCompatActivity {
                 if ("kgsl".equals(d.value("interface"))) kgsl = d;
                 else devfreq = d;
             }
-            LinearLayout body = panel(kgsl != null ? "GPU / Qualcomm KGSL" : "GPU / " + basename(group.getKey()));
+            String title=kgsl!=null?"GPU / Qualcomm KGSL":"GPU / "+basename(group.getKey());
+            List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
+            if (reuseCard(title,signature)) continue;
+            LinearLayout body=boundPanel(title,signature);
             if (kgsl != null) {
                 metric(body, "Current", freq(kgsl, "gpuclk", 1000000));
                 metric(body, "KGSL reported maximum", freq(kgsl, "max_gpuclk", 1000000));
@@ -823,6 +930,8 @@ public final class MainActivity extends AppCompatActivity {
             final boolean aboveCeiling = above;
             boolean allowed = GpuRestoreHistory.eligible(device, field, entry);
             MaterialButton restore = choice(body, "Restore " + name + "  •  " + original, false, () -> {
+                HardwareSnapshot dialogSnapshot=currentSnapshot();
+                if (dialogSnapshot==null) return;
                 String message = "Restore the original GPU " + name.toLowerCase(java.util.Locale.ROOT)
                         + " to " + original + "? Only this setting will be written.";
                 if (aboveCeiling) message += "\n\nThis is above the reported KGSL maximum. The request may "
@@ -833,7 +942,7 @@ public final class MainActivity extends AppCompatActivity {
                         .setMessage(message)
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton(aboveCeiling ? "Restore anyway" : "Restore", (dialog, which) -> {
-                            if (!rootController.restoreGpuValue(state.snapshot, field, entry))
+                            if (!rootController.restoreGpuValue(dialogSnapshot, field, entry))
                                 Toast.makeText(this, "State changed. Scan and check the current value.", Toast.LENGTH_SHORT).show();
                         }).show();
             });
@@ -862,7 +971,7 @@ public final class MainActivity extends AppCompatActivity {
         metric(body, "Governor node access", accessLabel(device, "governor_writable"));
         metric(body, "Available governors", governors.isEmpty() ? "Unavailable" : String.valueOf(governors.size()));
         MaterialButton button = choice(body, "Governor  •  " + current, false,
-                () -> selectGpuGovernor(state.snapshot, current, governors));
+                () -> selectGpuGovernor(currentSnapshot(), current, governors));
         button.setEnabled(state.connected && !state.busy && GpuGovernorTransaction.canEdit(device));
         String reason = governors.isEmpty() || !governors.contains(current)
                 ? "No valid governor list or current governor."
@@ -902,7 +1011,7 @@ public final class MainActivity extends AppCompatActivity {
             String name = limit == GpuLimitTransaction.Limit.MIN ? "Minimum frequency" : "Maximum frequency";
             String display = current > 0 ? HardwarePresentation.frequency(Long.toString(current), 1000000) : "Unavailable";
             MaterialButton button = choice(body, name + "  •  " + display, false,
-                    () -> selectGpuFrequency(state.snapshot, caps, limit, name, ceiling));
+                    () -> selectGpuFrequency(currentSnapshot(), caps, limit, name, ceiling));
             button.setEnabled(state.connected && !state.busy && caps.canEdit(limit));
         }
         if (!caps.supported())
@@ -994,7 +1103,9 @@ public final class MainActivity extends AppCompatActivity {
             else if (d.path.equals("/dev/stune") || d.path.startsWith("/dev/stune/"))
                 title = "SchedTune / " + basename(d.path);
             else title = "Control group / " + d.path;
-            LinearLayout body = panel(title);
+            List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
+            if (reuseCard(title,signature)) continue;
+            LinearLayout body=boundPanel(title,signature);
             body.addView(label(d.path, 12, R.color.hydra_muted, false));
             for (Map.Entry<String, String> field : d.fields.entrySet()) {
                 String key = field.getKey(), value = field.getValue();
@@ -1037,16 +1148,19 @@ public final class MainActivity extends AppCompatActivity {
             String original=field.clamp!=null?UclampTransaction.display(field.clamp,entry.original)
                     :field.walt!=null?GovernorTunableTransaction.display(field.walt,entry.original):entry.original;
             boolean eligible=SchedulingRestoreHistory.eligible(snapshot,d,field,entry);
-            MaterialButton restore=choice(body,"Restore "+name+"  •  "+original,false,()->
-                    new MaterialAlertDialogBuilder(this)
+            MaterialButton restore=choice(body,"Restore "+name+"  •  "+original,false,() -> {
+                HardwareSnapshot dialogSnapshot=currentSnapshot();
+                if (dialogSnapshot==null) return;
+                new MaterialAlertDialogBuilder(this)
                             .setTitle("Restore "+name+"?")
                             .setMessage(d.path+"/"+field.node+"\nRestore to "+original
                                     +"? This affects tasks in the group or CPU policy.")
                             .setNegativeButton("Cancel",null)
                             .setPositiveButton("Restore",(dialog,which)->{
-                                if (!rootController.restoreSchedulingValue(snapshot,d.path,field,entry))
+                                if (!rootController.restoreSchedulingValue(dialogSnapshot,d.path,field,entry))
                                     Toast.makeText(this,"State changed. Scan and check the current value.",Toast.LENGTH_SHORT).show();
-                            }).show());
+                            }).show();
+            });
             restore.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot && eligible);
             if (!eligible) {
                 String reason=entry.uncertain?"Previous write or value ownership uncertain; restoration blocked."
@@ -1074,7 +1188,7 @@ public final class MainActivity extends AppCompatActivity {
                 default: name="Down rate limit"; break;
             }
             MaterialButton edit=choice(body,name+"  •  "+GovernorTunableTransaction.display(setting,expected),false,
-                    () -> selectGovernorTunable(snapshot,d.path,setting,name,expected,choices));
+                    () -> selectGovernorTunable(currentSnapshot(),d.path,setting,name,expected,choices));
             edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
                     && choices.size()>1 && choices.contains(expected));
         }
@@ -1127,7 +1241,7 @@ public final class MainActivity extends AppCompatActivity {
             List<String> choices=UclampTransaction.choices(group,setting);
             String name=setting==UclampTransaction.Setting.MIN?"Minimum utilization":"Maximum utilization";
             MaterialButton edit=choice(body,name+"  •  "+UclampTransaction.display(setting,expected),false,
-                    () -> selectUclamp(snapshot,group.path,setting,name,expected,companion,choices));
+                    () -> selectUclamp(currentSnapshot(),group.path,setting,name,expected,companion,choices));
             edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
                     && choices.size()>1 && choices.contains(expected));
         }
@@ -1175,7 +1289,7 @@ public final class MainActivity extends AppCompatActivity {
         String expected = CpusetTransaction.normalize(group.value("cpus"));
         RootController.State state = rootController.state().getValue();
         MaterialButton edit = choice(body,"Edit allowed CPUs",false,
-                () -> selectCpuset(snapshot,group.path,expected,allowed));
+                () -> selectCpuset(currentSnapshot(),group.path,expected,allowed));
         edit.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && !allowed.isEmpty());
         if (allowed.isEmpty()) body.addView(label("Protected: requires writable leaf group, complete topology and matching effective mask.",
@@ -1228,15 +1342,19 @@ public final class MainActivity extends AppCompatActivity {
     private void showSystem(HardwareSnapshot data) {
         if (data.memory.isEmpty()) card("Memory", "Not exposed", "No matching readable memory interface.");
         for (HardwareSnapshot.Device d : data.memory) {
-            LinearLayout body;
+            String title="/proc/meminfo".equals(d.path)?"Memory & swap":
+                    "/proc/sys/vm".equals(d.path)?"Virtual memory":
+                    "/proc/swaps".equals(d.path)?"Active swap devices":
+                    ZramTransaction.validPath(d.path)?"ZRAM / "+basename(d.path):"Memory / "+basename(d.path);
+            List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
+            if (reuseCard(title,signature)) continue;
+            LinearLayout body=boundPanel(title,signature);
             if ("/proc/meminfo".equals(d.path)) {
-                body = panel("Memory & swap");
                 metric(body, "Total RAM", HardwarePresentation.memoryKiB(d.value("MemTotal")));
                 metric(body, "Available RAM", HardwarePresentation.memoryKiB(d.value("MemAvailable")));
                 metric(body, "Total swap", HardwarePresentation.memoryKiB(d.value("SwapTotal")));
                 metric(body, "Free swap", HardwarePresentation.memoryKiB(d.value("SwapFree")));
             } else if ("/proc/sys/vm".equals(d.path)) {
-                body = panel("Virtual memory");
                 metric(body, "Swappiness", d.value("swappiness"));
                 metric(body, "Dirty ratio", percent(d.value("dirty_ratio")));
                 metric(body, "Dirty background ratio", percent(d.value("dirty_background_ratio")));
@@ -1252,22 +1370,22 @@ public final class MainActivity extends AppCompatActivity {
                 body.addView(label("Dirty ratios require percentage mode (both byte limits zero) and background below foreground.",
                         13, R.color.hydra_muted, false));
             } else if ("/proc/swaps".equals(d.path)) {
-                body = panel("Active swap devices");
                 String table = ZramTransaction.swapTable(data);
                 body.addView(label(table == null ? "Swap status unavailable." : table,
                         13, R.color.hydra_muted, false));
             } else if (ZramTransaction.validPath(d.path)) {
-                body = panel("ZRAM / " + basename(d.path));
                 showZram(body, data, d);
             } else {
-                body = panel("Memory / " + basename(d.path));
             }
             details(body, java.util.Collections.singletonList(d));
         }
         if (data.storage.isEmpty()) card("Storage", "Not exposed", "No matching readable block devices.");
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
                 HardwarePresentation.group(data.storage, "/queue").entrySet()) {
-            LinearLayout body = panel("Storage / " + basename(group.getKey()));
+            String title="Storage / "+basename(group.getKey());
+            List<Object> signature=cardSignature(data,group.getValue());
+            if (reuseCard(title,signature)) continue;
+            LinearLayout body=boundPanel(title,signature);
             for (HardwareSnapshot.Device d : group.getValue()) {
                 if (!d.path.endsWith("/queue")) continue;
                 metric(body, "Schedulers", d.value("scheduler"));
@@ -1323,7 +1441,7 @@ public final class MainActivity extends AppCompatActivity {
             List<String> choices = ZramTransaction.choices(snapshot, device, setting);
             String name = setting == ZramTransaction.Setting.ALGORITHM ? "Compression algorithm" : "Initialize disk size";
             MaterialButton button = choice(body, name, false,
-                    () -> selectZramValue(snapshot, device.path, name, setting, current, choices));
+                    () -> selectZramValue(currentSnapshot(), device.path, name, setting, current, choices));
             button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                     && current != null && !choices.isEmpty() &&
                     (setting == ZramTransaction.Setting.SIZE || (choices.size() > 1 && choices.contains(current))));
@@ -1394,17 +1512,20 @@ public final class MainActivity extends AppCompatActivity {
             }
             String original = entry.original + suffix;
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
-            MaterialButton button = choice(body, "Restore " + name + "  •  " + original, false, () ->
-                    new MaterialAlertDialogBuilder(this)
+            MaterialButton button = choice(body, "Restore " + name + "  •  " + original, false, () -> {
+                HardwareSnapshot dialogSnapshot=currentSnapshot();
+                if (dialogSnapshot==null) return;
+                new MaterialAlertDialogBuilder(this)
                             .setTitle("Restore " + name + "?")
                             .setMessage("Restore " + device.path + "/" + setting.node + " to "
                                     + original + "? Only this setting will be written.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Restore", (dialog, which) -> {
-                                if (!rootController.restoreSystemValue(snapshot, device.path, setting, entry))
+                                if (!rootController.restoreSystemValue(dialogSnapshot, device.path, setting, entry))
                                     Toast.makeText(this, "State changed. Scan and check the current value.",
                                             Toast.LENGTH_SHORT).show();
-                            }).show());
+                            }).show();
+            });
             button.setEnabled(state != null && state.connected && !state.busy
                     && state.snapshot == snapshot && eligible);
             if (!eligible) {
@@ -1427,7 +1548,7 @@ public final class MainActivity extends AppCompatActivity {
         List<String> choices = SystemTuningTransaction.storageChoices(device, setting);
         String display = current == null || "Unavailable".equals(current) ? "Unavailable" : current + suffix;
         MaterialButton button = choice(body, name + "  •  " + display, false,
-                () -> selectStorageValue(snapshot, device.path, name, setting, current, choices, suffix));
+                () -> selectStorageValue(currentSnapshot(), device.path, name, setting, current, choices, suffix));
         button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && choices.size() > 1 && choices.contains(current));
     }
@@ -1466,7 +1587,7 @@ public final class MainActivity extends AppCompatActivity {
         List<String> choices = SystemTuningTransaction.memoryChoices(device, setting);
         String display = "Unavailable".equals(current) ? current : current + suffix;
         MaterialButton button = choice(body, name + "  •  " + display, false,
-                () -> selectMemoryValue(snapshot, name, setting, current, choices, suffix));
+                () -> selectMemoryValue(currentSnapshot(), name, setting, current, choices, suffix));
         button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && choices.size() > 1 && choices.contains(current));
     }
@@ -1653,8 +1774,7 @@ public final class MainActivity extends AppCompatActivity {
         card.setStrokeWidth(dp(classic ? 1 : 0));
         card.setStrokeColor(color(R.color.hydra_outline));
         LinearLayout body = vertical();
-        String anchor = title;
-        for (int i=2; groupAnchors.containsKey(anchor); i++) anchor=title+" ("+i+")";
+        String anchor=nextAnchor(title);
         body.setTag(anchor);
         groupAnchors.put(anchor,card);
         body.setPadding(dp(16), dp(14), dp(16), dp(14));

@@ -29,13 +29,15 @@ final class AutoProfileConfig {
         if(n<0 || n>TuningProfile.MAX_PROFILES || m<0 || m>AppAssignments.MAX_ASSIGNMENTS)throw new IOException("Configuration too large");
         List<TuningProfile> profiles=new ArrayList<>();Set<String> ids=new HashSet<>();
         for(int i=0;i<n;i++){
-            TuningProfile p=TuningProfile.decodeStored(line(in));
+            String record=line(in);if(record==null)throw new EOFException("Missing profile");
+            TuningProfile p=TuningProfile.decodeStored(record);
             if(!ids.add(p.id))throw new IOException("Duplicate profile");
             profiles.add(p);
         }
         Map<String,String> assignments=new LinkedHashMap<>();
         for(int i=0;i<m;i++){
-            String[] pair=line(in).split(" ",-1);
+            String record=line(in);if(record==null)throw new EOFException("Missing assignment");
+            String[] pair=record.split(" ",-1);
             if(pair.length!=2 || !AppAssignments.validPackage(pair[0]) || !AppAssignments.validId(pair[1]) || assignments.put(pair[0],pair[1])!=null)
                 throw new IOException("Invalid assignment");
         }

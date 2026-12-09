@@ -113,7 +113,7 @@ public final class AutoProfileService extends Service {
                 catch(IOException e){main.post(()->finish("Error · configuration delivery failed",true));}
             });
             update("Updating assignments");
-        }catch(RuntimeException e){update("Invalid assignments · "+e.getMessage());sendStop();}
+        }catch(RuntimeException e){stopping=true;update("Invalid assignments · "+e.getMessage());sendStop();}
     }
     private void sendStop(){
         commands.execute(()->{

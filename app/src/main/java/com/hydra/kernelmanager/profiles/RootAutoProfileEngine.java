@@ -21,6 +21,7 @@ final class RootAutoProfileEngine {
     private String foreground;
     private boolean inFlight,stopping,finished,owned;
     private String failure;
+    private String lastStatus;
     private final Runnable pumpLater=()->pump();
     RootAutoProfileEngine(Consumer<String> status){this.status=status;}
     void start(){root.connect();}
@@ -32,12 +33,21 @@ final class RootAutoProfileEngine {
     }
     void foreground(String pkg){
         if(finished || pkg==null || pkg.isEmpty() || "com.android.systemui".equals(pkg))return;
+        boolean changed=!pkg.equals(foreground);
         foreground=pkg;
-        if(plan!=null && loaded==requested && !stopping)desired=plan.forPackage(pkg);
+        if(plan!=null && loaded==requested && !stopping){
+            desired=plan.forPackage(pkg);
+            if(changed)Log.i("HydraRootProfiles","Resolved "+pkg+" → "+desired.name);
+        }
+        pump();
+    }
+    void normal(){
+        foreground=null;
+        if(plan!=null)desired=plan.fallback;
         pump();
     }
     void stop(){stopping=true;if(plan!=null)desired=plan.fallback;pump();}
-    private void report(String s){Log.i("HydraRootProfiles",s);status.accept(s);}
+    private void report(String s){if(s.equals(lastStatus))return;lastStatus=s;Log.i("HydraRootProfiles",s);status.accept(s); }
     private void fail(String why){failure=why;pump();}
     private void finish(String message){
         if(finished)return;finished=true;main.removeCallbacks(pumpLater);
@@ -64,6 +74,7 @@ final class RootAutoProfileEngine {
         if(AutoProfilePlan.sameValues(applied,desired)){
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
+            report("ACTIVE "+desired.name);
             return;
         }
         TuningProfile target=desired;

@@ -18,6 +18,10 @@ public final class RootForegroundHelper {
     private String lastReported="";
     private String lastStructured="";
     private long lastIndependent;
+    private long lastHeartbeat;
+    private long lastQuery;
+    private Object powerManager,windowManager;
+    private Method interactive,keyguardLocked;
     private final java.util.concurrent.atomic.AtomicLong events=new java.util.concurrent.atomic.AtomicLong();
     private final java.util.concurrent.atomic.AtomicBoolean requested=new java.util.concurrent.atomic.AtomicBoolean();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
@@ -59,7 +63,7 @@ public final class RootForegroundHelper {
             },"HydraProfileStatus");writer.setDaemon(true);writer.start();
             helper.engine.start();
             helper.worker.execute(helper::query);
-            helper.worker.scheduleWithFixedDelay(helper::requestFresh,2,2,TimeUnit.SECONDS);
+            helper.worker.scheduleWithFixedDelay(helper::safetyRead,2,2,TimeUnit.SECONDS);
             Thread reader=new Thread(()->{
                 try(BufferedReader input=new BufferedReader(new InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8))){
                     String device=android.os.Build.DEVICE+" | "+System.getProperty("os.version","Unavailable");
@@ -74,7 +78,7 @@ public final class RootForegroundHelper {
                 System.exit(0);
             },"HydraProfileConfig");reader.setDaemon(true);reader.start();
             android.os.Looper.loop();
-        } catch(Throwable e) {System.err.println("HYDRA_HELPER "+e.getClass().getSimpleName());} finally {System.exit(0);}
+        } catch(Throwable e) {android.util.Log.e("HydraRootProfiles","Helper startup failed",e);} finally {System.exit(0);}
     }
 
     private void status(String message) {
@@ -88,9 +92,46 @@ public final class RootForegroundHelper {
     }
     private void deliverLatest(){
         String pkg=latest.getAndSet(null);
-        if(pkg!=null)engine.foreground(pkg);
+        if(pkg!=null){if(pkg.isEmpty())engine.normal();else engine.foreground(pkg);}
         delivery.set(false);
         if(latest.get()!=null && delivery.compareAndSet(false,true))main.post(this::deliverLatest);
+    }
+
+    private void safetyRead() {
+        long now=SystemClock.elapsedRealtime();
+        if(now-lastHeartbeat>=10000) {
+            lastHeartbeat=now;
+            android.util.Log.i("HydraRootProfiles","Heartbeat pid="+android.os.Process.myPid()+" callbacks="+events.get());
+        }
+        if(now-lastQuery>=(registered?5000:1500))requestFresh();
+    }
+
+    // Screen state is checked in the privileged process too. A confirmed
+    // screen-off/keyguard state uses normal values; failure to read it does not
+    // manufacture a foreground package.
+    private boolean locked() {
+        try {
+            if(powerManager==null) {
+                IBinder service=(IBinder)Class.forName("android.os.ServiceManager")
+                        .getMethod("checkService",String.class).invoke(null,"power");
+                Class<?> type=Class.forName("android.os.IPowerManager");
+                powerManager=Class.forName("android.os.IPowerManager$Stub")
+                        .getMethod("asInterface",IBinder.class).invoke(null,service);
+                interactive=type.getMethod("isInteractive");
+            }
+            if(Boolean.FALSE.equals(interactive.invoke(powerManager)))return true;
+        }catch(Throwable ignored){powerManager=null;}
+        try {
+            if(windowManager==null) {
+                IBinder service=(IBinder)Class.forName("android.os.ServiceManager")
+                        .getMethod("checkService",String.class).invoke(null,"window");
+                Class<?> type=Class.forName("android.view.IWindowManager");
+                windowManager=Class.forName("android.view.IWindowManager$Stub")
+                        .getMethod("asInterface",IBinder.class).invoke(null,service);
+                keyguardLocked=type.getMethod("isKeyguardLocked");
+            }
+            return Boolean.TRUE.equals(keyguardLocked.invoke(windowManager));
+        }catch(Throwable ignored){windowManager=null;return false;}
     }
 
     private void requestFresh() {
@@ -144,6 +185,12 @@ public final class RootForegroundHelper {
     }
 
     private void query() {
+        lastQuery=SystemClock.elapsedRealtime();
+        if(locked()){
+            latest.set("");
+            if(delivery.compareAndSet(false,true))main.post(this::deliverLatest);
+            return;
+        }
         String pkg="";
         try {
             connect();register();

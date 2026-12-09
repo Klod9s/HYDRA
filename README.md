@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI7.1 / 0.6.5-dev.** Early development, not a production kernel manager yet.
+**Status: K7.1–K7.2 / 0.7.0-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -267,3 +267,7 @@ Home > App profiles lists saved profiles with assigned app counts. Choose a prof
 ## UI7.1: familiar ONYX controls
 
 App assignment and launch pickers use recycled icon-first rows with installed app icons, app labels, package names and trailing selection indicators. Selected apps have an accent-tinted surface; the search field follows ONYX's rounded focus-outline pattern. App launch details also display the app icon. Shared Material 3 controls use rounded tonal backgrounds instead of repetitive outlines, with distinct selected/disabled states. Tunable selectors have a trailing dropdown chevron; Classic retains its outlined treatment. HYDRA's own colors, stored profiles, assignment behavior and validated kernel transactions are unchanged. No ONYX changes. Build and device visual/interaction testing pending.
+
+## K7.1–K7.2: persistent recovery foundation
+
+Reversible CPU, GPU, cpuset, uclamp, WALT, memory and storage transactions persist a pending record before dispatch and commit ownership only after verified read-back and targeted refresh. An exclusive app-private atomic file owner serializes journal access. Records preserve the first original across repeated verified edits and disappear after restoration. The boot UUID prevents replay of previous-boot settings; an interrupted transaction or observed drift blocks further writes until reviewed. Home > Profiles > Recovery lists saved originals and reads the relevant pages afresh for explicit reviewed restoration. Uncertain records are never restored automatically; Forget records discards ownership only, not kernel values. Journal persistence failure prevents dispatch or blocks further writes. Existing session histories are no longer the source of restore candidates. ZRAM remains non-reversible and outside the journal; it requires a healthy recovery owner. No startup kernel writes, automatic background switching, boot application or unattended rollback. Existing edits made before this version cannot be reconstructed. Seven regression tests added; Android build, crash/reboot, storage and actual-device validation pending.

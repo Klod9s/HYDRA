@@ -25,6 +25,7 @@ import com.hydra.kernelmanager.root.ZramTransaction;
 import com.hydra.kernelmanager.root.CpusetTransaction;
 import com.hydra.kernelmanager.root.UclampTransaction;
 import com.hydra.kernelmanager.root.GovernorTunableTransaction;
+import com.hydra.kernelmanager.root.SchedulingRestoreHistory;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -170,7 +171,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K5.4 / 0.5.3-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K5.5 / 0.5.4-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -679,7 +680,57 @@ public final class MainActivity extends AppCompatActivity {
             if (CpusetTransaction.supported(d.path)) addCpusetControl(body,data,d);
             if (UclampTransaction.supported(d.path)) addUclampControls(body,data,d);
             if (GovernorTunableTransaction.supported(d.path)) addGovernorTunableControls(body,data,d);
+            addSchedulingRestoreControls(body,data,d);
         }
+    }
+
+    private void addSchedulingRestoreControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {
+        RootController.State state=rootController.state().getValue();
+        boolean headingAdded=false;
+        for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
+            if (!SchedulingRestoreHistory.supported(d.path,field)) continue;
+            CpuRestoreHistory.Entry entry=rootController.originalSchedulingValue(d.path,field);
+            if (entry==null) continue;
+            if (!headingAdded) {
+                TextView heading=label("Restore original values",14,R.color.hydra_primary,true);
+                heading.setPadding(0,dp(10),0,dp(4));
+                body.addView(heading);
+                headingAdded=true;
+            }
+            String name;
+            switch(field) {
+                case CPUSET: name="Allowed CPUs"; break;
+                case UCLAMP_MIN: name="Minimum utilization"; break;
+                case UCLAMP_MAX: name="Maximum utilization"; break;
+                case HISPEED_FREQ: name="Hispeed frequency"; break;
+                case HISPEED_LOAD: name="Hispeed load"; break;
+                case UP_RATE: name="Up rate limit"; break;
+                default: name="Down rate limit"; break;
+            }
+            String original=field.clamp!=null?UclampTransaction.display(field.clamp,entry.original)
+                    :field.walt!=null?GovernorTunableTransaction.display(field.walt,entry.original):entry.original;
+            boolean eligible=SchedulingRestoreHistory.eligible(snapshot,d,field,entry);
+            MaterialButton restore=choice(body,"Restore "+name+"  •  "+original,false,()->
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Restore "+name+"?")
+                            .setMessage(d.path+"/"+field.node+"\nRestore to "+original
+                                    +"? This affects tasks in the group or CPU policy.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Restore",(dialog,which)->{
+                                if (!rootController.restoreSchedulingValue(snapshot,d.path,field,entry))
+                                    Toast.makeText(this,"State changed. Scan and check the current value.",Toast.LENGTH_SHORT).show();
+                            }).show());
+            restore.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot && eligible);
+            if (!eligible) {
+                String reason=entry.uncertain?"Previous write or value ownership uncertain; restoration blocked."
+                        :!entry.canRestore(SchedulingRestoreHistory.current(d,field))
+                        ?"Current value differs from the last verified HYDRA write."
+                        :"Original value is incompatible with the current topology, clamp boundary, governor or node access.";
+                body.addView(label(reason,13,R.color.hydra_muted,false));
+            }
+        }
+        if (headingAdded) body.addView(label("Originals are kept in memory for this app session only.",
+                12,R.color.hydra_muted,false));
     }
 
     private void addGovernorTunableControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {
@@ -701,7 +752,7 @@ public final class MainActivity extends AppCompatActivity {
                     && choices.size()>1 && choices.contains(expected));
         }
         body.addView(label("Manual WALT tuning. Values and behavior depend on the kernel. "
-                +"Record originals; benchmark changes before keeping them.",
+                +"Benchmark changes before keeping them.",
                 13,R.color.hydra_muted,false));
         if (state!=null && state.detail.startsWith("WALT / "+d.path+" / "))
             body.addView(label(state.detail,13,R.color.hydra_muted,false));
@@ -756,7 +807,7 @@ public final class MainActivity extends AppCompatActivity {
                     && choices.size()>1 && choices.contains(expected));
         }
         body.addView(label("Group-wide scheduling hints, not actual CPU usage or hard frequency limits. "
-                +"Parent clamps and kernel policy can constrain the effective result. Record originals before editing.",
+                +"Parent clamps and kernel policy can constrain the effective result.",
                 13,R.color.hydra_muted,false));
         if (state!=null && state.detail.startsWith("Uclamp / "+group.path+" / "))
             body.addView(label(state.detail,13,R.color.hydra_muted,false));
@@ -806,7 +857,7 @@ public final class MainActivity extends AppCompatActivity {
                 && !allowed.isEmpty());
         if (allowed.isEmpty()) body.addView(label("Protected: requires writable leaf group, complete topology and matching effective mask.",
                 13,R.color.hydra_muted,false));
-        else body.addView(label("Manual group-wide change. Record the original mask. Android or vendor services may overwrite it.",
+        else body.addView(label("Manual group-wide change. Android or vendor services may overwrite it.",
                 13,R.color.hydra_muted,false));
         if (state != null && state.detail.startsWith("Cpuset / " + group.path + ": "))
             body.addView(label(state.detail,13,R.color.hydra_muted,false));
@@ -842,7 +893,7 @@ public final class MainActivity extends AppCompatActivity {
                             .setTitle("Apply CPU mask?")
                             .setMessage(path + "/cpus\n" + expected + " → " + requested
                                     + "\nThis affects every task in this group and may change responsiveness. "
-                                    + "No automatic restoration is available yet.")
+                                    + "Restore is available after a verified change, if the original remains compatible.")
                             .setNegativeButton("Cancel",null)
                             .setPositiveButton("Apply",(confirm,button) -> {
                                 if (!rootController.applyCpuset(snapshot,path,expected,requested))

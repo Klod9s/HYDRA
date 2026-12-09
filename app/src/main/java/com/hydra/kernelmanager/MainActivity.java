@@ -695,6 +695,10 @@ public final class MainActivity extends AppCompatActivity {
 
     private void bindPending(MaterialButton button,String key) {
         button.setTag(new PendingLabel(key,button.getText().toString()));
+        button.setIconResource(R.drawable.ic_dropdown);
+        button.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        button.setIconSize(dp(20));
+        button.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
     }
 
     private void updatePendingLabels(View view,Map<String,String> values) {
@@ -2087,6 +2091,80 @@ public final class MainActivity extends AppCompatActivity {
         return result;
     }
 
+    // ONYX-style icon-first rows, shared by both app pickers and app details.
+    private android.graphics.drawable.Drawable appIcon(String pkg) {
+        try { return getPackageManager().getApplicationIcon(pkg); }
+        catch (android.content.pm.PackageManager.NameNotFoundException | SecurityException e) {
+            return getPackageManager().getDefaultActivityIcon();
+        }
+    }
+
+    private android.graphics.drawable.GradientDrawable roundedSurface(int fill,int stroke,int radius) {
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(fill); bg.setCornerRadius(dp(radius));
+        if (stroke!=0) bg.setStroke(dp(1),stroke);
+        return bg;
+    }
+
+    private int tone(int base,float fraction) {
+        return androidx.core.graphics.ColorUtils.blendARGB(base,color(R.color.hydra_primary),fraction);
+    }
+
+    private final class ProfileAppRow extends LinearLayout {
+        final android.widget.ImageView icon,arrow;
+        final TextView title,subtitle;
+        final com.google.android.material.checkbox.MaterialCheckBox check;
+        ProfileAppRow(boolean selectable) {
+            super(MainActivity.this);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setMinimumHeight(dp(64));
+            setPadding(dp(10),dp(7),dp(10),dp(7));
+            icon=new android.widget.ImageView(MainActivity.this);
+            icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(icon,new LinearLayout.LayoutParams(dp(38),dp(38)));
+            LinearLayout labels=vertical();
+            title=label("",14,R.color.hydra_on_surface,true);
+            title.setSingleLine(true);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            subtitle=label("",12,R.color.hydra_muted,false);
+            subtitle.setMaxLines(2);
+            subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            labels.addView(title); labels.addView(subtitle);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f);
+            lp.setMarginStart(dp(10)); lp.setMarginEnd(dp(8));
+            addView(labels,lp);
+            check=new com.google.android.material.checkbox.MaterialCheckBox(MainActivity.this);
+            check.setButtonTintList(new ColorStateList(new int[][]{
+                    new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            check.setClickable(false); check.setFocusable(false);
+            check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            check.setVisibility(selectable?VISIBLE:GONE);
+            addView(check,new LinearLayout.LayoutParams(-2,-2));
+            arrow=new android.widget.ImageView(MainActivity.this);
+            arrow.setImageResource(R.drawable.ic_dropdown);
+            arrow.setRotation(-90f);
+            arrow.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_muted)));
+            arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            arrow.setVisibility(selectable?GONE:VISIBLE);
+            addView(arrow,new LinearLayout.LayoutParams(dp(22),dp(22)));
+            setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));
+        }
+        void bind(String pkg,String name,String detail,boolean selected,boolean selectable) {
+            icon.setImageDrawable(appIcon(pkg));
+            title.setText(name); subtitle.setText(detail);
+            check.setChecked(selected);
+            int fill=selected && selectable?tone(color(R.color.hydra_card),.17f):color(R.color.hydra_surface);
+            setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(tone(color(R.color.hydra_outline),.35f)),
+                    roundedSurface(fill,classic?color(R.color.hydra_outline):0,classic?8:18),
+                    roundedSurface(android.graphics.Color.WHITE,0,classic?8:18)));
+            setContentDescription(name+", "+detail+(selectable?(selected?", selected":", not selected"):""));
+        }
+    }
+
     private void chooseAssignedApp(TuningProfile profile) {
         if (!profile.device.equals(profileDevice())) return;
         try {
@@ -2116,25 +2194,20 @@ public final class MainActivity extends AppCompatActivity {
             count.setPadding(0,dp(8),0,dp(4)); body.addView(count);
             android.widget.ListView list=new android.widget.ListView(this);
             list.setDivider(null);
-            list.setChoiceMode(android.widget.ListView.CHOICE_MODE_MULTIPLE);
+            list.setDividerHeight(dp(4));
+            list.setSelector(android.R.color.transparent);
             body.addView(list,new LinearLayout.LayoutParams(-1,dp(320)));
             List<String> visible=new java.util.ArrayList<>();
-            // Native list recycling avoids inflating a checkbox for every installed app.
             android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(
-                    this,android.R.layout.simple_list_item_multiple_choice,visible) {
+                    this,android.R.layout.simple_list_item_1,visible) {
                 @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
-                    android.widget.CheckedTextView row=(android.widget.CheckedTextView)super.getView(position,convertView,parent);
+                    ProfileAppRow row=convertView instanceof ProfileAppRow?(ProfileAppRow)convertView:new ProfileAppRow(true);
                     String pkg=getItem(position);
                     String other=reviewed.get(pkg);
-                    String text=apps.get(pkg)+"\n"+pkg;
+                    String detail=pkg;
                     if (other!=null && !profile.id.equals(other))
-                        text+=" • "+profileNames.getOrDefault(other,"Other profile");
-                    row.setText(text);
-                    row.setTextColor(color(R.color.hydra_on_surface));
-                    row.setTextSize(14);
-                    row.setMinHeight(dp(60));
-                    row.setPadding(dp(8),dp(8),dp(8),dp(8));
-                    row.setChecked(selectedApps.contains(pkg));
+                        detail+=" • "+profileNames.getOrDefault(other,"Other profile");
+                    row.bind(pkg,apps.get(pkg),detail,selectedApps.contains(pkg),true);
                     return row;
                 }
             };
@@ -2147,14 +2220,13 @@ public final class MainActivity extends AppCompatActivity {
                 for (String pkg:packages)
                     if (apps.get(pkg).toLowerCase(java.util.Locale.ROOT).contains(q) ||
                             pkg.toLowerCase(java.util.Locale.ROOT).contains(q)) visible.add(pkg);
-                list.clearChoices();
                 adapter.notifyDataSetChanged();
-                for (int i=0;i<visible.size();i++) list.setItemChecked(i,selectedApps.contains(visible.get(i)));
                 refreshCount.run();
             };
             list.setOnItemClickListener((parent,view,position,id)->{
                 String pkg=visible.get(position);
-                if (list.isItemChecked(position)) selectedApps.add(pkg); else selectedApps.remove(pkg);
+                if (!selectedApps.remove(pkg)) selectedApps.add(pkg);
+                adapter.notifyDataSetChanged();
                 refreshCount.run();
             });
             search.addTextChangedListener(new android.text.TextWatcher() {
@@ -2206,16 +2278,28 @@ public final class MainActivity extends AppCompatActivity {
                 if (profile.id.equals(entry.getValue())) packages.add(entry.getKey());
             packages.sort(java.util.Comparator.comparing((String p)->apps.getOrDefault(p,p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
             if (packages.isEmpty()) { showAppProfiles(); return; }
-            String[] names=new String[packages.size()];
-            for (int i=0;i<names.length;i++) {
-                String pkg=packages.get(i);
-                names[i]=apps.getOrDefault(pkg,pkg);
-            }
-            new MaterialAlertDialogBuilder(this).setTitle("Launch with "+profile.name)
-                    .setItems(names,(d,i)->{
-                        String pkg=packages.get(i);
-                        showAssignedApp(pkg,apps.getOrDefault(pkg,pkg),profile,apps.containsKey(pkg));
-                    }).setNegativeButton("Back",(d,w)->chooseAssignedApp(profile)).show();
+            android.widget.ListView list=new android.widget.ListView(this);
+            list.setDivider(null); list.setSelector(android.R.color.transparent);
+            list.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,packages) {
+                @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
+                    ProfileAppRow row=convertView instanceof ProfileAppRow?(ProfileAppRow)convertView:new ProfileAppRow(false);
+                    String pkg=getItem(position);
+                    row.bind(pkg,apps.getOrDefault(pkg,pkg),pkg,false,false);
+                    return row;
+                }
+            });
+            LinearLayout body=vertical();
+            body.setPadding(dp(16),0,dp(16),0);
+            body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(packages.size()*68))));
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                    .setTitle("Launch with "+profile.name).setView(body)
+                    .setNegativeButton("Back",(d,w)->chooseAssignedApp(profile)).create();
+            list.setOnItemClickListener((parent,view,position,id)->{
+                String pkg=packages.get(position);
+                dialog.dismiss();
+                showAssignedApp(pkg,apps.getOrDefault(pkg,pkg),profile,apps.containsKey(pkg));
+            });
+            dialog.show();
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -2258,7 +2342,10 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showAssignedApp(String pkg,String name,TuningProfile profile,boolean installed) {
         LinearLayout body=vertical(); body.setPadding(dp(20),dp(8),dp(20),0);
-        body.addView(label(pkg,13,R.color.hydra_muted,false));
+        ProfileAppRow appHeader=new ProfileAppRow(false);
+        appHeader.bind(pkg,name,pkg,false,false);
+        appHeader.arrow.setVisibility(View.GONE);
+        body.addView(appHeader,new LinearLayout.LayoutParams(-1,-2));
         body.addView(label(profile==null?"Profile unavailable":profile.name,16,R.color.hydra_on_surface,true));
         if (!installed) body.addView(label("App is not launchable or installed",13,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
@@ -2636,7 +2723,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.6.4-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        card("About HYDRA", "0.6.5-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
     }
 
     private void changeStyle(String value) {
@@ -2662,6 +2749,23 @@ public final class MainActivity extends AppCompatActivity {
         button.setTextColor(color(checked ? R.color.hydra_primary : R.color.hydra_on_surface));
         button.setStrokeColor(ColorStateList.valueOf(color(checked ? R.color.hydra_primary : R.color.hydra_outline)));
         button.setCornerRadius(dp(classic ? 8 : 18));
+        button.setMinHeight(dp(46));
+        if (!classic) {
+            int surface=color(R.color.hydra_surface);
+            int primary=color(R.color.hydra_primary);
+            int fill=checked?tone(color(R.color.hydra_card),.24f):surface;
+            int disabled=androidx.core.graphics.ColorUtils.blendARGB(surface,color(R.color.hydra_card),.55f);
+            button.setBackgroundTintList(new ColorStateList(
+                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                    new int[]{disabled,fill}));
+            button.setStrokeWidth(0);
+            button.setTextColor(new ColorStateList(
+                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                    new int[]{androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_muted),disabled,.45f),
+                            checked?primary:color(R.color.hydra_on_surface)}));
+            button.setRippleColor(ColorStateList.valueOf(android.graphics.Color.argb(35,
+                    android.graphics.Color.red(primary),android.graphics.Color.green(primary),android.graphics.Color.blue(primary))));
+        }
         button.setOnClickListener(v -> action.run());
         parent.addView(button, new LinearLayout.LayoutParams(-1, -2));
         return button;

@@ -128,7 +128,15 @@ final class RootAutoProfileEngine {
         for(Map.Entry<String,String> e:target.values.entrySet()){
             String key=e.getKey();
             if((key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq"))
-                    && !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(e.getValue()))){
+                    && !RootController.automaticGpuTargetAllowed(snapshot,key,e.getValue())){
+                String kgsl="/sys/class/kgsl/kgsl-3d0";
+                Log.w("HydraRootProfiles","GPU blocked "+key+" requested="+e.getValue()
+                        +" current="+RootController.batchValue(snapshot,key)
+                        +" reportedCeiling="+RootController.batchGpuCeiling(snapshot)
+                        +" kgslMax="+RootController.batchValue(snapshot,kgsl+"/max_gpuclk")
+                        +" min="+RootController.batchValue(snapshot,GpuLimitTransaction.PATH+"/min_freq")
+                        +" max="+RootController.batchValue(snapshot,GpuLimitTransaction.PATH+"/max_freq")
+                        +" steps="+RootController.batchValue(snapshot,GpuLimitTransaction.PATH+"/available_frequencies"));
                 pause(target,"GPU frequency exceeds reported maximum");return;
             }
         }

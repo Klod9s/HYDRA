@@ -255,6 +255,15 @@ public final class RootController extends ViewModel {
         long ceiling=batchGpuCeiling(snapshot);
         return ceiling>=0 && (ceiling==0 || requested<=ceiling);
     }
+    /** An already matching GPU limit needs no write or ceiling override. */
+    public static boolean automaticGpuTargetAllowed(HardwareSnapshot snapshot,String key,String requested) {
+        if(!GpuLimitTransaction.PATH.concat("/min_freq").equals(key) &&
+                !GpuLimitTransaction.PATH.concat("/max_freq").equals(key))return false;
+        if(!com.hydra.kernelmanager.profiles.TuningProfile.valid(key,requested))return false;
+        if(requested.equals(batchValue(snapshot,key)))return true;
+        return batchGpuFrequencyAllowed(snapshot,Long.parseLong(requested));
+    }
+
     /** An above-ceiling choice is permitted only if that advisory was reviewed and has not changed. */
     public static boolean batchGpuFrequencyReviewed(HardwareSnapshot snapshot,long requested,long reviewedCeiling) {
         long ceiling=batchGpuCeiling(snapshot);

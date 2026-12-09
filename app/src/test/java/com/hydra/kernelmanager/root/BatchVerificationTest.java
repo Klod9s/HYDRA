@@ -65,4 +65,17 @@ public class BatchVerificationTest {
         assertFalse(RootSession.isCpuLimitDrift("/proc/sys/vm/swappiness","151","60"));
         assertFalse(RootSession.isCpuLimitDrift("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor","walt","performance"));
     }
+
+    @Test public void automaticGpuNoOpDoesNotRequireCeilingOverride() {
+        String path=GpuLimitTransaction.PATH;
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t873000000\n"+
+                "GPU\t"+path+"\tmin_freq\t264000000\n"+
+                "GPU\t"+path+"\tmax_freq\t1150000000\n"+
+                "GPU\t"+path+"\tavailable_frequencies\t264000000 873000000 1150000000\n");
+        assertTrue(RootController.automaticGpuTargetAllowed(snapshot,path+"/max_freq","1150000000"));
+        assertFalse(RootController.automaticGpuTargetAllowed(snapshot,path+"/min_freq","1150000000"));
+        assertTrue(RootController.automaticGpuTargetAllowed(snapshot,path+"/min_freq","873000000"));
+        assertFalse(RootController.automaticGpuTargetAllowed(null,path+"/max_freq","1150000000"));
+    }
 }

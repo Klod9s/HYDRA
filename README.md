@@ -2,7 +2,7 @@
 
 Modern, lightweight Android kernel manager — an independent companion project to ONYX.
 
-**Status: UI6.5a / 0.5.11-dev.** Early development, not a production kernel manager yet.
+**Status: UI6.6 / 0.5.12-dev.** Early development, not a production kernel manager yet.
 
 ## Foundation
 
@@ -221,3 +221,7 @@ Opening HYDRA requests root once per controller lifetime, then automatically dis
 ## UI6.5a: single-CPU cpusets
 
 All supported leaf cpusets now permit a single online parent-allowed CPU. Empty masks, unsupported groups and unavailable CPUs remain blocked. Existing live validation and restoration are unchanged. Two regression tests cover single-core writes/restoration across all supported groups and editability of a single-core baseline. Build and device validation pending.
+
+## UI6.6: simpler tuning screens
+
+Remove redundant subtitles, duplicate values, repeated compatibility explanations and inline eligible restoration originals. The tuning selectors display the current values; original values are reviewed in Restore. Raw CPU, GPU, scheduling and System data remain available under collapsed Details and in diagnostic exports. Unavailable restoration reasons remain accessible via tooltip and accessibility description. Keep concise constraint warnings, ZRAM confirmation and batch confirmation. The root transaction backend is unchanged. Compilation and device validation pending.

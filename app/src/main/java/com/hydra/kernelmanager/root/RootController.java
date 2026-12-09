@@ -1002,8 +1002,7 @@ public final class RootController extends ViewModel {
         HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
         if (d==null || !expected.equals(d.value(setting.node))
                 || !(GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)
-                        || (restoring && setting!=GovernorTunableTransaction.Setting.HISPEED_FREQ
-                            && !GovernorTunableTransaction.choices(snapshot,d,setting).isEmpty()))) return false;
+                        || (restoring && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
         String prefix="WALT / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {

@@ -412,7 +412,7 @@ public final class MainActivity extends AppCompatActivity {
                 card("Kernel", device.kernel, "");
         }
         updateHeader(rootController.state().getValue());
-        android.util.Log.i("HydraPerf","Render tab "+selected+": "+
+        android.util.Log.i("HydraPerf","Render page "+pageKey()+": "+
                 java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-renderStart)+" ms; "+reusedCards+" cards reused");
     }
 
@@ -1430,43 +1430,43 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showSystem(HardwareSnapshot data) {
         if (systemPage!=2) {
-        boolean found=false;
-        for (HardwareSnapshot.Device d : data.memory) {
-            boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
-            if ((systemPage==1)!=swap) continue;
-            found=true;
-            String title="/proc/meminfo".equals(d.path)?"Memory & swap":
-                    "/proc/sys/vm".equals(d.path)?"Virtual memory":
-                    "/proc/swaps".equals(d.path)?"Active swap devices":
-                    ZramTransaction.validPath(d.path)?"ZRAM / "+basename(d.path):"Memory / "+basename(d.path);
-            List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
-            if (reuseCard(title,signature)) continue;
-            LinearLayout body=boundPanel(title,signature);
-            if ("/proc/meminfo".equals(d.path)) {
-                metric(body, "Total RAM", HardwarePresentation.memoryKiB(d.value("MemTotal")));
-                metric(body, "Available RAM", HardwarePresentation.memoryKiB(d.value("MemAvailable")));
-                metric(body, "Total swap", HardwarePresentation.memoryKiB(d.value("SwapTotal")));
-                metric(body, "Free swap", HardwarePresentation.memoryKiB(d.value("SwapFree")));
-            } else if ("/proc/sys/vm".equals(d.path)) {
-                addMemoryControl(body, data, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS, "");
-                addMemoryControl(body, data, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO, "%");
-                addMemoryControl(body, data, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO, "%");
-                addSystemRestoreControls(body, data, d, false);
-                if (!SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_RATIO)
-                        || !SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO))
-                    body.addView(label("Dirty ratio controls unavailable.",13,R.color.hydra_muted,false));
-            } else if ("/proc/swaps".equals(d.path)) {
-                String table = ZramTransaction.swapTable(data);
-                body.addView(label(table == null ? "Swap status unavailable." : table,
-                        13, R.color.hydra_muted, false));
-            } else if (ZramTransaction.validPath(d.path)) {
-                showZram(body, data, d);
-            } else {
+            boolean found=false;
+            for (HardwareSnapshot.Device d : data.memory) {
+                boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
+                if ((systemPage==1)!=swap) continue;
+                found=true;
+                String title="/proc/meminfo".equals(d.path)?"Memory & swap":
+                        "/proc/sys/vm".equals(d.path)?"Virtual memory":
+                        "/proc/swaps".equals(d.path)?"Active swap devices":
+                        ZramTransaction.validPath(d.path)?"ZRAM / "+basename(d.path):"Memory / "+basename(d.path);
+                List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
+                if (reuseCard(title,signature)) continue;
+                LinearLayout body=boundPanel(title,signature);
+                if ("/proc/meminfo".equals(d.path)) {
+                    metric(body, "Total RAM", HardwarePresentation.memoryKiB(d.value("MemTotal")));
+                    metric(body, "Available RAM", HardwarePresentation.memoryKiB(d.value("MemAvailable")));
+                    metric(body, "Total swap", HardwarePresentation.memoryKiB(d.value("SwapTotal")));
+                    metric(body, "Free swap", HardwarePresentation.memoryKiB(d.value("SwapFree")));
+                } else if ("/proc/sys/vm".equals(d.path)) {
+                    addMemoryControl(body, data, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS, "");
+                    addMemoryControl(body, data, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO, "%");
+                    addMemoryControl(body, data, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO, "%");
+                    addSystemRestoreControls(body, data, d, false);
+                    if (!SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_RATIO)
+                            || !SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO))
+                        body.addView(label("Dirty ratio controls unavailable.",13,R.color.hydra_muted,false));
+                } else if ("/proc/swaps".equals(d.path)) {
+                    String table = ZramTransaction.swapTable(data);
+                    body.addView(label(table == null ? "Swap status unavailable." : table,
+                            13, R.color.hydra_muted, false));
+                } else if (ZramTransaction.validPath(d.path)) {
+                    showZram(body, data, d);
+                } else {
+                }
+                details(body, java.util.Collections.singletonList(d));
             }
-            details(body, java.util.Collections.singletonList(d));
-        }
-        if (!found) card(SYSTEM_PAGES[systemPage],"Unavailable","");
-        return;
+            if (!found) card(SYSTEM_PAGES[systemPage],"Unavailable","");
+            return;
         }
         if (data.storage.isEmpty()) card("Storage", "Unavailable", "");
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :

@@ -2309,9 +2309,20 @@ public final class MainActivity extends AppCompatActivity {
             }
             String[] names=new String[others.size()];
             for (int i=0;i<names.length;i++) names[i]=others.get(i).name;
-            new MaterialAlertDialogBuilder(this).setTitle("Compare with")
-                    .setItems(names,(d,i)->showProfileComparison(left,others.get(i)))
-                    .setNegativeButton("Back",(d,w)->showProfileActions(left)).show();
+            LinearLayout body=vertical();
+            body.setPadding(dp(20),dp(8),dp(20),dp(8));
+            final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
+            for (TuningProfile other:others) {
+                TextView row=label(other.name,15,R.color.hydra_on_surface,false);
+                row.setPadding(dp(14),dp(14),dp(14),dp(14));
+                row.setBackground(minimalSelection(false));
+                row.setOnClickListener(v->{holder[0].dismiss();showProfileComparison(left,other);});
+                body.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            }
+            ScrollView scroll=new ScrollView(this);scroll.addView(body);
+            holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Compare with").setView(scroll)
+                    .setNegativeButton("Back",(d,w)->showProfileActions(left)).create();
+            holder[0].show();minimalDialogSurface(holder[0]);styleDialogActions(holder[0]);
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -2335,8 +2346,9 @@ public final class MainActivity extends AppCompatActivity {
         }
         if (changed==0) list.addView(label("Same settings",14,R.color.hydra_muted,false));
         body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(420),dp(Math.max(1,changed)*70))));
-        new MaterialAlertDialogBuilder(this).setTitle("Compare profiles").setView(body)
-                .setNegativeButton("Back",(d,w)->chooseComparison(left)).setPositiveButton("Done",null).show();
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Compare profiles").setView(body)
+                .setNegativeButton("Back",(d,w)->chooseComparison(left)).setPositiveButton("Done",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
     }
 
     private Map<String,String> launcherApps() {
@@ -2506,13 +2518,10 @@ public final class MainActivity extends AppCompatActivity {
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                     .setTitle(profile.name+" · Select apps")
                     .setView(body).setNegativeButton("Cancel",(d,w)->showAppProfiles())
-                    .setNeutralButton("Launch app",(d,w)->showProfileLaunchApps(profile))
                     .setPositiveButton("Done",null).create();
             dialog.show();
         minimalDialogSurface(dialog);
         styleDialogActions(dialog);
-            dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
-                    .setEnabled(reviewed.containsValue(profile.id));
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
                 java.util.Set<String> chosen=new java.util.HashSet<>(selectedApps);
                 int moved=0;
@@ -2537,41 +2546,6 @@ public final class MainActivity extends AppCompatActivity {
                         .setMessage("These apps will use "+profile.name+" instead of their previous profiles.")
                         .setNegativeButton("Cancel",null).setPositiveButton("Move",(d,w)->save.run()).show();
             });
-        } catch(RuntimeException e) { profileError(e); }
-    }
-
-    private void showProfileLaunchApps(TuningProfile profile) {
-        try {
-            Map<String,String> apps=launcherApps();
-            List<String> packages=new java.util.ArrayList<>();
-            for (Map.Entry<String,String> entry:assignments().list().entrySet())
-                if (profile.id.equals(entry.getValue())) packages.add(entry.getKey());
-            packages.sort(java.util.Comparator.comparing((String p)->apps.getOrDefault(p,p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
-            if (packages.isEmpty()) { showAppProfiles(); return; }
-            android.widget.ListView list=new android.widget.ListView(this);
-            list.setDivider(null); list.setSelector(android.R.color.transparent);
-            list.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,packages) {
-                @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
-                    ProfileAppRow row=convertView instanceof ProfileAppRow?(ProfileAppRow)convertView:new ProfileAppRow(false);
-                    String pkg=getItem(position);
-                    row.bind(pkg,apps.getOrDefault(pkg,pkg),pkg,false,false);
-                    return row;
-                }
-            });
-            LinearLayout body=vertical();
-            body.setPadding(dp(16),0,dp(16),0);
-            body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(packages.size()*68))));
-            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                    .setTitle("Launch with "+profile.name).setView(body)
-                    .setNegativeButton("Back",(d,w)->chooseAssignedApp(profile)).create();
-            list.setOnItemClickListener((parent,view,position,id)->{
-                String pkg=packages.get(position);
-                dialog.dismiss();
-                showAssignedApp(pkg,apps.getOrDefault(pkg,pkg),profile,apps.containsKey(pkg));
-            });
-            dialog.show();
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -2608,7 +2582,6 @@ public final class MainActivity extends AppCompatActivity {
             }
             body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,list.getChildCount())*72))));
             body.addView(label("Profiles affect device-wide kernel settings.",13,R.color.hydra_muted,false));
-            choice(body,"Manage profiles",false,()->{holder[0].dismiss();showProfiles();});
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
             holder[0].show();
@@ -2707,11 +2680,6 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label(profile==null?"Profile unavailable":profile.name,16,R.color.hydra_on_surface,true));
         if (!installed) body.addView(label("App is not launchable or installed",13,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
-        MaterialButton launch=choice(body,"Review, apply & launch",false,()->{
-            holder[0].dismiss(); reviewProfile(profile,pkg);
-        });
-        launch.setEnabled(installed && profile!=null && profile.device.equals(profileDevice())
-                && currentSnapshot()!=null && rootController.stagedItems().isEmpty());
         choice(body,"Remove assignment",false,()->{
             holder[0].dismiss();
             try {
@@ -2771,9 +2739,9 @@ public final class MainActivity extends AppCompatActivity {
             reviewProfile(profile);
         });
         apply.setEnabled(compatible && currentSnapshot()!=null && rootController.stagedItems().isEmpty());
-        choice(body,"Edit profile",false,()->{
+        choice(body,"Rename profile",false,()->{
             holder[0].dismiss();
-            showProfileEditor(profile,profile.values,true);
+            renameProfile(profile);
         });
         MaterialButton update=choice(body,"Update from pending edits",false,()->{
             holder[0].dismiss();
@@ -2784,11 +2752,6 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();
             chooseComparison(profile);
         });
-        MaterialButton assign=choice(body,"Select apps",false,()->{
-            holder[0].dismiss();
-            chooseAssignedApp(profile);
-        });
-        assign.setEnabled(compatible);
         choice(body,"Export profile",false,()->{
             holder[0].dismiss();
             exportProfile(profile);
@@ -2894,18 +2857,48 @@ public final class MainActivity extends AppCompatActivity {
         showProfileEditor(existing,values,true);
     }
 
+    private android.widget.EditText profileNameField(String value) {
+        android.widget.EditText name=new androidx.appcompat.widget.AppCompatEditText(this);
+        name.setSingleLine(true);
+        name.setHint("Profile name");
+        name.setTextSize(16);
+        name.setTextColor(color(R.color.hydra_on_surface));
+        name.setHintTextColor(color(R.color.hydra_muted));
+        name.setPadding(dp(14),dp(12),dp(14),dp(12));
+        name.setMinHeight(dp(48));
+        name.setBackgroundTintList(null);
+        name.setBackground(roundedSurface(color(R.color.hydra_surface),color(R.color.hydra_outline),6));
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
+        name.setText(value);
+        return name;
+    }
+
+    private void renameProfile(TuningProfile profile) {
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+        android.widget.EditText name=profileNameField(profile.name);
+        body.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Rename profile").setView(body).setNegativeButton("Cancel",(d,w)->showProfileActions(profile))
+                .setPositiveButton("Save",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            String title=name.getText().toString().trim();
+            if (title.isEmpty()) { name.setError("Enter a name");return; }
+            try {
+                if (profiles().save(new TuningProfile(profile.id,title,profile.device,profile.values))) {
+                    dialog.dismiss();showProfiles();
+                } else Toast.makeText(this,"Could not save profile",Toast.LENGTH_SHORT).show();
+            } catch(RuntimeException e) { profileError(e); }
+        });
+    }
+
     private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,boolean selectInitially) {
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(8),dp(20),0);
-        com.google.android.material.textfield.TextInputLayout input=new com.google.android.material.textfield.TextInputLayout(this);
-        input.setHint("Profile name");
-        com.google.android.material.textfield.TextInputEditText name=new com.google.android.material.textfield.TextInputEditText(this);
-        name.setSingleLine(true);
-        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
-        if (existing!=null) name.setText(existing.name);
-        input.addView(name,new LinearLayout.LayoutParams(-1,-2));
-        body.addView(input);
+        android.widget.EditText name=profileNameField(existing==null?"":existing.name);
+        body.addView(name,new LinearLayout.LayoutParams(-1,-2));
         TextView count=label("",13,R.color.hydra_muted,false);
+        count.setPadding(0,dp(8),0,dp(4));
         body.addView(count);
         ScrollView reviewScroll=new ScrollView(this);
         LinearLayout list=vertical(); reviewScroll.addView(list);
@@ -2917,12 +2910,15 @@ public final class MainActivity extends AppCompatActivity {
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
             check.setText(batchTitle(key)+"\n"+formatBatchValue(key,candidates.get(key)));
             check.setTextColor(color(R.color.hydra_on_surface));
+            check.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+            check.setButtonIconTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
             check.setPadding(0,dp(6),0,dp(6));
             check.setChecked(selectInitially && i<TuningProfile.MAX_SETTINGS);
+            check.setBackground(minimalSelection(check.isChecked()));
             list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
         }
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(existing==null?"New profile":"Edit profile")
+                .setTitle(existing==null?"New profile":"Update profile")
                 .setView(body).setNegativeButton("Cancel",null)
                 .setNeutralButton("Select / clear",null).setPositiveButton("Save",null).create();
         dialog.show();
@@ -2930,7 +2926,7 @@ public final class MainActivity extends AppCompatActivity {
         styleDialogActions(dialog);
         Runnable update=()->{
             int n=0;
-            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if (c.isChecked()) n++;
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) { if (c.isChecked()) n++; c.setBackground(minimalSelection(c.isChecked())); }
             count.setText(n+" selected / "+TuningProfile.MAX_SETTINGS+" max");
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS);
         };
@@ -2945,7 +2941,7 @@ public final class MainActivity extends AppCompatActivity {
             Map<String,String> selectedValues=new java.util.LinkedHashMap<>();
             for (int i=0;i<keys.size();i++) if (checks.get(i).isChecked()) selectedValues.put(keys.get(i),candidates.get(keys.get(i)));
             String title=name.getText()==null?"":name.getText().toString().trim();
-            if (title.isEmpty()) { input.setError("Enter a name"); return; }
+            if (title.isEmpty()) { name.setError("Enter a name"); return; }
             try {
                 TuningProfile profile=existing==null?TuningProfile.create(title,profileDevice(),selectedValues):
                         new TuningProfile(existing.id,title,existing.device,selectedValues);

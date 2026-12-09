@@ -42,10 +42,10 @@ public final class RootController extends ViewModel {
         boolean run(RootController controller,HardwareSnapshot snapshot);
     }
     public static final class BatchItem {
-        public final String key,description;
+        public final String key,description,requested;
         private final BatchAction action;
-        public BatchItem(String key,String description,BatchAction action) {
-            this.key=key; this.description=description; this.action=action;
+        public BatchItem(String key,String description,String requested,BatchAction action) {
+            this.key=key; this.description=description; this.requested=requested; this.action=action;
         }
     }
     private final java.util.LinkedHashMap<String,BatchItem> staged=new java.util.LinkedHashMap<>();
@@ -119,13 +119,52 @@ public final class RootController extends ViewModel {
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
         String detail=completed.detail;
         // Individual transaction verification and refresh are unchanged in UI6.2.
-        boolean success=completed.connected && completed.snapshot!=null && detail.contains(": APPLIED — ")
+        boolean success=completed.connected && completed.snapshot!=null && isVerifiedBatchDetail(detail)
+                && item.requested.equals(batchValue(completed.snapshot,item.key))
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
                 && !detail.contains("Another policy changed") && !detail.contains("no longer present")
                 && !detail.contains("became unavailable");
-        if (!success) { finishBatch(completed,false); return; }
+        if (!success) { batchLog.append("Batch verification failed or refresh did not match the requested value.\n"); finishBatch(completed,false); return; }
         batchApplied++; batchIndex++;
         dispatchBatch(completed);
+    }
+    static boolean isVerifiedBatchDetail(String detail) {
+        if (detail==null) return false;
+        String first=detail.split("\\n",2)[0];
+        return first.contains(": APPLIED — ") && !detail.contains("Refresh failed")
+                && !detail.contains("after verification") && !detail.contains("Another policy changed")
+                && !detail.contains("no longer present") && !detail.contains("became unavailable");
+    }
+    static String batchValue(HardwareSnapshot snapshot,String key) {
+        if (snapshot==null || key==null || key.lastIndexOf('/')<=0) return null;
+        int split=key.lastIndexOf('/');
+        String path=key.substring(0,split),node=key.substring(split+1);
+        for (java.util.List<HardwareSnapshot.Device> devices:java.util.Arrays.asList(
+                snapshot.cpu,snapshot.gpu,snapshot.memory,snapshot.storage,snapshot.scheduling)) {
+            for (HardwareSnapshot.Device d:devices) {
+                if (!path.equals(d.path)) continue;
+                if (CpusetTransaction.supported(path) && "cpus".equals(node))
+                    return SchedulingRestoreHistory.current(d,SchedulingRestoreHistory.Field.CPUSET);
+                if (UclampTransaction.supported(path))
+                    for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
+                        if (setting.node.equals(node)) return UclampTransaction.normalize(setting,d.value(node));
+                if ("scheduler".equals(node))
+                    return SystemTuningTransaction.currentValue(d,SystemTuningTransaction.Setting.SCHEDULER);
+                return d.value(node);
+            }
+        }
+        return null;
+    }
+    public static boolean batchGpuFrequencyAllowed(HardwareSnapshot snapshot,long requested) {
+        if (snapshot==null) return false;
+        HardwareSnapshot.Device kgsl=null,devfreq=null;
+        for (HardwareSnapshot.Device d:snapshot.gpu) {
+            if ("/sys/class/kgsl/kgsl-3d0".equals(d.path)) kgsl=d;
+            if (GpuLimitTransaction.PATH.equals(d.path)) devfreq=d;
+        }
+        if (devfreq==null || kgsl==null) return false;
+        long ceiling=GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(devfreq));
+        return ceiling<=0 || requested<=ceiling;
     }
     private void finishBatch(State current,boolean success) {
         int count=batchItems.size();
@@ -159,7 +198,7 @@ public final class RootController extends ViewModel {
                             .values.contains(Long.parseLong(e.original)); }
                     catch(NumberFormatException ex) { valid=false; }
                 }
-                if (valid) out.add(new BatchItem(d.path+"/"+node,"CPU policy "+policy+" / "+field+"\n"+e.lastApplied+" → "+e.original,
+                if (valid) out.add(new BatchItem(d.path+"/"+node,"CPU policy "+policy+" / "+field+"\n"+e.lastApplied+" → "+e.original,e.original,
                         (c,s)->c.restoreCpuValue(s,policy,field,e)));
             }
         }
@@ -170,15 +209,11 @@ public final class RootController extends ViewModel {
                 if (!GpuRestoreHistory.eligible(d,field,e)) continue;
                 // Frequency restores requiring a KGSL ceiling advisory remain individual operations.
                 if (field!=CpuRestoreHistory.Field.GOVERNOR) {
-                    HardwareSnapshot.Device kgsl=null;
-                    for (HardwareSnapshot.Device x:snapshot.gpu)
-                        if ("/sys/class/kgsl/kgsl-3d0".equals(x.path)) kgsl=x;
-                    long ceiling=GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(d));
-                    try { if (ceiling<=0 || Long.parseLong(e.original)>ceiling) continue; }
+                    try { if (!batchGpuFrequencyAllowed(snapshot,Long.parseLong(e.original))) continue; }
                     catch(NumberFormatException ex) { continue; }
                 }
-                out.add(new BatchItem(d.path+"/"+GpuRestoreHistory.node(field),"GPU / "+field+"\n"+e.lastApplied+" → "+e.original,
-                        (c,s)->c.restoreGpuValue(s,field,e)));
+                out.add(new BatchItem(d.path+"/"+GpuRestoreHistory.node(field),"GPU / "+field+"\n"+e.lastApplied+" → "+e.original,e.original,
+                        (c,s)->(field==CpuRestoreHistory.Field.GOVERNOR || batchGpuFrequencyAllowed(s,Long.parseLong(e.original))) && c.restoreGpuValue(s,field,e)));
             }
         }
         java.util.List<HardwareSnapshot.Device> system=new java.util.ArrayList<>(snapshot.memory);
@@ -187,14 +222,14 @@ public final class RootController extends ViewModel {
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) {
                 CpuRestoreHistory.Entry e=originalSystemValue(d.path,setting);
                 if (SystemRestoreHistory.eligible(d,setting,e))
-                    out.add(new BatchItem(d.path+"/"+setting.node,d.path+" / "+setting.node+"\n"+e.lastApplied+" → "+e.original,
+                    out.add(new BatchItem(d.path+"/"+setting.node,d.path+" / "+setting.node+"\n"+e.lastApplied+" → "+e.original,e.original,
                             (c,s)->c.restoreSystemValue(s,d.path,setting,e)));
             }
         for (HardwareSnapshot.Device d:snapshot.scheduling)
             for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
                 CpuRestoreHistory.Entry e=originalSchedulingValue(d.path,field);
                 if (SchedulingRestoreHistory.eligible(snapshot,d,field,e))
-                    out.add(new BatchItem(d.path+"/"+field.node,d.path+" / "+field.node+"\n"+e.lastApplied+" → "+e.original,
+                    out.add(new BatchItem(d.path+"/"+field.node,d.path+" / "+field.node+"\n"+e.lastApplied+" → "+e.original,e.original,
                             (c,s)->c.restoreSchedulingValue(s,d.path,field,e)));
             }
         return out;

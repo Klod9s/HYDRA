@@ -24,6 +24,32 @@ public class TuningProfileTest {
         values.clear();
         assertEquals(3,p.values.size());
     }
+    @Test public void storedEnvelopeAndLegacyPreferenceRoundTrip() {
+        Map<String,String> values=new LinkedHashMap<>();
+        values.put(CPU,"2016000"); values.put(MASK,"7");
+        TuningProfile p=TuningProfile.create("Gaming & Battery","onyx | 6.6",values);
+        String stored=p.encodeStored();
+        assertFalse(stored.contains("\n"));
+        assertFalse(stored.contains("\t"));
+        assertEquals(p.encode(),TuningProfile.decodeStored(stored).encode());
+        assertEquals(p.encode(),TuningProfile.decodeStored(p.encode()).encode());
+        assertEquals(p.encode(),TuningProfile.decodeStored(p.encode().replace("\n","\r\n")).encode());
+        assertEquals(p.encode(),TuningProfile.decodeStored(p.encode().replaceAll("\\s+"," ").trim()).encode());
+    }
+    @Test public void legacyWhitespaceRecoveryStillRejectsInvalidRecords() {
+        TuningProfile p=TuningProfile.create("Gaming","onyx",Collections.singletonMap(CPU,"2016000"));
+        String data=p.encode();
+        String row=data.split("\n")[4];
+        for (String bad:new String[]{
+                data+row+"\n",
+                data.replace(CPU,"/proc/sys/kernel/sched_boost"),
+                data.replace("HYDRA-PROFILE-1","HYDRA-PROFILE-2"),
+                "HYDRA-STORED-1:!",
+                data+"garbage"}) {
+            try { TuningProfile.decodeStored(bad); fail("Accepted invalid stored record"); }
+            catch (IllegalArgumentException expected) {}
+        }
+    }
     @Test public void refusesUnknownTargetsAndShellInput() {
         assertFalse(TuningProfile.valid("/proc/sys/kernel/sched_boost","1"));
         assertFalse(TuningProfile.valid("/sys/block/zram0/disksize","4096"));

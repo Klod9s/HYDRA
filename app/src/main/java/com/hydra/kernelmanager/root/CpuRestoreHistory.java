@@ -55,6 +55,28 @@ public final class CpuRestoreHistory {
             invalidate(policy, field);
     }
 
+    /** A refreshed policy disappearing must not revive old ownership when it returns. */
+    public synchronized void observePolicies(com.hydra.kernelmanager.hardware.HardwareSnapshot snapshot) {
+        java.util.Set<String> available=new java.util.HashSet<>();
+        for (com.hydra.kernelmanager.hardware.HardwareSnapshot.Device d:snapshot.cpu) {
+            String prefix="/sys/devices/system/cpu/cpufreq/policy";
+            if (!d.path.startsWith(prefix)) continue;
+            String policy=d.path.substring(prefix.length());
+            if (!policy.matches("0|[1-9][0-9]*")) continue;
+            for (Field field:Field.values()) {
+                String node=field==Field.MIN?"scaling_min_freq":field==Field.MAX?"scaling_max_freq":"scaling_governor";
+                String value=d.value(node);
+                if (!"Unavailable".equals(value)) available.add(policy+":"+field.name());
+            }
+        }
+        for (Map.Entry<String,Entry> item:entries.entrySet()) {
+            if (!available.contains(item.getKey()) && !item.getValue().uncertain) {
+                Entry e=item.getValue();
+                item.setValue(new Entry(e.original,e.lastApplied,true));
+            }
+        }
+    }
+
     public synchronized void invalidate(int policy, Field field) {
         Entry previous = entries.get(key(policy, field));
         if (previous != null) entries.put(key(policy, field),

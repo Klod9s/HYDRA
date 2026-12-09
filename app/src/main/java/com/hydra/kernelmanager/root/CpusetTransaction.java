@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.SchedulingPresentation;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.TreeSet;
+
+/** Manual edits of known leaf Android v1 cpusets only; never moves tasks. */
+public final class CpusetTransaction {
+    public static final String ROOT = "/dev/cpuset";
+    public static final String TOPOLOGY = "/sys/devices/system/cpu";
+    interface Io {
+        String read(String path) throws IOException;
+        boolean writable(String path) throws IOException;
+        boolean leaf(String path) throws IOException;
+        boolean write(String path, String mask) throws IOException;
+    }
+    private CpusetTransaction() {}
+    public static boolean supported(String path) {
+        return path != null && path.matches("/dev/cpuset/(top-app|foreground|background|system-background)");
+    }
+    public static String canonical(List<Integer> cpus) {
+        if (cpus == null || cpus.isEmpty()) return "";
+        TreeSet<Integer> sorted = new TreeSet<>();
+        for (Integer n : cpus) {
+            if (n == null || n < 0 || n > 1023) return "";
+            sorted.add(n);
+        }
+        StringBuilder out = new StringBuilder();
+        int start = -1, end = -1;
+        for (int n : sorted) {
+            if (start < 0) { start = end = n; continue; }
+            if (n == end+1) { end = n; continue; }
+            append(out,start,end); start = end = n;
+        }
+        append(out,start,end);
+        return out.toString();
+    }
+    private static void append(StringBuilder out,int start,int end) {
+        if (out.length()>0) out.append(',');
+        out.append(start);
+        if (end!=start) out.append('-').append(end);
+    }
+    public static String normalize(String raw) {
+        return canonical(SchedulingPresentation.cpuList(raw));
+    }
+    public static boolean validMask(String mask) {
+        return mask != null && !mask.isEmpty() && mask.equals(normalize(mask));
+    }
+    private static int minimum(String path) {
+        return (ROOT+"/top-app").equals(path) || (ROOT+"/foreground").equals(path) ? 2 : 1;
+    }
+    public static HardwareSnapshot.Device find(HardwareSnapshot snapshot,String path) {
+        if (snapshot != null) for (HardwareSnapshot.Device d : snapshot.scheduling)
+            if (path.equals(d.path)) return d;
+        return null;
+    }
+    private static List<Integer> intersection(String possible,String online,String parent,String effective) {
+        List<Integer> result = new ArrayList<>(SchedulingPresentation.cpuList(possible));
+        result.retainAll(SchedulingPresentation.cpuList(online));
+        result.retainAll(SchedulingPresentation.cpuList(parent));
+        result.retainAll(SchedulingPresentation.cpuList(effective));
+        return Collections.unmodifiableList(result);
+    }
+    public static List<Integer> allowed(HardwareSnapshot snapshot,HardwareSnapshot.Device group) {
+        if (group == null || !supported(group.path) || !"yes".equals(group.value("cpus_writable"))
+                || !"yes".equals(group.value("leaf"))) return Collections.emptyList();
+        HardwareSnapshot.Device topology = find(snapshot,TOPOLOGY), parent = find(snapshot,ROOT);
+        if (topology == null || parent == null) return Collections.emptyList();
+        List<Integer> allowed = intersection(topology.value("possible"),topology.value("online"),
+                parent.value("cpus"),parent.value("effective_cpus"));
+        String current = normalize(group.value("cpus"));
+        if (current.isEmpty() || !current.equals(normalize(group.value("effective_cpus")))
+                || !allowed.containsAll(SchedulingPresentation.cpuList(current))
+                || allowed.size() < minimum(group.path)) return Collections.emptyList();
+        return allowed;
+    }
+    public static boolean permits(String path,List<Integer> allowed,String requested) {
+        return supported(path) && allowed != null && validMask(requested)
+                && SchedulingPresentation.cpuList(requested).size() >= minimum(path)
+                && allowed.containsAll(SchedulingPresentation.cpuList(requested));
+    }
+    private static final class Live {
+        final String possible, online, parent, parentEffective, current, effective;
+        final List<Integer> allowed;
+        Live(Io io,String path) throws IOException {
+            possible = normalize(io.read(TOPOLOGY+"/possible"));
+            online = normalize(io.read(TOPOLOGY+"/online"));
+            parent = normalize(io.read(ROOT+"/cpus"));
+            parentEffective = normalize(io.read(ROOT+"/effective_cpus"));
+            current = normalize(io.read(path+"/cpus"));
+            effective = normalize(io.read(path+"/effective_cpus"));
+            allowed = intersection(possible,online,parent,parentEffective);
+        }
+        boolean matches(Live other) {
+            return possible.equals(other.possible) && online.equals(other.online)
+                    && parent.equals(other.parent) && parentEffective.equals(other.parentEffective);
+        }
+        boolean ready(String expected,String path,String requested,List<Integer> offered) {
+            return expected.equals(current) && current.equals(effective)
+                    && !current.isEmpty() && allowed.equals(offered)
+                    && allowed.containsAll(SchedulingPresentation.cpuList(current))
+                    && permits(path,allowed,requested);
+        }
+    }
+    static SystemTuningTransaction.Result run(Io io,String path,String expected,String requested,List<Integer> offered) {
+        if (!supported(path) || !validMask(expected) || !permits(path,offered,requested))
+            return result(CpuLimitTransaction.Status.REJECTED,"Invalid cpuset request.",null,requested,null);
+        String original = null;
+        boolean attempted = false;
+        try {
+            Live first = new Live(io,path); original = first.current;
+            if (!first.ready(expected,path,requested,offered) || !io.leaf(path) || !io.writable(path+"/cpus"))
+                return result(CpuLimitTransaction.Status.REJECTED,"Current mask, topology, leaf or node access changed. Rescan.",original,requested,original);
+            if (expected.equals(requested))
+                return result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
+            Live fresh = new Live(io,path);
+            if (!first.matches(fresh) || !fresh.ready(expected,path,requested,offered) || !io.leaf(path))
+                return result(CpuLimitTransaction.Status.REJECTED,"Cpuset state changed during validation.",original,requested,fresh.current);
+            attempted = true;
+            boolean written = io.write(path+"/cpus",requested);
+            Live after = new Live(io,path);
+            boolean stable = fresh.matches(after) && io.leaf(path);
+            if (written && stable && requested.equals(after.current) && requested.equals(after.effective))
+                return result(CpuLimitTransaction.Status.APPLIED,"Configured and effective masks verified.",original,requested,after.current);
+            if (!written && stable && original.equals(after.current) && original.equals(after.effective))
+                return result(CpuLimitTransaction.Status.REJECTED,"Kernel rejected cpuset change.",original,requested,after.current);
+            return result(CpuLimitTransaction.Status.UNCERTAIN,"Cpuset outcome differs from request. Rescan; no retry.",original,requested,after.current);
+        } catch (IOException | RuntimeException e) {
+            return result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
+                    attempted ? "Cpuset outcome unknown. Rescan." : "Unable to validate cpuset.",original,requested,null);
+        }
+    }
+    private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
+            String original,String requested,String observed) {
+        return new SystemTuningTransaction.Result(status,detail,original,requested,observed);
+    }
+}

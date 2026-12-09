@@ -27,6 +27,7 @@ public final class RootController extends ViewModel {
     private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
     private final GpuRestoreHistory gpuRestoreHistory = new GpuRestoreHistory();
     private final SystemRestoreHistory systemRestoreHistory = new SystemRestoreHistory();
+    private final SchedulingRestoreHistory schedulingRestoreHistory = new SchedulingRestoreHistory();
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "HydraRootWorker");
         t.setDaemon(true);
@@ -501,6 +502,28 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    public CpuRestoreHistory.Entry originalSchedulingValue(String path,SchedulingRestoreHistory.Field field) {
+        return schedulingRestoreHistory.get(path,field);
+    }
+
+    public boolean restoreSchedulingValue(HardwareSnapshot snapshot,String path,SchedulingRestoreHistory.Field field,
+            CpuRestoreHistory.Entry expectedEntry) {
+        State current=state.getValue();
+        if (current==null || current.busy || !current.connected || worker.isShutdown()
+                || snapshot==null || current.snapshot!=snapshot || !SchedulingRestoreHistory.supported(path,field))
+            return false;
+        CpuRestoreHistory.Entry entry=schedulingRestoreHistory.get(path,field);
+        HardwareSnapshot.Device group=CpusetTransaction.find(snapshot,path);
+        if (entry==null || entry!=expectedEntry || !SchedulingRestoreHistory.eligible(snapshot,group,field,entry))
+            return false;
+        if (field==SchedulingRestoreHistory.Field.CPUSET)
+            return applyCpuset(snapshot,path,entry.lastApplied,entry.original);
+        if (field.clamp!=null)
+            return applyUclamp(snapshot,path,field.clamp,entry.lastApplied,
+                    SchedulingRestoreHistory.companion(group,field),entry.original,true);
+        return applyGovernorTunable(snapshot,path,field.walt,entry.lastApplied,entry.original,true);
+    }
+
     public boolean applyCpuset(HardwareSnapshot snapshot, String path, String expected, String requested) {
         State current = state.getValue();
         if (current == null || current.busy || !current.connected || worker.isShutdown()
@@ -515,6 +538,7 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed);
+                schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpusetWrite",detail);
                 RootSession.Result refreshed = session.scan();
@@ -534,6 +558,7 @@ public final class RootController extends ViewModel {
                 }
                 state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
+                schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.CPUSET);
                 session.close();
                 state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
             }
@@ -543,6 +568,11 @@ public final class RootController extends ViewModel {
 
     public boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
             String expected,String companion,String requested) {
+        return applyUclamp(snapshot,path,setting,expected,companion,requested,false);
+    }
+
+    private boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested,boolean restoring) {
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !UclampTransaction.supported(path)
@@ -552,12 +582,14 @@ public final class RootController extends ViewModel {
                 ? UclampTransaction.Setting.MAX : UclampTransaction.Setting.MIN;
         if (d==null || !expected.equals(UclampTransaction.normalize(setting,d.value(setting.node)))
                 || !companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
-                || !UclampTransaction.choices(d,setting).contains(requested)) return false;
+                || !(UclampTransaction.choices(d,setting).contains(requested)
+                        || (restoring && !UclampTransaction.choices(d,setting).isEmpty()))) return false;
         String prefix="Uclamp / "+path+" / "+setting.node+": ";
         state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested);
+                schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraUclampWrite",detail);
                 RootSession.Result refreshed=session.scan();
@@ -577,6 +609,7 @@ public final class RootController extends ViewModel {
                 }
                 state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
+                schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                 session.close();
                 state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
             }
@@ -586,6 +619,11 @@ public final class RootController extends ViewModel {
 
     public boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
             String expected,String requested) {
+        return applyGovernorTunable(snapshot,path,setting,expected,requested,false);
+    }
+
+    private boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
+            String expected,String requested,boolean restoring) {
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !GovernorTunableTransaction.supported(path)
@@ -593,12 +631,15 @@ public final class RootController extends ViewModel {
                 || expected.equals(requested)) return false;
         HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
         if (d==null || !expected.equals(d.value(setting.node))
-                || !GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)) return false;
+                || !(GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)
+                        || (restoring && setting!=GovernorTunableTransaction.Setting.HISPEED_FREQ
+                            && !GovernorTunableTransaction.choices(snapshot,d,setting).isEmpty()))) return false;
         String prefix="WALT / "+path+" / "+setting.node+": ";
         state.setValue(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
                 SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested);
+                schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraWaltWrite",detail);
                 RootSession.Result refreshed=session.scan();
@@ -614,8 +655,11 @@ public final class RootController extends ViewModel {
                         if (path.equals(previous.path) || !GovernorTunableTransaction.supported(previous.path)
                                 || !previous.fields.containsKey(setting.node)) continue;
                         HardwareSnapshot.Device after=CpusetTransaction.find(next,previous.path);
-                        if (after==null || !previous.value(setting.node).equals(after.value(setting.node)))
-                            detail+="\nAnother policy changed or became unavailable: "+previous.path;
+                        if (after==null || !previous.value(setting.node).equals(after.value(setting.node))) {
+                            schedulingRestoreHistory.invalidateWaltField(SchedulingRestoreHistory.Field.of(setting));
+                            detail+="\nAnother policy changed or became unavailable: "+previous.path
+                                    +" (restoration blocked for this field)";
+                        }
                     }
                 }
                 if (result.status==CpuLimitTransaction.Status.UNCERTAIN) {
@@ -625,6 +669,7 @@ public final class RootController extends ViewModel {
                 android.util.Log.i("HydraWaltWrite",detail);
                 state.postValue(new State(connected?"Connected":"Root disconnected",detail,false,connected,next));
             } catch (RuntimeException e) {
+                schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                 session.close();
                 state.postValue(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
             }
@@ -643,6 +688,7 @@ public final class RootController extends ViewModel {
         if (snapshot == null) return;
         gpuRestoreHistory.observe(snapshot);
         systemRestoreHistory.observe(snapshot);
+        schedulingRestoreHistory.observe(snapshot);
         String prefix = "/sys/devices/system/cpu/cpufreq/policy";
         for (HardwareSnapshot.Device d : snapshot.cpu) {
             if (!d.path.startsWith(prefix)) continue;

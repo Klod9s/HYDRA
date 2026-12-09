@@ -22,6 +22,7 @@ import com.hydra.kernelmanager.root.GpuRestoreHistory;
 import com.hydra.kernelmanager.root.SystemTuningTransaction;
 import com.hydra.kernelmanager.root.SystemRestoreHistory;
 import com.hydra.kernelmanager.root.ZramTransaction;
+import com.hydra.kernelmanager.root.CpusetTransaction;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
@@ -167,7 +168,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiagnostic();
                 card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "Read-only system property");
-                card("Development", "K5.1 / 0.5.0-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
+                card("Development", "K5.2 / 0.5.1-dev", "Manual CPU frequency and governor tuning. No boot service, automatic enforcement or background polling.");
         }
     }
 
@@ -649,7 +650,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showScheduling(HardwareSnapshot data) {
         LinearLayout summary = panel("CPU scheduling");
-        summary.addView(label("Read-only discovery of CPU groups, utilization clamps and scheduler tunables. "
+        summary.addView(label("Manual cpuset selection for supported leaf groups. Other scheduler settings are read-only. "
                 + "Configured and effective CPU lists can differ. Missing nodes stay unavailable.",
                 13, R.color.hydra_muted, false));
         metric(summary, "Discovered interfaces", Integer.toString(data.scheduling.size()));
@@ -673,7 +674,65 @@ public final class MainActivity extends AppCompatActivity {
                         || key.equals("cpuset.cpus.effective");
                 metric(body, key, cpuMask ? SchedulingPresentation.cpuSummary(value) : value);
             }
+            if (CpusetTransaction.supported(d.path)) addCpusetControl(body,data,d);
         }
+    }
+
+    private void addCpusetControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device group) {
+        List<Integer> allowed = CpusetTransaction.allowed(snapshot,group);
+        String expected = CpusetTransaction.normalize(group.value("cpus"));
+        RootController.State state = rootController.state().getValue();
+        MaterialButton edit = choice(body,"Edit allowed CPUs",false,
+                () -> selectCpuset(snapshot,group.path,expected,allowed));
+        edit.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
+                && !allowed.isEmpty());
+        if (allowed.isEmpty()) body.addView(label("Protected: requires writable leaf group, complete topology and matching effective mask.",
+                13,R.color.hydra_muted,false));
+        else body.addView(label("Manual group-wide change. Record the original mask. Android or vendor services may overwrite it.",
+                13,R.color.hydra_muted,false));
+        if (state != null && state.detail.startsWith("Cpuset / " + group.path + ": "))
+            body.addView(label(state.detail,13,R.color.hydra_muted,false));
+    }
+
+    private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
+        if (allowed.isEmpty()) return;
+        List<Integer> original = SchedulingPresentation.cpuList(expected);
+        String[] names = new String[allowed.size()];
+        boolean[] selected = new boolean[allowed.size()];
+        for (int i=0;i<allowed.size();i++) {
+            names[i] = "CPU " + allowed.get(i);
+            selected[i] = original.contains(allowed.get(i));
+        }
+        java.util.function.Supplier<String> mask = () -> {
+            java.util.ArrayList<Integer> values = new java.util.ArrayList<>();
+            for (int i=0;i<allowed.size();i++) if (selected[i]) values.add(allowed.get(i));
+            return CpusetTransaction.canonical(values);
+        };
+        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setTitle(basename(path) + " — Allowed CPUs")
+                .setMultiChoiceItems(names,selected,(d,which,checked) -> {
+                    selected[which] = checked;
+                    String requested = mask.get();
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(!expected.equals(requested) && CpusetTransaction.permits(path,allowed,requested));
+                })
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Continue",(d,which) -> {
+                    String requested = mask.get();
+                    if (expected.equals(requested) || !CpusetTransaction.permits(path,allowed,requested)) return;
+                    new MaterialAlertDialogBuilder(this)
+                            .setTitle("Apply CPU mask?")
+                            .setMessage(path + "/cpus\n" + expected + " → " + requested
+                                    + "\nThis affects every task in this group and may change responsiveness. "
+                                    + "No automatic restoration is available yet.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Apply",(confirm,button) -> {
+                                if (!rootController.applyCpuset(snapshot,path,expected,requested))
+                                    Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                            }).show();
+                }).create();
+        dialog.show();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private void showSystem(HardwareSnapshot data) {

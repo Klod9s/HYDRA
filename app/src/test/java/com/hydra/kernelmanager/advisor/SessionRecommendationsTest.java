@@ -147,9 +147,20 @@ public class SessionRecommendationsTest {
         SessionStatistics stats=read(META,i->stable(i).replace(",45,600,",",45,400,"));
         HardwareSnapshot h=hardware("400000000","1100000000",
                 "400000000 500000000 550000000 650000000 800000000 1000000000 1100000000",true,"1100000000");
-        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,h);
+        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,h,SessionRecommendations.Objective.BATTERY);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
         assertEquals(550000000L,r.trial.requested);
+        SessionRecommendations balanced=SessionRecommendations.assess(stats,LOCAL,h,SessionRecommendations.Objective.BALANCED);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,balanced.status);
+        assertEquals(800000000L,balanced.trial.requested);
+    }
+    @Test public void balancedRetainsWorkloadDependentReserveAndOnlyUsesSupportedSteps(){
+        java.util.List<Long> steps=java.util.Arrays.asList(400L,500L,600L,700L,800L,900L,1000L);
+        assertEquals(500L,SessionRecommendations.efficiencyTarget(steps,1000,300,350,SessionRecommendations.Objective.BATTERY));
+        assertEquals(800L,SessionRecommendations.efficiencyTarget(steps,1000,300,350,SessionRecommendations.Objective.BALANCED));
+        assertEquals(800L,SessionRecommendations.efficiencyTarget(steps,1000,650,650,SessionRecommendations.Objective.BATTERY));
+        assertEquals(900L,SessionRecommendations.efficiencyTarget(steps,1000,650,650,SessionRecommendations.Objective.BALANCED));
+        assertEquals(900L,SessionRecommendations.efficiencyTarget(steps,1000,900,850,SessionRecommendations.Objective.BALANCED));
     }
     @Test public void largerReductionsRetainPeakReserveAndRespectSupportedBounds(){
         assertEquals(600L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,500L,600L,800L,1000L),1000,500,450));

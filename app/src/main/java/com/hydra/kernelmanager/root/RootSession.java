@@ -26,13 +26,17 @@ public final class RootSession implements AutoCloseable {
         public final HardwareSnapshot snapshot;
         // Read-back completed, with only valid CPU frequency limit mismatches.
         final boolean cpuLimitDrift;
+        final boolean cpusetDrift;
         Result(Status status, String detail) { this(status, detail, null); }
         Result(Status status, String detail, HardwareSnapshot snapshot) {
             this(status,detail,snapshot,false);
         }
         Result(Status status, String detail, HardwareSnapshot snapshot,boolean cpuLimitDrift) {
-            this.status = status; this.detail = detail; this.snapshot = snapshot;
-            this.cpuLimitDrift=cpuLimitDrift;
+            this(status,detail,snapshot,cpuLimitDrift,false);
+        }
+        Result(Status status,String detail,HardwareSnapshot snapshot,boolean cpuLimitDrift,boolean cpusetDrift){
+            this.status=status;this.detail=detail;this.snapshot=snapshot;
+            this.cpuLimitDrift=cpuLimitDrift;this.cpusetDrift=cpusetDrift;
         }
     }
 
@@ -736,6 +740,9 @@ public final class RootSession implements AutoCloseable {
 
     /** Final batch check: read only reviewed targets and their required companion nodes. */
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected) {
+        return verifyBatchValues(snapshot,expected,false);
+    }
+    synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic) {
         if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>256)
             return new Result(Status.CONNECTED,"Invalid final batch verification request.");
         if (process==null || !process.isAlive()) {
@@ -747,12 +754,14 @@ public final class RootSession implements AutoCloseable {
         java.util.List<String> keys=new java.util.ArrayList<>(expected.keySet());
         StringBuilder mismatches=new StringBuilder();
         boolean cpuOnly=true;
+        java.util.Map<String,String> observed=new java.util.LinkedHashMap<>();
         try {
             for (int i=0;i<keys.size();i+=16) {
                 String[] paths=keys.subList(i,Math.min(i+16,keys.size())).toArray(new String[0]);
                 String[] values=readTransactionNodes(paths);
                 for (int j=0;j<paths.length;j++) {
                     String actual=canonicalBatchValue(paths[j],values[j]);
+                    observed.put(paths[j],actual);
                     if (!java.util.Objects.equals(expected.get(paths[j]),actual)) {
                         if(mismatches.length()>0)mismatches.append('\n');
                         mismatches.append("Final batch verification mismatch: ").append(paths[j])
@@ -761,8 +770,17 @@ public final class RootSession implements AutoCloseable {
                     }
                 }
             }
-            if(mismatches.length()>0)
+            if(mismatches.length()>0){
+                // Read-only recovery classification: require matching configured and
+                // effective masks and re-discover live leaf/access/topology before retry.
+                if(automatic && !cpuOnly && !finalCpusetConflictGroups(expected,observed).isEmpty()){
+                    Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.CPUSET);
+                    if(fresh.status!=Status.CONNECTED)return fresh;
+                    if(fresh.snapshot!=null && coherentFinalCpusetDrift(snapshot,fresh.snapshot,expected,observed))
+                        return new Result(Status.CONNECTED,mismatches+"; coherent final cpuset drift, fresh replan required.",null,false,true);
+                }
                 return new Result(Status.CONNECTED,mismatches+". Scan hardware before editing.",null,cpuOnly);
+            }
             return new Result(Status.CONNECTED,"Final batch read-back: "+keys.size()+" nodes, "
                     +TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",snapshot);
         } catch (IOException | RuntimeException e) {
@@ -771,6 +789,43 @@ public final class RootSession implements AutoCloseable {
         }
     }
 
+    // Only paired cpuset mismatches are eligible. A mixed CPU/GPU/etc. failure
+    // or a divergent configured/effective mask must not be treated as this conflict.
+    static java.util.Set<String> finalCpusetConflictGroups(java.util.Map<String,String> expected,
+            java.util.Map<String,String> observed){
+        java.util.Set<String> groups=new java.util.LinkedHashSet<>();
+        for(java.util.Map.Entry<String,String> e:expected.entrySet()){
+            String key=e.getKey();
+            if(java.util.Objects.equals(e.getValue(),observed.get(key)))continue;
+            int split=key.lastIndexOf('/');
+            if(split<=0)return java.util.Collections.emptySet();
+            String path=key.substring(0,split),node=key.substring(split+1);
+            if(!CpusetTransaction.supported(path) || !("cpus".equals(node)||"effective_cpus".equals(node)))
+                return java.util.Collections.emptySet();
+            String target=expected.get(path+"/cpus"),actual=observed.get(path+"/cpus");
+            if(!CpusetTransaction.validMask(target) || !CpusetTransaction.validMask(actual)
+                    || target.equals(actual) || !target.equals(expected.get(path+"/effective_cpus"))
+                    || !actual.equals(observed.get(path+"/effective_cpus")))
+                return java.util.Collections.emptySet();
+            groups.add(path);
+        }
+        return groups;
+    }
+    static boolean coherentFinalCpusetDrift(HardwareSnapshot before,HardwareSnapshot fresh,
+            java.util.Map<String,String> expected,java.util.Map<String,String> observed){
+        java.util.Set<String> groups=finalCpusetConflictGroups(expected,observed);
+        if(before==null || fresh==null || groups.isEmpty())return false;
+        for(String path:groups){
+            HardwareSnapshot.Device old=CpusetTransaction.find(before,path),now=CpusetTransaction.find(fresh,path);
+            java.util.List<Integer> allowed=CpusetTransaction.allowed(fresh,now);
+            String actual=observed.get(path+"/cpus"),target=expected.get(path+"/cpus");
+            if(now==null || !allowed.equals(CpusetTransaction.allowed(before,old))
+                    || !CpusetTransaction.permits(path,allowed,target) || !CpusetTransaction.permits(path,allowed,actual)
+                    || !actual.equals(CpusetTransaction.normalize(now.value("cpus")))
+                    || !actual.equals(CpusetTransaction.normalize(now.value("effective_cpus"))))return false;
+        }
+        return true;
+    }
     static boolean isCpuLimitDrift(String path,String expected,String actual) {
         if(path==null || !path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/scaling_(min|max)_freq")
                 || java.util.Objects.equals(expected,actual))return false;

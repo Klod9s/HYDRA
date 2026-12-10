@@ -8,6 +8,7 @@ public final class SessionComparison {
     public final List<String> blockers, powerBlockers;
     public final boolean performanceComparable, powerComparable, frameLowsComparable;
     public final double fpsChange, lowChange, powerChange, efficiencyChange, energyPerFrameChange;
+    final CpuWorkloadComparison cpuWorkload;
     private SessionComparison(List<String> blockers,List<String> powerBlockers,boolean frames,
             SessionStatistics a,SessionStatistics b){
         this.blockers=Collections.unmodifiableList(new ArrayList<>(blockers));
@@ -15,6 +16,7 @@ public final class SessionComparison {
         performanceComparable=blockers.isEmpty();
         powerComparable=performanceComparable&&powerBlockers.isEmpty();
         frameLowsComparable=performanceComparable&&frames;
+        cpuWorkload=CpuWorkloadComparison.assess(a.findings.cpuWorkload,b.findings.cpuWorkload,performanceComparable);
         fpsChange=performanceComparable?change(a.session.averageFps,b.session.averageFps):Double.NaN;
         lowChange=frameLowsComparable?change(a.onePercentLow,b.onePercentLow):Double.NaN;
         powerChange=powerComparable?change(a.averageDischargeWatts,b.averageDischargeWatts):Double.NaN;

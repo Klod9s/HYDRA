@@ -18,6 +18,10 @@ import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.hydra.kernelmanager.R;
+import com.hydra.kernelmanager.HydraApplication;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.root.RootController;
+import android.os.Build;
 import com.hydra.kernelmanager.settings.Appearance;
 import java.io.*;
 import java.text.DateFormat;
@@ -25,7 +29,7 @@ import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Dedicated on-demand session workspace. Does not connect to root or sample telemetry. */
+/** Offline analysis and explicitly requested, read-only local capability checks. */
 public final class AdvisorActivity extends AppCompatActivity {
     private static final int IMPORT=941;
     private static final int PAGE=25;
@@ -263,6 +267,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         description(findings,"Based on "+stats.findings.usableWindows+" usable analysis windows · "+
                 percent(stats.findings.alignedCoverage)+" aligned gameplay coverage");
+        renderRecommendationPanel(panel("Recommendations"),stats);
         LinearLayout readings=panel("Recorded data");
         description(readings,String.format(Locale.US,"Duration: %.1f min",s.durationSeconds/60));
         description(readings,"Samples: "+s.samples);
@@ -315,10 +320,75 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(quality,"App-specific FPS: "+percent(stats.appFpsSamples/(double)s.samples));
         if(stats.warnings.isEmpty())description(quality,"No basic data-quality warnings detected.");
         else for(String warning:stats.warnings)description(quality,"• "+warning);
-        description(quality,"Recommendations will be enabled in a later phase. No kernel settings are changed.");
+        description(quality,"Advisor suggestions are experimental. No kernel settings are changed.");
         content.addView(button("Back to sessions",this::renderHistory));
         if(localEntry!=null)content.addView(button("Delete imported session",()->confirmDelete(localEntry)));
     }
+    private SessionRecommendations.Identity localIdentity(){
+        String device=Build.MANUFACTURER+" "+Build.MODEL;
+        String withSoc=device;
+        if(Build.VERSION.SDK_INT>=31 && !"unknown".equalsIgnoreCase(Build.SOC_MODEL))
+            withSoc=device+" ("+Build.SOC_MODEL+")";
+        return new SessionRecommendations.Identity(device,withSoc,Build.FINGERPRINT,System.getProperty("os.version",""));
+    }
+    private void renderRecommendationPanel(LinearLayout panel,SessionStatistics stats){
+        SessionRecommendations.Identity identity=localIdentity();
+        SessionRecommendations initial=SessionRecommendations.assess(stats,identity,null);
+        LinearLayout result=column();panel.addView(result);
+        description(result,initial.message);
+        if(initial.status!=SessionRecommendations.Status.CHECK_HARDWARE)return;
+        final MaterialButton check=button("Check local hardware",()->{});
+        panel.addView(check);
+        check.setOnClickListener(v->{
+            if(busy)return;
+            RootController controller=((HydraApplication)getApplication()).rootController();
+            RootController.State current=controller.state().getValue();
+            result.removeAllViews();
+            if(controller.automaticMode()){
+                description(result,"Stop automatic app profiles before checking current frequency limits.");
+                return;
+            }
+            if(current==null||!current.connected){
+                description(result,"Connect to root from HYDRA Home, then check again.");
+                return;
+            }
+            if(current.busy){
+                description(result,"HYDRA is performing a root operation. Try again once it finishes.");
+                return;
+            }
+            description(result,"Reading current GPU limits and supported frequencies…");
+            check.setEnabled(false);
+            boolean accepted=controller.prepareProfilePages(EnumSet.of(HardwareSnapshot.Page.GPU),snapshot->{
+                if(isFinishing()||isDestroyed()||!detail||!panel.isAttachedToWindow())return;
+                check.setEnabled(true);
+                result.removeAllViews();
+                RootController.State latest=controller.state().getValue();
+                if(snapshot==null||latest==null||!latest.connected||latest.busy
+                        ||latest.snapshot!=snapshot||controller.automaticMode()){
+                    description(result,"Fresh hardware data unavailable or settings changed. Check again.");
+                    return;
+                }
+                SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,snapshot);
+                description(result,recommendation.message);
+                if(recommendation.trial!=null){
+                    SessionRecommendations.Trial trial=recommendation.trial;
+                    TextView title=text(trial.direction==SessionRecommendations.Direction.LOWER?
+                            "Try a lower GPU maximum":"Try a higher GPU maximum",15,R.color.hydra_on_surface,true);
+                    title.setPadding(0,dp(8),0,0);result.addView(title);
+                    stat(result,"Current maximum",trial.expected/1000000.0," MHz");
+                    stat(result,"Suggested maximum",trial.requested/1000000.0," MHz");
+                    description(result,trial.reason);
+                    description(result,trial.risk);
+                    description(result,"Read-only suggestion. Recheck before use. No kernel setting or profile has been changed.");
+                }
+            });
+            if(!accepted){
+                check.setEnabled(true);result.removeAllViews();
+                description(result,"Hardware check unavailable. Finish pending kernel edits or root operations first.");
+            }
+        });
+    }
+
     private String percent(double value){return String.format(Locale.US,"%.0f%%",100*value);}
     private String format(double value,String unit){
         return Double.isFinite(value)?String.format(Locale.US,"%.2f",value)+unit:"Unavailable";

@@ -19,16 +19,25 @@ public final class SessionFindings {
     public final List<Finding> findings;
     public final double referenceFps,alignedCoverage;
     public final int usableWindows;
+    public final Map<Integer,CoreEvidence> cores;
+    public final double stableSeconds,slowSeconds;
+    public static final class CoreEvidence {
+        public final double stableLowCoverage,stableLowMeanMhz,slowBusyCoverage,slowBusyMeanMhz;
+        CoreEvidence(double low,double lowMean,double busy,double busyMean){
+            stableLowCoverage=low;stableLowMeanMhz=lowMean;slowBusyCoverage=busy;slowBusyMeanMhz=busyMean;
+        }
+    }
     public final double stableLowGpuFrequencyCoverage,stableLowGpuMeanMhz,slowBusyGpuFrequencyCoverage,slowBusyGpuMeanMhz;
     private SessionFindings(List<Finding> findings,double referenceFps,double alignedCoverage,int usableWindows){
-        this(findings,referenceFps,alignedCoverage,usableWindows,0,Double.NaN,0,Double.NaN);
+        this(findings,referenceFps,alignedCoverage,usableWindows,0,Double.NaN,0,Double.NaN,Collections.emptyMap(),0,0);
     }
     private SessionFindings(List<Finding> findings,double referenceFps,double alignedCoverage,int usableWindows,
-            double stableCoverage,double stableMean,double slowCoverage,double slowMean){
+            double stableCoverage,double stableMean,double slowCoverage,double slowMean,Map<Integer,CoreEvidence> cores,double stableSeconds,double slowSeconds){
         this.findings=Collections.unmodifiableList(new ArrayList<>(findings));
         this.referenceFps=referenceFps;this.alignedCoverage=alignedCoverage;this.usableWindows=usableWindows;
         stableLowGpuFrequencyCoverage=stableCoverage;stableLowGpuMeanMhz=stableMean;
         slowBusyGpuFrequencyCoverage=slowCoverage;slowBusyGpuMeanMhz=slowMean;
+        this.cores=Collections.unmodifiableMap(new TreeMap<>(cores));this.stableSeconds=stableSeconds;this.slowSeconds=slowSeconds;
     }
     private static final double WINDOW=10,MAX_STEP=2,MIN_WINDOW=8;
     private static final int MAX_WINDOWS=10000;
@@ -38,6 +47,8 @@ public final class SessionFindings {
         double seconds,fps,gpuTime,gpuBusy,gpuLow,cpuTime,cpuBusyWithGpuHeadroom;
         double thermalTime,thermalSevere,lowFreqTime,lowFreqSum,busyFreqTime,busyFreqSum;
         final double[] tempTime=new double[SENSORS.length],tempSum=new double[SENSORS.length];
+        // Four primitive accumulators per recorded core, bounded by MAX_WINDOWS and 128 cores.
+        double[] coreEvidence;
         double average(){return fps/seconds;}
     }
 
@@ -76,12 +87,19 @@ public final class SessionFindings {
             double q0=gpuFrequency(p),q1=gpuFrequency(r);
             boolean gpuFrequency=Double.isFinite(q0)&&Double.isFinite(q1);
             boolean cpuValid=false,cpuBusy=false;
-            for(int core:cores){
+            double[] lowClock=new double[cores.length],busyClock=new double[cores.length];
+            Arrays.fill(lowClock,Double.NaN);Arrays.fill(busyClock,Double.NaN);
+            for(int ci=0;ci<cores.length;ci++){
+                int core=cores[ci];
                 String key="CPU "+core+" (%)";
                 double c0=p.percent(key),c1=r.percent(key);
                 if(!Double.isFinite(c0)||!Double.isFinite(c1))continue;
                 cpuValid=true;
                 if(c0>=90&&c1>=90)cpuBusy=true;
+                double qCpu0=p.number("CPU "+core+" Frequency (MHz)"),qCpu1=r.number("CPU "+core+" Frequency (MHz)");
+                if(!(qCpu0>0&&qCpu0<=10000&&qCpu1>0&&qCpu1<=10000))continue;
+                if(c0<=50&&c1<=50)lowClock[ci]=(qCpu0+qCpu1)*.5;
+                if(c0>=90&&c1>=90&&gpu&&g0<=70&&g1<=70)busyClock[ci]=(qCpu0+qCpu1)*.5;
             }
             double t0=thermal(p),t1=thermal(r);
             boolean thermal=Double.isFinite(t0)&&Double.isFinite(t1);
@@ -103,6 +121,12 @@ public final class SessionFindings {
                 double from=f0+(f1-f0)*(at-(p.seconds-start))/dt;
                 double to=f0+(f1-f0)*(next-(p.seconds-start))/dt;
                 w.seconds+=part;w.fps+=(from+to)*.5*part;
+                if(w.coreEvidence==null)w.coreEvidence=new double[cores.length*4];
+                for(int i=0;i<cores.length;i++){
+                    int k=i*4;
+                    if(Double.isFinite(lowClock[i])){w.coreEvidence[k]+=part;w.coreEvidence[k+1]+=lowClock[i]*part;}
+                    if(Double.isFinite(busyClock[i])){w.coreEvidence[k+2]+=part;w.coreEvidence[k+3]+=busyClock[i]*part;}
+                }
                 if(gpu){w.gpuTime+=part;if(gpuBusy)w.gpuBusy+=part;if(gpuLow)w.gpuLow+=part;}
                 if(gpuFrequency){
                     if(gpuLow){w.lowFreqTime+=part;w.lowFreqSum+=(q0+q1)*.5*part;}
@@ -145,16 +169,19 @@ public final class SessionFindings {
             double total=0,stable=0,slow=0,slowGpuTime=0,slowGpuBusy=0,slowCpuTime=0,slowCpuBusy=0,
                     stableGpuTime=0,stableGpuLow=0,severe=0,thermalTime=0,
                     stableFreqTime=0,stableFreqSum=0,slowFreqTime=0,slowFreqSum=0;
+            double[] coreTotals=new double[cores.length*4];
             for(Window w:usable){
                 total+=w.seconds;severe+=w.thermalSevere;thermalTime+=w.thermalTime;
                 if(w.average()>=reference*.90){
                     stable+=w.seconds;stableGpuTime+=w.gpuTime;stableGpuLow+=w.gpuLow;
                     stableFreqTime+=w.lowFreqTime;stableFreqSum+=w.lowFreqSum;
+                    for(int i=0;i<cores.length;i++){int k=i*4;coreTotals[k]+=w.coreEvidence[k];coreTotals[k+1]+=w.coreEvidence[k+1];}
                 }
                 if(w.average()<=reference*.85){
                     slow+=w.seconds;slowGpuTime+=w.gpuTime;slowGpuBusy+=w.gpuBusy;
                     slowCpuTime+=w.cpuTime;slowCpuBusy+=w.cpuBusyWithGpuHeadroom;
                     slowFreqTime+=w.busyFreqTime;slowFreqSum+=w.busyFreqSum;
+                    for(int i=0;i<cores.length;i++){int k=i*4;coreTotals[k+2]+=w.coreEvidence[k+2];coreTotals[k+3]+=w.coreEvidence[k+3];}
                 }
             }
             if(stable/total>=.80){
@@ -200,9 +227,15 @@ public final class SessionFindings {
             }
             if(out.isEmpty())out.add(new Finding(Kind.LIMITATION_UNCLEAR,"No clear tuning opportunity found",
                     "The available telemetry does not support a specific tuning conclusion. This does not prove that performance is optimal."));
+            Map<Integer,CoreEvidence> evidence=new TreeMap<>();
+            for(int i=0;i<cores.length;i++){
+                int k=i*4;double low=coreTotals[k],busy=coreTotals[k+2];
+                evidence.put(cores[i],new CoreEvidence(stable>0?low/stable:0,low>0?coreTotals[k+1]/low:Double.NaN,
+                        slow>0?busy/slow:0,busy>0?coreTotals[k+3]/busy:Double.NaN));
+            }
             return new SessionFindings(out,reference,coverage,usable.size(),
                     stable>0?stableFreqTime/stable:0,stableFreqTime>0?stableFreqSum/stableFreqTime:Double.NaN,
-                    slow>0?slowFreqTime/slow:0,slowFreqTime>0?slowFreqSum/slowFreqTime:Double.NaN);
+                    slow>0?slowFreqTime/slow:0,slowFreqTime>0?slowFreqSum/slowFreqTime:Double.NaN,evidence,stable,slow);
         }
         private boolean thermalDecline(List<Window> windows,List<Finding> out){
             // Compare the first and last thirds, keeping each temperature sensor separate.

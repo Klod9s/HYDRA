@@ -7,7 +7,7 @@ import java.util.*;
 public final class SessionFindings {
     public enum Kind {
         INSUFFICIENT_DATA, STABLE_RELATIVE_FPS, FPS_VARIATION, GPU_PRESSURE, CPU_PRESSURE,
-        GPU_HEADROOM, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, LIMITATION_UNCLEAR
+        GPU_HEADROOM, CPU_HEADROOM, CPU_EVIDENCE_LIMITED, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, LIMITATION_UNCLEAR
     }
     public static final class Finding {
         public final Kind kind;
@@ -232,6 +232,34 @@ public final class SessionFindings {
                 int k=i*4;double low=coreTotals[k],busy=coreTotals[k+2];
                 evidence.put(cores[i],new CoreEvidence(stable>0?low/stable:0,low>0?coreTotals[k+1]/low:Double.NaN,
                         slow>0?busy/slow:0,busy>0?coreTotals[k+3]/busy:Double.NaN));
+            }
+            // Surface CPU efficiency evidence even when no CPU slowdown was detected.
+            // Per-core headroom is not yet a safe shared-policy adjustment.
+            if(stable/total>=.80 && !cpuPressure && !gpuPressure && !thermalPressure && !thermalDecline){
+                List<String> lowCores=new ArrayList<>();
+                int observed=0;
+                for(Map.Entry<Integer,CoreEvidence> item:evidence.entrySet()){
+                    SessionStatistics.Metric usage=stats.cpuUsage.get(item.getKey());
+                    SessionStatistics.Metric frequency=stats.cpuFrequency.get(item.getKey());
+                    if(usage!=null&&usage.coverage>=.80&&frequency!=null&&frequency.coverage>=.80){
+                        observed++;
+                        if(item.getValue().stableLowCoverage>=.90)lowCores.add("C"+item.getKey());
+                    }
+                }
+                if(!lowCores.isEmpty()){
+                    String names=String.join(", ",lowCores.subList(0,Math.min(8,lowCores.size())));
+                    if(lowCores.size()>8)names+=" and "+(lowCores.size()-8)+" more";
+                    out.add(new Finding(Kind.CPU_HEADROOM,"Potential CPU efficiency opportunity",
+                            names+" stayed at or below 50% usage with valid clocks during at least 90% of stable gameplay. "
+                                    +"HYDRA must check every core in the shared frequency policy before suggesting a lower maximum."));
+                }else if(observed>0){
+                    out.add(new Finding(Kind.CPU_EVIDENCE_LIMITED,"No clear CPU tuning opportunity",
+                            "Recorded CPU clocks and utilization did not establish sustained low-load headroom. "
+                                    +"Stable FPS alone does not justify changing a CPU limit."));
+                }else{
+                    out.add(new Finding(Kind.CPU_EVIDENCE_LIMITED,"CPU telemetry incomplete",
+                            "Record with per-core CPU usage and frequency enabled to evaluate CPU tuning."));
+                }
             }
             return new SessionFindings(out,reference,coverage,usable.size(),
                     stable>0?stableFreqTime/stable:0,stableFreqTime>0?stableFreqSum/stableFreqTime:Double.NaN,

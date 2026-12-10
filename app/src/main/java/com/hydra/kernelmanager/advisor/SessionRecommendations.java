@@ -92,7 +92,7 @@ public final class SessionRecommendations {
     }
     public static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective){
         if(objective==null)objective=Objective.BALANCED;
-        SessionRecommendations gpu=assessGpu(stats,local,hardware);
+        SessionRecommendations gpu=assessGpu(stats,local,hardware,objective);
         if(stats==null)return gpu;
         boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);
         boolean gpuPressure=has(stats,SessionFindings.Kind.GPU_PRESSURE);
@@ -136,6 +136,20 @@ public final class SessionRecommendations {
         // Only make a small potentially binding trial when the usual clocks fit.
         return adjacent>0&&adjacent>=typicalFloor&&adjacent>=current*.85?adjacent:-1;
     }
+    /** Balanced keeps about half of the removable headroom as additional reserve.
+     * Snap upward to a supported cap, without discarding the only valid lower step. */
+    static long efficiencyTarget(List<Long> steps,long current,double peak,double typicalFloor,Objective objective){
+        long battery=efficiencyTarget(steps,current,peak,typicalFloor);
+        if(battery<=0||objective!=Objective.BALANCED)return battery;
+        double midpoint=battery+(current-battery)*.5;
+        long best=Long.MAX_VALUE,highestLower=battery;
+        for(long step:steps){
+            if(step<battery||step>=current)continue;
+            highestLower=Math.max(highestLower,step);
+            if(step>=midpoint)best=Math.min(best,step);
+        }
+        return best!=Long.MAX_VALUE?best:highestLower;
+    }
     /** Discover only categories that could produce a trial for the selected objective. */
     public static EnumSet<HardwareSnapshot.Page> pages(SessionStatistics stats,Identity local,Objective objective){
         EnumSet<HardwareSnapshot.Page> pages=EnumSet.noneOf(HardwareSnapshot.Page.class);
@@ -144,7 +158,7 @@ public final class SessionRecommendations {
         boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
                 &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
         if(assessCpu(stats,local,null,objective,stable,cpuPressure).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.CPU);
-        if(!cpuPressure&&assessGpu(stats,local,null).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.GPU);
+        if(!cpuPressure&&assessGpu(stats,local,null,objective).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.GPU);
         return pages;
     }
     private static SessionRecommendations assessCpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,
@@ -228,7 +242,7 @@ public final class SessionRecommendations {
                 rejected.add(policyName+": no sustained busy core near the current cap");continue;
             }
             if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient shared-core headroom");continue;}
-            if(!raise)next=efficiencyTarget(caps.values,current,peakKhz,typicalFloor);
+            if(!raise)next=efficiencyTarget(caps.values,current,peakKhz,typicalFloor,objective);
             if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){
                 rejected.add(policyName+": no supported target with sufficient clock reserve");continue;
@@ -248,7 +262,7 @@ public final class SessionRecommendations {
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                 "Experimental CPU policy trials. Recorded kernel limits are not known.",candidates);
     }
-    private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware){
+    private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective){
         if(stats==null)return result(Status.NOT_ELIGIBLE,"Open a recorded session first.");
         if(has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)||stats.session.durationSeconds<120)
             return result(Status.NOT_ELIGIBLE,"Record at least two minutes of comparable gameplay before trying kernel changes.");
@@ -299,7 +313,7 @@ public final class SessionRecommendations {
         int index=steps.indexOf(current),nextIndex=index+(lower?-1:1);
         if(index<0||nextIndex<0||nextIndex>=steps.size())
             return result(Status.NO_SUPPORTED_TRIAL,"No adjacent supported GPU frequency step is available in the suggested direction.");
-        long next=lower?efficiencyTarget(steps,current,peakHz,evidence.stableLowGpuMeanMhz*1000000.0/.95):steps.get(nextIndex);
+        long next=lower?efficiencyTarget(steps,current,peakHz,evidence.stableLowGpuMeanMhz*1000000.0/.95,objective):steps.get(nextIndex);
         if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)||(vendorCeiling>0&&next>vendorCeiling)
                 ||!TuningProfile.valid(GpuLimitTransaction.PATH+"/max_freq",Long.toString(next)))
             return result(Status.NO_SUPPORTED_TRIAL,"No supported GPU target meets the clock reserve or safe trial bounds.");

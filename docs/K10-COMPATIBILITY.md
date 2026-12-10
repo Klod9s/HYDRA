@@ -1,6 +1,6 @@
 # K10 — Hardware compatibility expansion
 
-Status: K10.1 source audit complete; implementation and device validation pending. This inventory records candidates, not a supported-device list. No runtime code changes in K10.1.
+Status: K10.1 source audit complete; K10.2a read-only model implemented. Runtime discovery integration and device validation pending. This inventory records candidates, not a supported-device list.
 
 ## Reference evidence
 
@@ -62,3 +62,16 @@ Braces denote node alternatives, not executable shell commands. No arbitrary fil
 - Tests cover alias collisions, ambiguous device identity, malformed data, stale snapshots, missing companions, zero/unlimited semantics, vendor restrictions and partial failures.
 - Do not advertise additional chipset compatibility until real hardware testing passes.
 - K11 UI cleanup follows K10; K12 audit/overhead; K13 release.
+
+## K10.2a implementation handoff
+
+`hardware/GpuAdapterCatalog.java` classifies immutable GPU snapshots without IO. It expects optional `canonical_path` (resolved devfreq endpoint) and `driver` (resolved driver basename) evidence for generic GPU devices. Those fields are not collected by current discovery; K10.2b must gather and verify them with bounded read-only probes. Existing KGSL code does not depend on the catalog.
+
+- Class-devfreq paths, canonical endpoint segments and known GPU driver identifiers must agree sufficiently for candidate classification. A device-name substring alone is not enough.
+- Canonical aliases are deduplicated only with matching bounds, tables and access flags. Preserve the existing KGSL path when its alias is proven identical; withhold selection for distinct GPU domains, unresolved GPU candidates or conflicting aliases.
+- Standard devfreq is interpreted as the documented Hz ABI only, with a conservative 10 MHz–10 GHz candidate-table sanity range. This is not a unit detector. Legacy/nonstandard units, missing tables and zero/unlimited bounds remain unresolved rather than guessed.
+- Read-only candidates are allowed; writability flags are observed access evidence only. No writes, no changes to current profile schema, no integration into the existing transaction engine yet.
+- The allowlist and fixtures are preliminary driver identification candidates, not a claim that any Mali, Xclipse or PowerVR device has been tested.
+- Eight JUnit tests in `GpuAdapterCatalogTest` cover legacy KGSL, generic candidates, unrelated domains, alias collisions, multiple GPUs, malformed paths/tables and missing metadata.
+
+Next: K10.2b bounded discovery and diagnostics. Full Gradle/device validation is pending.

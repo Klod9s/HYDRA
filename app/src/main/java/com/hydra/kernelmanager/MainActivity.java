@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import com.hydra.kernelmanager.hardware.HardwarePresentation;
 import com.hydra.kernelmanager.hardware.GpuAdapterCatalog;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
+import com.hydra.kernelmanager.hardware.SchedutilCatalog;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
 import com.hydra.kernelmanager.root.CpuGovernorTransaction;
@@ -157,6 +158,15 @@ public final class MainActivity extends AppCompatActivity {
             }
             if (GovernorTunableTransaction.supported(d.path))
                 signature.add(fieldsAt(data.cpu,GovernorTunableTransaction.policyPath(d.path)));
+            if(SchedutilCatalog.supported(d.path)){
+                for(HardwareSnapshot.Device policy:data.cpu){
+                    signature.add(policy.path);signature.add(policy.value("scaling_governor"));
+                    signature.add(policy.value("related_cpus"));
+                }
+                for(HardwareSnapshot.Device dir:data.scheduling)if(SchedutilCatalog.supported(dir.path)){
+                    signature.add(dir.path);signature.add(dir.fields);
+                }
+            }
             if (ZramTransaction.validPath(d.path)) {
                 signature.add(fieldsAt(data.memory,"/proc/swaps"));
                 signature.add(fieldsAt(data.memory,"/proc/meminfo"));
@@ -487,7 +497,7 @@ public final class MainActivity extends AppCompatActivity {
                 for (HardwareSnapshot.Device d:data.scheduling) {
                     int category=CpusetTransaction.supported(d.path)?21:
                             UclampTransaction.supported(d.path)?22:
-                            GovernorTunableTransaction.supported(d.path)?23:24;
+                            (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?23:24;
                     if (category==key) devices.add(d);
                 }
         }
@@ -1911,7 +1921,7 @@ public final class MainActivity extends AppCompatActivity {
         for (HardwareSnapshot.Device d : data.scheduling) {
             int category=CpusetTransaction.supported(d.path)?1:
                     UclampTransaction.supported(d.path)?2:
-                    GovernorTunableTransaction.supported(d.path)?3:4;
+                    (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?3:4;
             if (category!=cpuPage) continue;
             found=true;
             String title;
@@ -1939,6 +1949,8 @@ public final class MainActivity extends AppCompatActivity {
                 addUclampControls(body,data,d);
             } else if (GovernorTunableTransaction.supported(d.path)) {
                 addGovernorTunableControls(body,data,d);
+            } else if(SchedutilCatalog.supported(d.path)){
+                showSchedutil(body,data,d);
             } else if (CpusetTransaction.TOPOLOGY.equals(d.path)) {
                 metric(body,"Online CPUs",SchedulingPresentation.cpuSummary(d.value("online")));
                 metric(body,"Possible CPUs",SchedulingPresentation.cpuSummary(d.value("possible")));
@@ -1950,6 +1962,25 @@ public final class MainActivity extends AppCompatActivity {
             details(body,java.util.Collections.singletonList(d));
         }
         if (!found) card(CPU_PAGES[cpuPage],"Unavailable","");
+    }
+
+    private void showSchedutil(LinearLayout body,HardwareSnapshot data,HardwareSnapshot.Device d){
+        SchedutilCatalog.Candidate candidate=SchedutilCatalog.find(data,d.path);
+        metric(body,"Scope",SchedutilCatalog.GLOBAL.equals(d.path)?"Shared":"Per policy");
+        if(candidate!=null&&!candidate.policies.isEmpty()){
+            List<String> names=new ArrayList<>();
+            for(String policy:candidate.policies)names.add(basename(policy));
+            metric(body,"Active policies",String.join(", ",names));
+        }
+        for(String node:new String[]{"rate_limit_us","up_rate_limit_us","down_rate_limit_us"}){
+            if(d.fields.containsKey(node)){
+                String name=node.equals("rate_limit_us")?"Rate limit":node.startsWith("up_")?"Up rate limit":"Down rate limit";
+                String value=d.value(node);
+                metric(body,name,SchedutilCatalog.validRate(value)?value+" µs":value+" (raw)");
+            }
+        }
+        metric(body,"Access","Read-only · compatibility testing");
+        if(candidate!=null)body.addView(label(candidate.eligible?"Standard rate limit candidate; write integration pending.":candidate.reason,13,R.color.hydra_muted,false));
     }
 
     private void addSchedulingRestoreControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {

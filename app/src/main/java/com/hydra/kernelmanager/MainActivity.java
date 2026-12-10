@@ -2206,6 +2206,30 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     /** Integer ticks avoid floating point drift; scale 100 preserves clamp hundredths. */
+    /** ONYX Minimal stepper appearance: no individual outline, centered symbol and ripple. */
+    private android.widget.Button linearStepButton(LinearLayout row,String symbol,String description){
+        android.widget.Button button=new androidx.appcompat.widget.AppCompatButton(this);
+        button.setText(symbol);button.setAllCaps(false);
+        int ink=color(R.color.hydra_on_surface);
+        button.setTextColor(new ColorStateList(
+                new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100),ink}));
+        button.setTextSize(15);button.setTypeface(Typeface.DEFAULT);
+        button.setGravity(Gravity.CENTER);button.setIncludeFontPadding(false);
+        button.setMinHeight(0);button.setMinimumHeight(0);
+        button.setMinWidth(0);button.setMinimumWidth(0);
+        button.setPadding(0,0,0,0);button.setElevation(0f);button.setStateListAnimator(null);
+        button.setBackgroundTintList(null);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink,34)),
+                null,roundedSurface(android.graphics.Color.WHITE,0,6)));
+        button.setContentDescription(description);
+        button.setTooltipText(description);
+        // Preserve a comfortable touch target in the larger numeric dialog.
+        row.addView(button,new LinearLayout.LayoutParams(dp(40),dp(48)));
+        return button;
+    }
+
     private void showLinearPicker(String title,int low,int high,int initial,int scale,String unit,
             java.util.function.IntPredicate submit){
         if(low>high)return;
@@ -2215,7 +2239,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label("Range: "+format.apply(low)+" – "+format.apply(high)+(unit.isEmpty()?"":" "+unit),
                 13,R.color.hydra_muted,false));
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        MaterialButton down=headerAction(row,"−","Decrease value",()->{});
+        android.widget.Button down=linearStepButton(row,"−","Decrease "+title);
         android.widget.EditText input=new androidx.appcompat.widget.AppCompatEditText(this);
         input.setSingleLine(true);input.setGravity(Gravity.CENTER);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER |
@@ -2228,7 +2252,7 @@ public final class MainActivity extends AppCompatActivity {
         if(initial!=start)body.addView(label("Saved or pending value is outside the current allowed range. Adjust it before continuing.",12,R.color.hydra_muted,false));
         LinearLayout.LayoutParams inputParams=new LinearLayout.LayoutParams(0,dp(48),1f);inputParams.setMargins(dp(6),0,dp(6),0);
         row.addView(input,inputParams);
-        MaterialButton up=headerAction(row,"+","Increase value",()->{});
+        android.widget.Button up=linearStepButton(row,"+","Increase "+title);
         body.addView(row,new LinearLayout.LayoutParams(-1,dp(60)));
         androidx.appcompat.widget.AppCompatSeekBar slider=new androidx.appcompat.widget.AppCompatSeekBar(this);
         slider.setMax(high-low);slider.setProgress(start-low);

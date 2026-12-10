@@ -160,7 +160,6 @@ public final class AdvisorActivity extends AppCompatActivity {
         detail=false;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout intro=panel("Performance Advisor");
         description(intro,"Open an ONYX recording or import a session directly. Session analysis and recommendations will use the same data source.");
-        importButton=button("Import session",this::pick);intro.addView(importButton);
         LinearLayout shared=panel("ONYX history");description(shared,status());
         if(!error.isEmpty())description(shared,error);
         if(remote.isEmpty() && availability==OnyxSessionSource.Availability.AVAILABLE && error.isEmpty())description(shared,"No saved sessions.");
@@ -170,6 +169,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(more)shared.addView(button("Load more",()->load(false)));
         LinearLayout imported=panel("Imported sessions");
         description(imported,"Stored privately in HYDRA. ONYX history is not changed.");
+        importButton=button("Import session",this::pick);imported.addView(importButton);
         if(!localError.isEmpty())description(imported,localError);
         if(local.isEmpty())description(imported,"No imported sessions.");
         for(ImportedSessionStore.Entry e:local){

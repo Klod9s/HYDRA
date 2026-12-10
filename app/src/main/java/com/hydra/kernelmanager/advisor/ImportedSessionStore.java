@@ -19,7 +19,7 @@ final class ImportedSessionStore {
         return name.matches("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}_[A-Za-z0-9._ -]{1,96}\\.csv");
     }
     private File checked(File file)throws IOException{
-        if(!validName(file.getName()) || !file.getCanonicalFile().equals(file.getAbsoluteFile())
+        if(!validName(file.getName()) || !file.getCanonicalFile().equals(new File(directory.getCanonicalFile(),file.getName()))
                 || !directory.getCanonicalFile().equals(file.getCanonicalFile().getParentFile()))
             throw new IOException("Invalid imported session");
         return file;

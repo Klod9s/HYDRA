@@ -1330,6 +1330,7 @@ public final class RootController extends ViewModel {
                 || !companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
                 || !(UclampTransaction.choices(d,setting).contains(requested)
                         || (!UclampTransaction.choices(d,setting).isEmpty()))) return false;
+        final boolean automatic=automaticMode && batchRunning;
         String prefix="Uclamp / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
@@ -1339,7 +1340,9 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraUclampWrite",detail);
-                RootSession.Result refreshed=session.refresh(snapshot,"UCLAMP",path);
+                RootSession.Result refreshed=automatic && result.status==CpuLimitTransaction.Status.APPLIED
+                        ?session.refreshVerifiedAutomaticUclamp(snapshot,path,setting,requested,companion)
+                        :session.refresh(snapshot,"UCLAMP",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -1391,6 +1394,7 @@ public final class RootController extends ViewModel {
                 || !(GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)
                         || ((restoring || !GovernorTunableTransaction.frequency(setting))
                             && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
+        final boolean automatic=automaticMode && batchRunning;
         String prefix="WALT / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
@@ -1400,7 +1404,9 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraWaltWrite",detail);
-                RootSession.Result refreshed=session.refresh(snapshot,"WALT_TUNABLE",null);
+                RootSession.Result refreshed=automatic && result.status==CpuLimitTransaction.Status.APPLIED
+                        ?session.refreshVerifiedAutomaticGovernor(snapshot,path,setting,requested)
+                        :session.refresh(snapshot,"WALT_TUNABLE",null);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -1409,9 +1415,10 @@ public final class RootController extends ViewModel {
                 reconcileHistory(next);
                 if (next==null) detail+="\nRefresh failed: "+refreshed.detail;
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
-                    HardwareSnapshot.Device group=CpusetTransaction.find(next,path);
-                    if (group==null || !requested.equals(group.value(setting.node)))
+                    if (!ProfileLiveNodes.governorWriteStillValid(next,path,setting,requested)) {
+                        schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                         detail+="\nTunable changed after verification.";
+                    }
                     for (HardwareSnapshot.Device previous:snapshot.scheduling) {
                         if (path.equals(previous.path) || !GovernorTunableTransaction.supported(previous.path)
                                 || !previous.fields.containsKey(setting.node)) continue;

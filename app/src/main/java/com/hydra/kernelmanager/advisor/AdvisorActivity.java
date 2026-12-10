@@ -325,10 +325,60 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(!comparison.frameLowsComparable)
             description(p,"Frame pacing comparison unavailable or incomplete; captured lows alone cannot establish equivalent pacing.");
         description(p,"Changes are observational, not proof of tuning effectiveness.");
+        showCpuWorkload(comparison.cpuWorkload);
         content.addView(button("Swap baseline and tuned",()->{
             baseline=b;tuned=a;renderComparison(b,a,second,first);
         }));
         content.addView(button("Back to sessions",this::renderHistory));
+    }
+    private void showCpuWorkload(CpuWorkloadComparison comparison){
+        LinearLayout p=panel("CPU workload distribution");
+        String label=comparison.status==CpuWorkloadComparison.Status.ACTIVITY_REDISTRIBUTION?"Possible workload shift":
+                comparison.status==CpuWorkloadComparison.Status.NO_CLEAR_SHIFT?"No clear shift":"Inconclusive";
+        p.addView(text(label,15,R.color.hydra_on_surface,true));
+        description(p,comparison.message);
+        description(p,"Simultaneous core coverage · "+percent(comparison.baselineCoverage)+" → "+percent(comparison.tunedCoverage));
+        if(comparison.status==CpuWorkloadComparison.Status.INCONCLUSIVE)return;
+        if(comparison.status==CpuWorkloadComparison.Status.ACTIVITY_REDISTRIBUTION){
+            description(p,"Less active: "+coreLabels(comparison.lessActive)+" · More active: "+coreLabels(comparison.moreActive));
+        }
+        comparisonRow(p,"CPU activity (equivalent fully busy cores)",comparison.baselineBusyCores,
+                comparison.tunedBusyCores,"",Double.NaN);
+        LinearLayout details=column();details.setVisibility(View.GONE);
+        MaterialButton toggle=button("Per-core details",()->{});
+        toggle.setIconResource(R.drawable.ic_dropdown);
+        toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        toggle.setOnClickListener(v->{
+            boolean open=details.getVisibility()!=View.VISIBLE;
+            details.setVisibility(open?View.VISIBLE:View.GONE);
+            toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+        });
+        p.addView(toggle);
+        description(details,"Baseline → Tuned · Activity share is each recorded core's fraction of total measured CPU busy time.");
+        for(CpuWorkloadComparison.CoreDelta core:comparison.cores){
+            line(details);
+            LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
+            heading.addView(text("CPU "+core.id,14,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
+            heading.addView(text(String.format(Locale.US,"%+.1f pp share",core.shareDelta),12,R.color.hydra_on_surface,true));
+            details.addView(heading);
+            workloadMetric(details,"Utilization",core.baseline.utilization,core.tuned.utilization,"%");
+            workloadMetric(details,"Activity share",core.baseline.share,core.tuned.share,"%");
+            workloadMetric(details,"Busy-weighted clock",core.baseline.busyClockMhz,core.tuned.busyClockMhz," MHz");
+        }
+        p.addView(details);
+        description(p,"System-wide CPU readings cannot identify migrated threads, core efficiency or CPU energy. Compare the same scene and settings.");
+    }
+    private String coreLabels(List<Integer> ids){
+        List<String> names=new ArrayList<>();for(int id:ids)names.add("C"+id);
+        return String.join(", ",names);
+    }
+    private void workloadMetric(LinearLayout panel,String label,double first,double second,String unit){
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0,dp(5),0,dp(5));
+        row.addView(text(label,12,R.color.hydra_muted,false),new LinearLayout.LayoutParams(0,-2,1f));
+        TextView value=text(format(first,unit)+" → "+format(second,unit),12,R.color.hydra_on_surface,true);
+        value.setGravity(Gravity.END);row.addView(value,new LinearLayout.LayoutParams(-2,-2));
+        panel.addView(row);
     }
     private void comparisonRow(LinearLayout p,String label,double first,double second,String unit,double change){
         line(p);

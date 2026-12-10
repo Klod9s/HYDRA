@@ -53,12 +53,22 @@ public final class SessionRecommendations {
     }
     public final Status status;
     public final String message;
+    public final List<Trial> trials;
+    /** First ranked trial, retained for existing single-candidate callers. */
     public final Trial trial;
-    private SessionRecommendations(Status status,String message,Trial trial){
-        this.status=status;this.message=message;this.trial=trial;
+    private SessionRecommendations(Status status,String message,List<Trial> trials){
+        this.status=status;this.message=message;
+        List<Trial> sorted=new ArrayList<>(trials);
+        // Prefer stronger measured evidence, then a smaller relative adjustment.
+        // Neither CPU nor GPU gets a fixed priority.
+        sorted.sort(Comparator.comparingInt((Trial t)->t.confidence==Confidence.STRONG_EVIDENCE?0:1)
+                .thenComparingDouble(t->Math.abs(t.requested-t.expected)/(double)t.expected)
+                .thenComparing(t->t.key));
+        this.trials=Collections.unmodifiableList(sorted);
+        this.trial=sorted.isEmpty()?null:sorted.get(0);
     }
     private static SessionRecommendations result(Status status,String message){
-        return new SessionRecommendations(status,message,null);
+        return new SessionRecommendations(status,message,Collections.emptyList());
     }
     private static boolean has(SessionStatistics stats,SessionFindings.Kind kind){
         for(SessionFindings.Finding finding:stats.findings.findings)if(finding.kind==kind)return true;
@@ -96,12 +106,14 @@ public final class SessionRecommendations {
         SessionRecommendations cpu=assessCpu(stats,local,hardware,objective,stable,cpuPressure);
         if(cpuPressure)return cpu;
         if(gpuPressure)return gpu;
-        // Prefer one supported GPU trial when both components have efficiency headroom.
-        // Never combine limits in a single experiment.
-        if(gpu.status==Status.TRIAL_AVAILABLE)return gpu;
-        if(cpu.status==Status.TRIAL_AVAILABLE)return cpu;
-        if(gpu.status==Status.CHECK_HARDWARE)return gpu;
-        if(cpu.status==Status.CHECK_HARDWARE)return cpu;
+        // Do not hide an eligible component behind another. Complete discovery
+        // before exposing the full list, then let users review each trial independently.
+        if(gpu.status==Status.CHECK_HARDWARE||cpu.status==Status.CHECK_HARDWARE)
+            return result(Status.CHECK_HARDWARE,"Checking relevant CPU and GPU frequency policies.");
+        List<Trial> all=new ArrayList<>(cpu.trials);
+        all.addAll(gpu.trials);
+        if(!all.isEmpty())return new SessionRecommendations(Status.TRIAL_AVAILABLE,
+                "Independent experimental trials. Test one adjustment at a time.",all);
         if(cpu.message.equals(gpu.message))return gpu;
         Status status=cpu.status==Status.NO_SUPPORTED_TRIAL||gpu.status==Status.NO_SUPPORTED_TRIAL
                 ?Status.NO_SUPPORTED_TRIAL:Status.NOT_ELIGIBLE;
@@ -212,10 +224,8 @@ public final class SessionRecommendations {
         }
         if(candidates.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"No compatible CPU trial. "+(rejected.isEmpty()?"No CPU frequency policy found.":String.join("; ",rejected.subList(0,Math.min(8,rejected.size())))));
         if(raise&&candidates.size()!=1)return result(Status.NO_SUPPORTED_TRIAL,"More than one CPU policy may contribute to the slowdown. Isolate the cause before raising a limit.");
-        // Pick the smallest relative adjustment deterministically; test one policy only.
-        candidates.sort(Comparator.comparingDouble((Trial t)->Math.abs(t.requested-t.expected)/(double)t.expected).thenComparing(t->t.key));
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
-                "Experimental single-policy trial. Current hardware table checked; write permission and live bounds must be revalidated before application. Recorded kernel limits are not known.",candidates.get(0));
+                "Experimental CPU policy trials. Review and test each policy independently. Recorded kernel limits are not known.",candidates);
     }
     private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware){
         if(stats==null)return result(Status.NOT_ELIGIBLE,"Open a recorded session first.");
@@ -282,6 +292,6 @@ public final class SessionRecommendations {
                 lower?"May reduce boost power but can lower FPS or worsen frame pacing. Compare the same workload and restore the original limit if performance falls."
                      :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.");
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
-                "Experimental, one-step trial. Hardware values are from this check; recorded configuration is not known. Metadata matching is not proof that the recording came from this physical device.",trial);
+                "Experimental, one-step trial. Hardware values are from this check; recorded configuration is not known. Metadata matching is not proof that the recording came from this physical device.",Collections.singletonList(trial));
     }
 }

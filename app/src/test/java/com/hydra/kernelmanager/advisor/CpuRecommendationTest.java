@@ -63,6 +63,19 @@ public class CpuRecommendationTest {
         assertFalse(s.sustainedPositivePower);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(s,LOCAL,supported(),BATTERY).status);
     }
+    @Test public void pluggedInCpuTrialsRemainAvailableWithoutVerifiedSavings()throws Exception{
+        SessionStatistics stablePlugged=read(i->stable(i).replace(",-4,1",",4,1"));
+        SessionRecommendations r=SessionRecommendations.assess(stablePlugged,LOCAL,supported(),BATTERY);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+        assertEquals(SessionRecommendations.Confidence.MODERATE,r.trial.confidence);
+        assertFalse(SessionRecommendations.canEvaluateDischarge(stablePlugged));
+        assertNotNull(SessionRecommendations.assess(stablePlugged,LOCAL,supported(),BALANCED).trial);
+        SessionStatistics slowPlugged=read(i->pressure(i).replace(",-4,1",",4,1"));
+        assertEquals(SessionRecommendations.Direction.RAISE,
+                SessionRecommendations.assess(slowPlugged,LOCAL,supported(),PERFORMANCE).trial.direction);
+        SessionStatistics hotPlugged=read(i->pressure(i).replace(",1800,0,-4,1",",1800,3,4,1"));
+        assertNull(SessionRecommendations.assess(hotPlugged,LOCAL,supported(),PERFORMANCE).trial);
+    }
     @Test public void performanceUsesSaturatedCorePolicyAndNotOtherCores()throws Exception{
         SessionStatistics s=read(this::pressure);
         SessionRecommendations r=SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE);

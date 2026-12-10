@@ -1,0 +1,47 @@
+package com.hydra.kernelmanager.advisor;
+
+import android.content.Context;
+import android.content.ContentValues;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import java.io.InputStream;
+import java.util.List;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+/** Requires both debug APKs signed with the same key and a saved ONYX session. */
+@RunWith(AndroidJUnit4.class)
+public class OnyxSessionSourceInstrumentedTest {
+    private Context context(){return InstrumentationRegistry.getInstrumentation().getTargetContext();}
+    private Uri index(){return Uri.parse("content://"+OnyxSessionSource.AUTHORITY+"/v1/sessions");}
+
+    @Test public void readsOriginalHistoryWithCompanionSignature()throws Exception{
+        OnyxSessionSource source=new OnyxSessionSource(context());
+        assertEquals(OnyxSessionSource.Availability.AVAILABLE,source.availability());
+        List<OnyxSessionSource.Entry> entries=source.page(0,10);
+        assertFalse("Record at least one ONYX session before running this test",entries.isEmpty());
+        assertTrue(entries.size()<=10);
+        try(InputStream in=source.open(entries.get(0))){
+            assertTrue("Original session stream should contain data",in.read()!=-1);
+        }
+    }
+    @Test public void rejectsMalformedPathAndWrites()throws Exception{
+        OnyxSessionSource source=new OnyxSessionSource(context());
+        assertEquals(OnyxSessionSource.Availability.AVAILABLE,source.availability());
+        try(ParcelFileDescriptor ignored=context().getContentResolver().openFileDescriptor(
+                index().buildUpon().appendPath("../session_history.txt").build(),"r")){
+            fail("Invalid path accepted");
+        }catch(IllegalArgumentException | SecurityException | java.io.FileNotFoundException expected){}
+        try{
+            context().getContentResolver().insert(index(),new ContentValues());
+            fail("Insert accepted");
+        }catch(SecurityException expected){}
+        try(ParcelFileDescriptor ignored=context().getContentResolver().openFileDescriptor(
+                index().buildUpon().appendPath("session_1900-01-01_00-00-00.csv").build(),"rw")){
+            fail("Write mode accepted");
+        }catch(SecurityException expected){}
+    }
+}

@@ -34,7 +34,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private ImportedSessionStore imports;
     private LinearLayout content;
     private ScrollView scroll;
-    private TextView importButton;
+    private ImageButton importButton;
     private MaterialButton refreshButton;
     private boolean busy;
     private boolean detail;
@@ -174,15 +174,20 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout importedHeader=new LinearLayout(this);
         importedHeader.setGravity(Gravity.CENTER_VERTICAL);
         importedHeader.addView(importedTitle,new LinearLayout.LayoutParams(0,-2,1f));
-        importButton=text("Import",12,R.color.hydra_primary,true);
-        importButton.setGravity(Gravity.CENTER);
-        importButton.setMinWidth(dp(52));
+        importButton=new ImageButton(this);
+        importButton.setImageResource(R.drawable.ic_advisor_add);
+        importButton.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        importButton.setScaleType(ImageView.ScaleType.CENTER);
+        importButton.setPadding(0,0,0,0);
+        importButton.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        importButton.setContentDescription("Import session");
+        importButton.setTooltipText("Import session");
         importButton.setFocusable(true);
         android.util.TypedValue actionBackground=new android.util.TypedValue();
         if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,actionBackground,true))
             importButton.setBackgroundResource(actionBackground.resourceId);
         importButton.setOnClickListener(v->{if(!busy)pick();});
-        importedHeader.addView(importButton,new LinearLayout.LayoutParams(-2,dp(44)));
+        importedHeader.addView(importButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         imported.addView(importedHeader,0);
         description(imported,"Stored privately in HYDRA. ONYX history is not changed.");
         if(!localError.isEmpty())description(imported,localError);

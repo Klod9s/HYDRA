@@ -3,7 +3,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="com.onyx.perfmonitor.permission.READ_SESSIONS" />
     <queries>
+        <package android:name="com.onyx.perfmonitor" />
+        <provider android:authorities="com.onyx.perfmonitor.sessions" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

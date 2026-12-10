@@ -136,7 +136,12 @@ public final class RootController extends ViewModel {
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,false,()->true);
+        return runBatchInternal(snapshot,items,completion,false,false,()->true);
+    }
+
+    /** Explicit manual profile apply only. Never relax restore, staged edits or app-launch verification. */
+    public boolean runManualProfileBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items){
+        return runBatchInternal(snapshot,items,null,false,true,()->true);
     }
 
     public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
@@ -145,11 +150,11 @@ public final class RootController extends ViewModel {
     }
     public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,true,stillCurrent);
+        return runBatchInternal(snapshot,items,completion,true,false,stillCurrent);
     }
 
     private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
-            java.util.function.Consumer<Boolean> completion,boolean automatic,java.util.function.BooleanSupplier stillCurrent) {
+            java.util.function.Consumer<Boolean> completion,boolean automatic,boolean allowConstraintSkip,java.util.function.BooleanSupplier stillCurrent) {
         if (automaticMode!=automatic) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
@@ -157,6 +162,8 @@ public final class RootController extends ViewModel {
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
         automaticBatchCurrent=stillCurrent;
+        manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
+        skippedManualTargets.clear();constrainedCpuTargets.clear();
         pendingCpuTargets.clear();automaticPendingVerification=false;automaticCpuPendingStep=false;
         automaticSuperseded=false;
         automaticCpuUnchangedConflict=false;
@@ -174,6 +181,10 @@ public final class RootController extends ViewModel {
         return true;
     }
     private long batchStart;
+    private volatile boolean manualProfileBatch;
+    private volatile String manualCpuConstraintKey;
+    private final java.util.Set<String> skippedManualTargets=new java.util.LinkedHashSet<>();
+    private final java.util.Set<String> constrainedCpuTargets=new java.util.LinkedHashSet<>();
     private volatile java.util.function.BooleanSupplier automaticBatchCurrent=()->true;
     private volatile boolean automaticSuperseded;
     private volatile boolean automaticCpuUnchangedConflict;
@@ -228,6 +239,13 @@ public final class RootController extends ViewModel {
             batchLog.append("Deferred dependent setting: ").append(batchItems.get(batchIndex).key).append('\n');
             batchIndex++;
         }
+        while(manualProfileBatch && batchIndex<batchItems.size() &&
+                PendingCpuBatch.defer(batchItems.get(batchIndex).key,constrainedCpuTargets)){
+            String key=batchItems.get(batchIndex).key;
+            skippedManualTargets.add(key);
+            batchLog.append("Skipped dependent setting: ").append(key).append('\n');
+            batchIndex++;
+        }
         if (batchIndex>=batchItems.size()) {
             if(automaticMode && !pendingCpuTargets.isEmpty()){
                 automaticPendingVerification=true;
@@ -235,11 +253,13 @@ public final class RootController extends ViewModel {
                 finishBatch(current,false);return;
             }
             // One item already passed its transaction read-back and targeted refresh.
-            if (batchItems.size()==1) finishBatch(current,true);
+            if(manualProfileBatch && batchApplied==0 && !skippedManualTargets.isEmpty())finishBatch(current,true);
+            else if (batchItems.size()==1) finishBatch(current,true);
             else verifyCompletedBatch(current);
             return;
         }
         BatchItem item=batchItems.get(batchIndex);
+        manualCpuConstraintKey=null;
         automaticCpuUnchanged=false;automaticCpuPendingStep=false;
         automaticCpuUnchangedConflict=false;automaticCpuStale=false;
         boolean accepted=false;
@@ -268,6 +288,12 @@ public final class RootController extends ViewModel {
             pendingCpuTargets.put(item.key,item.requested);
             batchLog.append("CPU write accepted; pending live verification. Continuing independent settings.\n");
             android.util.Log.i("HydraPerf","Pending CPU read-back: "+item.key+" → "+item.requested);
+            batchIndex++;dispatchBatch(completed);return;
+        }
+        if(manualProfileBatch && completed.connected && completed.snapshot!=null &&
+                item.key.equals(manualCpuConstraintKey)){
+            constrainedCpuTargets.add(item.key);skippedManualTargets.add(item.key);
+            batchLog.append("Skipped unchanged effective CPU limit: ").append(item.key).append('\n');
             batchIndex++;dispatchBatch(completed);return;
         }
         if (!success) {
@@ -380,6 +406,7 @@ public final class RootController extends ViewModel {
     private void verifyCompletedBatch(State current) {
         java.util.Map<String,String> expected=new java.util.LinkedHashMap<>();
         for (BatchItem item:batchItems) {
+            if(manualProfileBatch && skippedManualTargets.contains(item.key))continue;
             if (!item.requested.equals(batchValue(current.snapshot,item.key))) {
                 batchLog.append("Earlier target changed during batch: ").append(item.key).append('\n');
                 // For automatic CPU drift, obtain the complete live read-back
@@ -466,8 +493,10 @@ public final class RootController extends ViewModel {
 
     private void finishBatch(State current,boolean success) {
         int count=batchItems.size();
-        String detail="Batch / "+(success?"APPLIED":automaticPendingVerification?"PENDING":"STOPPED")+" — "+batchApplied+"/"+count
-                +" settings verified individually. "+(success?"Verified read-back passed.":automaticPendingVerification?"Waiting for effective CPU limits; dependent settings deferred.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
+        boolean partial=success && manualProfileBatch && !skippedManualTargets.isEmpty();
+        String outcome=partial?(batchApplied==0?"NOT APPLIED":"PARTIALLY APPLIED"):success?"APPLIED":automaticPendingVerification?"PENDING":"STOPPED";
+        String detail="Batch / "+outcome+" — "+batchApplied+"/"+count
+                +" settings verified individually. "+(partial?"Effective CPU limit unchanged; "+skippedManualTargets.size()+" setting(s) skipped due to possible device constraint or dependency.":success?"Verified read-back passed.":automaticPendingVerification?"Waiting for effective CPU limits; dependent settings deferred.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
                 +"\n\n"+batchLog;
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";
@@ -475,9 +504,11 @@ public final class RootController extends ViewModel {
         java.util.function.Consumer<Boolean> completion=batchCompletion;
         batchCompletion=null;
         automaticBatchCurrent=()->true;
+        if(partial)android.util.Log.w("HydraPerf",detail);
         batchRunning=false; batchItems=null; batchLog=null;
+        manualProfileBatch=false;manualCpuConstraintKey=null;skippedManualTargets.clear();constrainedCpuTargets.clear();
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
-        if (completion!=null) completion.accept(success && current.connected && current.snapshot!=null);
+        if (completion!=null) completion.accept(success && !partial && current.connected && current.snapshot!=null);
     }
 
     /** Build a review list only from currently eligible, session-owned originals. */
@@ -772,6 +803,15 @@ public final class RootController extends ViewModel {
                         }
                     }
                 }
+                if(!automatic && manualProfileBatch && connected && snapshot!=null){
+                    String base=GovernorTunableTransaction.ROOT+"policy"+policy;
+                    String target=base+"/"+limit.node;
+                    String companion=base+"/"+(limit==CpuLimitTransaction.Limit.MIN?"scaling_max_freq":"scaling_min_freq");
+                    if(verifiedUnchangedCpuConstraint(result,batchValue(snapshot,target),batchValue(snapshot,companion))){
+                        manualCpuConstraintKey=target;
+                        detail+="\nEffective limit unchanged after targeted refresh; independent profile settings may continue.";
+                    }
+                }
                 if(automatic && result.acceptedPending){
                     String base=GovernorTunableTransaction.ROOT+"policy"+policy;
                     String target=base+"/"+limit.node;
@@ -804,6 +844,14 @@ public final class RootController extends ViewModel {
             }
         });
         return true;
+    }
+
+    static boolean verifiedUnchangedCpuConstraint(CpuLimitTransaction.Result result,String target,String companion){
+        return result.status==CpuLimitTransaction.Status.REJECTED && result.knownUnchangedAfterWrite
+                && !result.acceptedPending && result.pendingCompanion>0 && result.original>0
+                && result.original!=result.requested && result.original==result.observed
+                && Long.toString(result.original).equals(target)
+                && Long.toString(result.pendingCompanion).equals(companion);
     }
 
     public boolean applyCpuGovernor(HardwareSnapshot expectedSnapshot, int policy, String expected, String requested) {

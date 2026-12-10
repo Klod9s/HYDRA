@@ -9,6 +9,7 @@ import android.widget.Toast;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import com.hydra.kernelmanager.hardware.HardwarePresentation;
+import com.hydra.kernelmanager.hardware.GpuAdapterCatalog;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
@@ -1557,12 +1558,20 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showGpu(List<HardwareSnapshot.Device> devices) {
-        if (devices.isEmpty()) {
-            card("GPU", "Unavailable", "");
+        List<HardwareSnapshot.Device> visible=new ArrayList<>();
+        boolean truncated=false;
+        for(HardwareSnapshot.Device device:devices){
+            if(GpuAdapterCatalog.SCAN_STATUS_PATH.equals(device.path)){
+                truncated|="truncated".equals(device.value("scan_status"));
+            }else visible.add(device);
+        }
+        if(truncated)card("GPU discovery","Incomplete","Device scan limit reached. Export hardware diagnostics.");
+        if (visible.isEmpty()) {
+            if(!truncated)card("GPU", "Unavailable", "");
             return;
         }
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
-                HardwarePresentation.group(devices, "/devfreq").entrySet()) {
+                HardwarePresentation.group(visible, "/devfreq").entrySet()) {
             List<HardwareSnapshot.Device> list = group.getValue();
             boolean bandwidth = false;
             for (HardwareSnapshot.Device d : list) {
@@ -1611,6 +1620,7 @@ public final class MainActivity extends AppCompatActivity {
                         metric(body,"Governor",devfreq.value("governor"));
                     }
                 } else {
+                    metric(body,"Access","Read-only · compatibility testing");
                     metric(body,"Governor",devfreq.value("governor"));
                     metric(body, "Current (raw)", devfreq.value("cur_freq"));
                     metric(body, "Minimum (raw)", devfreq.value("min_freq"));

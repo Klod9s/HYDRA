@@ -71,7 +71,14 @@ public final class RootForegroundHelper {
                 System.exit(0);
             },"HydraOwnerWatch");watchdog.setDaemon(true);watchdog.start();
             Thread writer=new Thread(()->{
-                try{while(true){helper.out.println("HYDRA_STATUS\t"+helper.statuses.take());helper.out.flush();}}
+                try{while(true){
+                    String message=helper.statuses.take();
+                    boolean baseline=message.startsWith("BASELINE ");
+                    if(baseline)android.util.Log.i("HydraRootProfiles","Baseline pipe write started; chars="+message.length());
+                    helper.out.println("HYDRA_STATUS\t"+message);helper.out.flush();
+                    if(helper.out.checkError())android.util.Log.w("HydraRootProfiles","Status pipe write failed");
+                    else if(baseline)android.util.Log.i("HydraRootProfiles","Baseline pipe write flushed");
+                }}
                 catch(InterruptedException ignored){}
             },"HydraProfileStatus");writer.setDaemon(true);writer.start();
             helper.engine.start();
@@ -89,6 +96,7 @@ public final class RootForegroundHelper {
                         }
                         if(line.startsWith("BASELINE_ACK ")){
                             String id=line.substring(13);
+                            android.util.Log.i("HydraRootProfiles","Baseline ACK received on config pipe id="+id);
                             helper.main.post(()->helper.engine.ackBaseline(id));continue;
                         }
                         if(line.startsWith("DELAY ")){

@@ -43,6 +43,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private OnyxSessionSource.Availability availability;
     private String error="",localError="";
     private boolean more;
+    private Uri pendingImport;
 
     @Override protected void onCreate(Bundle state){
         setTheme(R.style.Theme_Hydra_Classic);
@@ -76,6 +77,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){if(busy)return;if(detail)renderHistory();else finish();}
         });
+        ViewCompat.requestApplyInsets(root);
         load(true);
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
@@ -150,6 +152,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     offset=start+entries.size();more=entries.size()==PAGE;
                 }
                 renderHistory();
+                if(pendingImport!=null){Uri next=pendingImport;pendingImport=null;importSession(next);}
             });
         });
     }
@@ -190,7 +193,12 @@ public final class AdvisorActivity extends AppCompatActivity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request!=IMPORT || result!=RESULT_OK || data==null || data.getData()==null)return;
-        Uri uri=data.getData();begin("Validating and importing session…");
+        Uri uri=data.getData();
+        if(busy){pendingImport=uri;return;}
+        importSession(uri);
+    }
+    private void importSession(Uri uri){
+        begin("Validating and importing session…");
         worker.execute(()->{
             try{
                 String name="session.csv";

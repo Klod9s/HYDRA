@@ -5,9 +5,9 @@ import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.root.RootController;
-import java.util.Collections;
+import java.util.*;
 
-/** Builds exactly one reviewed typed setting after fresh discovery. No writes or storage. */
+/** Builds a reviewed, typed selection after fresh discovery. No writes or storage. */
 final class AdvisorTrialProfile {
     private AdvisorTrialProfile(){}
     static boolean matches(SessionRecommendations.Trial reviewed,SessionRecommendations.Trial fresh){
@@ -23,14 +23,29 @@ final class AdvisorTrialProfile {
     }
     static TuningProfile create(String name,String device,SessionRecommendations.Trial reviewed,
             SessionRecommendations.Trial fresh,HardwareSnapshot snapshot){
-        if(!matches(reviewed,fresh)||snapshot==null
-                ||!Long.toString(reviewed.expected).equals(RootController.batchValue(snapshot,reviewed.key)))
-            throw new IllegalArgumentException("Recommendation changed. Review again.");
-        TuningProfile profile=TuningProfile.create(name,device,
-                Collections.singletonMap(fresh.key,Long.toString(fresh.requested)));
+        return createSelected(name,device,Collections.singletonList(reviewed),Collections.singletonList(fresh),snapshot);
+    }
+    static TuningProfile createSelected(String name,String device,List<SessionRecommendations.Trial> reviewed,
+            List<SessionRecommendations.Trial> fresh,HardwareSnapshot snapshot){
+        if(snapshot==null||reviewed==null||fresh==null||reviewed.isEmpty()||reviewed.size()>TuningProfile.MAX_SETTINGS)
+            throw new IllegalArgumentException("Select compatible recommendations first");
+        Map<String,String> values=new LinkedHashMap<>();
+        SessionRecommendations.Direction direction=null;
+        for(SessionRecommendations.Trial item:reviewed){
+            SessionRecommendations.Trial candidate=findMatching(item,fresh);
+            if(candidate==null||!Long.toString(item.expected).equals(RootController.batchValue(snapshot,item.key)))
+                throw new IllegalArgumentException("Recommendation changed. Review again.");
+            if(direction!=null&&direction!=item.direction)
+                throw new IllegalArgumentException("Do not combine efficiency and performance trials");
+            direction=item.direction;
+            if(values.put(item.key,Long.toString(candidate.requested))!=null)
+                throw new IllegalArgumentException("Duplicate setting in selection");
+        }
+        TuningProfile profile=TuningProfile.create(name,device,values);
         ProfilePlanner.Review validation=ProfilePlanner.review(snapshot,profile);
-        if(!validation.blocked.isEmpty()||validation.changes.size()!=1||!validation.unchanged.isEmpty())
-            throw new IllegalArgumentException("Profile is not compatible with the current kernel settings");
+        if(!validation.blocked.isEmpty()||validation.changes.size()!=values.size()||!validation.unchanged.isEmpty())
+            throw new IllegalArgumentException("Selected profile is not compatible with current kernel settings");
         return profile;
     }
+
 }

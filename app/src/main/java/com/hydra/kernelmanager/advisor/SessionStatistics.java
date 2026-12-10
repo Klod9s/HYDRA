@@ -36,6 +36,7 @@ public final class SessionStatistics {
             measuredEnergyWh,fpsPerWatt,averageFrameMs,frameDeviationMs,onePercentLow,pointOnePercentLow;
     public final boolean mixedApps,mixedFpsSources,frameLimitReached;
     public final List<String> warnings;
+    public final SessionFindings findings;
 
     private SessionStatistics(OnyxCsv.Summary session,Collector c){
         this.session=session;
@@ -84,6 +85,7 @@ public final class SessionStatistics {
         for(Metric m:cpuUsage.values())if(m.coverage>=.80){cpuAvailable=true;break;}
         if(!cpuAvailable)notes.add("Per-core CPU utilization coverage is limited.");
         warnings=Collections.unmodifiableList(notes);
+        findings=c.evidence.finish(this);
     }
     public static SessionStatistics read(InputStream in)throws IOException{
         Collector collector=new Collector();
@@ -119,6 +121,7 @@ public final class SessionStatistics {
         final Map<String,Integer> apps=new HashMap<>();
         final Set<String> sources=new HashSet<>(),frameApps=new HashSet<>(),frameSources=new HashSet<>();
         final Accumulator frames=new Accumulator();
+        final SessionFindings.Collector evidence=new SessionFindings.Collector();
         double[] frameValues=new double[1024];
         boolean frameIdentityUnknown,initialized;
         int precise,charging,frameRows,invalidFrames,gapRows,longFrames,skippedSteps,knownApps,appFps;
@@ -210,6 +213,7 @@ public final class SessionStatistics {
                     }
                 }
             }
+            evidence.accept(r);
             previous=r;
         }
     }

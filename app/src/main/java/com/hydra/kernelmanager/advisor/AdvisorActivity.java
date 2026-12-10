@@ -306,6 +306,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout p=panel("Session comparison");
         description(p,"Baseline · "+a.title());description(p,"Tuned · "+b.title());
         SessionComparison comparison=SessionComparison.assess(first,second);
+        showTuningVerdict(p,comparison.verdict);
         if(comparison.performanceComparable){
             description(p,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
         }else{
@@ -316,6 +317,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             for(String reason:comparison.powerBlockers)description(p,reason);
         comparisonRow(p,"Average FPS",first.session.averageFps,second.session.averageFps," FPS",comparison.fpsChange);
         comparisonRow(p,"1% low",first.onePercentLow,second.onePercentLow," FPS",comparison.lowChange);
+        comparisonRow(p,"0.1% low",first.pointOnePercentLow,second.pointOnePercentLow," FPS",comparison.pointLowChange);
         comparisonRow(p,"Discharge",SessionRecommendations.canEvaluateDischarge(first)?first.averageDischargeWatts:Double.NaN,
                 SessionRecommendations.canEvaluateDischarge(second)?second.averageDischargeWatts:Double.NaN," W",comparison.powerChange);
         comparisonRow(p,"FPS/W",SessionRecommendations.canEvaluateDischarge(first)?first.fpsPerWatt:Double.NaN,
@@ -330,6 +332,37 @@ public final class AdvisorActivity extends AppCompatActivity {
             baseline=b;tuned=a;renderComparison(b,a,second,first);
         }));
         content.addView(button("Back to sessions",this::renderHistory));
+    }
+    private void showTuningVerdict(LinearLayout panel,TuningVerdict verdict){
+        line(panel);
+        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
+        boolean dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean improved=verdict.status==TuningVerdict.Status.EFFICIENCY_IMPROVED
+                ||verdict.status==TuningVerdict.Status.PERFORMANCE_IMPROVED;
+        int ink=improved?(dark?0xff66bb6a:0xff2e7d32):
+                verdict.status==TuningVerdict.Status.REGRESSION?(dark?0xffff8888:0xffb3261e):
+                verdict.status==TuningVerdict.Status.TRADE_OFF?(dark?0xffffca58:0xffb77900):
+                color(R.color.hydra_muted);
+        TextView title=text(verdict.title,16,R.color.hydra_on_surface,true);
+        title.setTextColor(ink);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        panel.addView(heading);
+        description(panel,verdict.detail);
+        if(!verdict.notes.isEmpty()){
+            LinearLayout details=column();details.setVisibility(View.GONE);
+            MaterialButton toggle=button("Verdict details",()->{});
+            toggle.setIconResource(R.drawable.ic_dropdown);
+            toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+            toggle.setOnClickListener(v->{
+                boolean open=details.getVisibility()!=View.VISIBLE;
+                details.setVisibility(open?View.VISIBLE:View.GONE);
+                toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+            });
+            for(String note:verdict.notes)description(details,note);
+            panel.addView(toggle);panel.addView(details);
+        }
+        description(panel,"Review thresholds: FPS 3% · 1% low 5% · 0.1% low 10% · power and energy/frame 5%. Repeat matched runs to confirm.");
+        line(panel);
     }
     private void showCpuWorkload(CpuWorkloadComparison comparison){
         LinearLayout p=panel("CPU workload distribution");

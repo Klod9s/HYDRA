@@ -7,7 +7,8 @@ import java.util.*;
 public final class SessionComparison {
     public final List<String> blockers, powerBlockers;
     public final boolean performanceComparable, powerComparable, frameLowsComparable;
-    public final double fpsChange, lowChange, powerChange, efficiencyChange, energyPerFrameChange;
+    public final double fpsChange, lowChange, pointLowChange, powerChange, efficiencyChange, energyPerFrameChange;
+    final TuningVerdict verdict;
     final CpuWorkloadComparison cpuWorkload;
     private SessionComparison(List<String> blockers,List<String> powerBlockers,boolean frames,
             SessionStatistics a,SessionStatistics b){
@@ -19,9 +20,11 @@ public final class SessionComparison {
         cpuWorkload=CpuWorkloadComparison.assess(a.findings.cpuWorkload,b.findings.cpuWorkload,performanceComparable);
         fpsChange=performanceComparable?change(a.session.averageFps,b.session.averageFps):Double.NaN;
         lowChange=frameLowsComparable?change(a.onePercentLow,b.onePercentLow):Double.NaN;
+        pointLowChange=frameLowsComparable?change(a.pointOnePercentLow,b.pointOnePercentLow):Double.NaN;
         powerChange=powerComparable?change(a.averageDischargeWatts,b.averageDischargeWatts):Double.NaN;
         efficiencyChange=powerComparable?change(a.fpsPerWatt,b.fpsPerWatt):Double.NaN;
         energyPerFrameChange=powerComparable?change(1/a.fpsPerWatt,1/b.fpsPerWatt):Double.NaN;
+        verdict=TuningVerdict.assess(this,a,b);
     }
     public static SessionComparison assess(SessionStatistics a,SessionStatistics b){
         Objects.requireNonNull(a);Objects.requireNonNull(b);

@@ -128,7 +128,20 @@ public class SessionRecommendationsTest {
                 HardwareSnapshot.Page.GPU,HardwareSnapshot.parse(""))).trial);
         assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 550000000 600000000",false,"600000000")).trial);
         assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 600000000",true,"600000000")).trial);
-        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","650000000","400000000 550000000 600000000 650000000",true,"650000000")).trial);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","550000000","400000000 550000000 600000000 650000000",true,"550000000")).trial);
+    }
+    @Test public void lightGpuWorkloadDoesNotNeedToReachMaximumRegardlessOfCharging()throws Exception{
+        SessionStatistics unplugged=read(META,i->stable(i).replace(",45,600,",",45,400,"));
+        SessionStatistics plugged=read(META,i->stable(i).replace(",45,600,",",45,400,").replace(",-4,1",",4,1"));
+        for(SessionStatistics stats:new SessionStatistics[]{unplugged,plugged}){
+            for(SessionRecommendations.Objective objective:new SessionRecommendations.Objective[]{
+                    SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+                SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,supported(),objective);
+                assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+                assertEquals(550000000L,r.trial.requested);
+                assertTrue(r.trial.reason.contains("recorded peak"));
+            }
+        }
     }
     @Test public void rejectsIndependentCeilingAndNoHigherStep()throws Exception{
         SessionStatistics stats=read(META,this::slow);

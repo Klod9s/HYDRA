@@ -291,4 +291,43 @@ public class CpuRecommendationTest {
         SessionStatistics s=read(i->pressure(i).replace(",40,1800,0,-4,1",i<90?",40,1800,0,-4,1":",98,2000,0,-4,1"));
         assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
     }
+
+    @Test public void advisorUpdatePreservesIdentityAndUnselectedSettings()throws Exception{
+        HardwareSnapshot snapshot=supported();
+        SessionRecommendations r=SessionRecommendations.assess(read(this::stable),LOCAL,snapshot,BATTERY);
+        SessionRecommendations.Trial first=policyTrial(r,0),second=policyTrial(r,2);
+        java.util.Map<String,String> original=new java.util.LinkedHashMap<>();
+        original.put(first.key,"1800000");
+        original.put(ROOT+"0/scaling_min_freq","1000000");
+        original.put("/proc/sys/vm/swappiness","60");
+        com.hydra.kernelmanager.profiles.TuningProfile existing=com.hydra.kernelmanager.profiles.TuningProfile.create("Gaming","test | kernel",original);
+        com.hydra.kernelmanager.profiles.TuningProfile updated=AdvisorTrialProfile.updateSelected(existing,existing.device,
+                Arrays.asList(first,second),snapshot);
+        assertEquals(existing.id,updated.id);
+        assertEquals(existing.name,updated.name);
+        assertEquals(existing.device,updated.device);
+        assertEquals(Long.toString(first.requested),updated.values.get(first.key));
+        assertEquals(Long.toString(second.requested),updated.values.get(second.key));
+        assertEquals("1000000",updated.values.get(ROOT+"0/scaling_min_freq"));
+        assertEquals("60",updated.values.get("/proc/sys/vm/swappiness"));
+        assertEquals(original,existing.values);
+        assertTrue(AdvisorTrialProfile.stillCurrent(existing,java.util.Collections.singletonList(existing)));
+        assertFalse(AdvisorTrialProfile.stillCurrent(existing,java.util.Collections.singletonList(updated)));
+        assertFalse(AdvisorTrialProfile.stillCurrent(existing,java.util.Collections.emptyList()));
+    }
+    @Test public void advisorUpdateRejectsConflictWithSavedMinimumAndForeignDevice()throws Exception{
+        HardwareSnapshot snapshot=supported();
+        SessionRecommendations.Trial trial=policyTrial(SessionRecommendations.assess(read(this::stable),LOCAL,snapshot,BATTERY),0);
+        java.util.Map<String,String> original=new java.util.LinkedHashMap<>();
+        original.put(ROOT+"0/scaling_min_freq","1800000");
+        original.put(trial.key,"2000000");
+        com.hydra.kernelmanager.profiles.TuningProfile existing=com.hydra.kernelmanager.profiles.TuningProfile.create("Gaming","test | kernel",original);
+        for(String device:new String[]{existing.device,"other | kernel"}){
+            try{
+                AdvisorTrialProfile.updateSelected(existing,device,java.util.Collections.singletonList(trial),snapshot);
+                fail("Incompatible merge must be rejected");
+            }catch(IllegalArgumentException expected){}
+        }
+        assertEquals(original,existing.values);
+    }
 }

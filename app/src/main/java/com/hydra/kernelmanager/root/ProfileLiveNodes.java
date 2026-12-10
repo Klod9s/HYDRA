@@ -23,6 +23,10 @@ final class ProfileLiveNodes {
                 case CPU: scope=forScope(snapshot,"CPU",base);break;
                 case GPU: scope=forScope(snapshot,"GPU",null);break;
                 case MEMORY:scope=forScope(snapshot,"VM",null);break;
+                case CPUSET:scope=forScope(snapshot,"PROFILE_CPUSET",base);break;
+                case UCLAMP:scope=forScope(snapshot,"PROFILE_UCLAMP",base);break;
+                case STORAGE:scope=storage(snapshot,base,key.substring(key.lastIndexOf('/')+1));break;
+                case GOVERNOR:scope=governor(snapshot,base,key.substring(key.lastIndexOf('/')+1));break;
                 default:return null;
             }
             if(scope==null || !scope.contains(key))return null;
@@ -46,13 +50,45 @@ final class ProfileLiveNodes {
             case "VM":
                 if(!add(out,snapshot.memory,VM,"swappiness","dirty_ratio","dirty_background_ratio","dirty_bytes","dirty_background_bytes"))return null;
                 break;
+            case "PROFILE_CPUSET":
+                if(!CpusetTransaction.supported(path) ||
+                        !add(out,snapshot.scheduling,CpusetTransaction.TOPOLOGY,"possible","online") ||
+                        !add(out,snapshot.scheduling,CpusetTransaction.ROOT,"cpus","effective_cpus") ||
+                        !add(out,snapshot.scheduling,path,"cpus","effective_cpus"))return null;
+                break;
+            case "PROFILE_UCLAMP":
+                if(!UclampTransaction.supported(path) ||
+                        !add(out,snapshot.scheduling,path,"cpu.uclamp.min","cpu.uclamp.max"))return null;
+                break;
             default:return null;
         }
         return out;
     }
+    // Read only the requested WALT attribute and its live governor/frequency
+    // dependencies. Cached discovery flags are advisory; writes still validate
+    // access and live bounds in their typed transaction.
+    private static Set<String> governor(HardwareSnapshot snapshot,String path,String node){
+        if(!GovernorTunableTransaction.supported(path) ||
+                GovernorTunableTransaction.fromNode(node)==null)return null;
+        Set<String> out=new LinkedHashSet<>();
+        if(!add(out,snapshot.cpu,GovernorTunableTransaction.policyPath(path),
+                "scaling_governor","cpuinfo_min_freq","cpuinfo_max_freq","scaling_available_frequencies") ||
+                !add(out,snapshot.scheduling,path,node))return null;
+        return out;
+    }
+    private static Set<String> storage(HardwareSnapshot snapshot,String path,String node){
+        if(!SystemTuningTransaction.supportedQueue(path) ||
+                !("scheduler".equals(node)||"read_ahead_kb".equals(node)))return null;
+        Set<String> out=new LinkedHashSet<>();
+        return add(out,snapshot.storage,path,node)?out:null;
+    }
+    private static boolean readable(HardwareSnapshot.Device d,String node){
+        String value=d.fields.get(node);
+        return value!=null && !value.isEmpty() && !"Unavailable".equals(value);
+    }
     private static boolean add(Set<String> out,List<HardwareSnapshot.Device> devices,String path,String... nodes){
         for(HardwareSnapshot.Device d:devices)if(path.equals(d.path)){
-            for(String node:nodes)if(!d.fields.containsKey(node))return false;
+            for(String node:nodes)if(!readable(d,node))return false;
             for(String node:nodes)out.add(path+"/"+node);
             return true;
         }
@@ -60,6 +96,6 @@ final class ProfileLiveNodes {
     }
     private static void optional(Set<String> out,List<HardwareSnapshot.Device> devices,String path,String... nodes){
         for(HardwareSnapshot.Device d:devices)if(path.equals(d.path))
-            for(String node:nodes)if(d.fields.containsKey(node))out.add(path+"/"+node);
+            for(String node:nodes)if(readable(d,node))out.add(path+"/"+node);
     }
 }

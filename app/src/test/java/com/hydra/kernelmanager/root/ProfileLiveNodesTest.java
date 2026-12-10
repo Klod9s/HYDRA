@@ -43,4 +43,68 @@ public class ProfileLiveNodesTest {
             fail("multiline");
         }catch(IOException expected){}
     }
+
+    private static String row(String group,String path,String field,String value){
+        return group+"\t"+path+"\t"+field+"\t"+value+"\n";
+    }
+    private static final String SET="/dev/cpuset/background",CLAMP="/dev/cpuctl/top-app",
+            WALT=P+"/walt",QUEUE="/sys/block/sda/queue";
+    private HardwareSnapshot cpuset(){
+        return cpu().loadedPage(HardwareSnapshot.Page.CPUSET,HardwareSnapshot.parse(
+                row("SCHED","/sys/devices/system/cpu","possible","0-7")+
+                row("SCHED","/sys/devices/system/cpu","online","0-7")+
+                row("SCHED","/dev/cpuset","cpus","0-7")+
+                row("SCHED","/dev/cpuset","effective_cpus","0-7")+
+                row("SCHED",SET,"cpus","0-3")+
+                row("SCHED",SET,"effective_cpus","0-3")+
+                row("SCHED",SET,"leaf","yes")+
+                row("SCHED",SET,"cpus_writable","yes")));
+    }
+    @Test public void mixedCpuAndCpusetPreflightReadsOnlyRequiredNodes(){
+        Map<String,String> values=new LinkedHashMap<>();
+        values.put(P+"/scaling_min_freq","614400");values.put(SET+"/cpus","0-2");
+        Set<String> nodes=ProfileLiveNodes.forProfile(cpuset(),TuningProfile.create("Game","onyx",values));
+        assertNotNull(nodes);assertEquals(11,nodes.size());
+        assertTrue(nodes.contains(SET+"/effective_cpus"));
+        assertTrue(nodes.contains("/dev/cpuset/effective_cpus"));
+        assertTrue(nodes.contains("/sys/devices/system/cpu/online"));
+        assertFalse(nodes.contains(SET+"/leaf"));
+        assertNull(ProfileLiveNodes.forProfile(cpu(),TuningProfile.create("Game","onyx",values)));
+    }
+    @Test public void missingCpusetDependencyFallsBack(){
+        HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",SET,"cpus","0-3"));
+        TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(SET+"/cpus","0-2"));
+        assertNull(ProfileLiveNodes.forProfile(h,p));
+    }
+    @Test public void clampReadsBothBoundsEvenForSingleRequestedSetting(){
+        HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",CLAMP,"cpu.uclamp.min","0.00")+
+                row("SCHED",CLAMP,"cpu.uclamp.max","max"));
+        TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(CLAMP+"/cpu.uclamp.min","25.00"));
+        assertEquals(new HashSet<>(Arrays.asList(CLAMP+"/cpu.uclamp.min",CLAMP+"/cpu.uclamp.max")),ProfileLiveNodes.forProfile(h,p));
+    }
+    @Test public void governorReadsActiveGovernorAndFrequencyTable(){
+        HardwareSnapshot h=HardwareSnapshot.parse(row("CPU",P,"scaling_governor","walt")+
+                row("CPU",P,"cpuinfo_min_freq","441600")+row("CPU",P,"cpuinfo_max_freq","1286400")+
+                row("CPU",P,"scaling_available_frequencies","441600 614400 1286400")+
+                row("SCHED",WALT,"hispeed_load","85")+row("SCHED",WALT,"boost","0"));
+        TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(WALT+"/hispeed_load","90"));
+        Set<String> nodes=ProfileLiveNodes.forProfile(h,p);
+        assertNotNull(nodes);assertEquals(5,nodes.size());assertTrue(nodes.contains(P+"/scaling_governor"));
+        assertTrue(nodes.contains(P+"/scaling_available_frequencies"));assertFalse(nodes.contains(WALT+"/boost"));
+    }
+    @Test public void storageReadsOnlyRequestedQueueField(){
+        HardwareSnapshot h=HardwareSnapshot.parse(row("IO",QUEUE,"scheduler","[none] mq-deadline")+
+                row("IO",QUEUE,"read_ahead_kb","128"));
+        TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(QUEUE+"/scheduler","mq-deadline"));
+        assertEquals(Collections.singleton(QUEUE+"/scheduler"),ProfileLiveNodes.forProfile(h,p));
+    }
+    @Test public void mixedSchedulingLiveMergePreservesDiscoveryFlags(){
+        HardwareSnapshot h=cpuset();
+        Map<String,String> values=new LinkedHashMap<>();values.put(SET+"/cpus","0-2");values.put(SET+"/effective_cpus","0-2");
+        HardwareSnapshot next=h.withLiveFields(values);
+        assertEquals("0-2",CpusetTransaction.find(next,SET).value("cpus"));
+        assertEquals("yes",CpusetTransaction.find(next,SET).value("leaf"));
+        assertEquals("0-3",CpusetTransaction.find(h,SET).value("cpus"));
+        assertEquals(h.pageReadMillis,next.pageReadMillis);
+    }
 }

@@ -14,7 +14,7 @@
         android:icon="@drawable/ic_hydra"
         android:theme="@style/Theme.Hydra"
         android:supportsRtl="true">
-        <service android:name=".profiles.AutoProfileService" android:exported="false" android:foregroundServiceType="specialUse">
+        <service android:name=".profiles.AutoProfileService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled foreground app detection for switching root kernel tuning profiles" />
         </service>
         <activity android:name=".MainActivity" android:exported="true">

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.profiles;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.provider.Settings;
+
+/** Private same-boot restart record. No boot receiver or independent root daemon. */
+final class AutoProfileResume {
+    private final SharedPreferences prefs;
+    private final int boot;
+    AutoProfileResume(Context context){
+        prefs=context.getSharedPreferences("automatic_profile_resume_v1",Context.MODE_PRIVATE);
+        boot=Settings.Global.getInt(context.getContentResolver(),Settings.Global.BOOT_COUNT,-1);
+    }
+    static final class Saved {
+        final TuningProfile baseline;
+        final int pid;
+        final long ticks;
+        Saved(TuningProfile baseline,int pid,long ticks){
+            if(baseline==null || !"Normal".equals(baseline.name) || pid<=0 || ticks<0)
+                throw new IllegalArgumentException("Invalid resume record");
+            this.baseline=baseline;this.pid=pid;this.ticks=ticks;
+        }
+    }
+    Saved load(String device){
+        if(boot<0 || prefs.getInt("boot",-1)!=boot || !prefs.getBoolean("enabled",false))return null;
+        try{
+            Saved record=new Saved(TuningProfile.decodeStored(prefs.getString("baseline",null)),
+                    prefs.getInt("pid",-1),prefs.getLong("ticks",-1));
+            return record.baseline.device.equals(device)?record:null;
+        }catch(RuntimeException invalid){return null;}
+    }
+    boolean save(Saved record){
+        // Unsupported boot counters must not authorize restarts across reboot.
+        return prefs.edit().putInt("boot",boot).putBoolean("enabled",boot>=0)
+                .putString("baseline",record.baseline.encodeStored())
+                .putInt("pid",record.pid).putLong("ticks",record.ticks).commit();
+    }
+    boolean disable(){return prefs.edit().putBoolean("enabled",false).commit();}
+}

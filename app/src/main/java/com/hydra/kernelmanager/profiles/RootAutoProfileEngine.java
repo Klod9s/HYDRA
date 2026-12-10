@@ -15,6 +15,14 @@ final class RootAutoProfileEngine {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final RootController root=new RootController();
     private final Consumer<String> status;
+    private final Consumer<TuningProfile> baselineSink;
+    private TuningProfile recoveryBaseline;
+    private AutoProfilePlan awaitingPlan;
+    private AutoProfileConfig awaitingConfig;
+    private boolean awaitingRecovered;
+    private final Runnable baselineTimeout=()->{
+        awaitingPlan=null;awaitingConfig=null;inFlight=false;fail("Session baseline acknowledgment timed out");
+    };
     private AutoProfileConfig requested,loaded;
     private AutoProfilePlan plan;
     private TuningProfile applied;
@@ -33,10 +41,26 @@ final class RootAutoProfileEngine {
     private final PendingCpuVerification pendingCpu=new PendingCpuVerification();
     private final Runnable pumpLater=()->pump();
     private final Runnable retryLater=()->{retryTarget=null;inFlight=false;pump();};
-    RootAutoProfileEngine(Consumer<String> status){this.status=status;}
+    RootAutoProfileEngine(Consumer<String> status,Consumer<TuningProfile> baselineSink){
+        this.status=status;this.baselineSink=baselineSink;
+    }
+    void resumeBaseline(TuningProfile baseline){
+        if(finished || plan!=null || requested!=null || awaitingPlan!=null ||
+                baseline==null || !"Normal".equals(baseline.name)){fail("Invalid recovery baseline");return;}
+        recoveryBaseline=baseline;
+    }
+    void ackBaseline(String id){
+        if(finished || awaitingPlan==null || !awaitingPlan.fallback.id.equals(id))return;
+        main.removeCallbacks(baselineTimeout);
+        plan=awaitingPlan;loaded=awaitingConfig;applied=awaitingRecovered?null:plan.fallback;
+        awaitingPlan=null;awaitingConfig=null;recoveryBaseline=null;inFlight=false;
+        desired=stopping || loaded!=requested?plan.fallback:plan.forPackage(foreground);
+        report("READY "+loaded.assignments.size()+" app assignments");
+        pump();
+    }
     void start(){root.connect();}
     void configure(AutoProfileConfig config){
-        if(finished || stopping)return;
+        if(finished || (stopping && recoveryBaseline==null))return;
         requested=config;
         cancelRestoration();
         pausedTarget=null;staleRetries=0;
@@ -135,7 +159,7 @@ final class RootAutoProfileEngine {
         if(!AutoProfilePlan.sameValues(target,desired))pump();
     }
     private void finish(String message){
-        if(finished)return;finished=true;cancelRestoration();main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);
+        if(finished)return;finished=true;cancelRestoration();main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);main.removeCallbacks(baselineTimeout);
         report(message);
         // Terminal status is emitted by a separate writer; allow it to drain.
         main.postDelayed(()->System.exit(0),750);
@@ -151,7 +175,7 @@ final class RootAutoProfileEngine {
             owned=true;
         }
         if(plan==null){
-            if(stopping){finish("STOPPED Normal");return;}
+            if(stopping && recoveryBaseline==null){finish("STOPPED Normal");return;}
             if(requested!=null)load(requested);
             return;
         }
@@ -180,17 +204,26 @@ final class RootAutoProfileEngine {
             if(!root.prepareProfilePages(pages,snapshot->{
                 inFlight=false;
                 if(snapshot==null){fail("Baseline discovery failed");return;}
-                if(stopping){pump();return;}
+                if(stopping && recoveryBaseline==null){pump();return;}
                 if(config!=requested){pump();return;}
                 try{
                     Map<String,String> baseline=new LinkedHashMap<>();
-                    for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
-                    plan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
-                    loaded=config;applied=plan.fallback;
-                    desired=plan.forPackage(foreground);
-                    report("READY "+config.assignments.size()+" app assignments");
-                    pump();
-                }catch(RuntimeException e){fail("Baseline incompatible: "+e.getMessage());}
+                    boolean recovered=recoveryBaseline!=null;
+                    if(recovered){
+                        if(!recoveryBaseline.device.equals(config.device) || !recoveryBaseline.values.keySet().equals(keys))
+                            throw new IllegalArgumentException("Recovery baseline does not match current settings");
+                        baseline.putAll(recoveryBaseline.values);
+                    }else for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
+                    awaitingPlan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
+                    awaitingConfig=config;awaitingRecovered=recovered;
+                    inFlight=true;
+                    main.postDelayed(baselineTimeout,10000);
+                    baselineSink.accept(awaitingPlan.fallback);
+                    if(recovered)Log.i("HydraRootProfiles","Restored original session baseline; awaiting durable acknowledgment");
+                }catch(RuntimeException e){
+                    inFlight=false;awaitingPlan=null;awaitingConfig=null;main.removeCallbacks(baselineTimeout);
+                    fail("Baseline incompatible: "+e.getMessage());
+                }
             })){inFlight=false;fail("Baseline discovery rejected");}
         }catch(RuntimeException e){inFlight=false;fail("Invalid configuration: "+e.getMessage());}
     }

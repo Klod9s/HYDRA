@@ -40,14 +40,28 @@ public final class RootForegroundHelper {
     private long retryAt;
 
     public static void main(String[] args) {
-        if (android.os.Process.myUid()!=0 || args.length!=2) {System.err.println("HYDRA_HELPER invalid uid/args");return;}
+        if (android.os.Process.myUid()!=0 || args.length!=4) {System.err.println("HYDRA_HELPER invalid uid/args");return;}
         try {
             int pid=Integer.parseInt(args[0]);long ticks=Long.parseLong(args[1]);
             if (!HelperProcessIdentity.matches(pid,ticks)) {System.err.println("HYDRA_HELPER owner identity mismatch");return;}
+            int previousPid=Integer.parseInt(args[2]);long previousTicks=Long.parseLong(args[3]);
+            // Wait for the former owner's helper to exit; never kill an arbitrary PID
+            // or overlap two writers. A stuck previous helper makes recovery fail closed.
+            if(previousPid>0){
+                long deadline=SystemClock.elapsedRealtime()+6000;
+                while(HelperProcessIdentity.matches(previousPid,previousTicks) && SystemClock.elapsedRealtime()<deadline)
+                    Thread.sleep(50);
+                if(HelperProcessIdentity.matches(previousPid,previousTicks))throw new IOException("Previous helper still alive");
+            }
+            if(!HelperProcessIdentity.matches(pid,ticks))return;
             if(android.os.Looper.getMainLooper()==null)android.os.Looper.prepareMainLooper();
             RootForegroundHelper helper=new RootForegroundHelper();
             helper.main=new android.os.Handler(android.os.Looper.getMainLooper());
-            helper.engine=new RootAutoProfileEngine(helper::status);
+            int helperPid=android.os.Process.myPid();
+            long helperTicks=HelperProcessIdentity.readStartTime(helperPid);
+            if(helperTicks<0)throw new IOException("Helper identity unavailable");
+            helper.engine=new RootAutoProfileEngine(helper::status,baseline->
+                    helper.status("BASELINE "+helperPid+" "+helperTicks+" "+baseline.encodeStored()));
             helper.worker.setRemoveOnCancelPolicy(true);
             Thread watchdog=new Thread(()->{
                 while(HelperProcessIdentity.matches(pid,ticks)){
@@ -69,6 +83,14 @@ public final class RootForegroundHelper {
                     String line;
                     while((line=AutoProfileConfig.line(input))!=null){
                         if("STOP".equals(line)){helper.main.post(()->helper.engine.stop());continue;}
+                        if(line.startsWith("RESUME ")){
+                            TuningProfile baseline=TuningProfile.decodeStored(line.substring(7));
+                            helper.main.post(()->helper.engine.resumeBaseline(baseline));continue;
+                        }
+                        if(line.startsWith("BASELINE_ACK ")){
+                            String id=line.substring(13);
+                            helper.main.post(()->helper.engine.ackBaseline(id));continue;
+                        }
                         if(line.startsWith("DELAY ")){
                             int seconds=RestorationGrace.parseCommand(line);
                             helper.main.post(()->helper.engine.setRestorationDelay(seconds));continue;
@@ -82,6 +104,7 @@ public final class RootForegroundHelper {
                     }
                 }catch(Exception e){android.util.Log.w("HydraRootProfiles","Config pipe: "+e.getClass().getSimpleName());}
                 // Owner loss is not permission to keep tuning.
+                android.util.Log.w("HydraRootProfiles","Owner config pipe closed; exiting");
                 System.exit(0);
             },"HydraProfileConfig");reader.setDaemon(true);reader.start();
             android.os.Looper.loop();

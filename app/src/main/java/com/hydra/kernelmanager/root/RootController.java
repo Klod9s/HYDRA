@@ -49,6 +49,14 @@ public final class RootController extends ViewModel {
         state.setValue(current);
         return true;
     }
+    /** A system-restarted FGS must reserve manual tuning before the UI reconnects.
+     * The root helper still independently connects and validates all live values. */
+    public boolean beginAutomaticRecoveryMode(){
+        State current=state.getValue();
+        if(automaticMode || current==null || current.busy || batchRunning ||
+                !stagedItems().isEmpty() || worker.isShutdown())return false;
+        automaticMode=true;state.setValue(current);return true;
+    }
     public void refreshAfterAutomaticMode() {
         State current=state.getValue();
         if(current==null || current.busy || !current.connected) return;

@@ -32,6 +32,8 @@ public final class AutoProfileService extends Service {
     private volatile BufferedWriter output;
     private volatile boolean closing;
     private boolean stopping,owned;
+    private AutoProfileResume resume;
+    private String sessionDevice;
     private SharedPreferences profiles,assignments,delaySettings;
     private final Runnable reloadDelay=()->sendDelay();
     private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{
@@ -51,13 +53,21 @@ public final class AutoProfileService extends Service {
     }
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        if(intent==null){stopSelf();return START_NOT_STICKY;}
-        if(STOP.equals(intent.getAction())){
+        final boolean restarting=intent==null;
+        if(!restarting && STOP.equals(intent.getAction())){
             if(!owned){stopSelf();return START_NOT_STICKY;}
-            if(!stopping){stopping=true;update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);sendStop();}
+            if(!stopping){
+                stopping=true;
+                if(resume!=null && !resume.disable()){
+                    finish("Error · could not revoke restart authorization",true);return START_NOT_STICKY;
+                }
+                update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);sendStop();
+            }
             return START_NOT_STICKY;
         }
-        if(!START.equals(intent.getAction()) || owned || closing)return START_NOT_STICKY;
+        if(closing)return START_NOT_STICKY;
+        if(owned)return stopping?START_NOT_STICKY:START_STICKY;
+        if(!restarting && !START.equals(intent.getAction()))return START_NOT_STICKY;
         try{
             NotificationManager manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Automatic profiles",NotificationManager.IMPORTANCE_LOW));
@@ -66,8 +76,16 @@ public final class AutoProfileService extends Service {
             else startForeground(NOTIFICATION,notification("Starting…"));
             if(new BackupStore(this).recoveryPending())throw new IllegalStateException("Backup recovery pending; restart HYDRA");
             root=((HydraApplication)getApplication()).rootController();
-            if(!root.beginAutomaticMode())throw new IllegalStateException("Root busy or pending edits");
-            owned=true;active=true;update("Starting root profile engine");
+            resume=new AutoProfileResume(this);
+            sessionDevice=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+            AutoProfileResume.Saved saved=restarting?resume.load(sessionDevice):null;
+            if(restarting && saved==null){
+                finish("Off · no valid same-boot session to resume",false);return START_NOT_STICKY;
+            }
+            if(!restarting && !resume.disable())throw new IllegalStateException("Could not initialize session journal");
+            if(!(restarting?root.beginAutomaticRecoveryMode():root.beginAutomaticMode()))
+                throw new IllegalStateException("Root busy or pending edits");
+            owned=true;active=true;update(restarting?"Recovering root profile session":"Starting root profile engine");
             profiles=getSharedPreferences("tuning_profiles_v1",MODE_PRIVATE);
             assignments=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
             profiles.registerOnSharedPreferenceChangeListener(changed);
@@ -80,23 +98,28 @@ public final class AutoProfileService extends Service {
             int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
             if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
             ProfilePriority initialPriority=AutoProfileSettings.priority(this,initial.profiles);
-            commands.execute(()->launch(apk,pid,ticks,initial,initialDelay,initialPriority));
-        }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);}
-        return START_NOT_STICKY;
+            if(saved!=null && (initial.assignments.isEmpty() ||
+                    !saved.baseline.values.keySet().equals(AutoProfilePlan.assignedKeys(initial.profiles,initial.assignments,initial.device))))
+                throw new IllegalStateException("Saved baseline does not match assigned settings");
+            commands.execute(()->launch(apk,pid,ticks,initial,initialDelay,initialPriority,saved));
+        }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);return START_NOT_STICKY;}
+        return START_STICKY;
     }
     private AutoProfileConfig config(){
         return new AutoProfileConfig(new ProfileStore(this).list(),new AppAssignments(this).list(),Build.DEVICE+" | "+DeviceInfo.read().kernel);
     }
-    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial,int delay,ProfilePriority priority){
+    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial,int delay,ProfilePriority priority,AutoProfileResume.Saved saved){
         try{
             String cmd="CLASSPATH="+quote(apk)+" exec /system/bin/app_process /system/bin --nice-name=hydra_root_helper "+
-                    RootForegroundHelper.class.getName()+" "+pid+" "+ticks;
+                    RootForegroundHelper.class.getName()+" "+pid+" "+ticks+
+                    (saved==null?" 0 0":" "+saved.pid+" "+saved.ticks);
             Process child=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
             process=child;
             if(closing){child.destroy();return;}
             output=new BufferedWriter(new OutputStreamWriter(child.getOutputStream(),StandardCharsets.UTF_8));
             Thread reader=new Thread(()->read(child),"HydraRootStatus");reader.setDaemon(true);reader.start();
             output.write(RestorationGrace.command(delay));output.write(priority.command());output.flush();
+            if(saved!=null){output.write("RESUME "+saved.baseline.encodeStored());output.write('\n');}
             initial.write(output);
         }catch(Exception e){main.post(()->finish("Error · root helper start failed",true));}
     }
@@ -104,7 +127,7 @@ public final class AutoProfileService extends Service {
     private void read(Process child){
         try(BufferedReader in=new BufferedReader(new InputStreamReader(child.getInputStream(),StandardCharsets.UTF_8))){
             String line;
-            while((line=in.readLine())!=null && !closing){
+            while((line=AutoProfileConfig.line(in))!=null && !closing){
                 if(!line.startsWith("HYDRA_STATUS\t"))continue;
                 String message=line.substring("HYDRA_STATUS\t".length());
                 main.post(()->receive(message));
@@ -114,6 +137,23 @@ public final class AutoProfileService extends Service {
     }
     private void receive(String message){
         if(closing)return;
+        if(message.startsWith("BASELINE ")){
+            try{
+                String[] parts=message.split(" ",4);
+                if(parts.length!=4)throw new IllegalArgumentException("Invalid baseline message");
+                AutoProfileResume.Saved record=new AutoProfileResume.Saved(TuningProfile.decodeStored(parts[3]),
+                        Integer.parseInt(parts[1]),Long.parseLong(parts[2]));
+                if(!sessionDevice.equals(record.baseline.device))throw new IllegalArgumentException("Baseline device mismatch");
+                // A Stop request must never be re-authorized by an in-flight baseline.
+                if(!stopping && !resume.save(record))throw new IllegalStateException("Could not save session baseline");
+                commands.execute(()->{
+                    try{
+                        if(!closing && output!=null){output.write("BASELINE_ACK "+record.baseline.id+"\n");output.flush();}
+                    }catch(IOException ex){main.post(()->finish("Error · baseline acknowledgment failed",true));}
+                });
+            }catch(RuntimeException ex){finish("Error · session baseline unavailable",true);}
+            return;
+        }
         if(message.startsWith("STOPPED ")){finish("Off · "+message.substring(8),false);return;}
         if(message.startsWith("ERROR ")){finish("Error · "+message.substring(6),true);return;}
         if(!stopping)update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
@@ -160,6 +200,7 @@ public final class AutoProfileService extends Service {
     }
     private void finish(String message,boolean error){
         if(closing)return;
+        if(resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record");
         status=message;Log.i("HydraProfiles",message);release();
         stopForeground(STOP_FOREGROUND_REMOVE);
         if(error)try{
@@ -182,5 +223,13 @@ public final class AutoProfileService extends Service {
         commands.shutdownNow();
         if(owned && root!=null){owned=false;root.endAutomaticMode();root.refreshAfterAutomaticMode();}
     }
-    @Override public void onDestroy(){release();super.onDestroy();}
+    @Override public void onTaskRemoved(Intent rootIntent){
+        Log.i("HydraProfiles","Recents task removed; foreground service remains owned="+owned);
+        super.onTaskRemoved(rootIntent);
+    }
+    @Override public void onDestroy(){
+        if(resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record on destroy");
+        Log.i("HydraProfiles","Profile service destroyed");
+        release();super.onDestroy();
+    }
 }

@@ -49,6 +49,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private String error="",localError="";
     private boolean more;
     private Uri pendingImport;
+    private SessionRecommendations.Objective advisorObjective=SessionRecommendations.Objective.BALANCED;
 
     @Override protected void onCreate(Bundle state){
         setTheme(R.style.Theme_Hydra_Classic);
@@ -333,14 +334,54 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private void renderRecommendationPanel(LinearLayout panel,SessionStatistics stats){
         SessionRecommendations.Identity identity=localIdentity();
-        SessionRecommendations initial=SessionRecommendations.assess(stats,identity,null);
-        LinearLayout result=column();panel.addView(result);
-        description(result,initial.message);
-        if(initial.status!=SessionRecommendations.Status.CHECK_HARDWARE)return;
+        LinearLayout objectives=new LinearLayout(this);
+        objectives.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(objectives,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout result=column();
+        panel.addView(result);
+        final SessionRecommendations.Objective[] selected={advisorObjective};
+        final MaterialButton[] choices=new MaterialButton[SessionRecommendations.Objective.values().length];
         final MaterialButton check=button("Check local hardware",()->{});
         panel.addView(check);
+        final boolean[] checking={false};
+        Runnable update=()->{
+            for(int i=0;i<choices.length;i++){
+                boolean active=SessionRecommendations.Objective.values()[i]==selected[0];
+                choices[i].setSelected(active);
+                choices[i].setStrokeColor(ColorStateList.valueOf(color(active?R.color.hydra_on_surface:R.color.hydra_outline)));
+                choices[i].setStrokeWidth(active?dp(2):dp(1));
+                choices[i].setEnabled(!checking[0]);
+            }
+            result.removeAllViews();
+            switch(selected[0]){
+                case BATTERY:description(result,"Favor lower power use when the recording supports an efficiency trial.");break;
+                case PERFORMANCE:description(result,"Favor higher FPS only when a measured limitation supports a trial.");break;
+                default:description(result,"Consider either direction based on the recorded workload.");break;
+            }
+            SessionRecommendations initial=SessionRecommendations.assess(stats,identity,null,selected[0]);
+            description(result,initial.message);
+            check.setVisibility(initial.status==SessionRecommendations.Status.CHECK_HARDWARE?View.VISIBLE:View.GONE);
+            check.setEnabled(!checking[0]);
+        };
+        String[] labels={"Battery","Balanced","Performance"};
+        for(int i=0;i<choices.length;i++){
+            final SessionRecommendations.Objective objective=SessionRecommendations.Objective.values()[i];
+            MaterialButton choice=button(labels[i],()->{});
+            choice.setTextSize(11);
+            choice.setMinimumWidth(0);choice.setMinWidth(0);
+            choice.setPadding(dp(2),0,dp(2),0);
+            choice.setOnClickListener(v->{
+                if(checking[0]||busy)return;
+                selected[0]=objective;advisorObjective=objective;update.run();
+            });
+            choices[i]=choice;
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1f);
+            if(i>0)lp.leftMargin=dp(4);
+            objectives.addView(choice,lp);
+        }
+        update.run();
         check.setOnClickListener(v->{
-            if(busy)return;
+            if(busy||checking[0])return;
             RootController controller=((HydraApplication)getApplication()).rootController();
             RootController.State current=controller.state().getValue();
             result.removeAllViews();
@@ -356,11 +397,16 @@ public final class AdvisorActivity extends AppCompatActivity {
                 description(result,"HYDRA is performing a root operation. Try again once it finishes.");
                 return;
             }
-            description(result,"Reading current GPU limits and supported frequencies…");
-            check.setEnabled(false);
-            boolean accepted=controller.prepareProfilePages(EnumSet.of(HardwareSnapshot.Page.GPU),snapshot->{
+            final SessionRecommendations.Objective requested=selected[0];
+            EnumSet<HardwareSnapshot.Page> pages=SessionRecommendations.pages(stats,identity,requested);
+            if(pages.isEmpty()){update.run();return;}
+            description(result,"Reading current supported frequency policies…");
+            checking[0]=true;check.setEnabled(false);
+            for(MaterialButton choice:choices)choice.setEnabled(false);
+            boolean accepted=controller.prepareProfilePages(pages,snapshot->{
                 if(isFinishing()||isDestroyed()||!detail||!panel.isAttachedToWindow())return;
-                check.setEnabled(true);
+                checking[0]=false;check.setEnabled(true);
+                for(MaterialButton choice:choices)choice.setEnabled(true);
                 result.removeAllViews();
                 RootController.State latest=controller.state().getValue();
                 if(snapshot==null||latest==null||!latest.connected||latest.busy
@@ -368,22 +414,29 @@ public final class AdvisorActivity extends AppCompatActivity {
                     description(result,"Fresh hardware data unavailable or settings changed. Check again.");
                     return;
                 }
-                SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,snapshot);
+                for(HardwareSnapshot.Page page:pages)if(!snapshot.loaded(page)){
+                    description(result,"Required hardware data unavailable. Check again.");return;
+                }
+                SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,snapshot,requested);
                 description(result,recommendation.message);
                 if(recommendation.trial!=null){
                     SessionRecommendations.Trial trial=recommendation.trial;
-                    TextView title=text(trial.direction==SessionRecommendations.Direction.LOWER?
-                            "Try a lower GPU maximum":"Try a higher GPU maximum",15,R.color.hydra_on_surface,true);
+                    TextView title=text((trial.direction==SessionRecommendations.Direction.LOWER?
+                            "Try a lower maximum · ":"Try a higher maximum · ")+trial.targetLabel,15,R.color.hydra_on_surface,true);
                     title.setPadding(0,dp(8),0,0);result.addView(title);
-                    stat(result,"Current maximum",trial.expected/1000000.0," MHz");
-                    stat(result,"Suggested maximum",trial.requested/1000000.0," MHz");
+                    stat(result,"Current maximum",trial.mhz(trial.expected)," MHz");
+                    stat(result,"Suggested maximum",trial.mhz(trial.requested)," MHz");
+                    description(result,trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
+                            "Evidence: strong measured headroom":"Evidence: moderate; controlled test required");
                     description(result,trial.reason);
                     description(result,trial.risk);
-                    description(result,"Read-only suggestion. Recheck before use. No kernel setting or profile has been changed.");
+                    description(result,"Evidence strength is not a prediction of improvement. No kernel setting or profile has been changed.");
                 }
             });
             if(!accepted){
-                check.setEnabled(true);result.removeAllViews();
+                checking[0]=false;check.setEnabled(true);
+                for(MaterialButton choice:choices)choice.setEnabled(true);
+                result.removeAllViews();
                 description(result,"Hardware check unavailable. Finish pending kernel edits or root operations first.");
             }
         });

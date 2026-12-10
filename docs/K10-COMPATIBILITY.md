@@ -108,3 +108,13 @@ The previously tested transaction foundation is now connected to the existing se
 - Three additional regression tests exercise shell command generation, invalid targets and values, final refresh identity/companion verification and missing governor evidence. Build and device validation remain pending.
 
 Snapdragon regression test: verify GPU controls, profile switching, and diagnostic report are unchanged. On a supported-looking non-Adreno device, collect full diagnostics before attempting manual writes. Verify a conservative single change against the actual driver ABI and observed read-back; record logs under HydraGpuWrite. Do not advertise chipset-wide support until real-device validation.
+
+## K10.3b.1 schedutil discovery and compatibility model
+
+References: [Linux CPUFreq documentation](https://docs.kernel.org/admin-guide/pm/cpufreq.html#schedutil), [upstream schedutil implementation](https://github.com/torvalds/linux/blob/master/kernel/sched/cpufreq_schedutil.c), and [SmartPack CPUFreq.java](https://github.com/SmartPack/SmartPack-Kernel-Manager/blob/master/app/src/main/java/com/smartpack/kernelmanager/utils/kernel/cpu/CPUFreq.java) (global and per-CPU governor tunable paths). No external implementation copied.
+
+- Both global `/sys/devices/system/cpu/cpufreq/schedutil` and per-policy `policyN/schedutil` scopes are discovered via shell and direct root reads. CPU-only discovery is unchanged. The Governor page and full diagnostics include standard rate limit and vendor split-rate nodes, observed write access and active policy scope.
+- SchedutilCatalog distinguishes shared and independent policy tunables, verifies active governor and disjoint related CPU masks, and rejects mixed scopes, missing policy nodes, malformed or out-of-range values, and vendor split-rate evidence. The 0–1,000,000 microsecond candidate validation range is a conservative app policy, not a kernel-defined maximum; proposed choices are not tuning recommendations.
+- No new kernel writes, new profile keys, or background loops. Existing WALT controls retain their transaction and restore behavior. Governor page refresh removes vanished schedutil nodes; Advanced no longer owns these entries.
+- Eight new unit tests cover shared/local scopes, topology and vendor rejection, stale page merges and direct discovery. Build and physical device checks pending.
+- Next: K10.3b.2 safe standard schedutil manual transaction and restoration; then legacy CPUFreq and cgroup v2 discovery/adapters. Vendor split-rate writes remain deferred until driver-specific validation.

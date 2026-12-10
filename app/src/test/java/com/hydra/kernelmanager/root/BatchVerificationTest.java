@@ -92,4 +92,21 @@ public class BatchVerificationTest {
         assertFalse(RootController.automaticGpuTargetAllowed(independent,p+"/max_freq","763000000"));
         assertFalse(RootController.automaticGpuTargetAllowed(matching,p+"/min_freq","763000000"));
     }
+
+    @Test public void matchingConfiguredGpuMaximumIsNotAnIndependentWarning(){
+        String p=GpuLimitTransaction.PATH;
+        String common="GPU\t"+p+"\tmin_freq\t264000000\n"+
+                "GPU\t"+p+"\tmax_freq\t644000000\n"+
+                "GPU\t"+p+"\tavailable_frequencies\t264000000 510000000 644000000 763000000 873000000 1150000000\n"+
+                "GPU\t"+p+"\tmax_freq_writable\tyes\n";
+        HardwareSnapshot matching=HardwareSnapshot.parse(common+"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t644000000\n");
+        HardwareSnapshot separate=HardwareSnapshot.parse(common+"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t873000000\n");
+        assertFalse(RootController.batchGpuWarningRequired(matching,763000000));
+        assertFalse(RootController.batchGpuWarningRequired(separate,763000000));
+        assertTrue(RootController.batchGpuWarningRequired(separate,1150000000));
+        // Suppressing presentation warnings does not relax existing write validation.
+        assertFalse(RootController.batchGpuFrequencyAllowed(matching,763000000));
+        assertFalse(RootController.batchGpuFrequencyReviewed(matching,763000000,0));
+        assertTrue(RootController.batchGpuFrequencyReviewed(matching,763000000,644000000));
+    }
 }

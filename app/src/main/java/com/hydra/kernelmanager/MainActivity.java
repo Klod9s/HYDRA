@@ -542,6 +542,22 @@ public final class MainActivity extends AppCompatActivity {
                 java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-renderStart)+" ms; "+reusedCards+" cards reused");
     }
 
+    private MaterialButton compactIcon(LinearLayout parent,int drawable,String description,Runnable click){
+        MaterialButton button=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        button.setText("");button.setContentDescription(description);button.setTooltipText(description);
+        button.setIconResource(drawable);button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        button.setIconTint(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
+        button.setIconSize(dp(24));button.setIconPadding(0);button.setPadding(0,0,0,0);
+        button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(0);button.setMinimumHeight(0);
+        button.setInsetTop(0);button.setInsetBottom(0);button.setGravity(Gravity.CENTER);
+        outlineButton(button,false);button.setStrokeWidth(0);
+        button.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+        button.setOnClickListener(v->click.run());
+        parent.addView(button,new LinearLayout.LayoutParams(dp(40),dp(48)));
+        return button;
+    }
+
     private MaterialButton headerAction(LinearLayout parent,String text,String description,Runnable click) {
         MaterialButton button=new MaterialButton(this,null,
                 com.google.android.material.R.attr.materialButtonOutlinedStyle);
@@ -1072,7 +1088,7 @@ public final class MainActivity extends AppCompatActivity {
             String change=formatBatchValue(item.key,from)+" → "+formatBatchValue(item.key,item.requested);
             boolean gpuWarning=item.key.startsWith(GpuLimitTransaction.PATH+"/") &&
                     (item.key.endsWith("/min_freq") || item.key.endsWith("/max_freq")) &&
-                    !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(item.requested));
+                    RootController.batchGpuWarningRequired(snapshot,Long.parseLong(item.requested));
             LinearLayout row=new LinearLayout(this);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(dp(64));
@@ -1473,9 +1489,12 @@ public final class MainActivity extends AppCompatActivity {
                     if (GpuLimitTransaction.PATH.equals(devfreq.path)) {
                         GpuLimitTransaction.Capabilities capability = GpuLimitTransaction.inspect(devfreq);
                         long ceiling = GpuLimitTransaction.reportedCeiling(kgsl, capability);
-                        if (ceiling > 0)
-                            body.addView(label("Higher frequencies may be limited.",13,R.color.hydra_muted,false));
-                        addGpuFrequencyControls(body, capability, ceiling);
+                        long warningCeiling=GpuLimitTransaction.warningCeiling(capability,ceiling);
+                        if (warningCeiling > 0)
+                            body.addView(label("Higher frequencies may be limited by the reported KGSL ceiling.",13,R.color.hydra_muted,false));
+                        else if(ceiling>0 && ceiling==capability.max)
+                            body.addView(label("KGSL maximum matches the configured limit. Listed frequencies remain subject to vendor and thermal restrictions.",13,R.color.hydra_muted,false));
+                        addGpuFrequencyControls(body, capability, warningCeiling);
                         addGpuGovernorControl(body, devfreq);
                         addGpuRestoreControls(body, devfreq, ceiling);
                     } else {
@@ -1599,7 +1618,7 @@ public final class MainActivity extends AppCompatActivity {
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++)
             options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000)
-                    + (ceiling > 0 && choices.get(i) > ceiling ? " • Above current KGSL limit" : "");
+                    + (ceiling > 0 && choices.get(i) > ceiling ? " • Above reported KGSL limit" : "");
         final int initial=pendingIndex(GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),choices,currentIndex);
         final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
@@ -1616,7 +1635,7 @@ public final class MainActivity extends AppCompatActivity {
                     
                     if (requested != current && ceiling > 0 && requested > ceiling) {
                         new MaterialAlertDialogBuilder(this)
-                                .setTitle("Above current KGSL limit")
+                                .setTitle("Above reported KGSL limit")
                                 .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
                                         + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
                                         + "HYDRA will not modify thermal or power-level controls.")
@@ -1843,15 +1862,23 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout body=vertical();body.setPadding(dp(20),dp(6),dp(20),dp(8));
         ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);
         List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
-        for(int cpu:allowed){
+        // Two columns fit a typical eight-core phone in four compact rows.
+        LinearLayout coreRow=null;
+        for(int i=0;i<allowed.size();i++){
+            int cpu=allowed.get(i);
+            if(i%2==0){coreRow=new LinearLayout(this);list.addView(coreRow,new LinearLayout.LayoutParams(-1,-2));}
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
             check.setText("CPU "+cpu);check.setTextColor(color(R.color.hydra_on_surface));
             check.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
             check.setChecked(original.contains(cpu));check.setMinHeight(dp(48));
             check.setBackground(minimalSelection(check.isChecked()));checks.add(check);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(4);list.addView(check,lp);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1f);
+            lp.setMargins(dp(2),0,dp(2),dp(4));coreRow.addView(check,lp);
         }
-        body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(52*allowed.size()))));
+        if(allowed.size()%2!=0)coreRow.addView(new View(this),new LinearLayout.LayoutParams(0,dp(48),1f));
+        int gridHeight=dp(52*((allowed.size()+1)/2));
+        int available=Math.max(dp(104),getResources().getDisplayMetrics().heightPixels-dp(220));
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(gridHeight,available)));
         java.util.function.Supplier<String> mask=()->{
             List<Integer> values=new java.util.ArrayList<>();
             for(int i=0;i<checks.size();i++)if(checks.get(i).isChecked())values.add(allowed.get(i));
@@ -2138,7 +2165,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label("Range: "+format.apply(low)+" – "+format.apply(high)+(unit.isEmpty()?"":" "+unit),
                 13,R.color.hydra_muted,false));
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        MaterialButton down=headerAction(row,"↓","Decrease value",()->{});
+        MaterialButton down=headerAction(row,"−","Decrease value",()->{});
         android.widget.EditText input=new androidx.appcompat.widget.AppCompatEditText(this);
         input.setSingleLine(true);input.setGravity(Gravity.CENTER);
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER |
@@ -2151,7 +2178,7 @@ public final class MainActivity extends AppCompatActivity {
         if(initial!=start)body.addView(label("Saved or pending value is outside the current allowed range. Adjust it before continuing.",12,R.color.hydra_muted,false));
         LinearLayout.LayoutParams inputParams=new LinearLayout.LayoutParams(0,dp(48),1f);inputParams.setMargins(dp(6),0,dp(6),0);
         row.addView(input,inputParams);
-        MaterialButton up=headerAction(row,"↑","Increase value",()->{});
+        MaterialButton up=headerAction(row,"+","Increase value",()->{});
         body.addView(row,new LinearLayout.LayoutParams(-1,dp(60)));
         androidx.appcompat.widget.AppCompatSeekBar slider=new androidx.appcompat.widget.AppCompatSeekBar(this);
         slider.setMax(high-low);slider.setProgress(start-low);
@@ -2755,13 +2782,16 @@ public final class MainActivity extends AppCompatActivity {
                     new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
             toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
             body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
-            body.addView(label("Highest priority at the top. Drag the handle to reorder. Lower ranks wait for the Normal restoration delay.",13,R.color.hydra_muted,false));
+            body.addView(label("Highest priority at the top. Drag or tap the chevrons to reorder. Lower ranks wait for the Normal restoration delay.",13,R.color.hydra_muted,false));
             androidx.recyclerview.widget.RecyclerView list=new androidx.recyclerview.widget.RecyclerView(this);
             list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
             final androidx.recyclerview.widget.ItemTouchHelper[] dragHandle=new androidx.recyclerview.widget.ItemTouchHelper[1];
             class RankRow extends androidx.recyclerview.widget.RecyclerView.ViewHolder{
                 final TextView title,grip;
-                RankRow(LinearLayout row,TextView title,TextView grip){super(row);this.title=title;this.grip=grip;}
+                final MaterialButton up,down;
+                RankRow(LinearLayout row,TextView title,TextView grip,MaterialButton up,MaterialButton down){
+                    super(row);this.title=title;this.grip=grip;this.up=up;this.down=down;
+                }
             }
             androidx.recyclerview.widget.RecyclerView.Adapter<RankRow> adapter=new androidx.recyclerview.widget.RecyclerView.Adapter<RankRow>(){
                 @Override public RankRow onCreateViewHolder(android.view.ViewGroup parent,int type){
@@ -2773,7 +2803,9 @@ public final class MainActivity extends AppCompatActivity {
                     TextView grip=label("≡",26,R.color.hydra_muted,true);grip.setGravity(Gravity.CENTER);
                     grip.setContentDescription("Drag to reorder profile");
                     row.addView(grip,new LinearLayout.LayoutParams(dp(48),-1));
-                    RankRow holder=new RankRow(row,title,grip);
+                    MaterialButton up=compactIcon(row,R.drawable.ic_dropdown_up,"Move profile up",()->{});
+                    MaterialButton down=compactIcon(row,R.drawable.ic_dropdown,"Move profile down",()->{});
+                    RankRow holder=new RankRow(row,title,grip,up,down);
                     grip.setOnTouchListener((v,event)->{
                         if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN && dragHandle[0]!=null){
                             dragHandle[0].startDrag(holder);return true;
@@ -2783,7 +2815,15 @@ public final class MainActivity extends AppCompatActivity {
                     return holder;
                 }
                 @Override public void onBindViewHolder(RankRow holder,int pos){
-                    holder.title.setText((pos+1)+". "+names.get(order.get(pos)));
+                    holder.title.setText(names.get(order.get(pos)));
+                    holder.up.setEnabled(pos>0);holder.down.setEnabled(pos<order.size()-1);
+                    holder.up.setOnClickListener(v->move(holder,-1));
+                    holder.down.setOnClickListener(v->move(holder,1));
+                }
+                private void move(RankRow holder,int delta){
+                    int from=holder.getBindingAdapterPosition(),to=from+delta;
+                    if(from<0 || to<0 || to>=order.size())return;
+                    java.util.Collections.swap(order,from,to);notifyDataSetChanged();
                 }
                 @Override public int getItemCount(){return order.size();}
             };
@@ -2964,10 +3004,6 @@ public final class MainActivity extends AppCompatActivity {
             reviewProfile(profile);
         });
         apply.setEnabled(compatible && currentSnapshot()!=null && rootController.stagedItems().isEmpty());
-        choice(body,"Rename profile",false,()->{
-            holder[0].dismiss();
-            renameProfile(profile);
-        });
         MaterialButton update=choice(body,"Update from pending edits",false,()->{
             holder[0].dismiss();
             createFromPending(profile);
@@ -2997,7 +3033,11 @@ public final class MainActivity extends AppCompatActivity {
                         } catch(RuntimeException e) { profileError(e); }
                     }).show();
         });
-        holder[0]=new MaterialAlertDialogBuilder(this).setTitle(profile.name).setView(body)
+        LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(dp(20),dp(10),dp(12),0);
+        titleRow.addView(label(profile.name,22,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
+        compactIcon(titleRow,R.drawable.ic_rename,"Rename profile",()->{holder[0].dismiss();renameProfile(profile);});
+        holder[0]=new MaterialAlertDialogBuilder(this).setCustomTitle(titleRow).setView(body)
                 .setNegativeButton("Back",(d,w)->showProfiles()).create();
         holder[0].show();
         minimalDialogSurface(holder[0]);
@@ -3280,8 +3320,8 @@ public final class MainActivity extends AppCompatActivity {
                     +" → "+formatBatchValue(item.key,item.requested);
             if (item.key.startsWith(GpuLimitTransaction.PATH+"/") &&
                     (item.key.endsWith("/min_freq") || item.key.endsWith("/max_freq")) &&
-                    !RootController.batchGpuFrequencyAllowed(snapshot,Long.parseLong(item.requested)))
-                display+="\nAbove current KGSL limit";
+                    RootController.batchGpuWarningRequired(snapshot,Long.parseLong(item.requested)))
+                display+="\nAbove reported KGSL limit";
             check.setText(display);
             check.setTextColor(color(R.color.hydra_on_surface));
             check.setPadding(0,dp(8),0,dp(8)); check.setChecked(true);

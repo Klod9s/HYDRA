@@ -79,6 +79,11 @@ public final class GpuLimitTransaction {
                 ? reported : -1;
     }
 
+    /** UI advisory only. A matching configured maximum is ambiguous, not an independent ceiling. */
+    public static long warningCeiling(Capabilities caps,long reported){
+        return caps!=null && caps.supported() && reported>0 && reported!=caps.max?reported:-1;
+    }
+
     private static Capabilities capabilities(String min, String max, String table, boolean minWritable, boolean maxWritable) {
         TreeSet<Long> steps = new TreeSet<>();
         for (String token : table.trim().split("\\s+")) {

@@ -295,6 +295,19 @@ public final class RootController extends ViewModel {
         if (devfreq==null || kgsl==null) return -1;
         return Math.max(0,GpuLimitTransaction.reportedCeiling(kgsl,GpuLimitTransaction.inspect(devfreq)));
     }
+    /** Presentation only; the transaction still checks the actual reported ceiling. */
+    public static boolean batchGpuWarningRequired(HardwareSnapshot snapshot,long requested){
+        if(snapshot==null)return false;
+        long ceiling=batchGpuCeiling(snapshot);
+        if(ceiling<=0 || requested<=ceiling)return false;
+        for(HardwareSnapshot.Device device:snapshot.gpu){
+            if(GpuLimitTransaction.PATH.equals(device.path)){
+                GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(device);
+                return !caps.supported() || GpuLimitTransaction.warningCeiling(caps,ceiling)>0;
+            }
+        }
+        return true;
+    }
     public static boolean batchGpuFrequencyAllowed(HardwareSnapshot snapshot,long requested) {
         long ceiling=batchGpuCeiling(snapshot);
         return ceiling>=0 && (ceiling==0 || requested<=ceiling);

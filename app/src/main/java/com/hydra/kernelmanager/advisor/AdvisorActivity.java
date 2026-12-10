@@ -512,15 +512,6 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
             final List<SessionRecommendations.Trial> reviewed=Collections.unmodifiableList(new ArrayList<>(trials));
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
-            for(SessionRecommendations.Trial trial:reviewed){
-                body.addView(text(trial.targetLabel,15,R.color.hydra_on_surface,true));
-                description(body,format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"));
-                description(body,trial.risk);
-            }
-            if(reviewed.size()>1)description(body,"Combined trial: CPU and GPU changes may interact. If FPS or frame pacing worsens, restore your prior limits and test separately.");
-            String caveat=SessionRecommendations.powerCaveat(stats);
-            if(!caveat.isEmpty())description(body,caveat);
-            description(body,"Save "+reviewed.size()+" selected "+(reviewed.size()==1?"limit":"limits")+" as a new profile. Nothing is applied, assigned or enabled automatically.");
             EditText name=new EditText(AdvisorActivity.this);name.setSingleLine(true);
             name.setTextColor(color(R.color.hydra_on_surface));name.setHint("Profile name");
             name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
@@ -528,6 +519,16 @@ public final class AdvisorActivity extends AppCompatActivity {
             String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
             name.setText(availableProfileName(base));
             body.addView(name);
+            TextView heading=text("Selected settings · "+reviewed.size(),13,R.color.hydra_muted,true);
+            heading.setPadding(0,dp(16),0,dp(6));body.addView(heading);
+            for(SessionRecommendations.Trial trial:reviewed){
+                line(body);
+                LinearLayout row=column();row.setPadding(0,dp(9),0,dp(9));
+                row.addView(text(trial.targetLabel,14,R.color.hydra_on_surface,true));
+                row.addView(text(format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"),14,R.color.hydra_muted,false));
+                body.addView(row);
+            }
+            description(body,"Save only. No settings are applied.");
             TextView saveStatus=text("",13,R.color.hydra_muted,false);
             body.addView(saveStatus);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
@@ -589,9 +590,14 @@ public final class AdvisorActivity extends AppCompatActivity {
                 checked=snapshot;
                 final TuningProfile profile;
                 try{
-                    SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
+                    for(SessionRecommendations.Trial item:reviewed){
+                        String live=RootController.batchValue(snapshot,item.key);
+                        if(!Long.toString(item.expected).equals(live))
+                            android.util.Log.i("HydraAdvisor","Save-time limit drift: "+item.targetLabel
+                                    +" reviewed="+item.expected+" live="+live+" target="+item.requested);
+                    }
                     profile=AdvisorTrialProfile.createSelected(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
-                            reviewed,fresh.trials,snapshot);
+                            reviewed,snapshot);
                 }catch(RuntimeException e){
                     // Never silently change a reviewed target. Leave the reason
                     // visible in the dialog; closing it permits a fresh selection.
@@ -610,9 +616,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     android.util.Log.i("HydraAdvisor","Profile saved and verified; settings="+profile.values.size());
                     setChecking(false);dialog.dismiss();
                     showResult();description(result,"Saved: "+profile.name+". Open Home → Manage profiles to review and apply it.");
-                    new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile saved")
-                            .setMessage(profile.name+" · "+profile.values.size()+" settings.\nAvailable in Home → Manage profiles. No kernel settings were applied.")
-                            .setPositiveButton("OK",null).show();
+                    Toast.makeText(AdvisorActivity.this,"Profile saved · "+profile.values.size()+" settings",Toast.LENGTH_SHORT).show();
                 }catch(RuntimeException e){
                     saveError(dialog,status,message(e),false);
                 }

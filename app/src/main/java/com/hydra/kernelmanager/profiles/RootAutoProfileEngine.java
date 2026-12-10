@@ -20,6 +20,9 @@ final class RootAutoProfileEngine {
     private TuningProfile applied;
     private volatile TuningProfile desired;
     private String foreground;
+    private int restorationSeconds=RestorationGrace.DEFAULT_SECONDS;
+    private final RestorationGrace restorationGrace=new RestorationGrace();
+    private final Runnable restoreLater=()->{resolveForeground(false);pump();};
     private boolean inFlight,stopping,finished,owned;
     private String failure;
     private String lastStatus;
@@ -34,31 +37,64 @@ final class RootAutoProfileEngine {
     void configure(AutoProfileConfig config){
         if(finished || stopping)return;
         requested=config;
+        cancelRestoration();
         pausedTarget=null;staleRetries=0;
         if(plan!=null)desired=plan.fallback;
         cancelPendingRetry();clearPendingCpu();
         pump();
     }
+    void setRestorationDelay(int seconds){
+        if(finished || stopping)return;
+        if(!RestorationGrace.validSeconds(seconds))throw new IllegalArgumentException("Invalid restoration delay");
+        restorationSeconds=seconds;
+        Log.i("HydraRootProfiles","Normal restoration delay: "+seconds+" s");
+        resolveForeground(false);pump();
+    }
     void foreground(String pkg){
-        if(finished || pkg==null || pkg.isEmpty() || "com.android.systemui".equals(pkg))return;
+        if(finished || stopping || pkg==null || pkg.isEmpty() || "com.android.systemui".equals(pkg))return;
         boolean changed=!pkg.equals(foreground);
-        if(changed && !inFlight){pausedTarget=null;staleRetries=0;}
         foreground=pkg;
-        if(plan!=null && loaded==requested && !stopping){
-            desired=plan.forPackage(pkg);
-            if(changed)Log.i("HydraRootProfiles","Resolved "+pkg+" → "+desired.name);
-        }
-        if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
+        resolveForeground(changed);
         pump();
     }
+    private void cancelRestoration(){
+        main.removeCallbacks(restoreLater);restorationGrace.cancel();
+    }
+    private void resolveForeground(boolean changed){
+        if(finished || stopping || plan==null || loaded!=requested || foreground==null)return;
+        boolean assigned=plan.isAssigned(foreground);
+        TuningProfile next=plan.forPackage(foreground);
+        if(assigned){
+            if(restorationGrace.pending())Log.i("HydraRootProfiles","Normal restoration cancelled: assigned app returned");
+            cancelRestoration();
+        }else{
+            boolean retain=desired!=null && !AutoProfilePlan.sameValues(desired,plan.fallback);
+            boolean wasPending=restorationGrace.pending();
+            long remaining=restorationGrace.remaining(android.os.SystemClock.uptimeMillis(),restorationSeconds,retain);
+            main.removeCallbacks(restoreLater);
+            if(remaining>0){
+                if(!wasPending)Log.i("HydraRootProfiles","Normal restoration scheduled in "+remaining+" ms; retaining "+desired.name);
+                main.postDelayed(restoreLater,remaining);
+                return;
+            }
+            if(wasPending)Log.i("HydraRootProfiles","Normal restoration delay ended");
+        }
+        boolean targetChanged=!AutoProfilePlan.sameValues(desired,next);
+        if((targetChanged || (assigned && changed)) && !inFlight){pausedTarget=null;staleRetries=0;}
+        desired=next;
+        if(changed || targetChanged)Log.i("HydraRootProfiles","Resolved "+foreground+" → "+desired.name);
+        if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
+    }
     void normal(){
+        if(finished || stopping)return;
+        cancelRestoration();
         if(foreground!=null && !inFlight){pausedTarget=null;staleRetries=0;}
         foreground=null;
         if(plan!=null)desired=plan.fallback;
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
-    void stop(){stopping=true;pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;cancelPendingRetry();clearPendingCpu();pump();}
+    void stop(){stopping=true;cancelRestoration();pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;cancelPendingRetry();clearPendingCpu();pump();}
     private void clearPendingCpu(){pendingProfile=null;pendingCpu.reset();}
     private void waitForPendingCpu(TuningProfile target,long delay){
         retryTarget=target;inFlight=true;
@@ -95,7 +131,7 @@ final class RootAutoProfileEngine {
         if(!AutoProfilePlan.sameValues(target,desired))pump();
     }
     private void finish(String message){
-        if(finished)return;finished=true;main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);
+        if(finished)return;finished=true;cancelRestoration();main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);
         report(message);
         // Terminal status is emitted by a separate writer; allow it to drain.
         main.postDelayed(()->System.exit(0),750);
@@ -121,7 +157,7 @@ final class RootAutoProfileEngine {
         if(AutoProfilePlan.sameValues(applied,desired)){
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
-            report("ACTIVE "+desired.name);
+            report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Normal restoration pending":""));
             return;
         }
         TuningProfile target=desired;
@@ -147,7 +183,7 @@ final class RootAutoProfileEngine {
                     for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
                     plan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
                     loaded=config;applied=plan.fallback;
-                    desired=foreground==null?null:plan.forPackage(foreground);
+                    desired=plan.forPackage(foreground);
                     report("READY "+config.assignments.size()+" app assignments");
                     pump();
                 }catch(RuntimeException e){fail("Baseline incompatible: "+e.getMessage());}

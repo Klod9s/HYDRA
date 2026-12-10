@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.profiles;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** App-private restoration preferences; separate from profile and assignment records. */
+public final class AutoProfileSettings {
+    public static final int MAX_SECONDS=RestorationGrace.MAX_SECONDS;
+    private AutoProfileSettings(){}
+    static SharedPreferences preferences(Context context){
+        return context.getApplicationContext().getSharedPreferences("automatic_profile_settings_v1",Context.MODE_PRIVATE);
+    }
+    public static boolean enabled(Context context){
+        try{return preferences(context).getBoolean("delay_enabled",true);}
+        catch(ClassCastException e){return true;}
+    }
+    public static int seconds(Context context){
+        try{
+            int n=preferences(context).getInt("delay_seconds",RestorationGrace.DEFAULT_SECONDS);
+            return n>=1 && n<=MAX_SECONDS?n:RestorationGrace.DEFAULT_SECONDS;
+        }catch(ClassCastException e){return RestorationGrace.DEFAULT_SECONDS;}
+    }
+    public static int effectiveSeconds(Context context){return enabled(context)?seconds(context):0;}
+    public static boolean save(Context context,boolean enabled,int seconds){
+        if(seconds<1 || seconds>MAX_SECONDS)return false;
+        return preferences(context).edit().putBoolean("delay_enabled",enabled).putInt("delay_seconds",seconds).commit();
+    }
+}

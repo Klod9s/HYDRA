@@ -32,7 +32,11 @@ public final class AutoProfileService extends Service {
     private volatile BufferedWriter output;
     private volatile boolean closing;
     private boolean stopping,owned;
-    private SharedPreferences profiles,assignments;
+    private SharedPreferences profiles,assignments,delaySettings;
+    private final Runnable reloadDelay=()->sendDelay();
+    private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{
+        main.removeCallbacks(reloadDelay);main.postDelayed(reloadDelay,150);
+    };
     private final Runnable reload=()->sendConfig();
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->{
         main.removeCallbacks(reload);main.postDelayed(reload,150);
@@ -50,7 +54,7 @@ public final class AutoProfileService extends Service {
         if(intent==null){stopSelf();return START_NOT_STICKY;}
         if(STOP.equals(intent.getAction())){
             if(!owned){stopSelf();return START_NOT_STICKY;}
-            if(!stopping){stopping=true;update("Stopping…");main.removeCallbacks(reload);sendStop();}
+            if(!stopping){stopping=true;update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);sendStop();}
             return START_NOT_STICKY;
         }
         if(!START.equals(intent.getAction()) || owned || closing)return START_NOT_STICKY;
@@ -67,18 +71,21 @@ public final class AutoProfileService extends Service {
             assignments=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
             profiles.registerOnSharedPreferenceChangeListener(changed);
             assignments.registerOnSharedPreferenceChangeListener(changed);
+            delaySettings=AutoProfileSettings.preferences(this);
+            delaySettings.registerOnSharedPreferenceChangeListener(delayChanged);
+            int initialDelay=AutoProfileSettings.effectiveSeconds(this);
             AutoProfileConfig initial=config();
             String apk=getApplicationInfo().sourceDir;
             int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
             if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
-            commands.execute(()->launch(apk,pid,ticks,initial));
+            commands.execute(()->launch(apk,pid,ticks,initial,initialDelay));
         }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);}
         return START_NOT_STICKY;
     }
     private AutoProfileConfig config(){
         return new AutoProfileConfig(new ProfileStore(this).list(),new AppAssignments(this).list(),Build.DEVICE+" | "+DeviceInfo.read().kernel);
     }
-    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial){
+    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial,int delay){
         try{
             String cmd="CLASSPATH="+quote(apk)+" exec /system/bin/app_process /system/bin --nice-name=hydra_root_helper "+
                     RootForegroundHelper.class.getName()+" "+pid+" "+ticks;
@@ -87,6 +94,7 @@ public final class AutoProfileService extends Service {
             if(closing){child.destroy();return;}
             output=new BufferedWriter(new OutputStreamWriter(child.getOutputStream(),StandardCharsets.UTF_8));
             Thread reader=new Thread(()->read(child),"HydraRootStatus");reader.setDaemon(true);reader.start();
+            output.write(RestorationGrace.command(delay));output.flush();
             initial.write(output);
         }catch(Exception e){main.post(()->finish("Error · root helper start failed",true));}
     }
@@ -119,6 +127,15 @@ public final class AutoProfileService extends Service {
             update("Updating assignments");
         }catch(RuntimeException e){stopping=true;update("Invalid assignments · "+e.getMessage());sendStop();}
     }
+    private void sendDelay(){
+        if(closing || stopping)return;
+        int seconds=AutoProfileSettings.effectiveSeconds(this);
+        commands.execute(()->{
+            try{
+                if(!closing && output!=null){output.write(RestorationGrace.command(seconds));output.flush();}
+            }catch(IOException e){main.post(()->finish("Error · restoration delay delivery failed",true));}
+        });
+    }
     private void sendStop(){
         commands.execute(()->{
             try{if(output!=null){output.write("STOP\n");output.flush();}}
@@ -148,9 +165,10 @@ public final class AutoProfileService extends Service {
         stopSelf();
     }
     private void release(){
-        if(closing)return;closing=true;active=false;main.removeCallbacks(reload);
+        if(closing)return;closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
         if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
         if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
+        if(delaySettings!=null)delaySettings.unregisterOnSharedPreferenceChangeListener(delayChanged);
         Process child=process;
         // EOF tells the helper to terminate. Never wait on a pipe on the UI thread.
         if(child!=null){

@@ -44,6 +44,7 @@ import com.hydra.kernelmanager.profiles.ProfileExchange;
 import com.hydra.kernelmanager.profiles.AppAssignments;
 import com.hydra.kernelmanager.profiles.AutoProfilePlan;
 import com.hydra.kernelmanager.profiles.AutoProfileService;
+import com.hydra.kernelmanager.profiles.AutoProfileSettings;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.util.List;
 import java.util.Map;
@@ -2576,6 +2577,10 @@ public final class MainActivity extends AppCompatActivity {
                 if(enabled) startAutomaticProfiles();
                 else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}
             });
+            int delay=AutoProfileSettings.effectiveSeconds(this);
+            choice(body,"Normal restoration  •  "+(delay==0?"Immediate":delay+" s"),false,()->{
+                holder[0].dismiss();showRestorationSettings();
+            });
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
                 known.add(profile.id);
@@ -2604,6 +2609,46 @@ public final class MainActivity extends AppCompatActivity {
         minimalDialogSurface(holder[0]);
         styleDialogActions(holder[0]);
         } catch(RuntimeException e) { profileError(e); }
+    }
+
+    private void showRestorationSettings(){
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(label("Delayed restoration",15,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
+        androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
+        toggle.setChecked(AutoProfileSettings.enabled(this));
+        toggle.setContentDescription("Delayed restoration");
+        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+        toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));body.addView(row,new LinearLayout.LayoutParams(-1,dp(48)));
+        body.addView(label("Retain the current profile briefly when leaving an assigned app.",13,R.color.hydra_muted,false));
+        TextView value=label("Restoration delay  •  "+AutoProfileSettings.seconds(this)+" s",15,R.color.hydra_on_surface,true);
+        value.setPadding(0,dp(12),0,0);body.addView(value);
+        androidx.appcompat.widget.AppCompatSeekBar slider=new androidx.appcompat.widget.AppCompatSeekBar(this);
+        slider.setMax(AutoProfileSettings.MAX_SECONDS-1);
+        slider.setProgress(AutoProfileSettings.seconds(this)-1);
+        slider.setProgressTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
+        slider.setThumbTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
+        slider.setContentDescription("Restoration delay in seconds");
+        slider.setEnabled(toggle.isChecked());body.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+            @Override public void onProgressChanged(android.widget.SeekBar bar,int progress,boolean fromUser){
+                value.setText("Restoration delay  •  "+(progress+1)+" s");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar bar){}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar){}
+        });
+        toggle.setOnCheckedChangeListener((v,enabled)->slider.setEnabled(enabled));
+        body.addView(label("Assigned apps switch immediately. Screen-off and stopping automatic profiles bypass the delay.",13,R.color.hydra_muted,false));
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Normal restoration")
+                .setView(body).setNegativeButton("Cancel",(d,w)->showAppProfiles())
+                .setPositiveButton("Apply",(d,w)->{
+                    if(!AutoProfileSettings.save(this,toggle.isChecked(),slider.getProgress()+1))
+                        Toast.makeText(this,"Could not save restoration settings",Toast.LENGTH_LONG).show();
+                    showAppProfiles();
+                }).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
     }
 
     private void startAutomaticProfiles() {

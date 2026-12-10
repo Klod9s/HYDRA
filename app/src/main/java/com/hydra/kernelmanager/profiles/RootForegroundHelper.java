@@ -70,6 +70,10 @@ public final class RootForegroundHelper {
                     String line;
                     while((line=AutoProfileConfig.line(input))!=null){
                         if("STOP".equals(line)){helper.main.post(()->helper.engine.stop());continue;}
+                        if(line.startsWith("DELAY ")){
+                            int seconds=RestorationGrace.parseCommand(line);
+                            helper.main.post(()->helper.engine.setRestorationDelay(seconds));continue;
+                        }
                         AutoProfileConfig cfg=AutoProfileConfig.read(input,line,device);
                         helper.main.post(()->helper.engine.configure(cfg));
                     }

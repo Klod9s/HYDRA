@@ -68,6 +68,8 @@ public final class AutoProfilePlan {
         return create(all,assignments,fallback.id,device,ownPackage);
     }
 
+    public boolean isAssigned(String pkg) {return pkg!=null && effective.containsKey(pkg);}
+
     public TuningProfile forPackage(String pkg) {
         TuningProfile profile=pkg==null?null:effective.get(pkg);
         return profile==null?fallback:profile;

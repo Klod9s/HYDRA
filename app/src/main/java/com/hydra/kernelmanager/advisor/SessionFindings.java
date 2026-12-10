@@ -260,9 +260,8 @@ public final class SessionFindings {
                             names+" stayed at or below 50% usage with valid clocks during at least 90% of stable gameplay. "
                                     +"HYDRA must check every core in the shared frequency policy before suggesting a lower maximum."));
                 }else if(observed>0){
-                    out.add(new Finding(Kind.CPU_EVIDENCE_LIMITED,"No clear CPU tuning opportunity",
-                            "Recorded CPU clocks and utilization did not establish sustained low-load headroom. "
-                                    +"Stable FPS alone does not justify changing a CPU limit."));
+                    out.add(new Finding(Kind.CPU_EVIDENCE_LIMITED,"CPU workload needs closer evaluation",
+                            "The older low-load indicator was not met. Advisor also evaluates paired utilization and clock demand before suggesting a trial."));
                 }else{
                     out.add(new Finding(Kind.CPU_EVIDENCE_LIMITED,"CPU telemetry incomplete",
                             "Record with per-core CPU usage and frequency enabled to evaluate CPU tuning."));

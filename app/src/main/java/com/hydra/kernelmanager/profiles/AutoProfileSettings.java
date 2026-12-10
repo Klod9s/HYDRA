@@ -36,6 +36,15 @@ public final class AutoProfileSettings {
         return preferences(context).edit().putBoolean("priority_enabled",p.enabled)
                 .putString("priority_order",String.join(",",p.order)).commit();
     }
+    /** Commit the priority and its activation delay as one coherent configuration. */
+    public static boolean savePriorityAndDelay(Context context,boolean priorityEnabled,java.util.List<String> order,
+            boolean delayEnabled,int seconds){
+        if(seconds<1||seconds>MAX_SECONDS)return false;
+        ProfilePriority p=new ProfilePriority(priorityEnabled,order);
+        return preferences(context).edit().putBoolean("priority_enabled",p.enabled)
+                .putString("priority_order",String.join(",",p.order))
+                .putBoolean("delay_enabled",delayEnabled).putInt("delay_seconds",seconds).commit();
+    }
     public static boolean save(Context context,boolean enabled,int seconds){
         if(seconds<1 || seconds>MAX_SECONDS)return false;
         return preferences(context).edit().putBoolean("delay_enabled",enabled).putInt("delay_seconds",seconds).commit();

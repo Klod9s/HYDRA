@@ -29,7 +29,7 @@ final class RootAutoProfileEngine {
     private final Runnable baselineRetry=this::retryBaseline;
     private final Runnable baselineTimeout=()->{
         main.removeCallbacks(baselineRetry);
-        if(finished || awaitingPlan==null)return;
+        if(awaitingPlan==null)return;
         Log.w("HydraRootProfiles","Baseline ACK missing after "+baselineSends+" sends; elapsedMs="+baselineElapsed());
         awaitingPlan=null;awaitingConfig=null;inFlight=false;fail("Session baseline acknowledgment timed out");
     };

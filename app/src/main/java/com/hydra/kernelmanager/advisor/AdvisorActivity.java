@@ -462,10 +462,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                 showSkipped(recommendation);
                 return;
             }
-            final List<SessionRecommendations.Trial> ordered=recommendation.displayTrials();
+            final List<SessionRecommendations.Trial> ordered=new ArrayList<>();
             description(result,advisorObjective==SessionRecommendations.Objective.BATTERY?"Battery: stronger reductions based on recorded workload.":advisorObjective==SessionRecommendations.Objective.BALANCED?"Balanced: retain extra clock headroom for demanding scenes.":"Performance: raise limits only where supported by measured pressure.");
-            description(result,recommendation.trials.size()+" eligible "+(recommendation.trials.size()==1?"recommendation":"recommendations")+
-                    " · Select the adjustments you want in your profile.");
             String caveat=SessionRecommendations.powerCaveat(stats);
             if(!caveat.isEmpty())description(result,caveat);
             final List<SessionRecommendations.Trial> selected=new ArrayList<>();
@@ -491,33 +489,34 @@ public final class AdvisorActivity extends AppCompatActivity {
                 });
             }
             HardwareSnapshot.Page previousPage=null;
-            for(int i=0;i<ordered.size();i++){
-                SessionRecommendations.Trial trial=ordered.get(i);
-                HardwareSnapshot.Page page=TuningProfile.page(trial.key);
+            for(List<SessionRecommendations.Trial> group:recommendation.displayGroups()){
+                SessionRecommendations.Trial explanation=group.get(0);
+                HardwareSnapshot.Page page=TuningProfile.page(explanation.key);
                 if(page!=previousPage){
                     TextView heading=text(page==HardwareSnapshot.Page.CPU?"CPU":"GPU",16,R.color.hydra_on_surface,true);
                     heading.setPadding(0,dp(14),0,dp(6));result.addView(heading);
                     previousPage=page;
                 }
                 line(result);
-                CheckBox target=new CheckBox(AdvisorActivity.this);
-                target.setText(trial.targetLabel);
-                target.setTextSize(14);
-                target.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
-                target.setTextColor(color(R.color.hydra_on_surface));
-                target.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-                boxes.add(target);result.addView(target);
-                target.setOnCheckedChangeListener((view,checkedValue)->updateSelection.run());
-                description(result,trial.direction==SessionRecommendations.Direction.LOWER?
+                description(result,explanation.direction==SessionRecommendations.Direction.LOWER?
                         "Potential efficiency improvement":"Potential performance improvement");
-                stat(result,"Current maximum",trial.mhz(trial.expected)," MHz");
-                stat(result,"Suggested maximum",trial.mhz(trial.requested)," MHz");
-                description(result,trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
+                for(SessionRecommendations.Trial trial:group){
+                    CheckBox target=new CheckBox(AdvisorActivity.this);
+                    target.setText(trial.targetLabel);
+                    target.setTextSize(14);
+                    target.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+                    target.setTextColor(color(R.color.hydra_on_surface));
+                    target.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+                    ordered.add(trial);boxes.add(target);result.addView(target);
+                    target.setOnCheckedChangeListener((view,checkedValue)->updateSelection.run());
+                    TextView frequency=text(format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"),
+                            14,R.color.hydra_on_surface,false);
+                    frequency.setPadding(dp(32),0,0,dp(8));result.addView(frequency);
+                }
+                description(result,explanation.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
                         "Evidence: strong measured headroom":"Evidence: moderate");
-                description(result,trial.reason);
-                // Risks are common to the hardware group; avoid repeating them for every CPU policy.
-                if(i==ordered.size()-1||TuningProfile.page(ordered.get(i+1).key)!=page)
-                    description(result,trial.risk);
+                description(result,explanation.reason);
+                description(result,explanation.risk);
             }
             result.addView(create);
             if(boxes.size()==1)boxes.get(0).setChecked(true);

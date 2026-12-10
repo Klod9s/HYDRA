@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import org.junit.Test;
+import java.io.IOException;
+import java.util.*;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.root.StandardGpuTransaction.Field.*;
+import static com.hydra.kernelmanager.root.CpuLimitTransaction.Status.*;
+
+public class StandardGpuTransactionTest {
+    private static final String PATH="/sys/class/devfreq/13000000.mali";
+    private static final String REAL="/sys/devices/platform/13000000.mali/devfreq/13000000.mali";
+    private static final String TABLE="200000000 400000000 600000000 800000000";
+    private static String row(String p,String k,String v){return "GPU\t"+p+"\t"+k+"\t"+v+"\n";}
+    private static HardwareSnapshot snapshot(String min,String max,String governor,String driver,String real,String table,boolean writable){
+        String w=writable?"yes":"no";
+        return HardwareSnapshot.parse(row(PATH,"interface","devfreq")+row(PATH,"canonical_path",real)
+                +row(PATH,"driver",driver)+row(PATH,"min_freq",min)+row(PATH,"max_freq",max)
+                +row(PATH,"available_frequencies",table)+row(PATH,"governor",governor)
+                +row(PATH,"available_governors","simple_ondemand performance powersave")
+                +row(PATH,"min_freq_writable",w)+row(PATH,"max_freq_writable",w)+row(PATH,"governor_writable",w));
+    }
+    private static HardwareSnapshot normal(){return snapshot("200000000","800000000","simple_ondemand","mali",REAL,TABLE,true);}
+    private static class Fake implements StandardGpuTransaction.Io{
+        final List<HardwareSnapshot> reads;
+        int discoveries,writes,probes;
+        String path,value;
+        boolean writable=true,accepted=true,failWrite=false;
+        Fake(HardwareSnapshot... reads){this.reads=Arrays.asList(reads);}
+        public HardwareSnapshot discover() throws IOException{
+            if(discoveries>=reads.size())throw new IOException("No further snapshot");
+            return reads.get(discoveries++);
+        }
+        public boolean writable(String path){probes++;return writable;}
+        public boolean write(String path,String value)throws IOException{
+            writes++;this.path=path;this.value=value;
+            if(failWrite)throw new IOException("Unknown write outcome");
+            return accepted;
+        }
+    }
+    @Test public void validatesAndWritesOnlyTheCanonicalTypedLimit(){
+        HardwareSnapshot a=normal(),b=snapshot("200000000","600000000","simple_ondemand","mali",REAL,TABLE,true);
+        Fake io=new Fake(a,a,b);
+        StandardGpuTransaction.Result r=StandardGpuTransaction.run(io,a,MAX,"600000000",false);
+        assertEquals(APPLIED,r.status);assertEquals(1,io.writes);
+        assertEquals(REAL+"/max_freq",io.path);assertEquals("600000000",io.value);
+        assertEquals("800000000",r.original);assertEquals("600000000",r.observed);
+    }
+    @Test public void governorSwitchVerifiesUnchangedCompanionBounds(){
+        HardwareSnapshot a=normal(),b=snapshot("200000000","800000000","performance","mali",REAL,TABLE,true);
+        Fake io=new Fake(a,a,b);
+        assertEquals(APPLIED,StandardGpuTransaction.run(io,a,GOVERNOR,"performance",false).status);
+        assertEquals(REAL+"/governor",io.path);
+        HardwareSnapshot changed=snapshot("400000000","800000000","performance","mali",REAL,TABLE,true);
+        assertEquals(UNCERTAIN,StandardGpuTransaction.run(new Fake(a,a,changed),a,GOVERNOR,"performance",false).status);
+    }
+    @Test public void dryRunAndUnchangedPerformNoWrites(){
+        HardwareSnapshot a=normal();Fake dry=new Fake(a,a),same=new Fake(a);
+        assertEquals(READY,StandardGpuTransaction.run(dry,a,MIN,"400000000",true).status);
+        assertEquals(UNCHANGED,StandardGpuTransaction.run(same,a,MAX,"800000000",false).status);
+        assertEquals(0,dry.writes+same.writes);
+    }
+    @Test public void staleIdentityCompanionOrTableRejectBeforeWriting(){
+        HardwareSnapshot a=normal();
+        for(HardwareSnapshot b:new HardwareSnapshot[]{
+                snapshot("200000000","800000000","simple_ondemand","mali_kbase",REAL,TABLE,true),
+                snapshot("200000000","800000000","simple_ondemand","mali","/sys/devices/platform/14000000.mali/devfreq/14000000.mali",TABLE,true),
+                snapshot("400000000","800000000","simple_ondemand","mali",REAL,TABLE,true),
+                snapshot("200000000","800000000","simple_ondemand","mali",REAL,"200000000 600000000 800000000",true),
+                snapshot("200000000","800000000","simple_ondemand","mali",REAL,TABLE,false)}){
+            Fake io=new Fake(a,b);
+            assertEquals(REJECTED,StandardGpuTransaction.run(io,a,MAX,"600000000",false).status);
+            assertEquals(0,io.writes);
+        }
+    }
+    @Test public void invalidUnitsBoundsAndCommandsAreRejected(){
+        HardwareSnapshot a=normal();
+        for(String requested:new String[]{"0","-1","600000001","900000000","600000000;echo",""}){
+            Fake io=new Fake();
+            assertEquals(REJECTED,StandardGpuTransaction.run(io,a,MAX,requested,false).status);
+            assertEquals(0,io.discoveries);assertEquals(0,io.writes);
+        }
+        HardwareSnapshot odd=snapshot("200000000","800000000","simple_ondemand","mali",REAL,"200000000 666666666 800000000",true);
+        assertFalse(StandardGpuTransaction.choices(odd,MAX).contains("666666666"));
+        HardwareSnapshot zero=snapshot("0","800000000","simple_ondemand","mali",REAL,TABLE,true);
+        assertTrue(StandardGpuTransaction.choices(zero,MAX).isEmpty());
+        HardwareSnapshot small=snapshot("200000","800000","simple_ondemand","mali",REAL,"200000 800000",true);
+        assertTrue(StandardGpuTransaction.choices(small,MIN).isEmpty());
+        assertEquals(REJECTED,StandardGpuTransaction.run(new Fake(),a,GOVERNOR,"performance;echo",false).status);
+    }
+    @Test public void acceptedButUnchangedAndExceptionsAreUncertainNotRetried(){
+        HardwareSnapshot a=normal();Fake clamped=new Fake(a,a,a);
+        assertEquals(UNCERTAIN,StandardGpuTransaction.run(clamped,a,MAX,"600000000",false).status);
+        assertEquals(1,clamped.writes);
+        Fake failed=new Fake(a,a);failed.failWrite=true;
+        assertEquals(UNCERTAIN,StandardGpuTransaction.run(failed,a,MAX,"600000000",false).status);
+        assertEquals(1,failed.writes);
+        Fake rejected=new Fake(a,a,a);rejected.accepted=false;
+        assertEquals(REJECTED,StandardGpuTransaction.run(rejected,a,MAX,"600000000",false).status);
+        assertEquals(1,rejected.writes);
+    }
+    @Test public void unexpectedCompanionChangesNeverTriggerRollback(){
+        HardwareSnapshot a=normal(),b=snapshot("400000000","600000000","simple_ondemand","mali",REAL,TABLE,true);
+        Fake io=new Fake(a,a,b);
+        assertEquals(UNCERTAIN,StandardGpuTransaction.run(io,a,MAX,"600000000",false).status);
+        assertEquals(1,io.writes);
+    }
+    @Test public void ambiguousKgslOrUnwritableDevicesNeverReachWrite(){
+        HardwareSnapshot a=normal();Fake io=new Fake(a);io.writable=false;
+        assertEquals(REJECTED,StandardGpuTransaction.run(io,a,MAX,"600000000",false).status);
+        assertEquals(0,io.writes);
+        HardwareSnapshot kgsl=HardwareSnapshot.parse(row("/sys/class/kgsl/kgsl-3d0/devfreq","min_freq","200000000")
+                +row("/sys/class/kgsl/kgsl-3d0/devfreq","max_freq","800000000")
+                +row("/sys/class/kgsl/kgsl-3d0/devfreq","available_frequencies",TABLE)
+                +row("/sys/class/kgsl/kgsl-3d0/devfreq","max_freq_writable","yes"));
+        assertTrue(StandardGpuTransaction.choices(kgsl,MAX).isEmpty());
+        assertEquals(REJECTED,StandardGpuTransaction.run(new Fake(),kgsl,MAX,"600000000",false).status);
+    }
+}

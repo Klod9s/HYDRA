@@ -118,4 +118,46 @@ public class StandardGpuTransactionTest {
         assertTrue(StandardGpuTransaction.choices(kgsl,MAX).isEmpty());
         assertEquals(REJECTED,StandardGpuTransaction.run(new Fake(),kgsl,MAX,"600000000",false).status);
     }
+
+    @Test public void guardedTransportUsesOnlyCanonicalTypedNodesAndQuotedValues(){
+        HardwareSnapshot a=normal();
+        String command=StandardGpuTransaction.guardedWriteCommand(a,MAX,REAL+"/max_freq","600000000");
+        assertTrue(command.contains("readlink -f '"+PATH+"'"));
+        assertTrue(command.contains("readlink -f '"+REAL+"/max_freq'"));
+        assertTrue(command.contains("test -w '"+REAL+"/max_freq'"));
+        assertTrue(command.endsWith(" > '"+REAL+"/max_freq'"));
+        assertTrue(command.contains("'600000000'"));
+        String governor=StandardGpuTransaction.guardedWriteCommand(a,GOVERNOR,REAL+"/governor","performance");
+        assertTrue(governor.endsWith(" > '"+REAL+"/governor'"));
+        for(String path:new String[]{PATH+"/max_freq",REAL+"/min_freq",REAL+"/../max_freq","/proc/sys/vm/swappiness",null}){
+            try{
+                StandardGpuTransaction.guardedWriteCommand(a,MAX,path,"600000000");
+                fail("Unexpected target accepted: "+path);
+            }catch(IllegalArgumentException expected){}
+        }
+        for(String value:new String[]{"600000000;echo","600000000'","0",null}){
+            try{
+                StandardGpuTransaction.guardedWriteCommand(a,MAX,REAL+"/max_freq",value);
+                fail("Unexpected value accepted: "+value);
+            }catch(IllegalArgumentException expected){}
+        }
+    }
+    @Test public void finalRefreshMustConfirmIdentityAndCompanionState(){
+        HardwareSnapshot a=normal();
+        HardwareSnapshot good=snapshot("200000000","600000000","simple_ondemand","mali",REAL,TABLE,true);
+        assertTrue(StandardGpuTransaction.confirms(a,good,MAX,"600000000"));
+        assertFalse(StandardGpuTransaction.confirms(a,good,MAX,"800000000"));
+        assertFalse(StandardGpuTransaction.confirms(a,snapshot("400000000","600000000","simple_ondemand","mali",REAL,TABLE,true),MAX,"600000000"));
+        assertFalse(StandardGpuTransaction.confirms(a,snapshot("200000000","600000000","simple_ondemand","mali_kbase",REAL,TABLE,true),MAX,"600000000"));
+        assertFalse(StandardGpuTransaction.confirms(a,snapshot("200000000","600000000","performance","mali",REAL,TABLE,true),MAX,"600000000"));
+        assertFalse(StandardGpuTransaction.confirms(a,null,MAX,"600000000"));
+    }
+    @Test public void missingGovernorEvidenceWithholdsAllExperimentalWrites(){
+        HardwareSnapshot a=snapshot("200000000","800000000","Unavailable","mali",REAL,TABLE,true);
+        for(StandardGpuTransaction.Field field:StandardGpuTransaction.Field.values())
+            assertTrue(StandardGpuTransaction.choices(a,field).isEmpty());
+        Fake io=new Fake();
+        assertEquals(REJECTED,StandardGpuTransaction.run(io,a,MAX,"600000000",false).status);
+        assertEquals(0,io.writes);
+    }
 }

@@ -40,6 +40,9 @@ public final class AdvisorActivity extends AppCompatActivity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private OnyxSessionSource onyx;
     private ImportedSessionStore imports;
+    private SessionNames names;
+    private boolean comparing,resumedOnce;
+    private SessionChoice baseline,tuned;
     private LinearLayout content;
     private ScrollView scroll;
     private ImageButton importButton;
@@ -61,6 +64,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         super.onCreate(state);
         onyx=new OnyxSessionSource(this);
         imports=new ImportedSessionStore(this);
+        names=new SessionNames(this);
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         boolean light=(getResources().getConfiguration().uiMode &
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK)!=android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -89,6 +93,11 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
         ViewCompat.requestApplyInsets(root);
         load(true);
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(resumedOnce&&!busy&&!detail)load(true);
+        resumedOnce=true;
     }
     @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -139,7 +148,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private static String message(Exception e){return e.getMessage()==null?"Session operation failed":e.getMessage();}
     private void load(boolean reset){
         if(busy)return;
-        if(reset){offset=0;remote.clear();more=false;}
+        if(reset){offset=0;remote.clear();more=false;baseline=null;tuned=null;}
         final int start=offset;
         begin("Loading session history…");
         worker.execute(()->{
@@ -170,12 +179,23 @@ public final class AdvisorActivity extends AppCompatActivity {
     private void renderHistory(){
         detail=false;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout intro=panel("Performance Advisor");
-        description(intro,"Open an ONYX recording or import a session directly. Session analysis and recommendations will use the same data source.");
+        description(intro,comparing?"Select a baseline recording, then a tuned recording.":"Open a session for analysis or compare two recordings.");
+        if(comparing){
+            description(intro,"Baseline: "+(baseline==null?"Choose session":baseline.title()));
+            description(intro,"Tuned: "+(tuned==null?"Choose session":tuned.title()));
+            MaterialButton compare=button("Compare sessions",this::compareSelected);
+            compare.setEnabled(baseline!=null&&tuned!=null);intro.addView(compare);
+            LinearLayout actions=new LinearLayout(this);
+            actions.addView(button("Clear",()->{baseline=null;tuned=null;renderHistory();}),new LinearLayout.LayoutParams(0,-2,1f));
+            actions.addView(button("Cancel",()->{comparing=false;baseline=null;tuned=null;renderHistory();}),new LinearLayout.LayoutParams(0,-2,1f));
+            intro.addView(actions);
+        }else intro.addView(button("Compare sessions",()->{comparing=true;baseline=null;tuned=null;renderHistory();}));
         LinearLayout shared=panel("ONYX history");description(shared,status());
         if(!error.isEmpty())description(shared,error);
         if(remote.isEmpty() && availability==OnyxSessionSource.Availability.AVAILABLE && error.isEmpty())description(shared,"No saved sessions.");
         for(OnyxSessionSource.Entry e:remote){
-            sessionRow(shared,e.id,date(e.modifiedMs)+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
+            SessionChoice choice=remoteChoice(e);
+            sessionRow(shared,choice,date(e.modifiedMs)+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
         }
         if(more)shared.addView(button("Load more",()->load(false)));
         LinearLayout imported=panel("Imported sessions");
@@ -203,17 +223,105 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(!localError.isEmpty())description(imported,localError);
         if(local.isEmpty())description(imported,"No imported sessions.");
         for(ImportedSessionStore.Entry e:local){
-            sessionRow(imported,e.label,date(e.file.lastModified())+" · "+size(e.file.length())+" · Imported",()->openLocal(e));
+            SessionChoice choice=localChoice(e);
+            sessionRow(imported,choice,date(e.file.lastModified())+" · "+size(e.file.length())+" · Imported",()->openLocal(e));
         }
     }
-    private void sessionRow(LinearLayout parent,String title,String sub,Runnable open){
+    private final class SessionChoice {
+        final String key,sourceName,fallback;
+        final Opener opener;
+        SessionChoice(String key,String sourceName,String fallback,Opener opener){
+            this.key=key;this.sourceName=sourceName;this.fallback=fallback;this.opener=opener;
+        }
+        String title(){return names.title(key,sourceName,fallback);}
+    }
+    private SessionChoice remoteChoice(OnyxSessionSource.Entry e){
+        return new SessionChoice("onyx:"+e.id+":"+e.modifiedMs+":"+e.sizeBytes,e.displayName,e.id,()->onyx.open(e));
+    }
+    private SessionChoice localChoice(ImportedSessionStore.Entry e){
+        return new SessionChoice("import:"+e.file.getName(),e.label,e.label,()->imports.open(e));
+    }
+    private void sessionRow(LinearLayout parent,SessionChoice choice,String sub,Runnable open){
         line(parent);
-        LinearLayout row=column();row.setPadding(dp(2),dp(10),dp(2),dp(10));
-        TextView name=text(title,14,R.color.hydra_on_surface,true);name.setMaxLines(2);row.addView(name);
-        row.addView(text(sub,12,R.color.hydra_muted,false));
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout info=column();info.setPadding(dp(2),dp(10),dp(2),dp(10));
+        TextView name=text(choice.title(),14,R.color.hydra_on_surface,true);name.setMaxLines(2);info.addView(name);
+        info.addView(text(sub,12,R.color.hydra_muted,false));
+        String role=baseline!=null&&baseline.key.equals(choice.key)?"Baseline":tuned!=null&&tuned.key.equals(choice.key)?"Tuned":"";
+        if(comparing&&!role.isEmpty())info.addView(text(role,12,R.color.hydra_on_surface,true));
         android.util.TypedValue selectable=new android.util.TypedValue();
-        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,selectable,true))row.setBackgroundResource(selectable.resourceId);
-        row.setFocusable(true);row.setOnClickListener(v->{if(!busy)open.run();});parent.addView(row);
+        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,selectable,true))info.setBackgroundResource(selectable.resourceId);
+        info.setFocusable(true);info.setOnClickListener(v->{
+            if(busy)return;
+            if(!comparing){open.run();return;}
+            if(baseline!=null&&baseline.key.equals(choice.key)){baseline=tuned;tuned=null;}
+            else if(tuned!=null&&tuned.key.equals(choice.key))tuned=null;
+            else if(baseline==null)baseline=choice;
+            else tuned=choice;
+            renderHistory();
+        });
+        row.addView(info,new LinearLayout.LayoutParams(0,-2,1f));
+        ImageButton rename=new ImageButton(this);
+        rename.setImageResource(R.drawable.ic_rename);
+        rename.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        rename.setContentDescription("Rename "+choice.title());rename.setTooltipText("Rename session in HYDRA");
+        rename.setBackgroundResource(selectable.resourceId);
+        rename.setOnClickListener(v->{if(!busy)renameSession(choice);});
+        row.addView(rename,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        parent.addView(row);
+    }
+    private void renameSession(SessionChoice choice){
+        LinearLayout body=column();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText input=ProfileDialogStyle.nameField(this,choice.title());
+        input.setHint("Session name");input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+        input.setSelectAllOnFocus(true);body.addView(input);
+        description(body,"Only HYDRA's display name changes. Reset to use the source name.");
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Rename session").setView(body)
+                .setNegativeButton("Cancel",null).setNeutralButton("Reset",null).setPositiveButton("Save",null).create();
+        dialog.show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!names.save(choice.key,choice.sourceName,input.getText().toString())){input.setError("Could not save name");return;}
+            dialog.dismiss();renderHistory();
+        });
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+            if(!names.clear(choice.key)){input.setError("Could not reset name");return;}
+            dialog.dismiss();renderHistory();
+        });
+    }
+    private void compareSelected(){
+        final SessionChoice a=baseline,b=tuned;
+        if(a==null||b==null||a.key.equals(b.key))return;
+        begin("Reading baseline and tuned sessions…");
+        worker.execute(()->{
+            try{
+                SessionStatistics first,second;
+                try(InputStream in=a.opener.open()){first=SessionStatistics.read(in);}
+                try(InputStream in=b.opener.open()){second=SessionStatistics.read(in);}
+                post(()->renderComparison(a,b,first,second));
+            }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
+        });
+    }
+    private void renderComparison(SessionChoice a,SessionChoice b,SessionStatistics first,SessionStatistics second){
+        detail=true;content.removeAllViews();scroll.scrollTo(0,0);
+        LinearLayout p=panel("Session comparison");
+        description(p,"Baseline · "+a.title());description(p,"Tuned · "+b.title());
+        description(p,"Recorded values only. Workload comparability and tuning effectiveness are not yet assessed.");
+        comparisonRow(p,"Average FPS",first.session.averageFps,second.session.averageFps," FPS");
+        comparisonRow(p,"1% low",first.onePercentLow,second.onePercentLow," FPS");
+        comparisonRow(p,"Discharge",SessionRecommendations.canEvaluateDischarge(first)?first.averageDischargeWatts:Double.NaN,
+                SessionRecommendations.canEvaluateDischarge(second)?second.averageDischargeWatts:Double.NaN," W");
+        comparisonRow(p,"FPS/W",SessionRecommendations.canEvaluateDischarge(first)?first.fpsPerWatt:Double.NaN,
+                SessionRecommendations.canEvaluateDischarge(second)?second.fpsPerWatt:Double.NaN,"");
+        content.addView(button("Swap baseline and tuned",()->{
+            baseline=b;tuned=a;renderComparison(b,a,second,first);
+        }));
+        content.addView(button("Back to sessions",this::renderHistory));
+    }
+    private void comparisonRow(LinearLayout p,String label,double first,double second,String unit){
+        line(p);p.addView(text(label,13,R.color.hydra_muted,true));
+        LinearLayout row=new LinearLayout(this);
+        summaryMetric(row,"Baseline",first,unit);summaryMetric(row,"Tuned",second,unit);
+        p.addView(row);
     }
     private void pick(){
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -244,8 +352,8 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private interface Opener {InputStream open()throws IOException;}
-    private void openRemote(OnyxSessionSource.Entry e){preview(e.id,"ONYX · Read-only",()->onyx.open(e),null);}
-    private void openLocal(ImportedSessionStore.Entry e){preview(e.label,"Imported · HYDRA",()->imports.open(e),e);}
+    private void openRemote(OnyxSessionSource.Entry e){preview(remoteChoice(e).title(),"ONYX · Read-only",()->onyx.open(e),null);}
+    private void openLocal(ImportedSessionStore.Entry e){preview(localChoice(e).title(),"Imported · HYDRA",()->imports.open(e),e);}
     private void preview(String name,String source,Opener opener,ImportedSessionStore.Entry localEntry){
         begin("Reading session…");
         worker.execute(()->{
@@ -267,7 +375,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             }catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
             p.addView(text(appName,20,R.color.hydra_on_surface,true));
         }else description(p,"Recorded session");
-        description(p,source+" · "+String.format(Locale.US,"%.1f min",s.durationSeconds/60));
+        description(p,name+" · "+source+" · "+String.format(Locale.US,"%.1f min",s.durationSeconds/60));
         LinearLayout summary=new LinearLayout(this);summary.setGravity(Gravity.CENTER_VERTICAL);
         summaryMetric(summary,"Average FPS",s.averageFps,"");
         summaryMetric(summary,"Discharge",SessionRecommendations.canEvaluateDischarge(stats)?stats.averageDischargeWatts:Double.NaN," W");
@@ -750,7 +858,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                     begin("Deleting imported session…");
                     worker.execute(()->{
-                        try{imports.delete(entry);post(()->load(true));}
+                        try{imports.delete(entry);names.clear("import:"+entry.file.getName());post(()->load(true));}
                         catch(Exception e){post(()->{renderHistory();showError(message(e));});}
                     });
                 }).show();

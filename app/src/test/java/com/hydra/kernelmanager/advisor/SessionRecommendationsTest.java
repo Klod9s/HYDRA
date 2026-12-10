@@ -53,24 +53,25 @@ public class SessionRecommendationsTest {
         HardwareSnapshot snapshot=supported();
         SessionRecommendations.Trial trial=SessionRecommendations.assess(stats,LOCAL,snapshot).trial;
         assertNotNull(trial);
-        com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.create("Trial","test | kernel",trial,trial,snapshot);
+        com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.createSelected("Trial","test | kernel",java.util.Collections.singletonList(trial),snapshot);
         assertEquals(1,profile.values.size());
         assertEquals("550000000",profile.values.get(GpuLimitTransaction.PATH+"/max_freq"));
     }
-    @Test public void changedOrMissingTrialCannotBeSaved()throws Exception{
+    @Test public void gpuAlreadyAtTargetCanBeSavedButInvalidBoundsCannot()throws Exception{
         SessionRecommendations.Trial lower=SessionRecommendations.assess(read(META,this::stable),LOCAL,supported()).trial;
-        SessionRecommendations.Trial higher=SessionRecommendations.assess(read(META,this::slow),LOCAL,supported()).trial;
-        assertNotNull(lower);assertNotNull(higher);
-        assertFalse(AdvisorTrialProfile.matches(lower,higher));
-        assertFalse(AdvisorTrialProfile.matches(lower,null));
+        assertNotNull(lower);
+        java.util.List<SessionRecommendations.Trial> selected=java.util.Collections.singletonList(lower);
+        assertEquals("550000000",AdvisorTrialProfile.createSelected("Trial","test | kernel",selected,
+                hardware("400000000","550000000","400000000 550000000 600000000 650000000",true,"550000000")).values.get(lower.key));
         try{
-            AdvisorTrialProfile.create("Trial","test | kernel",lower,lower,
-                    hardware("400000000","550000000","400000000 550000000 600000000 650000000",true,"550000000"));
-            fail("Changed live maximum must reject profile creation");
+            AdvisorTrialProfile.createSelected("Trial","test | kernel",selected,
+                    hardware("600000000","650000000","400000000 550000000 600000000 650000000",true,"650000000"));
+            fail("Target below minimum must reject profile");
         }catch(IllegalArgumentException expected){}
         try{
-            AdvisorTrialProfile.create("Trial","test | kernel",lower,higher,supported());
-            fail("Changed candidate must reject profile creation");
+            AdvisorTrialProfile.createSelected("Trial","test | kernel",selected,
+                    hardware("400000000","600000000","400000000 550000000 600000000 650000000",true,"400000000"));
+            fail("Independent GPU ceiling must reject incompatible target");
         }catch(IllegalArgumentException expected){}
     }
     @Test public void offersHigherStepOnlyForSaturatedSlowPeriodsNearCap()throws Exception{

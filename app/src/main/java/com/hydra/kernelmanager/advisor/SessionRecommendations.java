@@ -65,6 +65,9 @@ public final class SessionRecommendations {
         return false;
     }
     private static boolean covered(SessionStatistics.Metric m){return m!=null&&m.coverage>=.80;}
+    private static String positivePowerMessage(SessionStatistics stats){
+        return String.format(Locale.US,"Sustained positive battery power (%d/%d samples, %.0f s measured). The recording may include charging or incorrect power polarity; the CSV does not contain actual charger state. Check ONYX power readings and record unplugged before tuning.",stats.chargingSamples,stats.session.samples,stats.positivePowerSeconds);
+    }
     public static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware){
         return assess(stats,local,hardware,Objective.BALANCED);
     }
@@ -113,8 +116,9 @@ public final class SessionRecommendations {
         if(local==null||!local.matches(stats.session.metadata))
             return result(Status.NOT_ELIGIBLE,"CPU trials require matching local device, build and kernel metadata.");
         SessionStatistics.Metric thermal=stats.metrics.get("Thermal Status");
-        if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2)||stats.chargingSamples>0)
-            return result(Status.NOT_ELIGIBLE,"CPU trial needs reliable low thermal status and unplugged gameplay.");
+        if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2))
+            return result(Status.NOT_ELIGIBLE,"CPU trial needs reliable low thermal status.");
+        if(stats.sustainedPositivePower)return result(Status.NOT_ELIGIBLE,positivePowerMessage(stats));
         if(!raise&&SessionStatistics.coverage(stats.dischargeSeconds,stats.session.durationSeconds)<.80)
             return result(Status.NOT_ELIGIBLE,"Record valid battery discharge data before an efficiency trial.");
         if(!raise&&stats.findings.stableSeconds<stats.session.durationSeconds*.70)
@@ -206,7 +210,7 @@ public final class SessionRecommendations {
             return result(Status.NOT_ELIGIBLE,"GPU clock readings are missing or incomplete. Record with GPU utilization and GPU frequency enabled, using Root if needed.");
         if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2))
             return result(Status.NOT_ELIGIBLE,"Reliable low thermal-status readings are needed for a frequency trial. No change suggested.");
-        if(stats.chargingSamples>0)return result(Status.NOT_ELIGIBLE,"Charging was detected. Record unplugged for a comparable tuning trial.");
+        if(stats.sustainedPositivePower)return result(Status.NOT_ELIGIBLE,positivePowerMessage(stats));
         if(lower&&SessionStatistics.coverage(stats.dischargeSeconds,stats.session.durationSeconds)<.80)
             return result(Status.NOT_ELIGIBLE,"Record with valid battery discharge readings to evaluate an efficiency trial.");
         SessionFindings evidence=stats.findings;

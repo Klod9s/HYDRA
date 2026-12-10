@@ -16,6 +16,15 @@ public final class ProfileDraft {
     public static Map<String,String> merge(Map<String,String> existing,Map<String,String> changes){
         Map<String,String> out=new LinkedHashMap<>(existing);out.putAll(changes);return out;
     }
+    /** Keep explicit draft values first; offer compatible live values only for omitted keys.
+     * The result is a candidate list, not a saved profile. Selection happens separately. */
+    public static Map<String,String> withCurrentOptions(Map<String,String> draft,Map<String,String> live){
+        Map<String,String> out=new LinkedHashMap<>(draft);
+        for(Map.Entry<String,String> entry:live.entrySet())
+            if(TuningProfile.valid(entry.getKey(),entry.getValue()))
+                out.putIfAbsent(entry.getKey(),entry.getValue());
+        return out;
+    }
     /** Sparse profiles may omit either bound; reject explicitly inverted pairs. */
     public static void validatePairs(Map<String,String> selected){
         for(Map.Entry<String,String> e:selected.entrySet()){

@@ -23,6 +23,7 @@ import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.root.RootController;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.profiles.ProfileStore;
+import com.hydra.kernelmanager.ui.ProfileDialogStyle;
 import com.hydra.kernelmanager.model.DeviceInfo;
 import android.os.Build;
 import com.hydra.kernelmanager.settings.Appearance;
@@ -512,9 +513,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
             final List<SessionRecommendations.Trial> reviewed=Collections.unmodifiableList(new ArrayList<>(trials));
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
-            EditText name=new EditText(AdvisorActivity.this);name.setSingleLine(true);
-            name.setTextColor(color(R.color.hydra_on_surface));name.setHint("Profile name");
-            name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
+            EditText name=ProfileDialogStyle.nameField(AdvisorActivity.this,"");
             String targetName=reviewed.size()==1?reviewed.get(0).targetLabel.split(" \\(",2)[0]:"Combined";
             String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
             name.setText(availableProfileName(base));
@@ -523,19 +522,36 @@ public final class AdvisorActivity extends AppCompatActivity {
             heading.setPadding(0,dp(16),0,dp(6));body.addView(heading);
             for(SessionRecommendations.Trial trial:reviewed){
                 line(body);
-                LinearLayout row=column();row.setPadding(0,dp(9),0,dp(9));
-                row.addView(text(trial.targetLabel,14,R.color.hydra_on_surface,true));
-                row.addView(text(format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"),14,R.color.hydra_muted,false));
+                LinearLayout row=new LinearLayout(AdvisorActivity.this);
+                row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(12),0,dp(12));
+                LinearLayout labels=column();
+                String shortLabel=trial.targetLabel.split(" \\(",2)[0];
+                labels.addView(text(shortLabel,14,R.color.hydra_on_surface,true));
+                if(!shortLabel.equals(trial.targetLabel))
+                    labels.addView(text(trial.targetLabel.substring(shortLabel.length()+2,trial.targetLabel.length()-1),12,R.color.hydra_muted,false));
+                row.addView(labels,new LinearLayout.LayoutParams(0,-2,1f));
+                LinearLayout values=column();values.setGravity(Gravity.END);
+                values.addView(text(format(trial.mhz(trial.requested)," MHz"),15,R.color.hydra_on_surface,true));
+                values.addView(text("from "+format(trial.mhz(trial.expected)," MHz"),12,R.color.hydra_muted,false));
+                row.addView(values,new LinearLayout.LayoutParams(-2,-2));
                 body.addView(row);
             }
             description(body,"Save only. No settings are applied.");
             TextView saveStatus=text("",13,R.color.hydra_muted,false);
             body.addView(saveStatus);
+            body.setFocusableInTouchMode(true);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
+            TextView title=text("Create profile",22,R.color.hydra_on_surface,true);
+            title.setPadding(dp(20),dp(18),dp(20),dp(10));
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setTitle("Create trial profile").setView(reviewScroll).setNegativeButton("Cancel",null)
+                    .setCustomTitle(title).setView(reviewScroll).setNegativeButton("Cancel",null)
                     .setPositiveButton("Save",null).create();
             dialog.show();
+            ProfileDialogStyle.surface(dialog);
+            ProfileDialogStyle.actions(dialog);
+            body.requestFocus();
+            if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                    |android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
                 String title=name.getText().toString().trim();
                 if(title.isEmpty()){name.setError("Enter a profile name");return;}

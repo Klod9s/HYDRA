@@ -1,6 +1,6 @@
 # K10 — Hardware compatibility expansion
 
-Status: K10.1 and K10.2a implemented; K10.2b live read-only discovery and diagnostics implemented. Build and device validation of K10.2b pending. This inventory records candidates, not a supported-device list.
+Status: K10.1 and K10.2a implemented; K10.2b live read-only discovery and diagnostics implemented. K10.2b passed Snapdragon testing and follow-up build; K10.3a.1 transaction foundation implemented, pending build. This inventory records candidates, not a supported-device list.
 
 ## Reference evidence
 
@@ -85,3 +85,13 @@ The existing Hardware diagnostics export now includes [GPU ADAPTER CATALOG] with
 Device verification: collect full diagnostics on current Snapdragon, verify KGSL controls and saved profile behavior unchanged, export the report. On non-Adreno test phones, verify raw interfaces and catalog classification before enabling tuning. The model still supports only preliminary standard-devfreq identification; vendor paths and driver-specific units require separate evidence.
 
 Next: K10.3a standard devfreq manual transaction foundation, gated by real diagnostics and explicit unit/limit semantics.
+
+## K10.3a.1 standard devfreq transaction foundation
+
+Reference: [SmartPack GPUFreq.java](https://github.com/SmartPack/SmartPack-Kernel-Manager/blob/c886fc8eae90e74fcc6784813be28feca5b54080/app/src/main/java/com/smartpack/kernelmanager/utils/kernel/gpu/GPUFreq.java), [Ax Kernel Manager configuration](https://github.com/AxionAOSP/android/blob/lineage-23.2/README.mkdn), and upstream [devfreq.c at 0d19d9e](https://code.googlesource.com/linux/torvalds/linux/+/0d19d9e14687ff6f43d6c4806ace9ff682d7703f/drivers/devfreq/devfreq.c) (min_freq_store/show, max_freq_store/show and governor). No external implementation copied.
+
+Upstream devfreq reads aggregate effective ranges, while stores update user PM QoS requests (min rounded down to kHz, max rounded up; zero max releases the request). Consequently an observed effective limit is not necessarily the original user request, and writing the old effective value is not guaranteed to restore original policy. A successful read-back also does not establish ownership. Do not reuse KGSL restore semantics blindly.
+
+`StandardGpuTransaction` is a separate pure Java foundation for min/max/governor operations with a fresh-discovery transport contract. It accepts only an unambiguous standard Devfreq candidate, checks identity, both bounds, frequency table and governor choices before writing, uses a typed node on the canonical endpoint, and verifies the resulting value and companions. Only exact kHz-aligned listed frequency steps are offered initially. Ambiguous identity, stale state, non-table or zero/unlimited bounds, unavailable access, or unsupported choices reject. An uncertain result never triggers retry or rollback. Eight new simulated transport tests exercise this behavior.
+
+No production root transport, UI write controls, profile keys or Advisor integration yet. K10.3a.2 must validate the real driver ABI and safe restore/reset semantics with non-KGSL diagnostics before enabling the controls. Keep generic devices read-only until then. KGSL remains unchanged. A reversible governor path can be considered separately from frequency request restoration. Device-level testing is required even when unit tests pass.

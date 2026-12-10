@@ -654,7 +654,7 @@ public final class MainActivity extends AppCompatActivity {
         restoreFab.setContentDescription("Restore changed settings ("+restores+")");
         applyFab.setTooltipText(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
         restoreFab.setTooltipText("Restore changed settings ("+restores+")");
-        applyFab.setEnabled(editing?profileDraft!=null:ready && !pending.isEmpty());
+        applyFab.setEnabled(editing?profileDraft!=null && (state==null||!state.busy):ready && !pending.isEmpty());
         restoreFab.setEnabled(ready && restores>0);
         applyFab.setAlpha(applyFab.isEnabled()?1f:0.52f);
         restoreFab.setAlpha(restoreFab.isEnabled()?1f:0.52f);
@@ -994,16 +994,56 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showApplyReview() {
         if(editingProfile!=null){
-            TuningProfile original=editingProfile;
-            showProfileEditor(original,profileDraft.values(),true,()->{
-                endProfileEditor();selectNavigation(HOME);showProfiles();
-            });
+            reviewProfileDraftWithCurrentSettings();
             return;
         }
         HardwareSnapshot snapshot=currentSnapshot();
         if (snapshot!=null) showBatchReview(snapshot,rootController.stagedItems(),false);
     }
 
+
+    /** Explicit save action: capture supported current values without overriding
+     * the saved/edited draft. Additional settings remain unchecked by default. */
+    private void reviewProfileDraftWithCurrentSettings(){
+        if(editingProfile==null||profileDraft==null)return;
+        final TuningProfile original=editingProfile;
+        final ProfileDraft draft=profileDraft;
+        final Map<String,String> selectedValues=draft.values();
+        final java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.of(
+                HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.GPU,HardwareSnapshot.Page.CPUSET,
+                HardwareSnapshot.Page.UCLAMP,HardwareSnapshot.Page.GOVERNOR,HardwareSnapshot.Page.MEMORY,
+                HardwareSnapshot.Page.STORAGE);
+        if(!rootController.prepareProfilePages(pages,fresh->{
+            if(isFinishing()||isDestroyed()||editingProfile!=original||profileDraft!=draft)return;
+            if(!selectedValues.equals(draft.values())){
+                Toast.makeText(this,"Draft changed. Open save again.",Toast.LENGTH_SHORT).show();return;
+            }
+            if(fresh==null||currentSnapshot()!=fresh){
+                offerDraftOnlySave(original,draft);return;
+            }
+            for(HardwareSnapshot.Page page:pages)if(!fresh.loaded(page)){
+                offerDraftOnlySave(original,draft);return;
+            }
+            Map<String,String> candidates=ProfileDraft.withCurrentOptions(selectedValues,ProfilePlanner.capture(fresh,pages));
+            showProfileEditor(original,candidates,selectedValues.keySet(),true,false,()->{
+                endProfileEditor();selectNavigation(HOME);showProfiles();
+            });
+        }))offerDraftOnlySave(original,draft);
+    }
+    private void offerDraftOnlySave(TuningProfile original,ProfileDraft draft){
+        if(isFinishing()||isDestroyed()||editingProfile!=original||profileDraft!=draft)return;
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Current settings unavailable")
+                .setMessage("Save your existing draft only, or retry to include unchanged settings.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Save draft only",(d,w)->{
+                    if(editingProfile!=original||profileDraft!=draft)return;
+                    showProfileEditor(original,draft.values(),true,()->{
+                        endProfileEditor();selectNavigation(HOME);showProfiles();
+                    });
+                }).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+    }
 
     private void showRestoreReview() {
         HardwareSnapshot snapshot=currentSnapshot();
@@ -2389,7 +2429,7 @@ public final class MainActivity extends AppCompatActivity {
         if (saved.isEmpty()) list.addView(label(result.unreadable>0?"No readable profiles":"No profiles yet",14,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
         for (TuningProfile profile:saved) {
-            choice(list,profile.name+"  •  "+profile.values.size()+" settings",false,()->{
+            choice(list,profile.name,false,()->{
                 holder[0].dismiss();
                 showProfileActions(profile);
             });
@@ -3312,11 +3352,17 @@ public final class MainActivity extends AppCompatActivity {
         showProfileEditor(existing,candidates,selectInitially,null);
     }
     private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,boolean selectInitially,Runnable onSaved) {
+        showProfileEditor(existing,candidates,selectInitially?candidates.keySet():java.util.Collections.emptySet(),false,false,onSaved);
+    }
+    private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,java.util.Set<String> initiallySelected,
+            boolean includeCurrentOptions,boolean reviewOnly,Runnable onSaved) {
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(8),dp(20),0);
         android.widget.EditText name=profileNameField(existing==null?"":existing.name);
-        body.addView(name,new LinearLayout.LayoutParams(-1,-2));
-        body.addView(label("Uncheck any setting to exclude it from the saved profile. No live kernel writes.",12,R.color.hydra_muted,false));
+        if(!reviewOnly)body.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(label(reviewOnly?"Uncheck settings to remove them from this profile.":includeCurrentOptions?
+                "Select unchanged settings to save their current values. Unselected settings are left untouched when applying this profile.":
+                "Uncheck any setting to exclude it from the saved profile. No live kernel writes.",12,R.color.hydra_muted,false));
         TextView count=label("",13,R.color.hydra_muted,false);
         count.setPadding(0,dp(8),0,dp(4));
         body.addView(count);
@@ -3325,25 +3371,34 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,candidates.size())*72))));
         List<String> keys=new java.util.ArrayList<>(candidates.keySet());
         List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
+        int initialCount=0;
+        boolean currentHeading=false;
         for (int i=0;i<keys.size();i++) {
             String key=keys.get(i);
+            boolean extra=includeCurrentOptions&&!initiallySelected.contains(key);
+            if(extra&&!currentHeading){
+                TextView heading=label("Current settings · not saved",14,R.color.hydra_on_surface,true);
+                heading.setPadding(0,dp(14),0,dp(6));list.addView(heading);currentHeading=true;
+            }
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
             String previous=existing==null?null:existing.values.get(key);
             String value=formatBatchValue(key,candidates.get(key));
             if(previous!=null && !previous.equals(candidates.get(key)))value=formatBatchValue(key,previous)+" → "+value;
-            else if(existing!=null && previous==null)value+=" · New";
+            else if(existing!=null && previous==null)value+=extra?" · Current":" · New";
             check.setText(batchTitle(key)+"\n"+value);
             check.setTextColor(color(R.color.hydra_on_surface));
             styleMonochromeCheck(check);
             check.setPadding(0,dp(6),0,dp(6));
-            check.setChecked(selectInitially && i<TuningProfile.MAX_SETTINGS);
+            boolean checked=initiallySelected.contains(key)&&initialCount<TuningProfile.MAX_SETTINGS;
+            check.setChecked(checked);
+            if(checked)initialCount++;
             check.setBackground(minimalSelection(check.isChecked()));
             list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
         }
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(existing==null?"New profile":"Update profile")
-                .setView(body).setNegativeButton("Cancel",null)
-                .setNeutralButton("Select / clear",null).setPositiveButton("Save",null).create();
+                .setTitle(reviewOnly?existing.name:existing==null?"New profile":"Update profile")
+                .setView(body).setNegativeButton(reviewOnly?"Close":"Cancel",null)
+                .setNeutralButton("Select / clear",null).setPositiveButton(reviewOnly?"Save changes":"Save",null).create();
         dialog.show();
         minimalDialogSurface(dialog);
         styleDialogActions(dialog);
@@ -3351,7 +3406,8 @@ public final class MainActivity extends AppCompatActivity {
             int n=0;
             for (com.google.android.material.checkbox.MaterialCheckBox c:checks) { if (c.isChecked()) n++; c.setBackground(minimalSelection(c.isChecked())); }
             count.setText(n+" selected / "+TuningProfile.MAX_SETTINGS+" max");
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS
+                    && (!reviewOnly||n!=keys.size()));
         };
         for (com.google.android.material.checkbox.MaterialCheckBox c:checks) c.setOnCheckedChangeListener((v,checked)->update.run());
         dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
@@ -3363,7 +3419,7 @@ public final class MainActivity extends AppCompatActivity {
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             Map<String,String> selectedValues=new java.util.LinkedHashMap<>();
             for (int i=0;i<keys.size();i++) if (checks.get(i).isChecked()) selectedValues.put(keys.get(i),candidates.get(keys.get(i)));
-            String title=name.getText()==null?"":name.getText().toString().trim();
+            String title=reviewOnly?existing.name:name.getText()==null?"":name.getText().toString().trim();
             if (title.isEmpty()) { name.setError("Enter a name"); return; }
             try {
                 ProfileDraft.validatePairs(selectedValues);
@@ -3385,36 +3441,9 @@ public final class MainActivity extends AppCompatActivity {
         update.run();
     }
 
-    /** Review stored intent without requiring root or writing settings. */
+    /** Review and remove saved settings without requiring root or writing settings. */
     private void showSavedProfileReview(TuningProfile profile) {
-        LinearLayout body=vertical();body.setPadding(dp(20),dp(6),dp(20),dp(8));
-        boolean compatible=profile.device.equals(profileDevice());
-        body.addView(label(profile.values.size()+" saved settings"+(compatible?"":" · Different device or kernel"),
-                13,R.color.hydra_muted,false));
-        ScrollView reviewScroll=new ScrollView(this);
-        LinearLayout list=vertical();reviewScroll.addView(list);
-        for(Map.Entry<String,String> entry:profile.values.entrySet()){
-            addChromeDivider(list);
-            LinearLayout row=new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(12),0,dp(12));
-            row.addView(label(batchTitle(entry.getKey()),14,R.color.hydra_on_surface,true),
-                    new LinearLayout.LayoutParams(0,-2,1f));
-            TextView value=label(formatBatchValue(entry.getKey(),entry.getValue()),14,R.color.hydra_on_surface,false);
-            value.setGravity(Gravity.END);value.setMaxWidth(dp(148));
-            row.addView(value,new LinearLayout.LayoutParams(-2,-2));
-            list.addView(row);
-        }
-        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,profile.values.size())*62))));
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(profile.name)
-                .setView(body).setNegativeButton("Close",null).setNeutralButton("Review live changes",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
-        RootController.State state=rootController.state().getValue();
-        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setEnabled(compatible&&state!=null
-                &&state.connected&&!state.busy&&state.snapshot!=null&&!rootController.automaticMode()
-                &&rootController.stagedItems().isEmpty());
-        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
-            dialog.dismiss();reviewProfile(profile,null);
-        });
+        showProfileEditor(profile,profile.values,profile.values.keySet(),false,true,this::showProfiles);
     }
 
     /** Apply all saved values on explicit request; preflight is not a confirmation dialog. */

@@ -593,14 +593,17 @@ public final class AdvisorActivity extends AppCompatActivity {
             final List<SessionRecommendations.Trial> selected=new ArrayList<>();
             final List<CheckBox> boxes=new ArrayList<>();
             final MaterialButton selectAll=button("Select all",()->{});
-            final MaterialButton create=button("Review & create profile",()->{
-                if(!selected.isEmpty())review(new ArrayList<>(selected),advisorObjective);
+            final MaterialButton create=button("Create new profile",()->{
+                if(!selected.isEmpty())review(new ArrayList<>(selected),advisorObjective,null);
+            });
+            final MaterialButton updateProfile=button("Update existing profile",()->{
+                if(!selected.isEmpty())chooseExisting(new ArrayList<>(selected),advisorObjective);
             });
             Runnable updateSelection=()->{
                 selected.clear();
                 for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(ordered.get(i));
-                create.setEnabled(!selected.isEmpty()&&selected.size()<=TuningProfile.MAX_SETTINGS);
-                create.setText(selected.isEmpty()?"Review & create profile":"Review & create profile ("+selected.size()+")");
+                boolean eligible=!selected.isEmpty()&&selected.size()<=TuningProfile.MAX_SETTINGS;
+                create.setEnabled(eligible);updateProfile.setEnabled(eligible);
                 selectAll.setText(selected.size()==boxes.size()?"Deselect all":"Select all");
             };
             if(recommendation.trials.size()>1){
@@ -637,7 +640,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 }
                 description(result,explanation.shortReason());
             }
-            result.addView(create);
+            result.addView(create);result.addView(updateProfile);
             if(boxes.size()==1)boxes.get(0).setChecked(true);
             updateSelection.run();
             boolean lowering=ordered.get(0).direction==SessionRecommendations.Direction.LOWER;
@@ -719,15 +722,39 @@ public final class AdvisorActivity extends AppCompatActivity {
             }
             result.addView(details);
         }
-        void review(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective){
+        void chooseExisting(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective){
+            if(checking||!alive()||trials.isEmpty())return;
+            String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+            List<TuningProfile> compatible=new ArrayList<>();
+            try{
+                for(TuningProfile profile:new ProfileStore(AdvisorActivity.this).list())
+                    if(device.equals(profile.device))compatible.add(profile);
+            }catch(RuntimeException e){
+                Toast.makeText(AdvisorActivity.this,message(e),Toast.LENGTH_LONG).show();return;
+            }
+            if(compatible.isEmpty()){
+                Toast.makeText(AdvisorActivity.this,"No compatible saved profiles. Create a new profile first.",Toast.LENGTH_LONG).show();return;
+            }
+            String[] labels=new String[compatible.size()];
+            for(int i=0;i<labels.length;i++)labels[i]=compatible.get(i).name;
+            androidx.appcompat.app.AlertDialog chooser=new MaterialAlertDialogBuilder(AdvisorActivity.this)
+                    .setTitle("Choose existing profile").setItems(labels,(dialog,index)->review(trials,objective,compatible.get(index)))
+                    .setNegativeButton("Cancel",null).create();
+            chooser.show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
+        }
+        void review(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective,TuningProfile existing){
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
             final List<SessionRecommendations.Trial> reviewed=Collections.unmodifiableList(new ArrayList<>(trials));
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
             EditText name=ProfileDialogStyle.nameField(AdvisorActivity.this,"");
             String targetName=reviewed.size()==1?reviewed.get(0).targetLabel.split(" \\(",2)[0]:"Combined";
             String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
-            name.setText(availableProfileName(base));
-            body.addView(name);
+            if(existing==null){
+                name.setText(availableProfileName(base));body.addView(name);
+            }else{
+                body.addView(text(existing.name,17,R.color.hydra_on_surface,true));
+                description(body,"Only selected settings will be replaced or added. Other settings and app assignments are preserved.");
+            }
             TextView heading=text("Selected settings · "+reviewed.size(),13,R.color.hydra_muted,true);
             heading.setPadding(0,dp(16),0,dp(6));body.addView(heading);
             for(SessionRecommendations.Trial trial:reviewed){
@@ -742,7 +769,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                 row.addView(labels,new LinearLayout.LayoutParams(0,-2,1f));
                 LinearLayout values=column();values.setGravity(Gravity.END);
                 values.addView(text(format(trial.mhz(trial.requested)," MHz"),15,R.color.hydra_on_surface,true));
-                values.addView(text("from "+format(trial.mhz(trial.expected)," MHz"),12,R.color.hydra_muted,false));
+                String previous=existing==null?"from "+format(trial.mhz(trial.expected)," MHz"):
+                        existing.values.containsKey(trial.key)?"Saved: "+format(trial.mhz(Long.parseLong(existing.values.get(trial.key)))," MHz"):
+                                "New setting";
+                values.addView(text(previous,12,R.color.hydra_muted,false));
                 row.addView(values,new LinearLayout.LayoutParams(-2,-2));
                 body.addView(row);
             }
@@ -751,11 +781,11 @@ public final class AdvisorActivity extends AppCompatActivity {
             body.addView(saveStatus);
             body.setFocusableInTouchMode(true);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
-            TextView dialogTitle=text("Create profile",22,R.color.hydra_on_surface,true);
+            TextView dialogTitle=text(existing==null?"Create profile":"Update profile",22,R.color.hydra_on_surface,true);
             dialogTitle.setPadding(dp(20),dp(18),dp(20),dp(10));
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
                     .setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)
-                    .setPositiveButton("Save",null).create();
+                    .setPositiveButton(existing==null?"Save":"Save changes",null).create();
             dialog.show();
             ProfileDialogStyle.surface(dialog);
             ProfileDialogStyle.actions(dialog);
@@ -763,9 +793,9 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                     |android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-                String title=name.getText().toString().trim();
+                String title=existing==null?name.getText().toString().trim():existing.name;
                 if(title.isEmpty()){name.setError("Enter a profile name");return;}
-                save(reviewed,objective,title,dialog,saveStatus);
+                save(reviewed,objective,title,existing,dialog,saveStatus);
             });
         }
         String availableProfileName(String base){
@@ -792,7 +822,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             Toast.makeText(AdvisorActivity.this,reason,Toast.LENGTH_LONG).show();
         }
         void save(List<SessionRecommendations.Trial> reviewed,SessionRecommendations.Objective objective,String title,
-                androidx.appcompat.app.AlertDialog dialog,TextView status){
+                TuningProfile existing,androidx.appcompat.app.AlertDialog dialog,TextView status){
             if(!alive()||checking)return;
             String unavailable=blocker();
             if(unavailable!=null){saveError(dialog,status,unavailable,false);return;}
@@ -822,8 +852,9 @@ public final class AdvisorActivity extends AppCompatActivity {
                             android.util.Log.i("HydraAdvisor","Save-time limit drift: "+item.targetLabel
                                     +" reviewed="+item.expected+" live="+live+" target="+item.requested);
                     }
-                    profile=AdvisorTrialProfile.createSelected(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
-                            reviewed,snapshot);
+                    String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+                    profile=existing==null?AdvisorTrialProfile.createSelected(title,device,reviewed,snapshot):
+                            AdvisorTrialProfile.updateSelected(existing,device,reviewed,snapshot);
                 }catch(RuntimeException e){
                     // Never silently change a reviewed target. Leave the reason
                     // visible in the dialog; closing it permits a fresh selection.
@@ -833,16 +864,19 @@ public final class AdvisorActivity extends AppCompatActivity {
                 }
                 try{
                     ProfileStore store=new ProfileStore(AdvisorActivity.this);
+                    if(existing!=null&&!AdvisorTrialProfile.stillCurrent(existing,store.list())){
+                        saveError(dialog,status,"Profile changed or was deleted. Close and choose it again.",true);return;
+                    }
                     if(!store.save(profile))throw new IllegalStateException("Profile storage commit failed");
                     boolean persisted=false;
                     for(TuningProfile saved:store.list())if(saved.id.equals(profile.id)&&saved.values.equals(profile.values)){
                         persisted=true;break;
                     }
                     if(!persisted)throw new IllegalStateException("Saved profile readback failed");
-                    android.util.Log.i("HydraAdvisor","Profile saved and verified; settings="+profile.values.size());
+                    android.util.Log.i("HydraAdvisor",(existing==null?"Profile saved":"Profile updated")+" and verified; settings="+profile.values.size());
                     setChecking(false);dialog.dismiss();
-                    showResult();description(result,"Saved: "+profile.name+". Open Home → Manage profiles to review and apply it.");
-                    Toast.makeText(AdvisorActivity.this,"Profile saved · "+profile.values.size()+" settings",Toast.LENGTH_SHORT).show();
+                    showResult();description(result,(existing==null?"Saved: ":"Updated: ")+profile.name+". Open Home → Manage profiles to review and apply it.");
+                    Toast.makeText(AdvisorActivity.this,(existing==null?"Profile saved":"Profile updated")+" · "+profile.values.size()+" settings",Toast.LENGTH_SHORT).show();
                 }catch(RuntimeException e){
                     saveError(dialog,status,message(e),false);
                 }

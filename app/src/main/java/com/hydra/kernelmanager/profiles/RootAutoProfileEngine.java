@@ -282,7 +282,7 @@ final class RootAutoProfileEngine {
                     retryCpuDrift(target,"CPU limit overridden after verified write");return;
                 }
                 if(readable && root.hasAutomaticCpusetDrift()){
-                    retryCpuDrift(target,"Cpuset overridden after verified write");return;
+                    retryCpuDrift(target,"Cpuset changed during or after transaction");return;
                 }
                 if(root.canRetryAutomaticCpuStale() && failed!=null && failed.connected && failed.snapshot!=null
                         && staleRetries<MAX_STALE_RETRIES){

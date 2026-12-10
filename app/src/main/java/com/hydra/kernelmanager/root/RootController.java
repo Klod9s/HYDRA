@@ -187,6 +187,11 @@ public final class RootController extends ViewModel {
     // Recover only an already verified write followed by a coherent, permitted
     // replacement mask. Missing nodes, divergent effective masks and uncertain
     // writes must not enter the retry path.
+    static boolean coherentCpusetRefresh(HardwareSnapshot snapshot,String path,String requested,java.util.List<Integer> offered){
+        HardwareSnapshot.Device group=CpusetTransaction.find(snapshot,path);
+        java.util.List<Integer> allowed=CpusetTransaction.allowed(snapshot,group);
+        return offered.equals(allowed) && CpusetTransaction.permits(path,allowed,requested);
+    }
     static boolean recoverableCpusetDrift(HardwareSnapshot snapshot,String key,String requested,String detail){
         if(snapshot==null || key==null || !key.endsWith("/cpus") || detail==null ||
                 !detail.split("\n",2)[0].contains(": APPLIED — ") ||
@@ -272,10 +277,10 @@ public final class RootController extends ViewModel {
                 next=new State(completed.title,detail,false,true,HardwareSnapshot.empty());
             }
             if(automaticMode && completed.connected &&
-                    recoverableCpusetDrift(completed.snapshot,item.key,item.requested,detail)){
+                    (automaticCpusetDrift || recoverableCpusetDrift(completed.snapshot,item.key,item.requested,detail))){
                 automaticCpusetDrift=true;
                 invalidateBatchHistory(item.key);
-                batchLog.append("Verified cpuset drift; replan latest foreground with bounded retries.\n");
+                batchLog.append("Coherent cpuset conflict; replan latest foreground with bounded retries.\n");
             }
             finishBatch(next,false);return;
         }
@@ -1229,16 +1234,18 @@ public final class RootController extends ViewModel {
         java.util.List<Integer> allowed = CpusetTransaction.allowed(snapshot,group);
         if (group == null || !expected.equals(CpusetTransaction.normalize(group.value("cpus")))
                 || !CpusetTransaction.permits(path,allowed,requested)) return false;
+        final boolean automatic=automaticMode && batchRunning;
+        final java.util.function.BooleanSupplier stillCurrent=automatic?automaticBatchCurrent:()->true;
         String prefix = "Cpuset / " + path + ": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed);
+                SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed,automatic,stillCurrent);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpusetWrite",detail);
-                RootSession.Result refreshed = automaticMode && result.status==CpuLimitTransaction.Status.APPLIED
+                RootSession.Result refreshed = automatic && result.status==CpuLimitTransaction.Status.APPLIED
                         ?session.refreshVerifiedAutomaticCpuset(snapshot,path,requested)
                         :session.refresh(snapshot,"CPUSET",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
@@ -1253,6 +1260,11 @@ public final class RootController extends ViewModel {
                     if (d == null || !requested.equals(CpusetTransaction.normalize(d.value("cpus")))
                             || !requested.equals(CpusetTransaction.normalize(d.value("effective_cpus"))))
                         detail += "\nCpuset changed after verification.";
+                }
+                if(automatic && result.retryableCpusetConflict && connected && coherentCpusetRefresh(next,path,requested,allowed)){
+                    automaticCpusetDrift=true;
+                    schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.CPUSET);
+                    detail+="\nCoherent automatic cpuset conflict; fresh replan required.";
                 }
                 if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
                     next = null;

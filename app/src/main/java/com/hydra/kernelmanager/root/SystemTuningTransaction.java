@@ -36,13 +36,20 @@ public final class SystemTuningTransaction {
         public final CpuLimitTransaction.Status status;
         public final String detail, original, requested, observed;
         public final boolean companionChanged;
+        /** Only an automatic cpuset transaction with coherent live evidence sets this. */
+        public final boolean retryableCpusetConflict;
         Result(CpuLimitTransaction.Status status, String detail, String original, String requested, String observed) {
             this(status, detail, original, requested, observed, false);
         }
         Result(CpuLimitTransaction.Status status, String detail, String original, String requested,
                 String observed, boolean companionChanged) {
+            this(status,detail,original,requested,observed,companionChanged,false);
+        }
+        Result(CpuLimitTransaction.Status status,String detail,String original,String requested,String observed,
+                boolean companionChanged,boolean retryableCpusetConflict){
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed; this.companionChanged = companionChanged;
+            this.retryableCpusetConflict=retryableCpusetConflict;
         }
     }
     interface Io extends KernelReadIo {

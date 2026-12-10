@@ -18,7 +18,7 @@ public class CpusetTransactionTest {
     private static final List<Integer> ALL=Arrays.asList(0,1,2,3,4,5,6,7);
     private static class Fake implements CpusetTransaction.Io {
         final Map<String,String> nodes=new HashMap<>();
-        boolean nested, denied, stale, reject, ineffective, lost;
+        boolean nested, denied, stale, reject, ineffective, lost, acceptedUnchanged, changedTopologyAfterWrite;
         int writes;
         Fake() {
             nodes.put(CPU+"/possible","0-7"); nodes.put(CPU+"/online","0-7");
@@ -38,6 +38,8 @@ public class CpusetTransactionTest {
         public boolean write(String path,String mask) throws IOException {
             writes++;
             if (reject) return false;
+            if(acceptedUnchanged)return true;
+            if(changedTopologyAfterWrite)nodes.put(CPU+"/online","0-6");
             nodes.put(path,mask);
             if (!ineffective) nodes.put(path.substring(0,path.lastIndexOf('/'))+"/effective_cpus",mask);
             if (lost) throw new IOException("Lost response");
@@ -160,5 +162,37 @@ public class CpusetTransactionTest {
         s=HardwareSnapshot.parse(rows.replace(GROUP+"\teffective_cpus\t0-7",GROUP+"\teffective_cpus\t0-6")
                 +"SCHED\t"+GROUP+"\tleaf\tyes\n");
         assertTrue(CpusetTransaction.allowed(s,CpusetTransaction.find(s,GROUP)).isEmpty());
+    }
+
+    private SystemTuningTransaction.Result automatic(Fake f){
+        return CpusetTransaction.run(f,GROUP,"0-7","0-6",ALL,true,()->true);
+    }
+    @Test public void acknowledgedUnchangedMaskIsRetryableOnlyInAutomaticMode(){
+        Fake manual=new Fake();manual.acceptedUnchanged=true;
+        assertEquals(UNCERTAIN,manual.run("0-7","0-6").status);
+        Fake f=new Fake();f.acceptedUnchanged=true;
+        SystemTuningTransaction.Result result=automatic(f);
+        assertEquals(REJECTED,result.status);assertTrue(result.retryableCpusetConflict);
+        assertEquals("0-7",result.observed);assertEquals(1,f.writes);
+    }
+    @Test public void unknownOrIncoherentOutcomeDoesNotBecomeRetryable(){
+        Fake lost=new Fake();lost.lost=true;
+        assertFalse(automatic(lost).retryableCpusetConflict);
+        Fake ineffective=new Fake();ineffective.ineffective=true;
+        assertFalse(automatic(ineffective).retryableCpusetConflict);
+        Fake topology=new Fake();topology.changedTopologyAfterWrite=true;
+        assertFalse(automatic(topology).retryableCpusetConflict);
+        Fake rejected=new Fake();rejected.reject=true;
+        assertFalse(automatic(rejected).retryableCpusetConflict);
+    }
+    @Test public void coherentStaleMaskRequiresReplanWithoutWriting(){
+        Fake f=new Fake();f.nodes.put(GROUP+"/cpus","0-5");f.nodes.put(GROUP+"/effective_cpus","0-5");
+        SystemTuningTransaction.Result result=automatic(f);
+        assertEquals(REJECTED,result.status);assertTrue(result.retryableCpusetConflict);assertEquals(0,f.writes);
+    }
+    @Test public void obsoleteForegroundCannotStartCpusetWrite(){
+        Fake f=new Fake();
+        SystemTuningTransaction.Result result=CpusetTransaction.run(f,GROUP,"0-7","0-6",ALL,true,()->false);
+        assertEquals(REJECTED,result.status);assertTrue(result.retryableCpusetConflict);assertEquals(0,f.writes);
     }
 }

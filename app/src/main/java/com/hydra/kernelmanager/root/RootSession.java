@@ -535,6 +535,10 @@ public final class RootSession implements AutoCloseable {
 
     public synchronized SystemTuningTransaction.Result applyCpuset(String path, String expected, String requested,
             java.util.List<Integer> allowed) {
+        return applyCpuset(path,expected,requested,allowed,false,()->true);
+    }
+    synchronized SystemTuningTransaction.Result applyCpuset(String path,String expected,String requested,
+            java.util.List<Integer> allowed,boolean automatic,java.util.function.BooleanSupplier stillCurrent){
         if (!CpusetTransaction.supported(path) || !CpusetTransaction.validMask(expected)
                 || !CpusetTransaction.permits(path,allowed,requested))
             return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
@@ -577,11 +581,11 @@ public final class RootSession implements AutoCloseable {
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
             }
-        },path,expected,requested,allowed);
+        },path,expected,requested,allowed,automatic,stillCurrent);
         trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed);
         return new SystemTuningTransaction.Result(result.status,result.detail+trace,
-                result.original,result.requested,result.observed,result.companionChanged);
+                result.original,result.requested,result.observed,result.companionChanged,result.retryableCpusetConflict);
     }
 
     public synchronized SystemTuningTransaction.Result applyUclamp(String path,UclampTransaction.Setting setting,

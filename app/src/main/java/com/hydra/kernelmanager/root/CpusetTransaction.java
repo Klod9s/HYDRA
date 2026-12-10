@@ -94,34 +94,53 @@ public final class CpusetTransaction {
                     && parent.equals(other.parent) && parentEffective.equals(other.parentEffective);
         }
         boolean ready(String expected,String path,String requested,List<Integer> offered) {
-            return expected.equals(current) && current.equals(effective)
+            return expected.equals(current) && coherent(path,requested,offered);
+        }
+        boolean coherent(String path,String requested,List<Integer> offered){
+            return current.equals(effective)
                     && !current.isEmpty() && allowed.equals(offered)
                     && permits(path,allowed,current)
                     && permits(path,allowed,requested);
         }
     }
     static SystemTuningTransaction.Result run(Io io,String path,String expected,String requested,List<Integer> offered) {
+        return run(io,path,expected,requested,offered,false,()->true);
+    }
+    static SystemTuningTransaction.Result run(Io io,String path,String expected,String requested,List<Integer> offered,
+            boolean automatic,java.util.function.BooleanSupplier stillCurrent){
         if (!supported(path) || !validMask(expected) || !permits(path,offered,requested))
             return result(CpuLimitTransaction.Status.REJECTED,"Invalid cpuset request.",null,requested,null);
         String original = null;
         boolean attempted = false;
         try {
             Live first = new Live(io,path); original = first.current;
+            if(automatic && !expected.equals(first.current) && first.coherent(path,requested,offered)
+                    && io.leaf(path) && io.writable(path+"/cpus"))
+                return conflict("Cpuset changed before write; fresh review required.",original,requested,first.current);
             if (!first.ready(expected,path,requested,offered) || !io.leaf(path) || !io.writable(path+"/cpus"))
                 return result(CpuLimitTransaction.Status.REJECTED,"Current mask, topology, leaf or node access changed. Rescan.",original,requested,original,
                         !first.current.equals(first.effective));
             if (expected.equals(requested))
                 return result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
             Live fresh = new Live(io,path);
+            if(automatic && first.matches(fresh) && fresh.coherent(path,requested,offered)
+                    && !expected.equals(fresh.current) && io.leaf(path))
+                return conflict("Cpuset changed during validation; fresh review required.",original,requested,fresh.current);
             if (!first.matches(fresh) || !fresh.ready(expected,path,requested,offered) || !io.leaf(path))
                 return result(CpuLimitTransaction.Status.REJECTED,"Cpuset state changed during validation.",original,requested,fresh.current,
                         !first.matches(fresh) || !fresh.current.equals(fresh.effective));
+            if(automatic && !stillCurrent.getAsBoolean())
+                return conflict("Foreground changed before cpuset write; obsolete target cancelled.",original,requested,fresh.current);
             attempted = true;
             boolean written = io.write(path+"/cpus",requested);
             Live after = new Live(io,path);
             boolean stable = fresh.matches(after) && io.leaf(path);
             if (written && stable && requested.equals(after.current) && requested.equals(after.effective))
                 return result(CpuLimitTransaction.Status.APPLIED,"Configured and effective masks verified.",original,requested,after.current);
+            // An acknowledged write plus stable topology and matching configured/effective
+            // masks is a known conflict, not a lost reply or unknown state. Never report APPLIED.
+            if(automatic && written && stable && after.coherent(path,requested,offered))
+                return conflict("Cpuset write accepted; coherent read-back differs from request.",original,requested,after.current);
             if (!written && stable && original.equals(after.current) && original.equals(after.effective))
                 return result(CpuLimitTransaction.Status.REJECTED,"Kernel rejected cpuset change.",original,requested,after.current);
             return result(CpuLimitTransaction.Status.UNCERTAIN,"Cpuset outcome differs from request. Rescan; no retry.",original,requested,after.current);
@@ -129,6 +148,9 @@ public final class CpusetTransaction {
             return result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
                     attempted ? "Cpuset outcome unknown. Rescan." : "Unable to validate cpuset.",original,requested,null);
         }
+    }
+    private static SystemTuningTransaction.Result conflict(String detail,String original,String requested,String observed){
+        return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,detail,original,requested,observed,false,true);
     }
     private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
             String original,String requested,String observed) {

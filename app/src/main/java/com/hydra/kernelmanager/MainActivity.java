@@ -29,7 +29,6 @@ import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
-import android.view.Menu;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -57,8 +56,6 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.navigation.NavigationBarView;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.hydra.kernelmanager.model.DeviceInfo;
 import com.hydra.kernelmanager.settings.Appearance;
 
@@ -80,7 +77,8 @@ public final class MainActivity extends AppCompatActivity {
     private ProfileStore profileStore;
     private TuningProfile editingProfile;
     private ProfileDraft profileDraft;
-    private BottomNavigationView navigation;
+    private final TextView[] navLabels=new TextView[5];
+    private final View[] navIndicators=new View[5];
     private static final int SAVE_DIAGNOSTIC = 301, IMPORT_PROFILE=302, EXPORT_PROFILE=303;
     private AppAssignments appAssignments;
     private String pendingProfileExport;
@@ -225,26 +223,16 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout root = vertical();
         root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(20), dp(10), dp(12), dp(8));
-        LinearLayout brand = vertical();
+        header.setGravity(Gravity.CENTER);
+        header.setPadding(0,dp(8),0,dp(8));
         android.widget.ImageView wordmark=new android.widget.ImageView(this);
         wordmark.setImageResource(R.drawable.ic_hydra_wordmark);
-        wordmark.setColorFilter(color(R.color.hydra_on_surface));
-        wordmark.setScaleType(android.widget.ImageView.ScaleType.FIT_START);
+        wordmark.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        wordmark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         wordmark.setContentDescription("HYDRA");
-        brand.addView(wordmark,new LinearLayout.LayoutParams(dp(120),dp(30)));
-        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
-        groupsButton = headerAction(header, "", "Open group navigation", this::showGroupNavigation);
-        groupsButton.setIconResource(R.drawable.ic_groups);
-        groupsButton.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-        groupsButton.setIconSize(dp(22));
-        groupsButton.setIconPadding(0);
-        groupsButton.setGravity(Gravity.CENTER);
-        groupsButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-        groupsButton.setMinWidth(dp(48));
-        groupsButton.setMinimumWidth(dp(48));
-        root.addView(header);
+        header.addView(wordmark,new LinearLayout.LayoutParams(dp(120),dp(32)));
+        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        addChromeDivider(root);
         categoryTabs=new com.google.android.material.tabs.TabLayout(this);
         categoryTabs.setBackgroundColor(color(R.color.hydra_surface));
         categoryTabs.setTabTextColors(color(R.color.hydra_muted),color(R.color.hydra_primary));
@@ -269,6 +257,24 @@ public final class MainActivity extends AppCompatActivity {
         scroll.addView(content);
         android.widget.FrameLayout workspace=new android.widget.FrameLayout(this);
         workspace.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        // Fixed in the workspace, below the category strip, not part of the scroll content.
+        groupsButton=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        groupsButton.setText("");groupsButton.setContentDescription("Jump to group");
+        groupsButton.setTooltipText("Jump to group");
+        groupsButton.setIconResource(R.drawable.ic_groups);
+        groupsButton.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        groupsButton.setIconSize(dp(20));groupsButton.setIconPadding(0);
+        groupsButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        groupsButton.setGravity(Gravity.CENTER);
+        groupsButton.setMinWidth(0);groupsButton.setMinimumWidth(0);
+        groupsButton.setMinHeight(0);groupsButton.setMinimumHeight(0);
+        groupsButton.setInsetTop(0);groupsButton.setInsetBottom(0);groupsButton.setPadding(0,0,0,0);
+        groupsButton.setCornerRadius(dp(6));outlineButton(groupsButton,false);
+        groupsButton.setOnClickListener(v->showGroupNavigation());
+        groupsButton.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams groupParams=new android.widget.FrameLayout.LayoutParams(dp(42),dp(38),Gravity.TOP|Gravity.END);
+        groupParams.setMarginEnd(dp(4));groupParams.topMargin=dp(2);
+        workspace.addView(groupsButton,groupParams);
         floatingActions=new LinearLayout(this);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
         restoreFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
@@ -292,34 +298,28 @@ public final class MainActivity extends AppCompatActivity {
         workspace.addView(floatingActions,floatParams);
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1f));
 
-        BottomNavigationView nav = new BottomNavigationView(this);
-        navigation=nav;
+        addChromeDivider(root);
+        LinearLayout nav=new LinearLayout(this);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
         nav.setBackgroundColor(color(R.color.hydra_surface));
-        ColorStateList tint = ContextCompat.getColorStateList(this, R.color.nav_item);
-        nav.setItemIconTintList(tint);
-        nav.setItemTextColor(tint);
-        nav.setLabelVisibilityMode(NavigationBarView.LABEL_VISIBILITY_LABELED);
-        nav.setItemActiveIndicatorEnabled(!classic);
-        nav.setItemActiveIndicatorColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
-        nav.getMenu().add(Menu.NONE, HOME, 0, "Home").setIcon(R.drawable.ic_home);
-        nav.getMenu().add(Menu.NONE, CPU, 1, "CPU").setIcon(R.drawable.ic_cpu);
-        nav.getMenu().add(Menu.NONE, GPU, 2, "GPU").setIcon(R.drawable.ic_gpu);
-        nav.getMenu().add(Menu.NONE, SYSTEM, 3, "System").setIcon(R.drawable.ic_system);
-        nav.getMenu().add(Menu.NONE, SETTINGS, 4, "Settings").setIcon(R.drawable.ic_settings);
-        root.addView(nav, new LinearLayout.LayoutParams(-1, -2));
-        nav.setOnItemSelectedListener(item -> {
-            int target=item.getItemId();
-            if(editingProfile!=null && (target==HOME || target==SETTINGS)){
-                confirmExitProfileEditor(()->navigation.setSelectedItemId(target));
-                return false;
-            }
-            if (target==selected && renderedPage==pageKey()) return true;
-            rememberPage();
-            selected=target;
-            openPage();
-            return true;
-        });
-        nav.setSelectedItemId(selected);
+        String[] tabs={"Home","CPU","GPU","System","Settings"};
+        for(int i=0;i<tabs.length;i++){
+            final int target=i+1;
+            LinearLayout item=vertical();item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(2),dp(4),dp(2),dp(4));
+            TextView title=label(tabs[i],12,R.color.hydra_on_surface,true);
+            title.setGravity(Gravity.CENTER);title.setSingleLine(true);
+            item.addView(title,new LinearLayout.LayoutParams(-1,-2));
+            View indicator=new View(this);
+            LinearLayout.LayoutParams indicatorParams=new LinearLayout.LayoutParams(dp(28),dp(2));
+            indicatorParams.topMargin=dp(4);item.addView(indicator,indicatorParams);
+            navLabels[i]=title;navIndicators[i]=indicator;
+            item.setContentDescription(tabs[i]);item.setFocusable(true);
+            item.setOnClickListener(v->selectNavigation(target));
+            nav.addView(item,new LinearLayout.LayoutParams(0,-1,1f));
+        }
+        root.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));
+        refreshNavigationAppearance();
         setContentView(root);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() |
@@ -331,13 +331,40 @@ public final class MainActivity extends AppCompatActivity {
         render();
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){
-                if(editingProfile!=null){confirmExitProfileEditor(()->navigation.setSelectedItemId(HOME));return;}
+                if(editingProfile!=null){confirmExitProfileEditor(()->selectNavigation(HOME));return;}
                 setEnabled(false);getOnBackPressedDispatcher().onBackPressed();setEnabled(true);
             }
         });
         rootController.state().observe(this, this::onRootStateChanged);
         rootController.startAutomatically();
         requestActivePage();
+    }
+
+    private void addChromeDivider(LinearLayout parent){
+        View divider=new View(this);divider.setBackgroundColor(color(R.color.hydra_outline));
+        parent.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
+    }
+
+    private void refreshNavigationAppearance(){
+        for(int i=0;i<navLabels.length;i++){
+            if(navLabels[i]==null)continue;
+            boolean active=selected==i+1;
+            navLabels[i].setTextColor(color(active?R.color.hydra_primary:R.color.hydra_muted));
+            navIndicators[i].setBackgroundColor(active?color(R.color.hydra_primary):android.graphics.Color.TRANSPARENT);
+            ((View)navLabels[i].getParent()).setSelected(active);
+        }
+    }
+
+    private void selectNavigation(int target){
+        if(target<HOME || target>SETTINGS)return;
+        if(editingProfile!=null && (target==HOME || target==SETTINGS)){
+            confirmExitProfileEditor(()->selectNavigation(target));return;
+        }
+        if(target==selected && renderedPage==pageKey())return;
+        rememberPage();
+        selected=target;
+        refreshNavigationAppearance();
+        openPage();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -513,7 +540,7 @@ public final class MainActivity extends AppCompatActivity {
         if(editingProfile!=null){
             LinearLayout banner=panel("Editing · "+editingProfile.name);
             banner.addView(label("Profile draft only. Current kernel settings will not be changed. Apply to review and save.",13,R.color.hydra_muted,false));
-            choice(banner,"Exit editor",false,()->confirmExitProfileEditor(()->navigation.setSelectedItemId(HOME)));
+            choice(banner,"Exit editor",false,()->confirmExitProfileEditor(()->selectNavigation(HOME)));
         }
         switch (selected) {
             case CPU:
@@ -588,8 +615,9 @@ public final class MainActivity extends AppCompatActivity {
     private void updateHeader(RootController.State state) {
         updateCategoryTabs();
         boolean hardware=selected==CPU || selected==GPU || selected==SYSTEM;
-        groupsButton.setVisibility(hardware?View.VISIBLE:View.GONE);
-        groupsButton.setEnabled(!groupAnchors.isEmpty() && state!=null && state.snapshot!=null);
+        boolean canJump=hardware && !groupAnchors.isEmpty() && state!=null && state.snapshot!=null;
+        groupsButton.setVisibility(canJump?View.VISIBLE:View.GONE);
+        groupsButton.setEnabled(canJump);
         boolean ready=state!=null && state.connected && !state.busy && state.snapshot!=null && !rootController.automaticMode();
         List<RootController.BatchItem> pending=rootController.stagedItems();
         boolean editing=editingProfile!=null;
@@ -597,7 +625,8 @@ public final class MainActivity extends AppCompatActivity {
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
         applyFab.setVisibility(!editing && pending.isEmpty()?View.GONE:View.VISIBLE);
         restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
-        content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
+        // Leave a narrow gutter for the edge shortcut, so it cannot intercept tuning controls.
+        content.setPadding(dp(16),dp(8),dp(canJump?48:16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
         applyFab.setContentDescription(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
         restoreFab.setContentDescription("Restore changed settings ("+restores+")");
         applyFab.setTooltipText(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
@@ -944,7 +973,7 @@ public final class MainActivity extends AppCompatActivity {
         if(editingProfile!=null){
             TuningProfile original=editingProfile;
             showProfileEditor(original,profileDraft.values(),true,()->{
-                endProfileEditor();navigation.setSelectedItemId(HOME);showProfiles();
+                endProfileEditor();selectNavigation(HOME);showProfiles();
             });
             return;
         }
@@ -1095,9 +1124,7 @@ public final class MainActivity extends AppCompatActivity {
             row.setPadding(dp(6),dp(6),dp(10),dp(6));
             row.setBackground(minimalSelection(true));
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
-            check.setButtonTintList(new ColorStateList(
-                    new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
-                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            styleMonochromeCheck(check);
             check.setChecked(true);
             check.setContentDescription(name+", "+change+(gpuWarning?", above reported GPU maximum":""));
             row.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -1854,6 +1881,13 @@ public final class MainActivity extends AppCompatActivity {
         if (allowed.isEmpty()) body.addView(label("Read-only or unavailable",13,R.color.hydra_muted,false));
     }
 
+    private void styleMonochromeCheck(com.google.android.material.checkbox.MaterialCheckBox check){
+        check.setButtonTintList(new ColorStateList(new int[][]{
+                new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{color(R.color.hydra_on_surface),color(R.color.hydra_muted)}));
+        check.setButtonIconTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
+    }
+
     private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
         if(allowed.isEmpty())return;
         String pending=pendingValue(path+"/cpus");
@@ -1869,7 +1903,7 @@ public final class MainActivity extends AppCompatActivity {
             if(i%2==0){coreRow=new LinearLayout(this);list.addView(coreRow,new LinearLayout.LayoutParams(-1,-2));}
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
             check.setText("CPU "+cpu);check.setTextColor(color(R.color.hydra_on_surface));
-            check.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+            styleMonochromeCheck(check);
             check.setChecked(original.contains(cpu));check.setMinHeight(dp(48));
             check.setBackground(minimalSelection(check.isChecked()));checks.add(check);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1f);
@@ -2563,9 +2597,7 @@ public final class MainActivity extends AppCompatActivity {
             lp.setMarginStart(dp(10)); lp.setMarginEnd(dp(8));
             addView(labels,lp);
             check=new com.google.android.material.checkbox.MaterialCheckBox(MainActivity.this);
-            check.setButtonTintList(new ColorStateList(new int[][]{
-                    new int[]{android.R.attr.state_checked},new int[]{}},
-                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            styleMonochromeCheck(check);
             check.setClickable(false); check.setFocusable(false);
             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             check.setVisibility(selectable?VISIBLE:GONE);
@@ -2798,11 +2830,11 @@ public final class MainActivity extends AppCompatActivity {
                     LinearLayout row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
                     row.setLayoutParams(new androidx.recyclerview.widget.RecyclerView.LayoutParams(-1,dp(60)));
                     row.setPadding(dp(8),dp(4),dp(8),dp(4));row.setBackground(minimalSelection(false));
-                    TextView title=label("",14,R.color.hydra_on_surface,true);
-                    row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
                     TextView grip=label("≡",26,R.color.hydra_muted,true);grip.setGravity(Gravity.CENTER);
                     grip.setContentDescription("Drag to reorder profile");
-                    row.addView(grip,new LinearLayout.LayoutParams(dp(48),-1));
+                    row.addView(grip,new LinearLayout.LayoutParams(dp(40),-1));
+                    TextView title=label("",14,R.color.hydra_on_surface,true);
+                    row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
                     MaterialButton up=compactIcon(row,R.drawable.ic_dropdown_up,"Move profile up",()->{});
                     MaterialButton down=compactIcon(row,R.drawable.ic_dropdown,"Move profile down",()->{});
                     RankRow holder=new RankRow(row,title,grip,up,down);
@@ -3055,7 +3087,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         editingProfile=profile;profileDraft=new ProfileDraft(profile.values);
         cachedTabs.clear();previousCards=java.util.Collections.emptyMap();cardBindings.clear();
-        cpuPage=0;renderedPage=-1;navigation.setSelectedItemId(CPU);
+        cpuPage=0;renderedPage=-1;selectNavigation(CPU);
         if(selected==CPU && renderedPage!=pageKey())openPage();
     }
     private void endProfileEditor(){
@@ -3228,8 +3260,7 @@ public final class MainActivity extends AppCompatActivity {
             else if(existing!=null && previous==null)value+=" · New";
             check.setText(batchTitle(key)+"\n"+value);
             check.setTextColor(color(R.color.hydra_on_surface));
-            check.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-            check.setButtonIconTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
+            styleMonochromeCheck(check);
             check.setPadding(0,dp(6),0,dp(6));
             check.setChecked(selectInitially && i<TuningProfile.MAX_SETTINGS);
             check.setBackground(minimalSelection(check.isChecked()));

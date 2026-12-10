@@ -15,20 +15,37 @@ public final class DiscoveryCommands {
             "fields CPU \"$p\" related_cpus affected_cpus scaling_driver scaling_governor " +
             "scaling_available_governors scaling_available_frequencies cpuinfo_min_freq cpuinfo_max_freq " +
             "scaling_min_freq scaling_max_freq scaling_cur_freq; done; :";
-    public static final String GPU = HELPERS +
+    private static final String GPU_KGSL = HELPERS +
             "p=/sys/class/kgsl/kgsl-3d0; if [ -d \"$p\" ]; then " +
             "emit GPU \"$p\" interface kgsl; fields GPU \"$p\" gpuclk min_gpuclk max_gpuclk gpu_available_frequencies thermal_pwrlevel max_pwrlevel min_pwrlevel freq_table_mhz throttling temp; " +
             "p=/sys/class/kgsl/kgsl-3d0/devfreq; if [ -d \"$p\" ]; then fields GPU \"$p\" governor available_governors " +
             "available_frequencies min_freq max_freq cur_freq; " +
             "for k in min_freq max_freq governor; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
-            "emit GPU \"$p\" \"$k\"_writable \"$v\"; done; fi; fi; " +
-            "for p in /sys/class/devfreq/*; do [ -d \"$p\" ] || continue; " +
-            "n=\"$(readlink -f \"$p\" 2>/dev/null) $p\"; case \"$n\" in " +
-            "*gpu*|*GPU*|*mali*|*Mali*|*kgsl*|*adreno*|*3d0*) " +
-            "if [ -d /sys/class/kgsl/kgsl-3d0/devfreq ] && " +
-            "[ \"$(readlink -f \"$p\")\" = \"$(readlink -f /sys/class/kgsl/kgsl-3d0/devfreq)\" ]; then continue; fi; " +
-            "emit GPU \"$p\" interface devfreq; fields GPU \"$p\" name governor available_governors " +
-            "available_frequencies min_freq max_freq cur_freq;; esac; done; :";
+            "emit GPU \"$p\" \"$k\"_writable \"$v\"; done; fi; fi; ";
+    // Metadata probes run only on explicit GPU discovery, not the existing KGSL refresh path.
+    private static final String GPU_IDENTITY =
+            "gpu_identity() { gi_path=\"$1\"; gi_real=; gi_driver=; " +
+            "gi_real=$(readlink -f \"$gi_path\" 2>/dev/null) || gi_real=; " +
+            "case \"$gi_real\" in /sys/devices/*/devfreq/*) ;; *) gi_real=;; esac; " +
+            "if [ -L \"$gi_path/device/driver\" ]; then gi_driver=$(readlink -f \"$gi_path/device/driver\" 2>/dev/null); fi; " +
+            "if [ -z \"$gi_driver\" ] && [ -n \"$gi_real\" ]; then gi_parent=${gi_real%/devfreq/*}; " +
+            "if [ -L \"$gi_parent/driver\" ]; then gi_driver=$(readlink -f \"$gi_parent/driver\" 2>/dev/null); fi; fi; " +
+            "case \"$gi_driver\" in /sys/bus/*/drivers/*) gi_driver=${gi_driver##*/};; *) gi_driver=;; esac; }; " +
+            "gpu_meta() { [ -n \"$gi_real\" ] && emit GPU \"$1\" canonical_path \"$gi_real\"; " +
+            "[ -n \"$gi_driver\" ] && emit GPU \"$1\" driver \"$gi_driver\"; :; }; " +
+            "gpu_access() { for ga_node in min_freq max_freq governor; do " +
+            "if [ -w \"$1/$ga_node\" ]; then ga_value=yes; else ga_value=no; fi; " +
+            "emit GPU \"$1\" \"${ga_node}_writable\" \"$ga_value\"; done; }; ";
+    public static final String GPU = GPU_KGSL + GPU_IDENTITY +
+            "kgsl_real=; p=/sys/class/kgsl/kgsl-3d0/devfreq; if [ -d \"$p\" ]; then gpu_identity \"$p\"; kgsl_real=\"$gi_real\"; gpu_meta \"$p\"; fi; " +
+            "gpu_count=0; for p in /sys/class/devfreq/*; do [ -d \"$p\" ] || continue; " +
+            "gpu_count=$((gpu_count+1)); if [ \"$gpu_count\" -gt 128 ]; then " +
+            "emit GPU /sys/class/devfreq scan_status truncated; break; fi; " +
+            "gpu_identity \"$p\"; n=\"$gi_real $p $gi_driver\"; case \"$n\" in " +
+            "*gpu*|*GPU*|*mali*|*Mali*|*kgsl*|*adreno*|*3d0*|*g3d*|*xclipse*|*Xclipse*|*pvr*|*PVR*|*powervr*|*panfrost*|*panthor*|*sgpu*|*kbase*) " +
+            "if [ -n \"$kgsl_real\" ] && [ \"$gi_real\" = \"$kgsl_real\" ]; then continue; fi; " +
+            "emit GPU \"$p\" interface devfreq; gpu_meta \"$p\"; fields GPU \"$p\" name governor available_governors " +
+            "available_frequencies min_freq max_freq cur_freq; gpu_access \"$p\";; esac; done; :";
     private static final String MEMINFO = HELPERS +
             "if meminfo=$(/system/bin/cat /proc/meminfo 2>/dev/null); then printf '%s\\n' \"$meminfo\" | " +
             "while read -r k v unit rest; do case \"$k\" in " +
@@ -202,7 +219,7 @@ public final class DiscoveryCommands {
                         "for p in '"+path+"'; do ")};
             case "WALT": return new String[]{CPU,SCHED_POLICIES};
             case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES};
-            case "GPU": return new String[]{GPU.substring(0,GPU.indexOf("for p in /sys/class/devfreq/*; do "))+":"};
+            case "GPU": return new String[]{GPU_KGSL+":"};
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};
             case "ZRAM": return new String[]{ZRAM+":"};

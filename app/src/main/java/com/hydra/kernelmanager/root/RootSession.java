@@ -158,6 +158,19 @@ public final class RootSession implements AutoCloseable {
         long start=System.nanoTime(), commands=commandCount;
         Result verified=verify(commandMs);
         if (verified.status!=Status.CONNECTED) return verified;
+        if(directRoot() && !directReadDisabled &&
+                (page==HardwareSnapshot.Page.CPU || page==HardwareSnapshot.Page.GOVERNOR)){
+            try{
+                HardwareSnapshot fresh=DirectGovernorDiscovery.scan(DirectGovernorDiscovery.FILES,
+                        page==HardwareSnapshot.Page.GOVERNOR);
+                HardwareSnapshot merged=previous.loadedPage(page,fresh);
+                return new Result(Status.CONNECTED,"Loaded "+page+": "+
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
+                        (commandCount-commands)+" shell requests. Direct discovery",merged);
+            }catch(IOException | RuntimeException ex){
+                android.util.Log.i("HydraPerf","Direct "+page+" discovery fallback: "+ex.getClass().getSimpleName()+" / "+shortOutput(ex.getMessage()));
+            }
+        }
         try {
             java.util.List<String> outputs=new java.util.ArrayList<>();
             int batch=0;
@@ -607,6 +620,15 @@ public final class RootSession implements AutoCloseable {
             }
             @Override public boolean leaf(String group) throws IOException {
                 if (!path.equals(group)) return false;
+                if(directRoot()){
+                    try{
+                        java.io.File dir=new java.io.File(group);
+                        if(dir.canRead() && dir.canExecute())
+                            return DirectGovernorDiscovery.leaf(DirectGovernorDiscovery.FILES,group);
+                    }catch(IOException | RuntimeException ex){
+                        // A failed or ambiguous probe retains the verified shell check.
+                    }
+                }
                 Reply reply = transactionCommand("(d='" + group + "'; [ -r \"$d\" ] && [ -x \"$d\" ] || exit 1; "
                         + "for child in \"$d/\"* \"$d/\".[!.]* \"$d/\"..?*; do "
                         + "[ ! -d \"$child\" ] || exit 1; done; exit 0)");
@@ -662,6 +684,15 @@ public final class RootSession implements AutoCloseable {
             }
             @Override public boolean leaf(String group) throws IOException {
                 if (!path.equals(group)) return false;
+                if(directRoot()){
+                    try{
+                        java.io.File dir=new java.io.File(group);
+                        if(dir.canRead() && dir.canExecute())
+                            return DirectGovernorDiscovery.leaf(DirectGovernorDiscovery.FILES,group);
+                    }catch(IOException | RuntimeException ex){
+                        // A failed or ambiguous probe retains the verified shell check.
+                    }
+                }
                 Reply reply = transactionCommand("(d='" + group + "'; [ -r \"$d\" ] && [ -x \"$d\" ] || exit 1; "
                         + "for child in \"$d/\"* \"$d/\".[!.]* \"$d/\"..?*; do "
                         + "[ ! -d \"$child\" ] || exit 1; done; exit 0)");

@@ -98,6 +98,7 @@ final class DirectGovernorDiscovery {
                 if(kind==Kind.MISSING)continue;
                 if(kind!=Kind.DIRECTORY)throw new IOException("Unexpected schedutil interface");
                 present.add(dir);
+                emit(rows,"SCHED",dir,"interface","schedutil");
                 for(String field:new String[]{"rate_limit_us","up_rate_limit_us","down_rate_limit_us"}){
                     readField(source,rows,"SCHED",dir,field);
                     if(source.kind(dir+"/"+field)==Kind.REGULAR)

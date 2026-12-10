@@ -34,7 +34,8 @@ public final class AdvisorActivity extends AppCompatActivity {
     private ImportedSessionStore imports;
     private LinearLayout content;
     private ScrollView scroll;
-    private MaterialButton importButton,refreshButton;
+    private TextView importButton;
+    private MaterialButton refreshButton;
     private boolean busy;
     private boolean detail;
     private int offset;
@@ -168,8 +169,22 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         if(more)shared.addView(button("Load more",()->load(false)));
         LinearLayout imported=panel("Imported sessions");
+        TextView importedTitle=(TextView)imported.getChildAt(0);
+        imported.removeView(importedTitle);
+        LinearLayout importedHeader=new LinearLayout(this);
+        importedHeader.setGravity(Gravity.CENTER_VERTICAL);
+        importedHeader.addView(importedTitle,new LinearLayout.LayoutParams(0,-2,1f));
+        importButton=text("Import",12,R.color.hydra_primary,true);
+        importButton.setGravity(Gravity.CENTER);
+        importButton.setMinWidth(dp(52));
+        importButton.setFocusable(true);
+        android.util.TypedValue actionBackground=new android.util.TypedValue();
+        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,actionBackground,true))
+            importButton.setBackgroundResource(actionBackground.resourceId);
+        importButton.setOnClickListener(v->{if(!busy)pick();});
+        importedHeader.addView(importButton,new LinearLayout.LayoutParams(-2,dp(44)));
+        imported.addView(importedHeader,0);
         description(imported,"Stored privately in HYDRA. ONYX history is not changed.");
-        importButton=button("Import session",this::pick);imported.addView(importButton);
         if(!localError.isEmpty())description(imported,localError);
         if(local.isEmpty())description(imported,"No imported sessions.");
         for(ImportedSessionStore.Entry e:local){

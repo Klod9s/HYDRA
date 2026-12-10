@@ -188,6 +188,14 @@ public final class DiscoveryCommands {
             "for dir in /sys/devices/system/cpu/cpufreq/walt /sys/devices/system/cpu/cpufreq/schedutil "+
             "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt /sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil;",
             "for dir in /sys/devices/system/cpu/cpufreq/policy[0-9]*/walt;");
+    private static final String SCHEDUTIL_POLICIES=SCHED_HELPERS+"count=0; " +
+            "for dir in /sys/devices/system/cpu/cpufreq/schedutil /sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil; do " +
+            "[ -d \"$dir\" ] || continue; " +
+            "sched_fields \"$dir\" rate_limit_us up_rate_limit_us down_rate_limit_us; " +
+            "for k in rate_limit_us up_rate_limit_us down_rate_limit_us; do " +
+            "[ -f \"$dir/$k\" ] || continue; if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit SCHED \"$dir\" \"${k}_writable\" \"$v\"; done; " +
+            "count=$((count+1)); [ \"$count\" -lt 65 ] || break; done; :";
     private static final String ADVANCED_POLICIES=SCHED_POLICIES.replace(
             "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt ","");
 
@@ -198,7 +206,7 @@ public final class DiscoveryCommands {
             case GPU: return new String[]{GPU};
             case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
             case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS};
-            case GOVERNOR: return new String[]{CPU,WALT_POLICIES};
+            case GOVERNOR: return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES};
             case ADVANCED: return new String[]{SCHED_GLOBAL,advancedGroupBatch("/dev/cpuset"),advancedGroupBatch("/dev/cpuctl"),
                     groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
                     groupBatch("/sys/fs/cgroup/cpu"),ADVANCED_POLICIES};
@@ -217,8 +225,8 @@ public final class DiscoveryCommands {
                     throw new IllegalArgumentException("Unsupported CPU policy");
                 return new String[]{CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
                         "for p in '"+path+"'; do ")};
-            case "WALT": return new String[]{CPU,SCHED_POLICIES};
-            case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES};
+            case "WALT": return new String[]{CPU,SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES};
+            case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES};
             case "GPU": return new String[]{GPU_KGSL+":"};
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};
@@ -254,6 +262,6 @@ public final class DiscoveryCommands {
         return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
                 groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
                 groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
-                SCHED_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };
+                SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };
     }
 }

@@ -84,6 +84,21 @@ public class CpuRecommendationTest {
             }
         }
     }
+    @Test public void displayOrderGroupsCpuBeforeGpuWithoutDroppingTrials()throws Exception{
+        SessionRecommendations r=SessionRecommendations.assess(allHeadroom("-4"),LOCAL,allHardware(true),BATTERY);
+        assertEquals(3,r.displayTrials().size());
+        assertEquals(ROOT+"0/scaling_max_freq",r.displayTrials().get(0).key);
+        assertEquals(ROOT+"2/scaling_max_freq",r.displayTrials().get(1).key);
+        assertEquals(GpuLimitTransaction.PATH+"/max_freq",r.displayTrials().get(2).key);
+        assertEquals(3,r.trials.size());
+    }
+    @Test public void skippedPolicyIsExplainedEvenWithOtherEligibleRecommendations()throws Exception{
+        SessionRecommendations r=SessionRecommendations.assess(
+                read(this::stable),LOCAL,supported(),BATTERY);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+        assertEquals(1,r.trials.size());
+        assertTrue(r.skipped.stream().anyMatch(s->s.startsWith("CPU policy 2")&&s.contains("core 2")));
+    }
     @Test public void ineligibleGpuDoesNotHideEligibleCpuPolicies()throws Exception{
         SessionRecommendations r=SessionRecommendations.assess(allHeadroom("-4"),LOCAL,allHardware(false),BATTERY);
         assertEquals(2,r.trials.size());

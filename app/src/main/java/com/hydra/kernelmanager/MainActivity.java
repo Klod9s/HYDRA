@@ -319,9 +319,10 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout nav=new LinearLayout(this);
         nav.setGravity(Gravity.CENTER_VERTICAL);
         nav.setBackgroundColor(color(R.color.hydra_surface));
-        String[] tabs={"Home","CPU","GPU","System","Settings"};
+        String[] tabs={"Home","CPU","GPU","System","Advisor","Settings"};
+        int[] targets={HOME,CPU,GPU,SYSTEM,0,SETTINGS};
         for(int i=0;i<tabs.length;i++){
-            final int target=i+1;
+            final int target=targets[i];
             LinearLayout item=vertical();item.setGravity(Gravity.CENTER);
             item.setPadding(dp(2),dp(4),dp(2),dp(4));
             TextView title=label(tabs[i],12,R.color.hydra_on_surface,true);
@@ -330,9 +331,10 @@ public final class MainActivity extends AppCompatActivity {
             View indicator=new View(this);
             LinearLayout.LayoutParams indicatorParams=new LinearLayout.LayoutParams(dp(28),dp(2));
             indicatorParams.topMargin=dp(4);item.addView(indicator,indicatorParams);
-            navLabels[i]=title;navIndicators[i]=indicator;
+            if(target!=0){navLabels[target-1]=title;navIndicators[target-1]=indicator;}
+            else title.setTextColor(color(R.color.hydra_muted));
             item.setContentDescription(tabs[i]);item.setFocusable(true);
-            item.setOnClickListener(v->selectNavigation(target));
+            item.setOnClickListener(v->{if(target==0)openAdvisor();else selectNavigation(target);});
             nav.addView(item,new LinearLayout.LayoutParams(0,-1,1f));
         }
         root.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));
@@ -370,6 +372,11 @@ public final class MainActivity extends AppCompatActivity {
             navIndicators[i].setBackgroundColor(active?color(R.color.hydra_primary):android.graphics.Color.TRANSPARENT);
             ((View)navLabels[i].getParent()).setSelected(active);
         }
+    }
+
+    private void openAdvisor(){
+        if(editingProfile!=null){confirmExitProfileEditor(this::openAdvisor);return;}
+        startActivity(new Intent(this,com.hydra.kernelmanager.advisor.AdvisorActivity.class));
     }
 
     private void selectNavigation(int target){

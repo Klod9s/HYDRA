@@ -79,4 +79,27 @@ public class DirectGovernorDiscoveryTest {
         try{DirectGovernorDiscovery.leaf(f,GROUP);fail("ambiguous listing must fall back");}
         catch(IOException expected){}
     }
+
+    @Test public void readsSchedutilScopesWithoutTouchingCpuOnlyDiscovery()throws IOException{
+        Fake f=device();f.dirs.remove(W);
+        String dir=P+"/schedutil";
+        f.dirs.put(dir,new String[]{"rate_limit_us"});
+        f.nodes.put(P+"/scaling_governor","schedutil");
+        f.nodes.put(P+"/related_cpus","0 1");
+        f.nodes.put(dir+"/rate_limit_us","1000");
+        f.writable.add(dir+"/rate_limit_us");
+        assertTrue(DirectGovernorDiscovery.scan(f,false).scheduling.isEmpty());
+        HardwareSnapshot s=DirectGovernorDiscovery.scan(f,true);
+        com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate c=
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.find(s,dir);
+        assertNotNull(c);assertTrue(c.eligible);assertEquals("1000",c.rate);
+        f.dirs.remove(dir);
+        String shared=ROOT+"/schedutil";
+        f.dirs.put(shared,new String[]{"rate_limit_us"});
+        f.nodes.put(shared+"/rate_limit_us","2500");
+        f.writable.add(shared+"/rate_limit_us");
+        s=DirectGovernorDiscovery.scan(f,true);
+        c=com.hydra.kernelmanager.hardware.SchedutilCatalog.find(s,shared);
+        assertNotNull(c);assertTrue(c.eligible);assertEquals("2500",c.rate);
+    }
 }

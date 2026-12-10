@@ -32,13 +32,6 @@ public final class CpuLimitTransaction {
     }
     interface Io extends KernelReadIo {
         boolean write(String path, long value) throws IOException;
-        default void awaitReadback(long millis) throws IOException {
-            try { Thread.sleep(millis); }
-            catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IOException("Interrupted during effective limit verification",e);
-            }
-        }
     }
     private CpuLimitTransaction() {}
 
@@ -102,32 +95,11 @@ public final class CpuLimitTransaction {
             if (written && actual == requested)
                 return result(Status.APPLIED, automatic && original!=expected?
                         "Write verified; live snapshot refreshed from "+expected+" to "+original+" kHz.":"Write verified.", original, requested, actual);
-            // Manual writes used to stop at the first unchanged read-back.
-            // Permit bounded, read-only verification of an accepted request.
-            // Never rewrite, override an external constraint, or mark a mismatch
-            // as successful. Automatic profiles retain their existing deferred path.
-            if(written && actual==original && !automatic){
-                for(long delay:new long[]{100,250,750}){
-                    io.awaitReadback(delay);
-                    String[] later=io.readMany(target,other);
-                    actual=positive(later[0]);
-                    otherActual=positive(later[1]);
-                    if(otherActual!=otherOriginal)
-                        return result(Status.UNCERTAIN,"Other limit changed during delayed verification; no blind rollback. Rescan.",original,requested,actual);
-                    if(actual==requested)
-                        return result(Status.APPLIED,"Write verified after delayed effective read-back.",original,requested,actual);
-                    if(actual!=original)
-                        return result(Status.UNCERTAIN,"Different effective limit during delayed verification; no blind rollback. Rescan.",original,requested,actual);
-                }
-                return new Result(Status.REJECTED,
-                        "Kernel accepted the write, but the effective limit stayed unchanged after bounded verification. A device constraint or external writer may be active.",
-                        original,requested,actual,false,true,false,-1);
-            }
             if (actual == original)
                 return new Result(Status.REJECTED, written
                         ? "Kernel accepted the write, but effective read-back stayed at the original value."
                         : "Shell rejected the write; original value still verified.", original, requested, actual,false,true,
-                        automatic && written,automatic && written?otherOriginal:-1);
+                        automatic && written,written?otherOriginal:-1);
 
             // A rejected shell write followed by a different value may be an external
             // writer. We have no evidence that our command caused that change.

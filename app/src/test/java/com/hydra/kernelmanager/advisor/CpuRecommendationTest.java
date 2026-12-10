@@ -137,6 +137,9 @@ public class CpuRecommendationTest {
         SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,hardware,BATTERY);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
         assertEquals(1200000L,r.trial.requested);
+        SessionRecommendations balanced=SessionRecommendations.assess(stats,LOCAL,hardware,BALANCED);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,balanced.status);
+        assertEquals(1800000L,balanced.trial.requested);
     }
     @Test public void batteryUsesSharedPolicyAndNativeKhz()throws Exception{
         SessionStatistics s=read(this::stable);

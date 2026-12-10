@@ -80,6 +80,23 @@ public class RootSessionTest {
         }
     }
 
+    @Test public void directWriteAcceptsTypedCpusetAndClampValues(){
+        assertTrue(RootSession.validDirectWriteValue("/dev/cpuset/background/cpus","0-2,4"));
+        assertTrue(RootSession.validDirectWriteValue("/dev/cpuctl/top-app/cpu.uclamp.min","25.00"));
+        assertTrue(RootSession.validDirectWriteValue("/dev/cpuctl/top-app/cpu.uclamp.max","max"));
+        assertTrue(RootSession.validDirectWriteValue("/sys/block/sda/queue/scheduler","mq-deadline"));
+    }
+
+    @Test public void directWriteRejectsUnsafeAndNoncanonicalValues(){
+        assertFalse(RootSession.validDirectWriteValue("/dev/cpuset/background/cpus","4,0-2"));
+        assertFalse(RootSession.validDirectWriteValue("/dev/cpuset/background/cpus","0-2;id"));
+        assertFalse(RootSession.validDirectWriteValue("/dev/cpuctl/top-app/cpu.uclamp.min","101.00"));
+        assertFalse(RootSession.validDirectWriteValue("/dev/cpuctl/top-app/cpu.uclamp.min","max"));
+        assertFalse(RootSession.validDirectWriteValue("/sys/block/sda/queue/read_ahead_kb","25.00"));
+        assertFalse(RootSession.validDirectWriteValue("/sys/block/sda/queue/scheduler","none\nother"));
+        assertFalse(RootSession.validDirectWriteValue("/sys/../etc/other","1"));
+    }
+
     private static final class FakeShell extends Process {
         private static final Pattern MARKER = Pattern.compile("__HYDRA_[a-f0-9]+__:");
         private final PipedInputStream input = new PipedInputStream(8192);

@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.hydra.kernelmanager.R;
+import com.hydra.kernelmanager.settings.Appearance;
+import java.io.*;
+import java.text.DateFormat;
+import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Dedicated on-demand session workspace. Does not connect to root or sample telemetry. */
+public final class AdvisorActivity extends AppCompatActivity {
+    private static final int IMPORT=941;
+    private static final int PAGE=25;
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private OnyxSessionSource onyx;
+    private ImportedSessionStore imports;
+    private LinearLayout content;
+    private ScrollView scroll;
+    private MaterialButton importButton,refreshButton;
+    private boolean busy;
+    private boolean detail;
+    private int offset;
+    private final List<OnyxSessionSource.Entry> remote=new ArrayList<>();
+    private List<ImportedSessionStore.Entry> local=Collections.emptyList();
+    private OnyxSessionSource.Availability availability;
+    private String error="",localError="";
+    private boolean more;
+
+    @Override protected void onCreate(Bundle state){
+        setTheme(R.style.Theme_Hydra_Classic);
+        getDelegate().setLocalNightMode(Appearance.nightMode(this));
+        super.onCreate(state);
+        onyx=new OnyxSessionSource(this);
+        imports=new ImportedSessionStore(this);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
+        boolean light=(getResources().getConfiguration().uiMode &
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK)!=android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightStatusBars(light);
+        WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(light);
+        LinearLayout root=column();root.setBackgroundColor(color(R.color.hydra_surface));
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(8),dp(4),dp(12),dp(4));
+        MaterialButton back=button("Back",()->{if(detail)renderHistory();else finish();});
+        header.addView(back,new LinearLayout.LayoutParams(-2,-2));
+        TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
+        title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        refreshButton=button("Refresh",()->load(true));header.addView(refreshButton);
+        root.addView(header);
+        line(root);
+        scroll=new ScrollView(this);scroll.setFillViewport(true);
+        content=column();content.setPadding(dp(16),dp(12),dp(16),dp(20));
+        scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);
+        ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
+            androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return WindowInsetsCompat.CONSUMED;
+        });
+        getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
+            @Override public void handleOnBackPressed(){if(busy)return;if(detail)renderHistory();else finish();}
+        });
+        load(true);
+    }
+    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private int color(int id){return ContextCompat.getColor(this,id);}
+    private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+    private TextView text(String s,int size,int res,boolean bold){
+        TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color(res));
+        if(bold)t.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+        return t;
+    }
+    private void line(LinearLayout parent){View line=new View(this);line.setBackgroundColor(color(R.color.hydra_outline));parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));}
+    private MaterialButton button(String label,Runnable action){
+        MaterialButton b=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setCornerRadius(dp(6));
+        b.setTextColor(color(R.color.hydra_on_surface));b.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        b.setOnClickListener(v->{if(!busy)action.run();});return b;
+    }
+    private LinearLayout panel(String title){
+        LinearLayout p=column();p.setPadding(dp(12),dp(12),dp(12),dp(12));
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(color(R.color.hydra_card));bg.setCornerRadius(dp(6));bg.setStroke(dp(1),color(R.color.hydra_outline));p.setBackground(bg);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);content.addView(p,lp);
+        p.addView(text(title,16,R.color.hydra_on_surface,true));return p;
+    }
+    private void description(LinearLayout p,String s){
+        TextView t=text(s,13,R.color.hydra_muted,false);t.setPadding(0,dp(5),0,dp(5));p.addView(t);
+    }
+    private String date(long stamp){return DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(stamp));}
+    private String size(long bytes){return String.format(Locale.US,"%.1f KB",bytes/1024.0);}
+    private String status(){
+        if(availability==null)return "ONYX status unavailable";
+        switch(availability){
+            case AVAILABLE:return "ONYX connected";
+            case ONYX_NOT_INSTALLED:return "ONYX not installed · direct import available";
+            case UPDATE_ONYX:return "Update ONYX to access shared sessions";
+            case SIGNATURE_MISMATCH:return "ONYX and HYDRA use different signing keys";
+            default:return "ONYX session permission unavailable";
+        }
+    }
+    private void begin(String message){
+        busy=true;refreshButton.setEnabled(false);if(importButton!=null)importButton.setEnabled(false);
+        content.removeAllViews();content.addView(text(message,15,R.color.hydra_muted,false));
+    }
+    private void post(Runnable action){
+        runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;refreshButton.setEnabled(true);action.run();});
+    }
+    private static String message(Exception e){return e.getMessage()==null?"Session operation failed":e.getMessage();}
+    private void load(boolean reset){
+        if(busy)return;
+        if(reset){offset=0;remote.clear();more=false;}
+        final int start=offset;
+        begin("Loading session history…");
+        worker.execute(()->{
+            OnyxSessionSource.Availability state=null;
+            List<OnyxSessionSource.Entry> page=Collections.emptyList();
+            List<ImportedSessionStore.Entry> saved=Collections.emptyList();
+            String failure="",importFailure="";
+            try{state=onyx.availability();if(state==OnyxSessionSource.Availability.AVAILABLE)page=onyx.page(start,PAGE);}
+            catch(Exception e){failure=message(e);}
+            try{saved=imports.list();}catch(Exception e){importFailure=message(e);}
+            final OnyxSessionSource.Availability a=state;
+            final List<OnyxSessionSource.Entry> entries=page;
+            final List<ImportedSessionStore.Entry> imported=saved;
+            final String problem=failure,localProblem=importFailure;
+            post(()->{
+                availability=a;error=problem;localError=localProblem;local=imported;
+                if(a!=OnyxSessionSource.Availability.AVAILABLE){remote.clear();offset=0;more=false;}
+                else if(problem.isEmpty()){
+                    Set<String> ids=new HashSet<>();for(OnyxSessionSource.Entry e:remote)ids.add(e.id);
+                    for(OnyxSessionSource.Entry e:entries)if(ids.add(e.id))remote.add(e);
+                    offset=start+entries.size();more=entries.size()==PAGE;
+                }
+                renderHistory();
+            });
+        });
+    }
+    private void renderHistory(){
+        detail=false;content.removeAllViews();scroll.scrollTo(0,0);
+        LinearLayout intro=panel("Performance Advisor");
+        description(intro,"Open an ONYX recording or import a session directly. Session analysis and recommendations will use the same data source.");
+        importButton=button("Import session",this::pick);intro.addView(importButton);
+        LinearLayout shared=panel("ONYX history");description(shared,status());
+        if(!error.isEmpty())description(shared,error);
+        if(remote.isEmpty() && availability==OnyxSessionSource.Availability.AVAILABLE && error.isEmpty())description(shared,"No saved sessions.");
+        for(OnyxSessionSource.Entry e:remote){
+            sessionRow(shared,e.id,date(e.modifiedMs)+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
+        }
+        if(more)shared.addView(button("Load more",()->load(false)));
+        LinearLayout imported=panel("Imported sessions");
+        description(imported,"Stored privately in HYDRA. ONYX history is not changed.");
+        if(!localError.isEmpty())description(imported,localError);
+        if(local.isEmpty())description(imported,"No imported sessions.");
+        for(ImportedSessionStore.Entry e:local){
+            sessionRow(imported,e.label,date(e.file.lastModified())+" · "+size(e.file.length())+" · Imported",()->openLocal(e));
+        }
+    }
+    private void sessionRow(LinearLayout parent,String title,String sub,Runnable open){
+        line(parent);
+        LinearLayout row=column();row.setPadding(dp(2),dp(10),dp(2),dp(10));
+        TextView name=text(title,14,R.color.hydra_on_surface,true);name.setMaxLines(2);row.addView(name);
+        row.addView(text(sub,12,R.color.hydra_muted,false));
+        android.util.TypedValue selectable=new android.util.TypedValue();
+        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,selectable,true))row.setBackgroundResource(selectable.resourceId);
+        row.setFocusable(true);row.setOnClickListener(v->{if(!busy)open.run();});parent.addView(row);
+    }
+    private void pick(){
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivityForResult(intent,IMPORT);}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"No document picker available",Toast.LENGTH_LONG).show();}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=IMPORT || result!=RESULT_OK || data==null || data.getData()==null)return;
+        Uri uri=data.getData();begin("Validating and importing session…");
+        worker.execute(()->{
+            try{
+                String name="session.csv";
+                try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
+                    if(c!=null && c.moveToFirst()){
+                        if(!c.isNull(0))name=c.getString(0);
+                        if(!c.isNull(1) && c.getLong(1)>OnyxCsv.MAX_BYTES)throw new IOException("Session exceeds 20 MB");
+                    }
+                }
+                try(InputStream in=getContentResolver().openInputStream(uri)){imports.save(in,name);}
+                post(()->{Toast.makeText(this,"Session imported",Toast.LENGTH_SHORT).show();load(true);});
+            }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
+        });
+    }
+    private interface Opener {InputStream open()throws IOException;}
+    private void openRemote(OnyxSessionSource.Entry e){preview(e.id,"ONYX · Read-only",()->onyx.open(e),null);}
+    private void openLocal(ImportedSessionStore.Entry e){preview(e.label,"Imported · HYDRA",()->imports.open(e),e);}
+    private void preview(String name,String source,Opener opener,ImportedSessionStore.Entry localEntry){
+        begin("Reading session…");
+        worker.execute(()->{
+            try(InputStream in=opener.open()){
+                OnyxCsv.Summary summary=OnyxCsv.read(in,null);
+                post(()->renderPreview(name,source,summary,localEntry));
+            }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
+        });
+    }
+    private void renderPreview(String name,String source,OnyxCsv.Summary s,ImportedSessionStore.Entry localEntry){
+        detail=true;content.removeAllViews();scroll.scrollTo(0,0);
+        LinearLayout p=panel("Session overview");description(p,source);description(p,name);
+        for(String key:new String[]{"Device","Android","Mode","Meta SoC","Meta Kernel","Meta Build fingerprint"}){
+            String value=s.metadata.get(key);if(value!=null && !value.isEmpty())description(p,key.replace("Meta ","")+": "+value);
+        }
+        if(!s.mainApp.isEmpty())description(p,"Most sampled app: "+s.mainApp);
+        LinearLayout readings=panel("Recorded data");
+        description(readings,String.format(Locale.US,"Duration: %.1f min",s.durationSeconds/60));
+        description(readings,"Samples: "+s.samples);
+        description(readings,"Sample average FPS: "+(Double.isFinite(s.averageFps)?String.format(Locale.US,"%.1f (%d samples)",s.averageFps,s.fpsSamples):"Unavailable"));
+        if(s.invalidRows>0)description(readings,"Skipped invalid rows: "+s.invalidRows);
+        description(readings,"Preview only. Detailed analysis and recommendations are not enabled yet.");
+        content.addView(button("Back to sessions",this::renderHistory));
+        if(localEntry!=null)content.addView(button("Delete imported session",()->confirmDelete(localEntry)));
+    }
+    private void confirmDelete(ImportedSessionStore.Entry entry){
+        new MaterialAlertDialogBuilder(this).setTitle("Delete imported session?")
+                .setMessage("Only this HYDRA copy will be deleted. ONYX and the original CSV remain untouched.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
+                    begin("Deleting imported session…");
+                    worker.execute(()->{
+                        try{imports.delete(entry);post(()->load(true));}
+                        catch(Exception e){post(()->{renderHistory();showError(message(e));});}
+                    });
+                }).show();
+    }
+    private void showError(String error){new MaterialAlertDialogBuilder(this).setTitle("Session unavailable").setMessage(error).setPositiveButton("OK",null).show();}
+}

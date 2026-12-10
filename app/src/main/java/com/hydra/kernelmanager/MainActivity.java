@@ -17,6 +17,7 @@ import com.hydra.kernelmanager.root.CpuGovernorTransaction;
 import com.hydra.kernelmanager.root.CpuRestoreHistory;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.GpuGovernorTransaction;
+import com.hydra.kernelmanager.root.StandardGpuTransaction;
 import com.hydra.kernelmanager.root.GpuRestoreHistory;
 import com.hydra.kernelmanager.root.SystemTuningTransaction;
 import com.hydra.kernelmanager.root.SystemRestoreHistory;
@@ -644,7 +645,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private static boolean isWriteDetail(String detail) {
         if (detail==null) return false;
-        for (String prefix:new String[]{"CPU policy","GPU KGSL / ","Memory / ","Storage / ",
+        for (String prefix:new String[]{"CPU policy","GPU KGSL / ","GPU Devfreq / ","Memory / ","Storage / ",
                 "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Batch / "})
             if (detail.startsWith(prefix)) return true;
         return false;
@@ -1593,7 +1594,14 @@ public final class MainActivity extends AppCompatActivity {
                 else devfreq = d;
             }
             String title=kgsl!=null?"GPU / Qualcomm KGSL":"GPU / "+basename(group.getKey());
-            List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
+            HardwareSnapshot gpuSnapshot=rootController.state().getValue().snapshot;
+            List<Object> signature=cardSignature(gpuSnapshot,list);
+            if(kgsl==null){
+                // Generic selection depends on every discovered GPU, not just this card.
+                signature.add(gpuSnapshot==null?null:gpuSnapshot.gpu);
+                signature.add(editingProfile!=null);
+                signature.add(rootController.automaticMode());
+            }
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             if (kgsl != null) {
@@ -1621,15 +1629,104 @@ public final class MainActivity extends AppCompatActivity {
                         metric(body,"Governor",devfreq.value("governor"));
                     }
                 } else {
-                    metric(body,"Access","Read-only · compatibility testing");
-                    metric(body,"Governor",devfreq.value("governor"));
-                    metric(body, "Current (raw)", devfreq.value("cur_freq"));
-                    metric(body, "Minimum (raw)", devfreq.value("min_freq"));
-                    metric(body, "Maximum (raw)", devfreq.value("max_freq"));
+                    if(!showStandardGpu(body,gpuSnapshot,devfreq)){
+                        metric(body,"Access","Read-only · compatibility testing");
+                        metric(body,"Governor",devfreq.value("governor"));
+                        metric(body, "Current (raw)", devfreq.value("cur_freq"));
+                        metric(body, "Minimum (raw)", devfreq.value("min_freq"));
+                        metric(body, "Maximum (raw)", devfreq.value("max_freq"));
+                    }
                 }
             }
             details(body, list);
         }
+    }
+
+    private boolean showStandardGpu(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device device){
+        GpuAdapterCatalog catalog=GpuAdapterCatalog.inspect(snapshot);
+        GpuAdapterCatalog.Candidate candidate=catalog.preferred;
+        if(candidate==null||candidate.adapter!=GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ
+                ||!candidate.path.equals(device.path))return false;
+        metric(body,"Access","Experimental · manual only");
+        metric(body,"Driver",candidate.driver);
+        metric(body,"Current (snapshot)",freq(device,"cur_freq",1000000));
+        if(editingProfile!=null){
+            metric(body,"Minimum",freq(device,"min_freq",1000000));
+            metric(body,"Maximum",freq(device,"max_freq",1000000));
+            metric(body,"Governor",device.value("governor"));
+            body.addView(label("Generic GPU settings cannot be saved in profiles yet.",13,R.color.hydra_muted,false));
+            return true;
+        }
+        body.addView(label("Unverified hardware support. Changes apply individually after confirmation, not through pending edits. Effective frequency limits cannot be restored exactly on all kernels.",13,R.color.hydra_muted,false));
+        for(StandardGpuTransaction.Field field:StandardGpuTransaction.Field.values()){
+            String current=StandardGpuTransaction.current(snapshot,field);
+            List<String> values=StandardGpuTransaction.choices(snapshot,field);
+            String name=standardGpuFieldName(field);
+            if(values.size()<2||!values.contains(current)){
+                metric(body,name,standardGpuDisplay(field,current));
+                continue;
+            }
+            MaterialButton control=choice(body,name+"  •  "+standardGpuDisplay(field,current),false,
+                    ()->selectStandardGpu(snapshot,field,values,current));
+            splitControl(control,name,standardGpuDisplay(field,current));
+            control.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
+        }
+        return true;
+    }
+
+    private String standardGpuFieldName(StandardGpuTransaction.Field field){
+        return field==StandardGpuTransaction.Field.MIN?"Minimum frequency":
+                field==StandardGpuTransaction.Field.MAX?"Maximum frequency":"Governor";
+    }
+
+    private String standardGpuDisplay(StandardGpuTransaction.Field field,String value){
+        if(value==null)return "Unavailable";
+        return field==StandardGpuTransaction.Field.GOVERNOR?value:HardwarePresentation.frequency(value,1000000);
+    }
+
+    private boolean standardGpuReady(HardwareSnapshot snapshot){
+        if(snapshot==null||currentSnapshot()!=snapshot||editingProfile!=null||pendingAutomaticStart
+                ||AutoProfileService.isActive()||rootController.automaticMode()||!rootController.stagedItems().isEmpty()){
+            Toast.makeText(this,"Stop automatic profiles and finish pending edits, then refresh GPU.",Toast.LENGTH_LONG).show();
+            return false;
+        }
+        return true;
+    }
+
+    private void selectStandardGpu(HardwareSnapshot snapshot,StandardGpuTransaction.Field field,List<String> values,String current){
+        if(!standardGpuReady(snapshot))return;
+        String[] options=new String[values.size()];
+        for(int i=0;i<options.length;i++)options[i]=standardGpuDisplay(field,values.get(i));
+        int initial=values.indexOf(current);
+        if(initial<0||options.length<2)return;
+        int[] index={initial};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("GPU — "+standardGpuFieldName(field))
+                .setSingleChoiceItems(options,initial,(d,which)->{
+                    index[0]=which;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which!=initial);
+                })
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Review",(d,which)->{
+                    String requested=values.get(index[0]);
+                    if(requested.equals(current)||!standardGpuReady(snapshot))return;
+                    String warning=field==StandardGpuTransaction.Field.GOVERNOR?
+                            "Record the original governor. You can reselect it manually if it remains available.":
+                            "The kernel may expose effective limits rather than the original request. Reapplying the old displayed value may not restore the previous policy.";
+                    new MaterialAlertDialogBuilder(this).setTitle("Experimental GPU write")
+                            .setMessage(standardGpuFieldName(field)+": "+standardGpuDisplay(field,current)+" → "+
+                                    standardGpuDisplay(field,requested)+"\n\n"+warning+
+                                    "\n\nNo automatic retry or rollback. This device has not been verified by HYDRA.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Apply now",(confirm,w)->{
+                                if(standardGpuReady(snapshot)&&!rootController.applyStandardGpu(snapshot,field,requested))
+                                    Toast.makeText(this,"State changed. Refresh GPU and try again.",Toast.LENGTH_LONG).show();
+                            }).show();
+                }).create();
+        dialog.show();
+        styleValuePicker(dialog,initial);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
     private void addGpuRestoreControls(LinearLayout body, HardwareSnapshot.Device device, long ceiling) {

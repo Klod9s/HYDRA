@@ -463,9 +463,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                 return;
             }
             final List<SessionRecommendations.Trial> ordered=new ArrayList<>();
-            description(result,advisorObjective==SessionRecommendations.Objective.BATTERY?"Battery: stronger reductions based on recorded workload.":advisorObjective==SessionRecommendations.Objective.BALANCED?"Balanced: retain extra clock headroom for demanding scenes.":"Performance: raise limits only where supported by measured pressure.");
-            String caveat=SessionRecommendations.powerCaveat(stats);
-            if(!caveat.isEmpty())description(result,caveat);
+            if(!SessionRecommendations.canEvaluateDischarge(stats))
+                description(result,stats.sustainedPositivePower?"Possible charging · Battery savings unverified.":"Insufficient discharge data · Battery savings unverified.");
             final List<SessionRecommendations.Trial> selected=new ArrayList<>();
             final List<CheckBox> boxes=new ArrayList<>();
             final MaterialButton selectAll=button("Select all",()->{});
@@ -488,41 +487,88 @@ public final class AdvisorActivity extends AppCompatActivity {
                     updateSelection.run();
                 });
             }
-            HardwareSnapshot.Page previousPage=null;
             for(List<SessionRecommendations.Trial> group:recommendation.displayGroups()){
                 SessionRecommendations.Trial explanation=group.get(0);
-                HardwareSnapshot.Page page=TuningProfile.page(explanation.key);
-                if(page!=previousPage){
-                    TextView heading=text(page==HardwareSnapshot.Page.CPU?"CPU":"GPU",16,R.color.hydra_on_surface,true);
-                    heading.setPadding(0,dp(14),0,dp(6));result.addView(heading);
-                    previousPage=page;
-                }
                 line(result);
-                description(result,explanation.direction==SessionRecommendations.Direction.LOWER?
-                        "Potential efficiency improvement":"Potential performance improvement");
+                result.addView(recommendationHeader(explanation));
                 for(SessionRecommendations.Trial trial:group){
+                    LinearLayout row=new LinearLayout(AdvisorActivity.this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
                     CheckBox target=new CheckBox(AdvisorActivity.this);
-                    target.setText(trial.targetLabel);
-                    target.setTextSize(14);
-                    target.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+                    target.setText(trial.targetLabel.replace(" (","\n").replace(")",""));
+                    target.setTextSize(13);
                     target.setTextColor(color(R.color.hydra_on_surface));
                     target.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-                    ordered.add(trial);boxes.add(target);result.addView(target);
+                    target.setMinHeight(dp(48));
+                    ordered.add(trial);boxes.add(target);
+                    row.addView(target,new LinearLayout.LayoutParams(0,-2,1f));
                     target.setOnCheckedChangeListener((view,checkedValue)->updateSelection.run());
-                    TextView frequency=text(format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"),
-                            14,R.color.hydra_on_surface,false);
-                    frequency.setPadding(dp(32),0,0,dp(8));result.addView(frequency);
+                    TextView frequency=text(frequencyLabel(trial.mhz(trial.expected))+" → "+frequencyLabel(trial.mhz(trial.requested))+" MHz",
+                            13,R.color.hydra_on_surface,true);
+                    frequency.setGravity(Gravity.END);frequency.setPadding(dp(4),0,0,0);
+                    frequency.setMaxWidth(dp(144));
+                    row.addView(frequency,new LinearLayout.LayoutParams(-2,-2));
+                    result.addView(row);
                 }
-                description(result,explanation.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
-                        "Evidence: strong measured headroom":"Evidence: moderate");
-                description(result,explanation.reason);
-                description(result,explanation.risk);
+                description(result,explanation.shortReason());
             }
             result.addView(create);
             if(boxes.size()==1)boxes.get(0).setChecked(true);
             updateSelection.run();
-            description(result,"You can test a combined profile to save time. If results worsen, test the adjustments separately to identify the cause.");
+            boolean lowering=ordered.get(0).direction==SessionRecommendations.Direction.LOWER;
+            description(result,lowering?"Retest FPS and frame pacing; restore limits if performance worsens.":
+                    "Retest FPS, power and temperatures; restore limits if heat rises. Keep thermal protection enabled.");
             showSkipped(recommendation);
+        }
+        String frequencyLabel(double mhz){
+            return new java.text.DecimalFormat("#,##0.##",java.text.DecimalFormatSymbols.getInstance(Locale.US)).format(mhz);
+        }
+        LinearLayout recommendationHeader(SessionRecommendations.Trial trial){
+            boolean strong=trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE;
+            boolean cpu=TuningProfile.page(trial.key)==HardwareSnapshot.Page.CPU;
+            boolean lowering=trial.direction==SessionRecommendations.Direction.LOWER;
+            LinearLayout header=new LinearLayout(AdvisorActivity.this);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(0,dp(12),0,dp(6));
+            TextView heading=text(cpu?"CPU":"GPU",16,R.color.hydra_on_surface,true);
+            header.addView(heading,new LinearLayout.LayoutParams(-2,-2));
+            TextView objective=text(lowering?"Potential efficiency improvement":"Potential performance improvement",11,R.color.hydra_muted,false);
+            objective.setPadding(dp(8),0,dp(6),0);
+            header.addView(objective,new LinearLayout.LayoutParams(0,-2,1f));
+            LinearLayout evidence=new LinearLayout(AdvisorActivity.this);
+            evidence.setGravity(Gravity.CENTER_VERTICAL);
+            evidence.setMinimumHeight(dp(48));
+            evidence.setPadding(dp(4),0,0,0);
+            View dot=new View(AdvisorActivity.this);
+            boolean dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            int dotColor=strong?(dark?0xff66bb6a:0xff2e7d32):(dark?0xffffca58:0xffb77900);
+            android.graphics.drawable.GradientDrawable circle=new android.graphics.drawable.GradientDrawable();
+            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);circle.setColor(dotColor);
+            dot.setBackground(circle);
+            LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.rightMargin=dp(5);
+            evidence.addView(dot,dotParams);
+            String label=strong?"Strong":"Moderate";
+            evidence.addView(text(label,11,R.color.hydra_on_surface,true));
+            evidence.setContentDescription(label+" evidence. Show explanation and risk.");
+            evidence.setTooltipText(label+" evidence · tap for details");
+            evidence.setFocusable(true);
+            android.util.TypedValue ripple=new android.util.TypedValue();
+            if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,ripple,true))
+                evidence.setBackgroundResource(ripple.resourceId);
+            evidence.setOnClickListener(v->{
+                if(checking||!alive())return;
+                LinearLayout body=column();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+                description(body,label+" evidence · "+(cpu?"CPU":"GPU"));
+                description(body,trial.reason);description(body,trial.risk);
+                String caveat=SessionRecommendations.powerCaveat(stats);
+                if(!caveat.isEmpty())description(body,caveat);
+                androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
+                        .setTitle("Recommendation details").setView(body).setPositiveButton("Close",null).create();
+                dialog.show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
+            });
+            header.addView(evidence,new LinearLayout.LayoutParams(-2,-2));
+            return header;
         }
         void showSkipped(SessionRecommendations recommendation){
             if(recommendation.skipped.isEmpty())return;

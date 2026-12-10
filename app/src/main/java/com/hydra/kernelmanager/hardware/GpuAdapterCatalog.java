@@ -11,6 +11,7 @@ import java.util.*;
 public final class GpuAdapterCatalog {
     public static final String KGSL="/sys/class/kgsl/kgsl-3d0/devfreq";
     private static final String CLASS="/sys/class/devfreq/";
+    public static final String SCAN_STATUS_PATH="/sys/class/devfreq";
     private static final int MAX_ENTRIES=128, MAX_STEPS=256;
     private static final long MIN_GENERIC_HZ=10_000_000L, MAX_HZ=10_000_000_000L;
     public enum Adapter { KGSL, STANDARD_DEVFREQ, UNKNOWN }
@@ -50,12 +51,18 @@ public final class GpuAdapterCatalog {
         List<Candidate> all=new ArrayList<>();
         if(snapshot==null||!snapshot.loaded(HardwareSnapshot.Page.GPU))
             return new GpuAdapterCatalog(all,State.UNAVAILABLE,null);
+        boolean truncated=false;
         // Discovery records the KGSL parent separately; it is not a devfreq endpoint.
         for(HardwareSnapshot.Device device:snapshot.gpu){
             if("/sys/class/kgsl/kgsl-3d0".equals(device.path))continue;
+            if(SCAN_STATUS_PATH.equals(device.path)){
+                if("truncated".equals(device.value("scan_status")))truncated=true;
+                continue;
+            }
             if(all.size()>=MAX_ENTRIES)return new GpuAdapterCatalog(all,State.INCOMPLETE,null);
             all.add(classify(device));
         }
+        if(truncated)return new GpuAdapterCatalog(all,State.INCOMPLETE,null);
         Map<String,Candidate> byIdentity=new LinkedHashMap<>();
         boolean unresolved=false;
         for(Candidate c:all){
@@ -72,7 +79,7 @@ public final class GpuAdapterCatalog {
                         ||old.minWritable!=c.minWritable||old.maxWritable!=c.maxWritable
                         ||(!old.driver.isEmpty()&&!c.driver.isEmpty()&&!old.driver.equals(c.driver)))
                     return new GpuAdapterCatalog(all,State.AMBIGUOUS,null);
-                if(c.adapter==Adapter.KGSL)byIdentity.put(id,c);
+                if(KGSL.equals(c.path))byIdentity.put(id,c);
             }else byIdentity.put(id,c);
         }
         if(byIdentity.size()>1)return new GpuAdapterCatalog(all,State.AMBIGUOUS,null);
@@ -93,7 +100,7 @@ public final class GpuAdapterCatalog {
         if(!kgsl){
             if(!classPath||!"devfreq".equals(d.value("interface"))) {
                 adapter=Adapter.UNKNOWN;reason="Not a recognized devfreq endpoint";
-            }else if(nonGpu(leaf(d.path))||nonGpu(leaf(canonical))||nonGpu(d.value("name"))){
+            }else if(HardwarePresentation.isGpuBandwidthMonitor(d)||nonGpu(leaf(d.path))||nonGpu(leaf(canonical))||nonGpu(d.value("name"))){
                 adapter=Adapter.UNKNOWN;reason="Non-GPU frequency domain";
             }else if(!gpuName(leaf(d.path))&&!gpuName(leaf(canonical))&&!gpuName(d.value("name"))&&!gpuDriver(driver)){
                 adapter=Adapter.UNKNOWN;reason="No GPU identity evidence";
@@ -131,11 +138,11 @@ public final class GpuAdapterCatalog {
     }
     private static String leaf(String s){return s.substring(s.lastIndexOf('/')+1);}
     private static boolean nonGpu(String s){
-        return s.toLowerCase(Locale.ROOT).matches(".*(?:^|[._:@+-])(?:bus|gpubus|gpu-bus|bw|bandwidth|ddr|mem|memory|noc|icc|interconnect|llcc)(?:[._:@+-]|[0-9]|$).*");
+        return s.toLowerCase(Locale.ROOT).matches(".*(?:^|[._:@+-])(?:bus|busmon|gpubus|gpu-bus|gpubw|bw|bwmon|bandwidth|ddr|mem|memory|noc|icc|interconnect|llcc)(?:[._:@+-]|[0-9]|$).*");
     }
     private static boolean gpuName(String s){
         return s!=null&&!nonGpu(s)&&s.toLowerCase(Locale.ROOT)
-                .matches("(?:[a-z0-9]+[.:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0)[0-9]*");
+                .matches("(?:[a-z0-9]+[.:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0|sgpu|amdgpu|panfrost|panthor)[0-9]*");
     }
     private static boolean gpuDriver(String s){
         return Arrays.asList("mali","mali_kbase","mali-kbase","kbase","panfrost","panthor",

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import org.junit.Test;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.advisor.SessionRecommendations.Objective.*;
+
+public class CpuRecommendationTest {
+    private static final String ROOT="/sys/devices/system/cpu/cpufreq/policy";
+    private static final SessionRecommendations.Identity LOCAL=
+            new SessionRecommendations.Identity("Test Phone","Test Phone","test/fingerprint","test-kernel");
+    private static final String HEADER="SESSION INFO\nDevice,Test Phone\nMeta Build fingerprint,test/fingerprint\n"+
+            "Meta Kernel,test-kernel\nPERFORMANCE READINGS\n"+
+            "Time,Time (ms),App,FPS,FPS Source,Access Mode,GPU Load (%),CPU 0 (%),CPU 0 Frequency (MHz),"+
+            "CPU 1 (%),CPU 1 Frequency (MHz),CPU 2 (%),CPU 2 Frequency (MHz),Thermal Status,Power (W),Power Valid\n";
+    interface Rows {String at(int second);}
+    private SessionStatistics read(Rows values)throws Exception{
+        StringBuilder csv=new StringBuilder(HEADER);
+        for(int i=0;i<=180;i++)csv.append(i).append(',').append(i*1000).append(',').append(values.at(i)).append('\n');
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+    private String stable(int i){
+        int clock=i%10==0?2000:1400;
+        return "game,120,SF Counter,ROOT,45,30,"+clock+",25,"+clock+",70,1800,0,-4,1";
+    }
+    private String pressure(int i){
+        return "game,"+(i<90?"120":"75")+",SF Counter,ROOT,50,"+
+                (i<90?"40,1400":"98,2000")+",30,2000,40,1800,0,-4,1";
+    }
+    private String policy(int id,String cores,String min,String max,String steps){
+        String p=ROOT+id;
+        StringBuilder b=new StringBuilder();
+        String[][] values={{"related_cpus",cores},{"cpuinfo_min_freq","1000000"},{"cpuinfo_max_freq","2200000"},
+                {"scaling_min_freq",min},{"scaling_max_freq",max},{"scaling_available_frequencies",steps}};
+        for(String[] pair:values)b.append("CPU\t").append(p).append('\t').append(pair[0]).append('\t').append(pair[1]).append('\n');
+        return b.toString();
+    }
+    private HardwareSnapshot supported(){
+        return HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000 2200000")
+                +policy(2,"2","1000000","2000000","1000000 1800000 2000000 2200000"));
+    }
+    @Test public void batteryUsesSharedPolicyAndNativeKhz()throws Exception{
+        SessionStatistics s=read(this::stable);
+        assertEquals(SessionRecommendations.Status.CHECK_HARDWARE,SessionRecommendations.assess(s,LOCAL,null,BATTERY).status);
+        assertEquals(EnumSet.of(HardwareSnapshot.Page.CPU),SessionRecommendations.pages(s,LOCAL,BATTERY));
+        SessionRecommendations r=SessionRecommendations.assess(s,LOCAL,supported(),BATTERY);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+        assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
+        assertEquals(2000000L,r.trial.expected);
+        assertEquals(1800000L,r.trial.requested);
+        assertEquals(1800,r.trial.mhz(r.trial.requested),0);
+        assertEquals(SessionRecommendations.Direction.LOWER,r.trial.direction);
+        assertEquals(SessionRecommendations.Confidence.STRONG_EVIDENCE,r.trial.confidence);
+        assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
+    }
+    @Test public void performanceUsesSaturatedCorePolicyAndNotOtherCores()throws Exception{
+        SessionStatistics s=read(this::pressure);
+        SessionRecommendations r=SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+        assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
+        assertEquals(2200000L,r.trial.requested);
+        assertEquals(SessionRecommendations.Direction.RAISE,r.trial.direction);
+        assertNull(SessionRecommendations.assess(s,LOCAL,supported(),BATTERY).trial);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(s,LOCAL,supported(),BALANCED).status);
+    }
+    @Test public void missingOrBusySiblingBlocksSharedPolicyReduction()throws Exception{
+        SessionStatistics missing=read(i->stable(i).replace(",25,"+(i%10==0?2000:1400)+",",",25,,"));
+        SessionStatistics busy=read(i->stable(i).replace(",25,",",85,"));
+        assertNull(SessionRecommendations.assess(missing,LOCAL,supported(),BATTERY).trial);
+        assertNull(SessionRecommendations.assess(busy,LOCAL,supported(),BATTERY).trial);
+    }
+    @Test public void overlappingPoliciesAndMissingTopologyBlockSuggestions()throws Exception{
+        SessionStatistics s=read(this::stable);
+        HardwareSnapshot overlapping=HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000 2200000")
+                +policy(1,"1 2","1000000","2000000","1000000 1800000 2000000 2200000"));
+        assertNull(SessionRecommendations.assess(s,LOCAL,overlapping,BATTERY).trial);
+        assertNull(SessionRecommendations.assess(s,LOCAL,HardwareSnapshot.parse(policy(0,"Unavailable","1000000","2000000","1000000 1800000 2000000")),BATTERY).trial);
+    }
+    @Test public void refusesOversizedStepsAndThermalRisk()throws Exception{
+        SessionStatistics s=read(this::stable);
+        HardwareSnapshot coarse=HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1400000 2000000 2200000"));
+        assertNull(SessionRecommendations.assess(s,LOCAL,coarse,BATTERY).trial);
+        SessionStatistics hot=read(i->pressure(i).replace(",1800,0,-4,1",",1800,3,-4,1"));
+        assertNull(SessionRecommendations.assess(hot,LOCAL,supported(),PERFORMANCE).trial);
+    }
+    @Test public void refusesTwoPlausiblePressurePolicies()throws Exception{
+        SessionStatistics s=read(i->pressure(i).replace(",40,1800,0,-4,1",i<90?",40,1800,0,-4,1":",98,2000,0,-4,1"));
+        assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
+    }
+}

@@ -66,6 +66,20 @@ public class SessionRecommendationsTest {
         assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",30,0,-4,1",",30,,-4,1")),LOCAL,supported()).trial);
         assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",-4,1",",-4,0")),LOCAL,supported()).trial);
     }
+    @Test public void isolatedPositivePowerDoesNotRejectDischargeTrial()throws Exception{
+        SessionStatistics stats=read(META,i->i==35||i==90?stable(i).replace(",-4,1",",0.1,1"):stable(i));
+        assertEquals(2,stats.chargingSamples);
+        assertFalse(stats.sustainedPositivePower);
+        assertEquals(0,stats.positivePowerSeconds,0);
+        assertEquals(176,stats.dischargeSeconds,1e-9);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(stats,LOCAL,supported()).status);
+    }
+    @Test public void sustainedPositivePowerWithholdsTrialEvenWithMostlyDischarge()throws Exception{
+        SessionStatistics stats=read(META,i->i>=50&&i<=60?stable(i).replace(",-4,1",",2,1"):stable(i));
+        assertEquals(10,stats.longestPositivePowerRun,1e-9);
+        assertTrue(stats.sustainedPositivePower);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,supported()).trial);
+    }
     @Test public void refusesChargingAndThermalPressure()throws Exception{
         assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",-4,1",",4,1")),LOCAL,supported()).trial);
         assertNull(SessionRecommendations.assess(read(META,i->slow(i).replace(",30,0,-4,1",",30,3,-4,1")),LOCAL,supported()).trial);

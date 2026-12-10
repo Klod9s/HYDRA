@@ -35,6 +35,8 @@ public final class SessionStatistics {
     public final double dominantAppCoverage,dischargeSeconds,pairedSeconds,averageDischargeWatts,
             measuredEnergyWh,fpsPerWatt,averageFrameMs,frameDeviationMs,onePercentLow,pointOnePercentLow;
     public final boolean mixedApps,mixedFpsSources,frameLimitReached;
+    /** Single recorded measurement identity; empty means unavailable or mixed. */
+    public final String fpsSource,accessMode;
     public final double positivePowerSeconds,longestPositivePowerRun;
     public final boolean sustainedPositivePower;
     public final List<String> warnings;
@@ -48,6 +50,8 @@ public final class SessionStatistics {
         frameCount=c.frames.count;invalidIntervals=c.invalidFrames;gapRows=c.gapRows;
         longIntervals=c.longFrames;unpairedSteps=c.skippedSteps;knownAppSamples=c.knownApps;appFpsSamples=c.appFps;
         mixedApps=c.apps.size()>1;mixedFpsSources=c.sources.size()>1;
+        fpsSource=c.sources.size()==1?c.sources.iterator().next():"";
+        accessMode=c.evidence.modes.size()==1?c.evidence.modes.iterator().next():"";
         int dominant=0;for(int n:c.apps.values())dominant=Math.max(n,dominant);
         dominantAppCoverage=dominant/(double)session.samples;
         dischargeSeconds=c.powerTime;pairedSeconds=c.pairTime;

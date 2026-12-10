@@ -128,4 +128,21 @@ public class GpuAdapterCatalogTest {
         assertTrue(report.contains("GPU driver or canonical endpoint identity is unconfirmed"));
         assertTrue(report.contains("Canonical path: "+MALI_REAL));
     }
+
+    @Test public void realQualcommCanonicalPathAndDriverAreRecognized(){
+        String real="/sys/devices/platform/soc/3d00000.qcom,kgsl-3d0/devfreq/3d00000.qcom,kgsl-3d0";
+        String alias="/sys/class/devfreq/3d00000.qcom,kgsl-3d0";
+        GpuAdapterCatalog c=catalog(valid(KGSL,real,"kgsl-3d")+valid(alias,real,"kgsl-3d"));
+        assertEquals(State.CANDIDATE,c.state);
+        assertEquals(KGSL,c.preferred.path);
+        assertEquals(real,c.preferred.canonicalPath);
+        assertEquals("kgsl-3d",c.preferred.driver);
+        assertEquals(Adapter.KGSL,c.candidates.get(1).adapter);
+        String bus="/sys/class/devfreq/kgsl-busmon";
+        String busReal="/sys/devices/platform/soc/3d00000.qcom,kgsl-3d0/kgsl-busmon/devfreq/kgsl-busmon";
+        c=catalog(valid(KGSL,real,"kgsl-3d")+valid(bus,busReal,"Unavailable")+row(bus,"governor","gpubw_mon"));
+        assertEquals(State.CANDIDATE,c.state);
+        assertEquals(busReal,c.candidates.get(1).canonicalPath);
+        assertEquals(Adapter.UNKNOWN,c.candidates.get(1).adapter);
+    }
 }

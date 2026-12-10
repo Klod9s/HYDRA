@@ -139,7 +139,7 @@ public class SessionRecommendationsTest {
                     SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
                 SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,supported(),objective);
                 assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
-                assertEquals(550000000L,r.trial.requested);
+                assertEquals(objective==SessionRecommendations.Objective.BATTERY?400000000L:550000000L,r.trial.requested);
                 assertTrue(r.trial.reason.contains("recorded peak"));
             }
         }
@@ -155,19 +155,35 @@ public class SessionRecommendationsTest {
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,balanced.status);
         assertEquals(800000000L,balanced.trial.requested);
     }
-    @Test public void balancedRetainsWorkloadDependentReserveAndOnlyUsesSupportedSteps(){
+    @Test public void utilizationTargetUsesSupportedStepsAndReductionBudget(){
         java.util.List<Long> steps=java.util.Arrays.asList(400L,500L,600L,700L,800L,900L,1000L);
-        assertEquals(500L,SessionRecommendations.efficiencyTarget(steps,1000,300,350,SessionRecommendations.Objective.BATTERY));
-        assertEquals(800L,SessionRecommendations.efficiencyTarget(steps,1000,300,350,SessionRecommendations.Objective.BALANCED));
-        assertEquals(800L,SessionRecommendations.efficiencyTarget(steps,1000,650,650,SessionRecommendations.Objective.BATTERY));
-        assertEquals(900L,SessionRecommendations.efficiencyTarget(steps,1000,650,650,SessionRecommendations.Objective.BALANCED));
-        assertEquals(900L,SessionRecommendations.efficiencyTarget(steps,1000,900,850,SessionRecommendations.Objective.BALANCED));
+        assertEquals(500L,SessionRecommendations.demandTarget(steps,1000,300,SessionRecommendations.Objective.BATTERY));
+        assertEquals(700L,SessionRecommendations.demandTarget(steps,1000,300,SessionRecommendations.Objective.BALANCED));
+        assertEquals(800L,SessionRecommendations.demandTarget(steps,1000,750,SessionRecommendations.Objective.BATTERY));
+        assertEquals(-1L,SessionRecommendations.demandTarget(steps,1000,901,SessionRecommendations.Objective.BATTERY));
+        assertEquals(-1L,SessionRecommendations.demandTarget(steps,1000,300,SessionRecommendations.Objective.PERFORMANCE));
     }
-    @Test public void largerReductionsRetainPeakReserveAndRespectSupportedBounds(){
-        assertEquals(600L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,500L,600L,800L,1000L),1000,500,450));
-        assertEquals(900L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,600L,900L,1000L),1000,1000,700));
-        assertEquals(-1L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,600L,1000L),1000,1000,500));
-        assertEquals(800L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(800L,900L,1000L),1000,300,300));
+    @Test public void demandUsesPairedEndpointsAndProtectsHighLoad(){
+        WorkloadDemand demand=new WorkloadDemand();
+        for(int i=0;i<100;i++)demand.add(70,2200,70,2200,1);
+        assertEquals(1925,demand.required(.95,.80),1e-8);
+        assertEquals(1540/.65,demand.required(.99,.65),1e-8);
+        demand.add(95,3000,95,3000,1);
+        assertEquals(3000,demand.required(.95,.80),1e-8);
+    }
+    @Test public void demandingIntervalsAndPolicyTailAreNotAveragedAway(){
+        WorkloadDemand demand=new WorkloadDemand();
+        for(int i=0;i<97;i++)demand.add(20,1000,20,1000,1);
+        for(int i=0;i<3;i++)demand.add(70,2200,70,2200,1);
+        assertEquals(250,demand.required(.95,.80),1e-8);
+        assertEquals(1925,demand.required(WorkloadDemand.corePercentile(.95,2),.80),1e-8);
+        assertEquals(1540/.65,demand.required(.99,.65),1e-8);
+    }
+    @Test public void sustainedSeventyPercentGpuCanReceiveBatteryButNotBalancedReduction()throws Exception{
+        SessionStatistics s=read(META,i->"game,120,SF Counter,ROOT,70,600,30,0,-4,1");
+        HardwareSnapshot h=hardware("400000000","600000000","400000000 550000000 600000000",true,"600000000");
+        assertEquals(550000000L,SessionRecommendations.assess(s,LOCAL,h,SessionRecommendations.Objective.BATTERY).trial.requested);
+        assertNull(SessionRecommendations.assess(s,LOCAL,h,SessionRecommendations.Objective.BALANCED).trial);
     }
     @Test public void rejectsIndependentCeilingAndNoHigherStep()throws Exception{
         SessionStatistics stats=read(META,this::slow);

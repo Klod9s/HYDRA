@@ -154,6 +154,7 @@ public final class RootController extends ViewModel {
         automaticCpuUnchangedConflict=false;
         automaticCpuStale=false;
         automaticCpuDrift=false;
+        automaticCpusetDrift=false;
         automaticCpuUnchanged=false;
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
@@ -181,6 +182,23 @@ public final class RootController extends ViewModel {
     private volatile boolean automaticCpuDrift;
     private volatile boolean automaticCpuUnchanged;
     public boolean hasAutomaticCpuDrift(){return automaticCpuDrift;}
+    private volatile boolean automaticCpusetDrift;
+    public boolean hasAutomaticCpusetDrift(){return automaticCpusetDrift;}
+    // Recover only an already verified write followed by a coherent, permitted
+    // replacement mask. Missing nodes, divergent effective masks and uncertain
+    // writes must not enter the retry path.
+    static boolean recoverableCpusetDrift(HardwareSnapshot snapshot,String key,String requested,String detail){
+        if(snapshot==null || key==null || !key.endsWith("/cpus") || detail==null ||
+                !detail.split("\n",2)[0].contains(": APPLIED — ") ||
+                !detail.contains("Cpuset changed after verification.") || detail.contains("Refresh failed"))return false;
+        String path=key.substring(0,key.lastIndexOf('/'));
+        if(!CpusetTransaction.supported(path))return false;
+        HardwareSnapshot.Device group=CpusetTransaction.find(snapshot,path);
+        String actual=batchValue(snapshot,key);
+        java.util.List<Integer> allowed=CpusetTransaction.allowed(snapshot,group);
+        return actual!=null && !actual.equals(requested) &&
+                CpusetTransaction.permits(path,allowed,actual) && CpusetTransaction.permits(path,allowed,requested);
+    }
     /** True only after a CPU transaction stopped before attempting a write. */
     public boolean canRetryAutomaticCpuStale() { return automaticCpuStale; }
     private java.util.function.Consumer<Boolean> batchCompletion;
@@ -252,6 +270,12 @@ public final class RootController extends ViewModel {
                 automaticCpuDrift=true;
                 invalidateBatchHistory(item.key);
                 next=new State(completed.title,detail,false,true,HardwareSnapshot.empty());
+            }
+            if(automaticMode && completed.connected &&
+                    recoverableCpusetDrift(completed.snapshot,item.key,item.requested,detail)){
+                automaticCpusetDrift=true;
+                invalidateBatchHistory(item.key);
+                batchLog.append("Verified cpuset drift; replan latest foreground with bounded retries.\n");
             }
             finishBatch(next,false);return;
         }
@@ -1214,7 +1238,9 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpusetWrite",detail);
-                RootSession.Result refreshed = session.refresh(snapshot,"CPUSET",path);
+                RootSession.Result refreshed = automaticMode && result.status==CpuLimitTransaction.Status.APPLIED
+                        ?session.refreshVerifiedAutomaticCpuset(snapshot,path,requested)
+                        :session.refresh(snapshot,"CPUSET",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));

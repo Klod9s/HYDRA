@@ -109,4 +109,29 @@ public class BatchVerificationTest {
         assertFalse(RootController.batchGpuFrequencyReviewed(matching,763000000,0));
         assertTrue(RootController.batchGpuFrequencyReviewed(matching,763000000,644000000));
     }
+
+    private static HardwareSnapshot cpusetDriftSnapshot(String effective){
+        return HardwareSnapshot.parse(
+                "SCHED\t/sys/devices/system/cpu\tpossible\t0-7\n"+
+                "SCHED\t/sys/devices/system/cpu\tonline\t0-7\n"+
+                "SCHED\t/dev/cpuset\tcpus\t0-7\n"+
+                "SCHED\t/dev/cpuset\teffective_cpus\t0-7\n"+
+                "SCHED\t/dev/cpuset/background\tcpus\t0-1\n"+
+                "SCHED\t/dev/cpuset/background\teffective_cpus\t"+effective+"\n"+
+                "SCHED\t/dev/cpuset/background\tleaf\tyes\n"+
+                "SCHED\t/dev/cpuset/background\tcpus_writable\tyes\n");
+    }
+    @Test public void coherentPostVerifiedCpusetDriftIsRecoverable(){
+        String detail="Cpuset / background: APPLIED — Configured and effective masks verified.\nCpuset changed after verification.";
+        assertTrue(RootController.recoverableCpusetDrift(cpusetDriftSnapshot("0-1"),"/dev/cpuset/background/cpus","0-2",detail));
+        assertFalse(RootController.recoverableCpusetDrift(cpusetDriftSnapshot("0-1"),"/dev/cpuset/background/cpus","0-1",detail));
+        assertFalse(RootController.recoverableCpusetDrift(cpusetDriftSnapshot("0-1"),"/dev/cpuset/background/cpus","0-8",detail));
+    }
+    @Test public void uncertainOrIncoherentCpusetIsNeverRetried(){
+        String detail="Cpuset / background: APPLIED — Configured and effective masks verified.\nCpuset changed after verification.";
+        String key="/dev/cpuset/background/cpus";
+        assertFalse(RootController.recoverableCpusetDrift(cpusetDriftSnapshot("0"),key,"0-2",detail));
+        assertFalse(RootController.recoverableCpusetDrift(cpusetDriftSnapshot("0-1"),key,"0-2",detail.replace("APPLIED","UNCERTAIN")));
+        assertFalse(RootController.recoverableCpusetDrift(null,key,"0-2",detail));
+    }
 }

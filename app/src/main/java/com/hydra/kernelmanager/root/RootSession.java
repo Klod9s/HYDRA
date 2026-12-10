@@ -179,6 +179,23 @@ public final class RootSession implements AutoCloseable {
         if(!directRoot() || previous==null || profile==null)return null;
         return refreshLive(previous,ProfileLiveNodes.forProfile(previous,profile),"Profile live preflight");
     }
+    // The typed write has already checked leaf, writability and live topology.
+    // Re-read the six mutable fields; on any mismatch use full refresh to
+    // re-discover access/leaf status before classifying a possible conflict.
+    synchronized Result refreshVerifiedAutomaticCpuset(HardwareSnapshot previous,String path,String requested){
+        if(directRoot() && previous!=null){
+            Result fast=refreshLive(previous,ProfileLiveNodes.forScope(previous,"PROFILE_CPUSET",path),
+                    "Targeted CPUSET live refresh");
+            if(fast!=null && fast.snapshot!=null){
+                HardwareSnapshot.Device group=CpusetTransaction.find(fast.snapshot,path);
+                if(group!=null && requested.equals(CpusetTransaction.normalize(group.value("cpus"))) &&
+                        requested.equals(CpusetTransaction.normalize(group.value("effective_cpus"))) &&
+                        CpusetTransaction.permits(path,CpusetTransaction.allowed(fast.snapshot,group),requested))
+                    return fast;
+            }
+        }
+        return refresh(previous,"CPUSET",path);
+    }
     private Result refreshLive(HardwareSnapshot previous,java.util.Set<String> nodes,String label){
         if(nodes==null || nodes.isEmpty() || process==null || !process.isAlive())return null;
         long start=System.nanoTime(),commands=commandCount;

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import java.util.*;
+
+/** Conservative, time-aligned evidence rules. No device tuning or inferred FPS target. */
+public final class SessionFindings {
+    public enum Kind {
+        INSUFFICIENT_DATA, STABLE_RELATIVE_FPS, FPS_VARIATION, GPU_PRESSURE, CPU_PRESSURE,
+        GPU_HEADROOM, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, LIMITATION_UNCLEAR
+    }
+    public static final class Finding {
+        public final Kind kind;
+        public final String title, detail;
+        Finding(Kind kind,String title,String detail){
+            this.kind=kind;this.title=title;this.detail=detail;
+        }
+    }
+    public final List<Finding> findings;
+    public final double referenceFps,alignedCoverage;
+    public final int usableWindows;
+    private SessionFindings(List<Finding> findings,double referenceFps,double alignedCoverage,int usableWindows){
+        this.findings=Collections.unmodifiableList(new ArrayList<>(findings));
+        this.referenceFps=referenceFps;this.alignedCoverage=alignedCoverage;this.usableWindows=usableWindows;
+    }
+    private static final double WINDOW=10,MAX_STEP=2,MIN_WINDOW=8;
+    private static final int MAX_WINDOWS=10000;
+    private static final String[] SENSORS={"SoC Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)"};
+
+    private static final class Window {
+        double seconds,fps,gpuTime,gpuBusy,gpuLow,cpuTime,cpuBusyWithGpuHeadroom;
+        double thermalTime,thermalSevere;
+        final double[] tempTime=new double[SENSORS.length],tempSum=new double[SENSORS.length];
+        double average(){return fps/seconds;}
+    }
+
+    /** One bounded accumulator per ten-second interval. No second CSV pass. */
+    static final class Collector {
+        final TreeMap<Integer,Window> windows=new TreeMap<>();
+        OnyxCsv.Row previous;
+        int[] cores;
+        double start=Double.NaN,aligned;
+        boolean overflow;
+        void accept(OnyxCsv.Row r){
+            if(!Double.isFinite(start)){
+                start=r.seconds;
+                ArrayList<Integer> ids=new ArrayList<>();
+                for(int i=0;i<128;i++)if(r.hasColumn("CPU "+i+" (%)"))ids.add(i);
+                cores=new int[ids.size()];for(int i=0;i<cores.length;i++)cores[i]=ids.get(i);
+            }
+            OnyxCsv.Row p=previous;previous=r;
+            if(p==null||overflow)return;
+            double dt=r.seconds-p.seconds;
+            if(!r.preciseTime||!p.preciseTime||r.record!=p.record+1||dt<=0||dt>MAX_STEP
+                    ||r.number("Frame Capture Gaps")>0||p.number("Frame Capture Gaps")>0)return;
+            String app=r.text("App"),source=r.text("FPS Source");
+            if(!knownApp(app)||!app.equals(p.text("App"))||!appSource(source)
+                    ||!source.equalsIgnoreCase(p.text("FPS Source")))return;
+            String mode=r.text("Access Mode"),previousMode=p.text("Access Mode");
+            if(!mode.equalsIgnoreCase(previousMode))return;
+            double f0=fps(p),f1=fps(r);
+            if(!Double.isFinite(f0)||!Double.isFinite(f1))return;
+            double g0=p.percent("GPU Load (%)"),g1=r.percent("GPU Load (%)");
+            boolean gpu=Double.isFinite(g0)&&Double.isFinite(g1);
+            boolean gpuBusy=gpu&&g0>=90&&g1>=90;
+            boolean gpuLow=gpu&&g0<=60&&g1<=60;
+            boolean cpuValid=false,cpuBusy=false;
+            for(int core:cores){
+                String key="CPU "+core+" (%)";
+                double c0=p.percent(key),c1=r.percent(key);
+                if(!Double.isFinite(c0)||!Double.isFinite(c1))continue;
+                cpuValid=true;
+                if(c0>=90&&c1>=90)cpuBusy=true;
+            }
+            double t0=thermal(p),t1=thermal(r);
+            boolean thermal=Double.isFinite(t0)&&Double.isFinite(t1);
+            double[] temps=new double[SENSORS.length];
+            for(int i=0;i<temps.length;i++){
+                double a=temperature(p,i),b=temperature(r,i);
+                temps[i]=Double.isFinite(a)&&Double.isFinite(b)?(a+b)*.5:Double.NaN;
+            }
+            // Split an adjacent observation at the window boundary; never bridge gaps.
+            double at=p.seconds-start,end=r.seconds-start;
+            if(at<0||end/WINDOW>=MAX_WINDOWS){overflow=true;return;}
+            while(at<end){
+                int index=(int)(at/WINDOW);
+                double next=Math.min(end,(index+1)*WINDOW);
+                if(next<=at){overflow=true;return;}
+                double part=next-at;
+                Window w=windows.computeIfAbsent(index,k->new Window());
+                // Interpolate FPS over just the covered subinterval.
+                double from=f0+(f1-f0)*(at-(p.seconds-start))/dt;
+                double to=f0+(f1-f0)*(next-(p.seconds-start))/dt;
+                w.seconds+=part;w.fps+=(from+to)*.5*part;
+                if(gpu){w.gpuTime+=part;if(gpuBusy)w.gpuBusy+=part;if(gpuLow)w.gpuLow+=part;}
+                if(cpuValid&&gpu){w.cpuTime+=part;if(cpuBusy&&g0<=70&&g1<=70)w.cpuBusyWithGpuHeadroom+=part;}
+                if(thermal){w.thermalTime+=part;if(t0>=3&&t1>=3)w.thermalSevere+=part;}
+                for(int i=0;i<temps.length;i++)if(Double.isFinite(temps[i])){
+                    w.tempTime[i]+=part;w.tempSum[i]+=temps[i]*part;
+                }
+                aligned+=part;at=next;
+            }
+        }
+        SessionFindings finish(SessionStatistics stats){
+            List<Finding> out=new ArrayList<>();
+            double coverage=SessionStatistics.coverage(aligned,stats.session.durationSeconds);
+            List<Window> usable=new ArrayList<>();
+            for(Window w:windows.values())if(w.seconds>=MIN_WINDOW)usable.add(w);
+            if(overflow||stats.session.durationSeconds<60||stats.session.samples<30
+                    ||stats.mixedApps||stats.mixedFpsSources||stats.dominantAppCoverage<.90
+                    ||stats.appFpsSamples<stats.session.samples*.80||coverage<.80
+                    ||stats.session.invalidRows>(stats.session.samples+stats.session.invalidRows)*.05
+                    ||usable.size()<5){
+                out.add(new Finding(Kind.INSUFFICIENT_DATA,"Not enough comparable gameplay data",
+                        "Record at least one minute in a single app, with consistent app FPS and precise timestamps. "
+                                +"Keep the recording focused on the same workload. No bottleneck or frequency conclusion is made."));
+                return new SessionFindings(out,Double.NaN,coverage,usable.size());
+            }
+            // 90th percentile of usable window means: an observed reference, NOT a desired FPS cap.
+            double[] means=new double[usable.size()];
+            for(int i=0;i<means.length;i++)means[i]=usable.get(i).average();
+            Arrays.sort(means);
+            double reference=means[Math.max(0,(int)Math.ceil(means.length*.90)-1)];
+            if(!Double.isFinite(reference)||reference<20){
+                out.add(new Finding(Kind.INSUFFICIENT_DATA,"No reliable gameplay FPS reference",
+                        "The recorded frame rate is too low to establish a useful relative performance reference."));
+                return new SessionFindings(out,reference,coverage,usable.size());
+            }
+            double total=0,stable=0,slow=0,slowGpuTime=0,slowGpuBusy=0,slowCpuTime=0,slowCpuBusy=0,
+                    stableGpuTime=0,stableGpuLow=0,severe=0,thermalTime=0;
+            for(Window w:usable){
+                total+=w.seconds;severe+=w.thermalSevere;thermalTime+=w.thermalTime;
+                if(w.average()>=reference*.90){
+                    stable+=w.seconds;stableGpuTime+=w.gpuTime;stableGpuLow+=w.gpuLow;
+                }
+                if(w.average()<=reference*.85){
+                    slow+=w.seconds;slowGpuTime+=w.gpuTime;slowGpuBusy+=w.gpuBusy;
+                    slowCpuTime+=w.cpuTime;slowCpuBusy+=w.cpuBusyWithGpuHeadroom;
+                }
+            }
+            if(stable/total>=.80){
+                out.add(new Finding(Kind.STABLE_RELATIVE_FPS,"Mostly consistent FPS",
+                        pct(stable/total)+" of analyzed time stayed within 10% of the observed upper FPS reference ("
+                                +num(reference)+" FPS). This does not establish whether your desired FPS was reached."));
+            }else if(slow>=20&&slow/total>=.15){
+                out.add(new Finding(Kind.FPS_VARIATION,"Slower gameplay periods",
+                        pct(slow/total)+" of analyzed time was at least 15% below the observed "
+                                +num(reference)+" FPS reference. Scene changes and FPS limits can also cause this."));
+            }
+            boolean gpuPressure=slow>=20&&slowGpuTime/slow>=.80&&slowGpuBusy/slow>=.60;
+            boolean cpuPressure=slow>=20&&slowCpuTime/slow>=.80&&slowCpuBusy/slow>=.60;
+            if(gpuPressure)out.add(new Finding(Kind.GPU_PRESSURE,"Possible GPU limitation",
+                    "During slower periods, GPU usage stayed near saturation (90% or higher) for "
+                            +pct(slowGpuBusy/slow)+" of the time. This suggests GPU pressure, not proof of the cause."));
+            if(cpuPressure)out.add(new Finding(Kind.CPU_PRESSURE,"Possible CPU limitation",
+                    "During slower periods, at least one recorded CPU core repeatedly reached 90% usage while GPU usage was at most 70%. "
+                            +"This suggests CPU pressure; it does not identify the game thread or rule out other causes."));
+            boolean thermalPressure=thermalTime/total>=.80&&severe>=10&&severe/total>=.10;
+            if(thermalPressure)out.add(new Finding(Kind.THERMAL_PRESSURE,"Thermal pressure reported",
+                    "Android reported severe-or-higher thermal status for "+pct(severe/total)
+                            +" of analyzed time. Avoid increasing performance limits without further testing."));
+            boolean thermalDecline=thermalDecline(usable,out);
+            if(stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
+                    &&!thermalPressure&&!thermalDecline&&!gpuPressure&&!cpuPressure){
+                out.add(new Finding(Kind.GPU_HEADROOM,"Potential GPU efficiency opportunity",
+                        "GPU usage stayed at or below 60% for "+pct(stableGpuLow/stable)
+                                +" of relatively stable FPS time. A small controlled tuning trial may be worth investigating; "
+                                +"power savings and FPS retention are not yet verified."));
+            }
+            if(Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
+                    &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0
+                    &&stats.gapRows==0&&stats.longIntervals==0&&stats.invalidIntervals==0
+                    &&stats.onePercentLow<.70*(1000/stats.averageFrameMs)){
+                out.add(new Finding(Kind.FRAME_PACING,"Uneven captured frame delivery",
+                        "The slowest 1% of captured frames correspond to "+num(stats.onePercentLow)
+                                +" FPS, well below the captured average rate. The recording does not establish the cause."));
+            }
+            if(slow>=20&&!gpuPressure&&!cpuPressure&&!thermalDecline){
+                out.add(new Finding(Kind.LIMITATION_UNCLEAR,"Cause of slower periods unclear",
+                        "The recorded signals do not establish a CPU, GPU or thermal explanation. Avoid guessing kernel changes."));
+            }
+            if(out.isEmpty())out.add(new Finding(Kind.LIMITATION_UNCLEAR,"No clear tuning opportunity found",
+                    "The available telemetry does not support a specific tuning conclusion. This does not prove that performance is optimal."));
+            return new SessionFindings(out,reference,coverage,usable.size());
+        }
+        private boolean thermalDecline(List<Window> windows,List<Finding> out){
+            // Compare the first and last thirds, keeping each temperature sensor separate.
+            int n=windows.size()/3;if(n<2)return false;
+            for(int sensor=0;sensor<SENSORS.length;sensor++){
+                double earlyTime=0,lateTime=0,earlyTemp=0,lateTemp=0,earlyTotal=0,lateTotal=0,
+                        earlyFps=0,lateFps=0,lateSevere=0,lateThermalTime=0;
+                for(int i=0;i<n;i++){
+                    Window a=windows.get(i),b=windows.get(windows.size()-n+i);
+                    earlyTime+=a.tempTime[sensor];lateTime+=b.tempTime[sensor];
+                    earlyTemp+=a.tempSum[sensor];lateTemp+=b.tempSum[sensor];
+                    earlyTotal+=a.seconds;lateTotal+=b.seconds;earlyFps+=a.fps;lateFps+=b.fps;
+                    lateSevere+=b.thermalSevere;lateThermalTime+=b.thermalTime;
+                }
+                if(earlyTime/earlyTotal<.80||lateTime/lateTotal<.80||lateThermalTime/lateTotal<.80
+                        ||lateSevere<10||lateSevere/lateTotal<.20)continue;
+                double rise=lateTemp/lateTime-earlyTemp/earlyTime;
+                double early=earlyFps/earlyTotal,late=lateFps/lateTotal;
+                if(rise>=5&&early>=20&&late<=early*.85){
+                    out.add(new Finding(Kind.THERMAL_DEGRADATION,"Possible heat-related slowdown",
+                            "Later gameplay averaged "+num(late)+" FPS versus "+num(early)
+                                    +" earlier, with "+SENSORS[sensor]+" rising "+num(rise)
+                                    +"°C and severe thermal status reported. Changing scenes can also explain the difference."));
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+    private static boolean knownApp(String app){
+        return !app.isEmpty()&&!"unknown".equalsIgnoreCase(app)&&!"-".equals(app)&&!"N/A".equalsIgnoreCase(app);
+    }
+    private static boolean appSource(String s){
+        return "BLAST SF latency".equalsIgnoreCase(s)||"SF latency".equalsIgnoreCase(s)
+                ||"SF Counter".equalsIgnoreCase(s)||"TimeStats".equalsIgnoreCase(s);
+    }
+    private static double fps(OnyxCsv.Row r){
+        double f=r.nonnegative("FPS");return f<=10000?f:Double.NaN;
+    }
+    private static double thermal(OnyxCsv.Row r){
+        double t=r.number("Thermal Status");return t>=0&&t<=6&&t==Math.floor(t)?t:Double.NaN;
+    }
+    private static double temperature(OnyxCsv.Row r,int sensor){
+        if(sensor==0&&!"sensor".equalsIgnoreCase(r.text("SoC Temperature Source")))return Double.NaN;
+        double t=r.number(SENSORS[sensor]);return t>0&&t<=150?t:Double.NaN;
+    }
+    private static String pct(double fraction){return String.format(Locale.US,"%.0f%%",100*fraction);}
+    private static String num(double n){return String.format(Locale.US,"%.1f",n);}
+}

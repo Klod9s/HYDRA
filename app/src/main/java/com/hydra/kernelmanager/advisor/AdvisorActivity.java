@@ -253,6 +253,16 @@ public final class AdvisorActivity extends AppCompatActivity {
             String value=s.metadata.get(key);if(value!=null && !value.isEmpty())description(p,key.replace("Meta ","")+": "+value);
         }
         if(!s.mainApp.isEmpty())description(p,"Most sampled app: "+s.mainApp);
+        LinearLayout findings=panel("Findings");
+        for(int i=0;i<stats.findings.findings.size();i++){
+            SessionFindings.Finding finding=stats.findings.findings.get(i);
+            if(i>0)line(findings);
+            TextView title=text(finding.title,15,R.color.hydra_on_surface,true);
+            title.setPadding(0,dp(8),0,0);findings.addView(title);
+            description(findings,finding.detail);
+        }
+        description(findings,"Based on "+stats.findings.usableWindows+" usable analysis windows · "+
+                percent(stats.findings.alignedCoverage)+" aligned gameplay coverage");
         LinearLayout readings=panel("Recorded data");
         description(readings,String.format(Locale.US,"Duration: %.1f min",s.durationSeconds/60));
         description(readings,"Samples: "+s.samples);

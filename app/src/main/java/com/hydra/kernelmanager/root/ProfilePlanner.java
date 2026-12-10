@@ -37,9 +37,9 @@ public final class ProfilePlanner {
         }
     }
     private static Target target(HardwareSnapshot s,String key,String desired) {
-        return target(s,key,desired,null);
+        return target(s,key,desired,null,false);
     }
-    private static Target target(HardwareSnapshot s,String key,String desired,Long plannedCpuOpposite) {
+    private static Target target(HardwareSnapshot s,String key,String desired,Long plannedCpuOpposite,boolean automatic) {
         if (s==null || !TuningProfile.valid(key,desired)) return null;
         HardwareSnapshot.Page page=TuningProfile.page(key);
         if (!s.loaded(page)) return null;
@@ -78,6 +78,12 @@ public final class ProfilePlanner {
                     GpuLimitTransaction.Limit limit="min_freq".equals(node)?GpuLimitTransaction.Limit.MIN:GpuLimitTransaction.Limit.MAX;
                     GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(d);
                     long before=Long.parseLong(current),after=Long.parseLong(desired);
+                    // An inherited baseline value may already be effective even when
+                    // the current opposite bound leaves just one valid choice, or
+                    // the node is no longer writable. Do not require write capability
+                    // for an unchanged automatic entry; still verify both live bounds.
+                    if(automatic && before==after && caps.supported() && caps.choices(limit).contains(after))
+                        return new Target(key,current,desired,(controller,fresh)->false);
                     long ceiling=RootController.batchGpuCeiling(s);
                     if (!caps.canEdit(limit) || !caps.choices(limit).contains(after) ||
                             !RootController.batchGpuFrequencyReviewed(s,after,ceiling)) return null;
@@ -174,7 +180,7 @@ public final class ProfilePlanner {
             Long opposite=null;
             if(cpu && profile.values.containsKey(cpuOpposite(key)))
                 opposite=number(profile.values.get(cpuOpposite(key)));
-            if(target(snapshot,key,value,opposite)==null)return null;
+            if(target(snapshot,key,value,opposite,automatic)==null)return null;
             int split=key.lastIndexOf('/');
             String base=key.substring(0,split),node=key.substring(split+1);
             if (CpusetTransaction.supported(base) && "cpus".equals(node))
@@ -262,7 +268,7 @@ public final class ProfilePlanner {
                 }
                 if(accepted.containsKey(opposite))plannedOpposite=number(accepted.get(opposite));
             }
-            Target target=target(snapshot,key,desired,plannedOpposite);
+            Target target=target(snapshot,key,desired,plannedOpposite,automatic);
             if (target==null) { result.blocked.add(key); continue; }
             if (target.current.equals(desired)) { result.unchanged.add(key); accepted.put(key,desired); continue; }
             if (TuningProfile.page(key)==HardwareSnapshot.Page.GOVERNOR) {

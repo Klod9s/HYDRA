@@ -15,6 +15,24 @@ public class ProfileDraftTest {
         Map<String,String> merged=ProfileDraft.merge(original,Collections.singletonMap(SWAP,"100"));
         assertEquals("100",merged.get(SWAP));assertEquals("441600",merged.get(CPU+"scaling_min_freq"));assertEquals("60",original.get(SWAP));
     }
+    @Test public void currentOptionsPreserveExplicitDraftAndOfferOmittedSettings(){
+        String max=CPU+"scaling_max_freq",min=CPU+"scaling_min_freq";
+        Map<String,String> draft=Collections.singletonMap(max,"1900800");
+        Map<String,String> live=new LinkedHashMap<>();
+        live.put(max,"2400000");live.put(min,"441600");live.put(SWAP,"60");
+        live.put("/proc/sys/kernel/unknown","1");
+        Map<String,String> offered=ProfileDraft.withCurrentOptions(draft,live);
+        assertEquals(Arrays.asList(max,min,SWAP),new ArrayList<>(offered.keySet()));
+        assertEquals("1900800",offered.get(max));
+        assertEquals("441600",offered.get(min));
+        assertEquals("60",offered.get(SWAP));
+        assertEquals(1,draft.size());
+        // The user can explicitly store the live value without modifying the draft.
+        Map<String,String> chosen=new LinkedHashMap<>(draft);
+        chosen.put(min,offered.get(min));
+        ProfileDraft.validatePairs(chosen);
+        assertEquals(2,new TuningProfile("00000000-0000-0000-0000-000000000001","Test","test | kernel",chosen).values.size());
+    }
     @Test public void sparseAndOrderedPairsAllowed(){
         Map<String,String> v=new LinkedHashMap<>();v.put(CPU+"scaling_min_freq","441600");ProfileDraft.validatePairs(v);
         v.put(CPU+"scaling_max_freq","1900800");ProfileDraft.validatePairs(v);

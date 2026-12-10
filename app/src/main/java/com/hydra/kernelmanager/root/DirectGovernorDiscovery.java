@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Read-only discovery for the root helper; shell discovery remains the fallback. */
+final class DirectGovernorDiscovery {
+    private static final String ROOT="/sys/devices/system/cpu/cpufreq";
+    private static final String[] CPU_FIELDS={
+            "related_cpus","affected_cpus","scaling_driver","scaling_governor",
+            "scaling_available_governors","scaling_available_frequencies","cpuinfo_min_freq",
+            "cpuinfo_max_freq","scaling_min_freq","scaling_max_freq","scaling_cur_freq"};
+    private static final String[] WALT_FIELDS={
+            "rate_limit_us","up_rate_limit_us","down_rate_limit_us","hispeed_freq",
+            "hispeed_load","target_loads","pl","rtg_boost_freq","adaptive_low_freq",
+            "adaptive_high_freq","adaptive_level_1","adaptive_level_2","hispeed_cond_freq",
+            "boost","zone_max_util_pct"};
+    enum Kind { MISSING, DIRECTORY, REGULAR, OTHER }
+    interface Source {
+        Kind kind(String path) throws IOException;
+        String[] list(String path) throws IOException;
+        String read(String path) throws IOException;
+        boolean writable(String path) throws IOException;
+    }
+    static final Source FILES=new Source(){
+        public Kind kind(String path)throws IOException{
+            try{
+                int mode=Os.stat(path).st_mode;
+                return OsConstants.S_ISDIR(mode)?Kind.DIRECTORY:
+                        OsConstants.S_ISREG(mode)?Kind.REGULAR:Kind.OTHER;
+            }catch(ErrnoException e){
+                if(e.errno==OsConstants.ENOENT || e.errno==OsConstants.ENOTDIR)return Kind.MISSING;
+                throw new IOException("stat failed",e);
+            }
+        }
+        public String[] list(String path)throws IOException{
+            String[] entries=new File(path).list();
+            if(entries==null)throw new IOException("directory listing failed");
+            return entries;
+        }
+        public String read(String path)throws IOException{return DirectKernelIo.read(path);}
+        public boolean writable(String path){return new File(path).canWrite();}
+    };
+    private DirectGovernorDiscovery(){}
+    private static List<String> policies(Source source)throws IOException{
+        if(source.kind(ROOT)!=Kind.DIRECTORY)throw new IOException("CPU policy root unavailable");
+        String[] names=source.list(ROOT);
+        if(names.length>256)throw new IOException("CPU directory too large");
+        Arrays.sort(names);
+        List<String> out=new ArrayList<>();
+        for(String name:names){
+            if(!name.matches("policy[0-9].*"))continue;
+            String path=ROOT+"/"+name;
+            if(!name.matches("policy(0|[1-9][0-9]{0,5})"))throw new IOException("Unexpected policy name");
+            Kind kind=source.kind(path);
+            if(kind==Kind.DIRECTORY)out.add(path);
+            else if(kind==Kind.MISSING)throw new IOException("Policy topology changed");
+        }
+        if(out.isEmpty() || out.size()>64)throw new IOException("Unsupported policy count");
+        return out;
+    }
+    static HardwareSnapshot scan(Source source,boolean governor)throws IOException{
+        List<String> policies=policies(source),walt=new ArrayList<>();
+        StringBuilder rows=new StringBuilder();
+        for(String path:policies){
+            emit(rows,"CPU",path,"interface","cpufreq");
+            for(String field:CPU_FIELDS)readField(source,rows,"CPU",path,field);
+            if(governor){
+                String dir=path+"/walt";
+                Kind kind=source.kind(dir);
+                if(kind==Kind.DIRECTORY){
+                    walt.add(dir);
+                    if(walt.size()>12)throw new IOException("Unsupported WALT policy count");
+                    for(String field:WALT_FIELDS)readField(source,rows,"SCHED",dir,field);
+                    for(GovernorTunableTransaction.Setting setting:GovernorTunableTransaction.Setting.values()){
+                        String node=dir+"/"+setting.node;
+                        if(source.kind(node)==Kind.REGULAR)
+                            emit(rows,"SCHED",dir,setting.node+"_writable",source.writable(node)?"yes":"no");
+                    }
+                }else if(kind!=Kind.MISSING)throw new IOException("Unexpected WALT interface");
+            }
+        }
+        if(!policies.equals(policies(source)))throw new IOException("CPU topology changed");
+        if(governor){
+            for(String path:policies){
+                Kind kind=source.kind(path+"/walt");
+                if((kind==Kind.DIRECTORY)!=walt.contains(path+"/walt"))
+                    throw new IOException("Governor topology changed");
+            }
+        }
+        return HardwareSnapshot.parse(rows.toString());
+    }
+    private static void readField(Source source,StringBuilder rows,String group,String path,String field)throws IOException{
+        String node=path+"/"+field;
+        Kind kind=source.kind(node);
+        if(kind==Kind.MISSING)return;
+        if(kind!=Kind.REGULAR)throw new IOException("Unexpected kernel attribute");
+        String value=source.read(node);
+        if(value==null || value.trim().isEmpty() || value.indexOf('\n')>=0 ||
+                value.indexOf('\r')>=0 || value.indexOf('\t')>=0)
+            throw new IOException("Unsupported kernel attribute format");
+        emit(rows,group,path,field,value);
+    }
+    private static void emit(StringBuilder rows,String group,String path,String field,String value)throws IOException{
+        if(rows.length()+path.length()+field.length()+value.length()+16>65536)
+            throw new IOException("Discovery response too large");
+        rows.append(group).append('\t').append(path).append('\t').append(field).append('\t').append(value).append('\n');
+    }
+    /** Check every child including hidden entries. An ambiguous check must fall back. */
+    static boolean leaf(Source source,String path)throws IOException{
+        if(!CpusetTransaction.supported(path) && !UclampTransaction.supported(path))
+            throw new IOException("Unsupported cgroup");
+        if(source.kind(path)!=Kind.DIRECTORY)throw new IOException("Group unavailable");
+        String[] children=source.list(path);
+        if(children.length>256)throw new IOException("Group directory too large");
+        for(String name:children){
+            if(name.isEmpty() || name.equals(".") || name.equals("..") || name.indexOf('/')>=0)
+                throw new IOException("Unexpected child name");
+            Kind kind=source.kind(path+"/"+name);
+            if(kind==Kind.DIRECTORY)return false;
+            if(kind==Kind.MISSING)throw new IOException("Group topology changed");
+        }
+        if(source.kind(path)!=Kind.DIRECTORY)throw new IOException("Group topology changed");
+        return true;
+    }
+}

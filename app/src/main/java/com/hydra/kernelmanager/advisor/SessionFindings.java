@@ -107,8 +107,9 @@ public final class SessionFindings {
             List<Finding> out=new ArrayList<>();
             double coverage=SessionStatistics.coverage(aligned,stats.session.durationSeconds);
             List<Window> usable=new ArrayList<>();
-            for(Window w:windows.values())if(w.seconds>=MIN_WINDOW)usable.add(w);
-            if(overflow||stats.session.durationSeconds<60||stats.session.samples<30
+            double usableSeconds=0;
+            for(Window w:windows.values())if(w.seconds>=MIN_WINDOW){usable.add(w);usableSeconds+=w.seconds;}
+            if(overflow||SessionStatistics.coverage(usableSeconds,stats.session.durationSeconds)<.70||stats.session.durationSeconds<60||stats.session.samples<30
                     ||stats.mixedApps||stats.mixedFpsSources||modes.size()>1||stats.dominantAppCoverage<.90
                     ||stats.appFpsSamples<stats.session.samples*.80||coverage<.80
                     ||stats.session.invalidRows>(stats.session.samples+stats.session.invalidRows)*.05

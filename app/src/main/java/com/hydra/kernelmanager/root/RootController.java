@@ -928,6 +928,50 @@ public final class RootController extends ViewModel {
         return false;
     }
 
+    /** Deliberately outside profiles and staged batches until the generic ABI is device-verified. */
+    public boolean applyStandardGpu(HardwareSnapshot expectedSnapshot,StandardGpuTransaction.Field field,String requested){
+        State current=currentState();
+        if(automaticMode||batchRunning||dispatching||current==null||!current.connected||current.busy
+                ||expectedSnapshot==null||current.snapshot!=expectedSnapshot||worker.isShutdown()
+                ||!stagedItems().isEmpty()||field==null
+                ||!StandardGpuTransaction.choices(expectedSnapshot,field).contains(requested)
+                ||requested.equals(StandardGpuTransaction.current(expectedSnapshot,field)))return false;
+        String prefix="GPU Devfreq / "+field.name()+": ";
+        beginStep(new State("Applying…",prefix+"Validating and writing experimental control…",true,true,current.snapshot));
+        worker.execute(()->{
+            try{
+                long start=System.nanoTime(),commands=session.commandCount();
+                StandardGpuTransaction.Result result=session.standardGpu(expectedSnapshot,field,requested,false);
+                String detail=prefix+result.status+" — "+result.detail
+                        +"\nOriginal="+result.original+" requested="+result.requested+" observed="+result.observed;
+                RootSession.Result refreshed=session.discoverPage(current.snapshot,HardwareSnapshot.Page.GPU);
+                boolean connected=refreshed.status==RootSession.Status.CONNECTED;
+                HardwareSnapshot snapshot=refreshed.snapshot;
+                detail+="\n"+refreshed.detail+"\nTotal operation: "+
+                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)
+                        +" ms; "+(session.commandCount()-commands)+" shell requests.";
+                if(snapshot==null)detail+="\nRefresh failed: scan hardware before another write.";
+                if(result.status==CpuLimitTransaction.Status.APPLIED&&snapshot!=null
+                        &&!requested.equals(StandardGpuTransaction.current(snapshot,field))){
+                    detail+="\nGPU value changed after verification or became unavailable.";
+                    snapshot=null;
+                }
+                if(result.status==CpuLimitTransaction.Status.UNCERTAIN){
+                    snapshot=null;
+                    detail+="\nScan hardware manually before making another change. No automatic retry or rollback.";
+                }
+                reconcileHistory(snapshot);
+                android.util.Log.i("HydraGpuWrite",detail);
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,snapshot));
+            }catch(RuntimeException e){
+                session.close();
+                publish(new State("Root error",prefix+"Outcome unknown: "+e.getClass().getSimpleName()
+                        +". Reconnect and scan before further changes.",false,false));
+            }
+        });
+        return true;
+    }
+
     public boolean applyGpuLimit(HardwareSnapshot expectedSnapshot, GpuLimitTransaction.Limit limit,
             long expected, long requested) {
         State current = currentState();

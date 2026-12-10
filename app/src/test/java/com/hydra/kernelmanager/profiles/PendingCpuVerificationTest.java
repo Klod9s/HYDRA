@@ -22,4 +22,16 @@ public class PendingCpuVerificationTest {
         assertFalse(p.allowRewrite());
         p.reset();assertTrue(p.allowRewrite());
     }
+
+    @Test public void evenRepeatedSuccessfulPendingPhasesHaveFiniteBudget(){
+        PendingCpuVerification p=new PendingCpuVerification();
+        for(int i=0;i<PendingCpuVerification.MAX_PENDING_BATCHES;i++){
+            assertTrue(p.accept(Collections.singletonMap("cpu","614400")));
+            p.observed("cpu","614400");
+            assertFalse(p.waiting());
+        }
+        assertFalse(p.accept(Collections.singletonMap("cpu","614400")));
+        p.reset();
+        assertTrue(p.accept(Collections.singletonMap("cpu","614400")));
+    }
 }

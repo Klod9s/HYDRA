@@ -644,7 +644,7 @@ public final class RootController extends ViewModel {
         if (profile==null || completed==null || before==null || before.busy || !before.connected ||
                 before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
         automaticCpuDrift=false;
-        java.util.Map<String,String> expected=ProfilePlanner.launchExpected(before.snapshot,profile);
+        java.util.Map<String,String> expected=ProfilePlanner.launchExpected(before.snapshot,profile,automaticMode);
         if (expected==null) return false;
         state.setValue(new State("Checking profile…","Verifying all app profile settings…",true,true,before.snapshot));
         worker.execute(()->{

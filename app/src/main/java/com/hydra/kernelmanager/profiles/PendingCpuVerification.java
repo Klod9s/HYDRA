@@ -7,9 +7,13 @@ import java.util.*;
 final class PendingCpuVerification {
     private static final long[] READ_DELAYS={100,250,750};
     private final Map<String,String> targets=new LinkedHashMap<>();
-    private int checks;
+    static final int MAX_PENDING_BATCHES=8;
+    private int checks,acceptedBatches;
     private boolean rewriteUsed;
-    void accept(Map<String,String> pending){targets.putAll(pending);checks=0;}
+    boolean accept(Map<String,String> pending){
+        if(pending.isEmpty() || acceptedBatches>=MAX_PENDING_BATCHES)return false;
+        acceptedBatches++;targets.putAll(pending);checks=0;return true;
+    }
     boolean waiting(){return !targets.isEmpty();}
     Set<String> keys(){return Collections.unmodifiableSet(targets.keySet());}
     String requested(String key){return targets.get(key);}
@@ -19,5 +23,5 @@ final class PendingCpuVerification {
         if(rewriteUsed)return false;
         rewriteUsed=true;targets.clear();checks=0;return true;
     }
-    void reset(){targets.clear();checks=0;rewriteUsed=false;}
+    void reset(){targets.clear();checks=0;acceptedBatches=0;rewriteUsed=false;}
 }

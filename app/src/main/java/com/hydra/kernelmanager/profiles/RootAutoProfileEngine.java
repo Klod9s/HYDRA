@@ -217,7 +217,9 @@ final class RootAutoProfileEngine {
                     if(!AutoProfilePlan.sameValues(pendingProfile,target)){
                         clearPendingCpu();pendingProfile=target;
                     }
-                    pendingCpu.accept(pending);
+                    if(!pendingCpu.accept(pending)){
+                        pause(target,"CPU limits repeatedly changed; pending phase budget exhausted");return;
+                    }
                     waitForPendingCpu(target,pendingCpu.nextDelay());return;
                 }
                 if(readable && (root.wasAutomaticSuperseded() || root.canRetryAutomaticCpuStale()

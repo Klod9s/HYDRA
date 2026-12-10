@@ -159,12 +159,22 @@ public final class ProfilePlanner {
 
     /** Full launch read-back includes unchanged entries and dependent fields. */
     public static Map<String,String> launchExpected(HardwareSnapshot snapshot,TuningProfile profile) {
+        return launchExpected(snapshot,profile,false);
+    }
+    /** Automatic verification is read-only: a valid CPU drift in the snapshot
+     * must reach the live verifier, not fail dispatch as an invalid request. */
+    static Map<String,String> launchExpected(HardwareSnapshot snapshot,TuningProfile profile,boolean automatic) {
         if (snapshot==null || profile==null) return null;
         Map<String,String> expected=new LinkedHashMap<>(profile.values);
         for (Map.Entry<String,String> entry:profile.values.entrySet()) {
             String key=entry.getKey(),value=entry.getValue();
-            if (!value.equals(RootController.batchValue(snapshot,key)) ||
-                    target(snapshot,key,value)==null) return null;
+            String current=RootController.batchValue(snapshot,key);
+            boolean cpu=automatic && cpuLimitKey(key);
+            if (!value.equals(current) && !(cpu && RootSession.isCpuLimitDrift(key,value,current))) return null;
+            Long opposite=null;
+            if(cpu && profile.values.containsKey(cpuOpposite(key)))
+                opposite=number(profile.values.get(cpuOpposite(key)));
+            if(target(snapshot,key,value,opposite)==null)return null;
             int split=key.lastIndexOf('/');
             String base=key.substring(0,split),node=key.substring(split+1);
             if (CpusetTransaction.supported(base) && "cpus".equals(node))
@@ -180,8 +190,8 @@ public final class ProfilePlanner {
                     if (!companion(expected,snapshot,base+"/"+setting.node)) return null;
             }
             if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq")) {
-                if (!companion(expected,snapshot,base+"/scaling_min_freq") ||
-                        !companion(expected,snapshot,base+"/scaling_max_freq")) return null;
+                if (!cpuCompanion(expected,snapshot,base+"/scaling_min_freq",automatic) ||
+                        !cpuCompanion(expected,snapshot,base+"/scaling_max_freq",automatic)) return null;
             }
             if (GpuLimitTransaction.PATH.equals(base) && (node.equals("min_freq") || node.equals("max_freq"))) {
                 if (!companion(expected,snapshot,base+"/min_freq") ||
@@ -195,6 +205,13 @@ public final class ProfilePlanner {
             }
         }
         return Collections.unmodifiableMap(expected);
+    }
+    private static boolean cpuCompanion(Map<String,String> expected,HardwareSnapshot snapshot,String key,boolean automatic){
+        String requested=expected.get(key),actual=RootController.batchValue(snapshot,key);
+        // Keep the requested target in the verification map; never substitute
+        // the drifted snapshot value for an explicitly requested CPU limit.
+        if(automatic && requested!=null && RootSession.isCpuLimitDrift(key,requested,actual))return true;
+        return companion(expected,snapshot,key);
     }
     private static boolean companion(Map<String,String> expected,HardwareSnapshot snapshot,String key) {
         String value=RootController.batchValue(snapshot,key);

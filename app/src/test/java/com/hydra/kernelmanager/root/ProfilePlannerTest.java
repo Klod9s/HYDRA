@@ -130,4 +130,29 @@ public class ProfilePlannerTest {
         assertEquals(CPU+"/scaling_max_freq",r.changes.get(1).key);
         assertEquals(SWAP,r.changes.get(2).key);
     }
+
+    @Test public void automaticLaunchReadbackRetainsRequestedCpuPairAfterDrift(){
+        HardwareSnapshot s=cpu(2054400,2956800);
+        TuningProfile p=pair(633600,2956800,false);
+        assertNull(ProfilePlanner.launchExpected(s,p));
+        Map<String,String> expected=ProfilePlanner.launchExpected(s,p,true);
+        assertNotNull(expected);
+        assertEquals("633600",expected.get(CPU+"/scaling_min_freq"));
+        assertEquals("2956800",expected.get(CPU+"/scaling_max_freq"));
+    }
+    @Test public void automaticLaunchCanVerifyDisjointCpuPairWithoutWriting(){
+        HardwareSnapshot s=cpu(2054400,2956800);
+        Map<String,String> expected=ProfilePlanner.launchExpected(s,pair(480000,633600,true),true);
+        assertNotNull(expected);
+        assertEquals("480000",expected.get(CPU+"/scaling_min_freq"));
+        assertEquals("633600",expected.get(CPU+"/scaling_max_freq"));
+        assertNull(ProfilePlanner.launchExpected(s,pair(500000,633600,true),true));
+        assertNull(ProfilePlanner.launchExpected(s,pair(2956800,633600,true),true));
+    }
+    @Test public void automaticLaunchDoesNotRelaxNonCpuMismatches(){
+        HardwareSnapshot s=cpu(2054400,2956800).loadedPage(HardwareSnapshot.Page.MEMORY,memory());
+        Map<String,String> values=new LinkedHashMap<>(pair(633600,2956800,false).values);
+        values.put(SWAP,"100");
+        assertNull(ProfilePlanner.launchExpected(s,TuningProfile.create("Game","onyx",values),true));
+    }
 }

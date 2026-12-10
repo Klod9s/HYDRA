@@ -158,13 +158,17 @@ public class CpuRecommendationTest {
             fail("Empty selection must reject profile");
         }catch(IllegalArgumentException expected){}
     }
+    private SessionRecommendations.Trial policyTrial(SessionRecommendations result,int policy){
+        return result.trials.stream().filter(t->t.key.equals(ROOT+policy+"/scaling_max_freq"))
+                .findFirst().orElseThrow(()->new AssertionError("Missing trial for CPU policy "+policy));
+    }
     @Test public void cpuLimitDriftDoesNotInvalidateSavedIntent()throws Exception{
         SessionStatistics stats=read(this::stable);
         HardwareSnapshot before=supported();
-        SessionRecommendations.Trial trial=SessionRecommendations.assess(stats,LOCAL,before,BATTERY).trial;
+        SessionRecommendations.Trial trial=policyTrial(SessionRecommendations.assess(stats,LOCAL,before,BATTERY),0);
         assertNotNull(trial);
         java.util.List<SessionRecommendations.Trial> selected=java.util.Collections.singletonList(trial);
-        for(String max:new String[]{"2200000","1800000"}){
+        for(String max:new String[]{"2200000","1800000",Long.toString(trial.requested)}){
             HardwareSnapshot drifted=HardwareSnapshot.parse(policy(0,"0 1","1000000",max,
                     "1000000 1800000 2000000 2200000"));
             com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.createSelected(
@@ -202,15 +206,18 @@ public class CpuRecommendationTest {
         assertEquals(EnumSet.of(HardwareSnapshot.Page.CPU),SessionRecommendations.pages(s,LOCAL,BATTERY));
         SessionRecommendations r=SessionRecommendations.assess(s,LOCAL,supported(),BATTERY);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
-        assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
-        assertEquals(2000000L,r.trial.expected);
-        assertEquals(1000000L,r.trial.requested);
-        assertEquals(1000,r.trial.mhz(r.trial.requested),0);
-        assertEquals(SessionRecommendations.Direction.LOWER,r.trial.direction);
-        assertEquals(SessionRecommendations.Confidence.MODERATE,r.trial.confidence);
+        SessionRecommendations.Trial policy0=policyTrial(r,0);
+        assertEquals(2000000L,policy0.expected);
+        assertEquals(1000000L,policy0.requested);
+        assertEquals(1000,policy0.mhz(policy0.requested),0);
+        assertEquals(SessionRecommendations.Direction.LOWER,policy0.direction);
+        assertEquals(SessionRecommendations.Confidence.MODERATE,policy0.confidence);
         assertEquals(2,r.trials.size());
-        assertFalse(r.trial.unusedHeadroom);
-        assertFalse(r.trial.shortReason().contains("Recorded peak already fits"));
+        SessionRecommendations.Trial policy2=policyTrial(r,2);
+        assertEquals(1800000L,policy2.requested);
+        assertSame(policy2,r.trial); // Smaller relative reduction ranks first.
+        assertFalse(policy0.unusedHeadroom);
+        assertFalse(policy0.shortReason().contains("Recorded peak already fits"));
         assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
     }
     @Test public void briefPositivePowerStillAllowsCpuEfficiencyTrial()throws Exception{
@@ -237,10 +244,10 @@ public class CpuRecommendationTest {
             for(SessionRecommendations.Objective objective:new SessionRecommendations.Objective[]{BATTERY,BALANCED}){
                 SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,supported(),objective);
                 assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
-                assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
-                assertEquals(objective==BATTERY?1000000L:1800000L,r.trial.requested);
-                assertEquals(SessionRecommendations.Confidence.MODERATE,r.trial.confidence);
-                assertEquals(objective==BALANCED,r.trial.unusedHeadroom);
+                SessionRecommendations.Trial policy0=policyTrial(r,0);
+                assertEquals(objective==BATTERY?1000000L:1800000L,policy0.requested);
+                assertEquals(SessionRecommendations.Confidence.MODERATE,policy0.confidence);
+                assertEquals(objective==BALANCED,policy0.unusedHeadroom);
             }
         }
     }
@@ -274,7 +281,9 @@ public class CpuRecommendationTest {
     @Test public void supportsLargerBudgetedStepsAndRefusesThermalRisk()throws Exception{
         SessionStatistics s=read(this::stable);
         HardwareSnapshot coarse=HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1400000 2000000 2200000"));
-        assertEquals(1400000L,SessionRecommendations.assess(s,LOCAL,coarse,BATTERY).trial.requested);
+        assertEquals(1000000L,policyTrial(SessionRecommendations.assess(s,LOCAL,coarse,BATTERY),0).requested);
+        HardwareSnapshot higherMin=HardwareSnapshot.parse(policy(0,"0 1","1400000","2000000","1000000 1400000 2000000 2200000"));
+        assertEquals(1400000L,policyTrial(SessionRecommendations.assess(s,LOCAL,higherMin,BATTERY),0).requested);
         SessionStatistics hot=read(i->pressure(i).replace(",1800,0,-4,1",",1800,3,-4,1"));
         assertNull(SessionRecommendations.assess(hot,LOCAL,supported(),PERFORMANCE).trial);
     }

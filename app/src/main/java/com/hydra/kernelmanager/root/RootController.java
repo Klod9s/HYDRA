@@ -928,14 +928,31 @@ public final class RootController extends ViewModel {
         return false;
     }
 
+    private static final class StandardGovernorUndo {
+        final HardwareSnapshot snapshot;
+        final String previous;
+        StandardGovernorUndo(HardwareSnapshot snapshot,String previous){
+            this.snapshot=snapshot;this.previous=previous;
+        }
+    }
+    private volatile StandardGovernorUndo standardGovernorUndo;
+    /** One-step undo, deliberately invalidated by a later snapshot or generic edit. */
+    public String standardGpuPreviousGovernor(HardwareSnapshot snapshot){
+        StandardGovernorUndo entry=standardGovernorUndo;
+        return entry!=null&&snapshot!=null&&entry.snapshot==snapshot
+                &&StandardGpuTransaction.choices(snapshot,StandardGpuTransaction.Field.GOVERNOR).contains(entry.previous)
+                ?entry.previous:null;
+    }
+
     /** Deliberately outside profiles and staged batches until the generic ABI is device-verified. */
     public boolean applyStandardGpu(HardwareSnapshot expectedSnapshot,StandardGpuTransaction.Field field,String requested){
         State current=currentState();
         if(automaticMode||batchRunning||dispatching||current==null||!current.connected||current.busy
                 ||expectedSnapshot==null||current.snapshot!=expectedSnapshot||worker.isShutdown()
-                ||!stagedItems().isEmpty()||field==null
+                ||!stagedItems().isEmpty()||field==null||requested==null
                 ||!StandardGpuTransaction.choices(expectedSnapshot,field).contains(requested)
                 ||requested.equals(StandardGpuTransaction.current(expectedSnapshot,field)))return false;
+        standardGovernorUndo=null;
         String prefix="GPU Devfreq / "+field.name()+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing experimental control…",true,true,current.snapshot));
         worker.execute(()->{
@@ -952,7 +969,7 @@ public final class RootController extends ViewModel {
                         +" ms; "+(session.commandCount()-commands)+" shell requests.";
                 if(snapshot==null)detail+="\nRefresh failed: scan hardware before another write.";
                 if(result.status==CpuLimitTransaction.Status.APPLIED&&snapshot!=null
-                        &&!requested.equals(StandardGpuTransaction.current(snapshot,field))){
+                        &&!StandardGpuTransaction.confirms(expectedSnapshot,snapshot,field,requested)){
                     detail+="\nGPU value changed after verification or became unavailable.";
                     snapshot=null;
                 }
@@ -960,6 +977,9 @@ public final class RootController extends ViewModel {
                     snapshot=null;
                     detail+="\nScan hardware manually before making another change. No automatic retry or rollback.";
                 }
+                if(snapshot!=null&&field==StandardGpuTransaction.Field.GOVERNOR
+                        &&result.status==CpuLimitTransaction.Status.APPLIED)
+                    standardGovernorUndo=new StandardGovernorUndo(snapshot,result.original);
                 reconcileHistory(snapshot);
                 android.util.Log.i("HydraGpuWrite",detail);
                 publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,snapshot));

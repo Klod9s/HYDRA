@@ -20,15 +20,20 @@ final class RootAutoProfileEngine {
     private AutoProfilePlan awaitingPlan;
     private AutoProfileConfig awaitingConfig;
     private boolean awaitingRecovered;
-    private static final long BASELINE_ACK_TIMEOUT_MS=10000, BASELINE_RETRY_MS=2000;
-    private static final int MAX_BASELINE_SENDS=4;
+    // Startup only: tolerate delayed background owner/pipe delivery without
+    // allowing any profile writes before the durable baseline ACK.
+    private static final long BASELINE_ACK_TIMEOUT_MS=45000, BASELINE_RETRY_MS=5000;
+    private static final int MAX_BASELINE_SENDS=5;
     private int baselineSends;
+    private long baselineStarted;
     private final Runnable baselineRetry=this::retryBaseline;
     private final Runnable baselineTimeout=()->{
         main.removeCallbacks(baselineRetry);
-        Log.w("HydraRootProfiles","Baseline ACK missing after "+baselineSends+" sends");
+        if(finished || awaitingPlan==null)return;
+        Log.w("HydraRootProfiles","Baseline ACK missing after "+baselineSends+" sends; elapsedMs="+baselineElapsed());
         awaitingPlan=null;awaitingConfig=null;inFlight=false;fail("Session baseline acknowledgment timed out");
     };
+    private long baselineElapsed(){return android.os.SystemClock.uptimeMillis()-baselineStarted;}
     private void retryBaseline(){
         if(finished || awaitingPlan==null || baselineSends>=MAX_BASELINE_SENDS)return;
         try{
@@ -70,7 +75,7 @@ final class RootAutoProfileEngine {
     void ackBaseline(String id){
         if(finished || awaitingPlan==null || !awaitingPlan.fallback.id.equals(id))return;
         main.removeCallbacks(baselineTimeout);main.removeCallbacks(baselineRetry);
-        Log.i("HydraRootProfiles","Baseline ACK accepted id="+id+" sends="+baselineSends);
+        Log.i("HydraRootProfiles","Baseline ACK accepted id="+id+" sends="+baselineSends+" elapsedMs="+baselineElapsed());
         plan=awaitingPlan;loaded=awaitingConfig;applied=awaitingRecovered?null:plan.fallback;
         awaitingPlan=null;awaitingConfig=null;recoveryBaseline=null;inFlight=false;
         desired=stopping || loaded!=requested?plan.fallback:plan.forPackage(foreground);
@@ -141,7 +146,17 @@ final class RootAutoProfileEngine {
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
-    void stop(){stopping=true;cancelRestoration();pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;cancelPendingRetry();clearPendingCpu();pump();}
+    void stop(){
+        stopping=true;cancelRestoration();pausedTarget=null;staleRetries=0;
+        // A fresh session waiting for its first ACK has not applied anything.
+        // Cancel immediately instead of holding Stop until the extended deadline.
+        if(plan==null && awaitingPlan!=null && !awaitingRecovered){
+            awaitingPlan=null;awaitingConfig=null;inFlight=false;
+            finish("STOPPED Normal");return;
+        }
+        if(plan!=null)desired=plan.fallback;
+        cancelPendingRetry();clearPendingCpu();pump();
+    }
     private void clearPendingCpu(){pendingProfile=null;pendingCpu.reset();}
     private void waitForPendingCpu(TuningProfile target,long delay){
         retryTarget=target;inFlight=true;
@@ -239,6 +254,8 @@ final class RootAutoProfileEngine {
                     awaitingConfig=config;awaitingRecovered=recovered;
                     inFlight=true;
                     baselineSends=0;
+                    baselineStarted=android.os.SystemClock.uptimeMillis();
+                    report("Waiting for session baseline acknowledgment");
                     main.postDelayed(baselineTimeout,BASELINE_ACK_TIMEOUT_MS);
                     retryBaseline();
                     if(recovered)Log.i("HydraRootProfiles","Restored original session baseline; awaiting durable acknowledgment");

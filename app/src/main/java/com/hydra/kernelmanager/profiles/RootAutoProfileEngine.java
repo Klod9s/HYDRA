@@ -360,6 +360,9 @@ final class RootAutoProfileEngine {
                 if(root.hasAutomaticCpuDrift()){
                     retryCpuDrift(target,"CPU limit overridden during final verification");return;
                 }
+                if(root.hasAutomaticCpusetDrift()){
+                    retryCpuDrift(target,"Cpuset changed during final verification");return;
+                }
                 fail("Profile verification failed; current values retained");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;

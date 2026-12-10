@@ -7,5 +7,10 @@ import com.hydra.kernelmanager.root.RootController;
 /** One root owner for the UI and optional automatic switching service. */
 public final class HydraApplication extends Application {
     private final RootController rootController=new RootController();
+    @Override public void onCreate(){
+        super.onCreate();
+        try{new com.hydra.kernelmanager.profiles.BackupStore(this).recoverInterruptedRestore();}
+        catch(java.io.IOException|RuntimeException e){android.util.Log.e("HydraBackup","Interrupted restore recovery failed",e);}
+    }
     public RootController rootController() { return rootController; }
 }

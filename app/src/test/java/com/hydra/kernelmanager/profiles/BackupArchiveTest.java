@@ -58,4 +58,14 @@ public class BackupArchiveTest {
     @Test(expected=IllegalArgumentException.class) public void danglingAssignmentRejected(){
         archive(Collections.emptyList(),Collections.singletonMap("com.example.game",UUID.randomUUID().toString()));
     }
+
+    @Test public void repeatedConflictingMergeDoesNotDuplicateRenamedCopies()throws Exception{
+        TuningProfile old=profile("Game","phone","60");
+        TuningProfile fresh=new TuningProfile(old.id,"Game","phone",Collections.singletonMap("/proc/sys/vm/swappiness","100"));
+        BackupArchive local=archive(Collections.singletonList(old),Collections.emptyMap());
+        BackupArchive incoming=archive(Collections.singletonList(fresh),Collections.singletonMap("com.example.game",fresh.id));
+        BackupArchive first=BackupArchive.plan(local,incoming,false,"phone","com.hydra.app").result;
+        BackupArchive second=BackupArchive.plan(first,incoming,false,"phone","com.hydra.app").result;
+        assertEquals(2,second.profiles.size());assertArrayEquals(first.encode(),second.encode());
+    }
 }

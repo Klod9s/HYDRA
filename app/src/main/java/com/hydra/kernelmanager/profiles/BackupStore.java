@@ -11,12 +11,42 @@ import java.util.*;
 public final class BackupStore {
     private final Context app;
     private final SharedPreferences profiles,assignments,automatic,appearance;
+    private final android.util.AtomicFile journal;
     public BackupStore(Context context){
         app=context.getApplicationContext();
         profiles=app.getSharedPreferences("tuning_profiles_v1",Context.MODE_PRIVATE);
         assignments=app.getSharedPreferences("app_profiles_v1",Context.MODE_PRIVATE);
         automatic=AutoProfileSettings.preferences(app);
         appearance=app.getSharedPreferences("hydra_appearance",Context.MODE_PRIVATE);
+        journal=new android.util.AtomicFile(new java.io.File(app.getFilesDir(),"backup_restore_journal.v1"));
+    }
+    public boolean recoveryPending(){
+        java.io.File file=journal.getBaseFile();
+        return file.exists() || new java.io.File(file.getPath()+".bak").exists();
+    }
+    private void clearJournal()throws IOException{
+        journal.delete();
+        if(recoveryPending())throw new IOException("Could not clear restore journal");
+    }
+    private void beginJournal(BackupArchive previous)throws IOException{
+        byte[] data=previous.encode();
+        java.io.FileOutputStream out=journal.startWrite();
+        try{
+            out.write(data);out.flush();out.getFD().sync();
+            journal.finishWrite(out);
+        }catch(IOException|RuntimeException ex){journal.failWrite(out);throw ex;}
+        // Verify the durable record before modifying any preference file.
+        try(java.io.InputStream in=journal.openRead()){
+            if(!Arrays.equals(data,BackupArchive.read(in).encode()))throw new IOException("Restore journal verification failed");
+        }
+    }
+    /** On process restart, recover the old saved settings before automatic switching can start. */
+    public void recoverInterruptedRestore()throws IOException{
+        if(!recoveryPending())return;
+        BackupArchive previous;
+        try(java.io.InputStream in=journal.openRead()){previous=BackupArchive.read(in);}
+        writeSettings(previous);
+        clearJournal();
     }
     public BackupArchive capture(){
         ProfileStore.ReadResult read=new ProfileStore(app).read();
@@ -32,26 +62,35 @@ public final class BackupStore {
         List<SharedPreferences> stores=Arrays.asList(profiles,assignments,automatic,appearance);
         List<Map<String,?>> before=new ArrayList<>();
         for(SharedPreferences prefs:stores)before.add(new HashMap<>(prefs.getAll()));
+        if(recoveryPending())throw new IOException("Interrupted restore must be recovered first");
+        beginJournal(reviewedLocal);
         try{
-            SharedPreferences.Editor p=profiles.edit().clear();
-            for(TuningProfile item:target.profiles)p.putString(item.id,item.encodeStored());
-            require(p.commit());
-            SharedPreferences.Editor a=assignments.edit().clear();
-            for(Map.Entry<String,String> link:target.assignments.entrySet())a.putString(link.getKey(),link.getValue());
-            require(a.commit());
-            require(automatic.edit().putBoolean("priority_enabled",target.priority.enabled)
-                    .putString("priority_order",String.join(",",target.priority.order))
-                    .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds).commit());
-            require(appearance.edit().putInt("night",target.nightMode).putString("style",target.style).commit());
-            if(!Arrays.equals(target.encode(),capture().encode()))throw new IOException("Restore verification failed");
+            writeSettings(target);
+            clearJournal();
         }catch(IOException|RuntimeException ex){
             boolean rolledBack=true;
             for(int i=0;i<stores.size();i++){
                 try{rolledBack=restoreRaw(stores.get(i),before.get(i))&&rolledBack;}
                 catch(RuntimeException failed){rolledBack=false;}
             }
-            throw new IOException(rolledBack?"Restore failed; previous settings restored.":"Restore failed and rollback could not be verified. Check saved settings before enabling automatic profiles.",ex);
+            if(rolledBack){
+                try{clearJournal();}catch(IOException failed){rolledBack=false;}
+            }
+            throw new IOException(rolledBack?"Restore failed; previous settings restored.":"Restore failed; recovery is pending. Restart HYDRA before enabling automatic profiles.",ex);
         }
+    }
+    private void writeSettings(BackupArchive target)throws IOException{
+        SharedPreferences.Editor p=profiles.edit().clear();
+        for(TuningProfile item:target.profiles)p.putString(item.id,item.encodeStored());
+        require(p.commit());
+        SharedPreferences.Editor a=assignments.edit().clear();
+        for(Map.Entry<String,String> link:target.assignments.entrySet())a.putString(link.getKey(),link.getValue());
+        require(a.commit());
+        require(automatic.edit().putBoolean("priority_enabled",target.priority.enabled)
+                .putString("priority_order",String.join(",",target.priority.order))
+                .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds).commit());
+        require(appearance.edit().putInt("night",target.nightMode).putString("style",target.style).commit());
+        if(!Arrays.equals(target.encode(),capture().encode()))throw new IOException("Restore verification failed");
     }
     private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Preference commit failed");}
     @SuppressWarnings("unchecked")

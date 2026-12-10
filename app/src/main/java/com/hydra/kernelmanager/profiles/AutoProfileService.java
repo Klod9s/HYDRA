@@ -64,6 +64,7 @@ public final class AutoProfileService extends Service {
             manager.cancel(NOTIFICATION+1);
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
+            if(new BackupStore(this).recoveryPending())throw new IllegalStateException("Backup recovery pending; restart HYDRA");
             root=((HydraApplication)getApplication()).rootController();
             if(!root.beginAutomaticMode())throw new IllegalStateException("Root busy or pending edits");
             owned=true;active=true;update("Starting root profile engine");

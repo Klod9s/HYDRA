@@ -131,15 +131,25 @@ public final class BackupArchive {
             TuningProfile same=null;
             for(TuningProfile p:profiles)
                 if(p.name.equalsIgnoreCase(source.name) && p.device.equals(source.device) && p.values.equals(source.values)){same=p;break;}
+            String id=source.id;
+            // Stable identity makes repeated imports of a conflict idempotent even
+            // when the first import had to rename it or allocate a different ID.
+            if(same==null){
+                for(int i=0;byId.containsKey(id);i++){
+                    TuningProfile existing=byId.get(id);
+                    if(existing.device.equals(source.device) && existing.values.equals(source.values)){same=existing;break;}
+                    id=UUID.nameUUIDFromBytes((source.encode()+"#"+i).getBytes(StandardCharsets.UTF_8)).toString();
+                }
+            }
             if(same!=null){mapping.put(source.id,same.id);reused++;continue;}
-            String name=source.name,id=source.id;
+            // If name-based reuse selected an existing profile, no new ID is needed.
+            // Otherwise id now points to a free original or deterministic ID.
+            String name=source.name;
             for(int i=2;names.contains(name);i++){
                 String suffix=" ("+i+")";int length=Math.min(source.name.length(),48-suffix.length());
                 name=source.name.substring(0,length).trim()+suffix;
             }
             if(!name.equals(source.name))renamed++;
-            for(int i=0;byId.containsKey(id);i++)
-                id=UUID.nameUUIDFromBytes((source.encode()+"#"+i).getBytes(StandardCharsets.UTF_8)).toString();
             TuningProfile p=new TuningProfile(id,name,source.device,source.values);
             profiles.add(p);byId.put(id,p);names.add(name);mapping.put(source.id,id);added++;
         }

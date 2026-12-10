@@ -2953,6 +2953,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void startAutomaticProfiles() {
+        if(new BackupStore(this).recoveryPending()){
+            Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
+        }
         RootController.State state=rootController.state().getValue();
         if (state==null || state.busy || !state.connected || state.snapshot==null ||
                 !rootController.stagedItems().isEmpty() || rootController.automaticMode()) {
@@ -3505,6 +3508,8 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
         LinearLayout backup=panel("Backup & restore");
         backup.addView(label("Profiles, app assignments, priority, restoration and appearance.",13,R.color.hydra_muted,false));
+        if(new BackupStore(this).recoveryPending())
+            backup.addView(label("Interrupted restore detected. Restart HYDRA to recover saved settings.",13,R.color.hydra_muted,true));
         choice(backup,"Export backup",false,()->openBackupDocument(false));
         choice(backup,"Import backup",false,()->openBackupDocument(true));
         RootController.State rootState=rootController.state().getValue();
@@ -3526,6 +3531,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void openBackupDocument(boolean importing){
+        if(new BackupStore(this).recoveryPending()){
+            Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
+        }
         if(importing && !backupRestoreReady())return;
         if(!importing){
             try{new BackupStore(this).capture();}

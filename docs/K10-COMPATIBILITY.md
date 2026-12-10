@@ -1,0 +1,64 @@
+# K10 — Hardware compatibility expansion
+
+Status: K10.1 source audit complete; implementation and device validation pending. This inventory records candidates, not a supported-device list. No runtime code changes in K10.1.
+
+## Reference evidence
+
+- SmartPack Kernel Manager, master tree c886fc8eae90e74fcc6784813be28feca5b54080: [GPUFreq.java](https://github.com/SmartPack/SmartPack-Kernel-Manager/blob/master/app/src/main/java/com/smartpack/kernelmanager/utils/kernel/gpu/GPUFreq.java) and [CPUFreq.java](https://github.com/SmartPack/SmartPack-Kernel-Manager/blob/master/app/src/main/java/com/smartpack/kernelmanager/utils/kernel/cpu/CPUFreq.java). Reviewed blobs 25861a902e953324117132052b1b6286845d06bb and 2066f3a71768063dd529166a51e1f8f1b8a7f052.
+- Kernel Adiutor, master tree 9468630c065739bedf42136bca6bbaf4dfb9cabb: [GPUFreq.java](https://github.com/Grarak/KernelAdiutor/blob/master/app/src/main/java/com/grarak/kerneladiutor/utils/kernel/gpu/GPUFreq.java) and [CPUFreq.java](https://github.com/Grarak/KernelAdiutor/blob/master/app/src/main/java/com/grarak/kerneladiutor/utils/kernel/cpu/CPUFreq.java). Both projects share ancestry; agreement is not independent validation.
+- [Linux CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html), [devfreq ABI](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-devfreq), [cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html), [utilization clamping](https://docs.kernel.org/scheduler/sched-util-clamp.html).
+- [SmartPack issue #122](https://github.com/SmartPack/SmartPack-Kernel-Manager/issues/122): user-reported vendor Mali interface; not evidence that SmartPack implements it.
+- [MKM GPU interface guide](https://github.com/zenithblue-oss/mkm/blob/main/docs/gpu_tuning.md): supplementary discovery leads for modern Mali, Xclipse and PowerVR; check driver source and device dumps before writes.
+
+Path facts and behavior are reference material; no upstream implementation copied. If code is reused later, verify license compatibility and retain required notices and attribution.
+
+## Existing HYDRA audit
+
+| Subsystem | Current behavior | Compatibility gap |
+|---|---|---|
+| CPUFreq | policyN discovery, typed min/max/governor, related cores | Legacy cpuN/cpufreq-only topology; missing tables; aliases and shared domains |
+| GPU | KGSL and GPU-like class/devfreq entries discovered | Only KGSL devfreq is editable/profile-compatible; name substring is not sufficient proof of GPU identity |
+| Governor tuning | Active per-policy WALT attributes | Global/shared and per-policy schedutil; other governors require their own validation |
+| CPU groups | /dev/cpuset and /dev/cpuctl typed controls; other groups discovered | cgroup v2 mount/layout and effective-mask semantics; vendor variants |
+| Memory/storage | VM, ZRAM, common block queue controls | Unusual interfaces stay unsupported; do not broaden blindly |
+| Profiles | Typed path keys, device+kernel identity, baseline union, strict verification | New adapter keys must be validated throughout serialization, backup/import, planning, recovery and readback |
+| Advisor | CPU policy topology, KGSL GPU bounds, ONYX MHz data | Exact GPU identity and units; abstain when recording cannot be mapped to one supported GPU |
+
+DiscoveryCommands already enumerates /sys/class/devfreq and filters GPU-like names. HardwareSnapshot refresh currently replaces only KGSL entries in GPU scope. GpuLimitTransaction, GpuGovernorTransaction, MainActivity, RootController, ProfileLiveNodes, ProfilePlanner, RootAutoProfileEngine, TuningProfile, ProfileDraft, SessionRecommendations and AdvisorTrialProfile require review before any new GPU write interface is enabled. Also audit restore history, backup/profile exchange, staged changes and tests. RootSession's existing typed transaction and direct IO design should be reused, not bypassed.
+
+## Candidate inventory
+
+| Interface | Paths / nodes | Native unit / caveat | Plan |
+|---|---|---|---|
+| Current KGSL | /sys/class/kgsl/kgsl-3d0/devfreq/{min_freq,max_freq,available_frequencies,governor,available_governors}; parent max_gpuclk | Hz; current vendor-ceiling behavior retained | Regression control |
+| Standard GPU devfreq | /sys/class/devfreq/<GPU>/ with same node names; platform/misc aliases | Standard Hz; verify identity and table; zero can mean no requested limit, not 0 MHz | First new adapter |
+| Mali (Tensor, MediaTek, Exynos, others) | Class devfreq, /sys/class/misc/mali0/device/devfreq/<GPU>, platform devfreq aliases | Standard devfreq semantics only when driver evidence agrees | First wave via standard adapter |
+| Xclipse / PowerVR | GPU-specific class devfreq or platform aliases | Identify real driver; not all devices expose writable nodes | First wave when standard ABI confirmed |
+| Vendor Mali | /sys/kernel/gpu/{gpu_min_clock,gpu_max_clock,gpu_freq_table,gpu_governor,gpu_available_governor}; possible platform power_policy | Vendor units/format not established by issue; power policy is not equivalent to a frequency governor | Separate adapter after evidence |
+| Older KGSL | /sys/devices/platform/kgsl-3d0.0/kgsl/kgsl-3d0/{gpuclk,max_gpuclk,gpu_available_frequencies}; trustzone governor | SmartPack uses Hz for 3D clocks; different max-only semantics | Later, separate adapter |
+| Legacy PowerVR | /sys/devices/platform/dfrgx/devfreq/dfrgx/{cur_freq,min_freq,max_freq,available_frequencies,governor,available_governors} | SmartPack assumes kHz for this specific path; confirm kernel implementation | Later, not generic devfreq |
+| Legacy OMAP SGX | /sys/devices/platform/omap/pvrsrvkm.0/sgxfreq/{frequency,frequency_limit,frequency_list,governor,governor_list} | Reference assumes Hz; maximum-only | Low priority |
+| Tegra | /sys/kernel/tegra_gpu/{gpu_rate,gpu_cap_rate,gpu_floor_rate,gpu_available_rates} | Reference assumes Hz | Low priority |
+| CPU legacy | /sys/devices/system/cpu/cpuN/cpufreq/{scaling_min_freq,scaling_max_freq,scaling_available_frequencies,scaling_governor,scaling_available_governors} | CPUFreq kHz; frequently aliases policyN; deduplicate domains | Later CPU adapter |
+| schedutil | /sys/devices/system/cpu/cpufreq/{schedutil,policyN/schedutil}/rate_limit_us | microseconds; vendor split up/down attributes need separate contracts | Later scheduler adapter |
+| cgroup v2 | actual mounted hierarchy, cpuset.cpus, cpuset.cpus.effective, cpu.uclamp.min/max | inherited masks, percent/max semantics; discover mount and group identity | Later scheduling adapter |
+
+Braces denote node alternatives, not executable shell commands. No arbitrary filesystem writes, thermal bypass, guessed frequency conversions, CPU hotplug, forced kernel modules or permissive SELinux changes.
+
+## K10 implementation sequence
+
+1. K10.2a: pure read-only GPU candidate model. Explicit adapter ID, identity evidence, canonical path, unit, node schema, immutable capabilities, rejection reason. Canonical alias deduplication; reject ambiguous GPU identity and non-GPU bus/memory/devfreq domains; preserve KGSL priority and legacy keys. Test Mali, Xclipse-like, unrelated buses, malicious names, aliases, missing tables, multiple GPUs, zero/unlimited and unit mismatches. No new writes.
+2. K10.2b: bounded read-only discovery and diagnostics. Use actual driver/device evidence, not chipset labels alone. No new polling loops. Fixtures and device dumps establish candidate selection. Existing KGSL remains unchanged.
+3. K10.3a: standard devfreq manual transactions after validating read/write semantics. Explicit native-unit conversion, requested vs effective bounds, fresh table/writability checks, companion checks, readback. Do not invent writable bounds where kernel exposes none; initially withhold ambiguous/zero-sentinel cases until modeled. Separate KGSL vendor ceiling logic from generic devfreq.
+4. K10.3b: legacy CPU and schedutil discovery/transactions; cgroup v2 only after mount/hierarchy validation. Vendor GPU adapters only when backed by real driver/dump evidence; legacy interfaces lower priority than current phones.
+5. K10.4: full adapter integration into typed profile keys, capture, serialization, apply/restore, baseline/retry, priority, backup/import and Advisor. Existing keys and profiles stay compatible; imports cannot turn arbitrary strings into root paths. Advisor converts ONYX MHz through the adapter and withholds recommendations for ambiguous GPU mapping. Keep unsupported settings read-only.
+6. K10.5: real-device validation on Snapdragon, MediaTek, Tensor and Exynos; stock and custom ROM where available. Test discovery, individual writes and restore, profile capture/update, automatic switching, recovery and Advisor. Missing or unverified controls remain unsupported. Avoid claiming all devices in a chipset family work.
+
+## Acceptance gates
+
+- Existing Snapdragon test suite stays green; no changes to existing KGSL behavior in read-only phases.
+- No writes during discovery; no untrusted shell interpolation or arbitrary sysfs paths. Resolve symlinks and recheck identity on write; only typed nodes and documented semantics.
+- Distinguish detected, readable, eligible, and device-verified. Never equate chmod/access bits or a successful write syscall with effective application.
+- Tests cover alias collisions, ambiguous device identity, malformed data, stale snapshots, missing companions, zero/unlimited semantics, vendor restrictions and partial failures.
+- Do not advertise additional chipset compatibility until real hardware testing passes.
+- K11 UI cleanup follows K10; K12 audit/overhead; K13 release.

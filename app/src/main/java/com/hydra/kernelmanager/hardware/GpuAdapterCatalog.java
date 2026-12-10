@@ -34,7 +34,7 @@ public final class GpuAdapterCatalog {
             eligible=reason.isEmpty();
         }
         public double toMhz(long nativeValue){
-            return unit==Unit.HZ&&nativeValue>0&&nativeValue<=MAX_HZ?nativeValue/1_000_000.0:Double.NaN;
+            return eligible&&unit==Unit.HZ&&nativeValue>0&&nativeValue<=MAX_HZ?nativeValue/1_000_000.0:Double.NaN;
         }
     }
     public final List<Candidate> candidates;
@@ -62,7 +62,7 @@ public final class GpuAdapterCatalog {
             if(!c.eligible){
                 // Unresolved GPU-looking endpoints must not silently disappear
                 // from the selection when another real GPU is present.
-                if(c.adapter!=Adapter.UNKNOWN || gpuName(leaf(c.path)))unresolved=true;
+                if(c.adapter!=Adapter.UNKNOWN)unresolved=true;
                 continue;
             }
             String id=c.canonicalPath.isEmpty()?c.path:c.canonicalPath;
@@ -95,6 +95,8 @@ public final class GpuAdapterCatalog {
                 adapter=Adapter.UNKNOWN;reason="Not a recognized devfreq endpoint";
             }else if(nonGpu(leaf(d.path))||nonGpu(leaf(canonical))||nonGpu(d.value("name"))){
                 adapter=Adapter.UNKNOWN;reason="Non-GPU frequency domain";
+            }else if(!gpuName(leaf(d.path))&&!gpuName(leaf(canonical))&&!gpuName(d.value("name"))&&!gpuDriver(driver)){
+                adapter=Adapter.UNKNOWN;reason="No GPU identity evidence";
             }else if(canonical.isEmpty()||!gpuName(leaf(canonical))||!gpuDriver(driver)){
                 reason="GPU driver or canonical endpoint identity is unconfirmed";
             }else if(driver.equals("kgsl")||driver.equals("kgsl-3d0")||driver.equals("adreno")){

@@ -154,23 +154,34 @@ public final class SessionRecommendations {
             policies.put(d,cores);
         }
         List<Trial> candidates=new ArrayList<>();
+        List<String> rejected=new ArrayList<>();
         for(Map.Entry<HardwareSnapshot.Device,List<Integer>> entry:policies.entrySet()){
             HardwareSnapshot.Device d=entry.getKey();
             List<Integer> cores=entry.getValue();
             CpuFrequencyChoices caps=CpuFrequencyChoices.from(d,CpuLimitTransaction.Limit.MAX);
+            String policyName="Policy "+d.path.substring(d.path.lastIndexOf("policy")+6);
             int index=caps.values.indexOf(caps.current),nextIndex=index+(raise?1:-1);
-            if(index<0||nextIndex<0||nextIndex>=caps.values.size())continue;
+            if(index<0||nextIndex<0||nextIndex>=caps.values.size()){
+                rejected.add(policyName+": no compatible adjacent frequency step");continue;
+            }
             long current=caps.current,next=caps.values.get(nextIndex);
             if(Math.abs(next-current)/(double)current>.15||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))
-                    ||"no".equals(d.value("scaling_max_freq_writable")))continue;
+                    ||"no".equals(d.value("scaling_max_freq_writable"))){
+                rejected.add(policyName+": step exceeds trial bounds or limit is read-only");continue;
+            }
             boolean eligible=true,matchedPeak=false,busyCore=false;
-            double missingJoint=0,weakest=1;
+            double missingJoint=0,weakest=1,peakKhz=0;
+            String rejection="";
             for(int core:cores){
                 SessionStatistics.Metric frequency=stats.cpuFrequency.get(core);
                 SessionFindings.CoreEvidence evidence=stats.findings.cores.get(core);
-                if(!covered(frequency)||evidence==null||frequency.max*1000>current*1.02){
-                    eligible=false;break;
+                if(!covered(frequency)||evidence==null||!Double.isFinite(frequency.max)||frequency.max<=0){
+                    eligible=false;rejection="missing core "+core+" clock or usage evidence";break;
                 }
+                if(frequency.max*1000>current*1.02){
+                    eligible=false;rejection="recorded core "+core+" clock exceeds current maximum";break;
+                }
+                peakKhz=Math.max(peakKhz,frequency.max*1000);
                 if(frequency.max*1000>=current*.95)matchedPeak=true;
                 if(raise){
                     if(evidence.slowBusyCoverage>=.60&&evidence.slowBusyMeanMhz*1000>=current*.95
@@ -179,20 +190,27 @@ public final class SessionRecommendations {
                     missingJoint+=1-Math.min(1,evidence.stableLowCoverage);
                     weakest=Math.min(weakest,evidence.stableLowCoverage);
                     if(evidence.stableLowCoverage<.90||!Double.isFinite(evidence.stableLowMeanMhz)
-                            ||evidence.stableLowMeanMhz*1000>next*.90){eligible=false;break;}
+                            ||evidence.stableLowMeanMhz*1000>next*.90){
+                        eligible=false;rejection="core "+core+" lacks sustained low-load clock headroom";break;
+                    }
                 }
             }
-            if(!eligible||!matchedPeak||(raise?!busyCore:missingJoint>.20))continue;
+            if(!eligible){rejected.add(policyName+": "+rejection);continue;}
+            if(raise&&(!matchedPeak||!busyCore)){
+                rejected.add(policyName+": no sustained busy core near the current cap");continue;
+            }
+            if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient shared-core headroom");continue;}
             String label="CPU policy "+caps.policy+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
-            Confidence confidence=!raise&&canEvaluateDischarge(stats)&&missingJoint<=.05&&weakest>=.95&&stats.findings.alignedCoverage>=.95
+            boolean unusedCap=!raise&&peakKhz<=next;
+            Confidence confidence=!raise&&!unusedCap&&canEvaluateDischarge(stats)&&missingJoint<=.05&&weakest>=.95&&stats.findings.alignedCoverage>=.95
                     ?Confidence.STRONG_EVIDENCE:Confidence.MODERATE;
             candidates.add(new Trial(raise?Direction.RAISE:Direction.LOWER,d.path+"/scaling_max_freq",label,current,next,
                     raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
-                         :"All recorded cores in this shared frequency policy showed low utilization and clocks below the candidate during stable gameplay.",
+                         :"All recorded cores in this shared frequency policy showed low utilization and typical clocks below the candidate during stable gameplay."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
                     raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
                          :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence));
         }
-        if(candidates.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"No CPU policy has sufficiently matched evidence and an adjacent supported frequency step.");
+        if(candidates.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"No compatible CPU trial. "+(rejected.isEmpty()?"No CPU frequency policy found.":String.join("; ",rejected.subList(0,Math.min(8,rejected.size())))));
         if(raise&&candidates.size()!=1)return result(Status.NO_SUPPORTED_TRIAL,"More than one CPU policy may contribute to the slowdown. Isolate the cause before raising a limit.");
         // Pick the smallest relative adjustment deterministically; test one policy only.
         candidates.sort(Comparator.comparingDouble((Trial t)->Math.abs(t.requested-t.expected)/(double)t.expected).thenComparing(t->t.key));
@@ -236,10 +254,13 @@ public final class SessionRecommendations {
             return result(Status.NO_SUPPORTED_TRIAL,"This device does not expose a supported writable GPU maximum frequency table.");
         long current=caps.max;
         double peakHz=frequency.max*1000000.0;
-        // Recording does not carry configured limits: require observed clocks to be
-        // consistent with today's maximum, never assert the same historical cap.
-        if(peakHz>current*1.02||peakHz<current*.95)
-            return result(Status.NO_SUPPORTED_TRIAL,"Recorded peak GPU clock does not closely match the current maximum. Re-record with your current settings before tuning.");
+        // A light workload need not reach the configured ceiling. Only a raise
+        // requires evidence of saturation near that ceiling; a peak above today's
+        // cap still contradicts the current configuration in either direction.
+        if(peakHz>current*1.02)
+            return result(Status.NO_SUPPORTED_TRIAL,"Recorded peak GPU clock exceeds the current maximum. Re-record with your current settings before tuning.");
+        if(raise&&peakHz<current*.95)
+            return result(Status.NO_SUPPORTED_TRIAL,"GPU did not approach the current maximum during recording. Raising the limit is not supported.");
         long vendorCeiling=GpuLimitTransaction.warningCeiling(caps,GpuLimitTransaction.reportedCeiling(kgsl,caps));
         if(vendorCeiling>0&&vendorCeiling<current)
             return result(Status.NO_SUPPORTED_TRIAL,"A separate reported GPU ceiling is below the configured maximum. Resolve the constraint before testing.");
@@ -256,7 +277,7 @@ public final class SessionRecommendations {
         if(raise&&evidence.slowBusyGpuMeanMhz*1000000.0<current*.95)
             return result(Status.NO_SUPPORTED_TRIAL,"The GPU was not consistently close to the current cap during slower gameplay. Raising it is not supported by the evidence.");
         Trial trial=new Trial(lower?Direction.LOWER:Direction.RAISE,current,next,
-                lower?"Low GPU usage during stable gameplay, with typical GPU clocks below the candidate. Test one lower supported maximum."
+                lower?"Low GPU usage during stable gameplay, with typical GPU clocks below the candidate. Test one lower supported maximum."+(peakHz<=next?" The recorded peak was already at or below the proposed limit; reducing unused headroom may not change power consumption in the same workload.":"")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
                 lower?"May reduce boost power but can lower FPS or worsen frame pacing. Compare the same workload and restore the original limit if performance falls."
                      :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.");

@@ -35,6 +35,8 @@ public final class SessionStatistics {
     public final double dominantAppCoverage,dischargeSeconds,pairedSeconds,averageDischargeWatts,
             measuredEnergyWh,fpsPerWatt,averageFrameMs,frameDeviationMs,onePercentLow,pointOnePercentLow;
     public final boolean mixedApps,mixedFpsSources,frameLimitReached;
+    public final double positivePowerSeconds,longestPositivePowerRun;
+    public final boolean sustainedPositivePower;
     public final List<String> warnings;
     public final SessionFindings findings;
 
@@ -49,6 +51,12 @@ public final class SessionStatistics {
         int dominant=0;for(int n:c.apps.values())dominant=Math.max(n,dominant);
         dominantAppCoverage=dominant/(double)session.samples;
         dischargeSeconds=c.powerTime;pairedSeconds=c.pairTime;
+        positivePowerSeconds=c.positiveTime;longestPositivePowerRun=c.longestPositive;
+        // A positive signed reading is not an explicit USB/charger state. Ignore isolated
+        // sign flips for eligibility; exclude them and adjacent intervals from energy.
+        sustainedPositivePower=longestPositivePowerRun>=10 ||
+                (positivePowerSeconds>=5 && coverage(positivePowerSeconds,session.durationSeconds)>.05) ||
+                (chargingSamples>=5 && chargingSamples/(double)session.samples>.10);
         measuredEnergyWh=dischargeSeconds>0?c.joules/3600:Double.NaN;
         averageDischargeWatts=dischargeSeconds>0?c.joules/dischargeSeconds:Double.NaN;
         // Only compare aligned app FPS and discharge, not charging or mixed sources.
@@ -73,7 +81,8 @@ public final class SessionStatistics {
         if(unpairedSteps>0)notes.add(unpairedSteps+" timing gaps or non-adjacent steps excluded from energy calculations.");
         if(mixedApps || dominantAppCoverage<.90)notes.add("Mixed or unidentified applications: isolate one workload for recommendations.");
         if(mixedFpsSources || appFpsSamples<session.samples*.80)notes.add("Mixed, missing or non-app FPS sources: performance evidence is limited.");
-        if(chargingSamples>0)notes.add("Charging readings excluded from battery discharge and efficiency.");
+        if(chargingSamples>0)notes.add(chargingSamples+" positive power readings excluded from discharge calculations. "
+                +(sustainedPositivePower?"Sustained positive power may indicate charging or a device sign issue.":"Brief sign changes do not by themselves establish charging."));
         if(coverage(dischargeSeconds,session.durationSeconds)<.80)notes.add("Limited discharge coverage; do not extrapolate partial energy to the entire recording.");
         if(!Double.isFinite(fpsPerWatt))notes.add("Insufficient comparable FPS and discharge data for FPS/W.");
         if(frameCount==0)notes.add("No raw frame intervals: frame-based lows unavailable.");
@@ -125,7 +134,7 @@ public final class SessionStatistics {
         double[] frameValues=new double[1024];
         boolean frameIdentityUnknown,initialized;
         int precise,charging,frameRows,invalidFrames,gapRows,longFrames,skippedSteps,knownApps,appFps;
-        double powerTime,pairTime,joules,pairJoules,estimatedFrames;
+        double powerTime,pairTime,joules,pairJoules,estimatedFrames,positiveTime,positiveRun,longestPositive;
         OnyxCsv.Row previous;
         Collector(){
             for(String s:new String[]{"FPS","GPU Load (%)","GPU Frequency (MHz)","RAM Usage (%)","Battery (%)",
@@ -198,9 +207,12 @@ public final class SessionStatistics {
             }
             if(previous!=null){
                 double dt=r.seconds-previous.seconds;
-                if(!r.preciseTime||!previous.preciseTime||r.record!=previous.record+1||dt<=0||dt>MAX_STEP)skippedSteps++;
+                if(!r.preciseTime||!previous.preciseTime||r.record!=previous.record+1||dt<=0||dt>MAX_STEP){skippedSteps++;positiveRun=0;}
                 else{
                     double priorPower=range(previous.power(),-1000,1000);
+                    if(priorPower>0&&power>0){
+                        positiveTime+=dt;positiveRun+=dt;longestPositive=Math.max(longestPositive,positiveRun);
+                    }else positiveRun=0;
                     if(priorPower<0&&power<0){
                         double energy=-(priorPower+power)*.5*dt;
                         joules+=energy;powerTime+=dt;

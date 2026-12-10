@@ -191,7 +191,7 @@ public final class DiscoveryCommands {
     private static final String SCHEDUTIL_POLICIES=SCHED_HELPERS+"count=0; " +
             "for dir in /sys/devices/system/cpu/cpufreq/schedutil /sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil; do " +
             "[ -d \"$dir\" ] || continue; " +
-            "sched_fields \"$dir\" rate_limit_us up_rate_limit_us down_rate_limit_us; " +
+            "emit SCHED \"$dir\" interface schedutil; sched_fields \"$dir\" rate_limit_us up_rate_limit_us down_rate_limit_us; " +
             "for k in rate_limit_us up_rate_limit_us down_rate_limit_us; do " +
             "[ -f \"$dir/$k\" ] || continue; if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
             "emit SCHED \"$dir\" \"${k}_writable\" \"$v\"; done; " +

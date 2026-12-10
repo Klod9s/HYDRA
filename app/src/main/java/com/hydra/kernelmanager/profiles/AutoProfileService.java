@@ -21,6 +21,7 @@ import java.util.concurrent.*;
 /** UI owner of the opt-in session; all automatic writes run in the guarded root helper. */
 public final class AutoProfileService extends Service {
     private static final String START="com.hydra.kernelmanager.AUTO_START",STOP="com.hydra.kernelmanager.AUTO_STOP";
+    private static final String START_TILE="com.hydra.kernelmanager.AUTO_START_TILE";
     private static final String CHANNEL="automatic_profiles";
     private static final int NOTIFICATION=7401;
     private static volatile boolean active;
@@ -48,6 +49,10 @@ public final class AutoProfileService extends Service {
     public static void start(Context context){
         androidx.core.content.ContextCompat.startForegroundService(context,new Intent(context,AutoProfileService.class).setAction(START));
     }
+    static void startFromTile(Context context){
+        androidx.core.content.ContextCompat.startForegroundService(context,
+                new Intent(context,AutoProfileService.class).setAction(START_TILE));
+    }
     public static void stop(Context context){
         context.startService(new Intent(context,AutoProfileService.class).setAction(STOP));
     }
@@ -58,6 +63,7 @@ public final class AutoProfileService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         String action=intent==null?null:intent.getAction();
+        if(START_TILE.equals(action))AutoProfileTileService.startDelivered();
         Log.i("HydraProfiles","Service start action="+action+" flags="+flags+" owned="+owned);
         if(STOP.equals(action)){
             if(!owned){
@@ -77,13 +83,13 @@ public final class AutoProfileService extends Service {
         }
         if(closing || stopping)return START_NOT_STICKY;
         if(owned)return START_STICKY;
-        if(action!=null && !START.equals(action))return START_NOT_STICKY;
+        if(action!=null && !START.equals(action) && !START_TILE.equals(action))return START_NOT_STICKY;
         boolean restarting=action==null || (flags&(START_FLAG_RETRY|START_FLAG_REDELIVERY))!=0;
-        return startSession(restarting);
+        return startSession(restarting,START_TILE.equals(action));
     }
     /** Used by both normal service starts and a task-removed callback delivered
      * to a newly recreated service before onStartCommand. */
-    private int startSession(boolean restarting){
+    private int startSession(boolean restarting,boolean fromTile){
         if(closing || stopping)return START_NOT_STICKY;
         if(owned)return START_STICKY;
         try{
@@ -102,7 +108,9 @@ public final class AutoProfileService extends Service {
                 finish("Off · no valid same-boot session to resume",false);return START_NOT_STICKY;
             }
             if(!restarting && !resume.disable())throw new IllegalStateException("Could not initialize session journal");
-            if(!(restarting?root.beginAutomaticRecoveryMode():root.beginAutomaticMode()))
+            // A cold QS start does not require opening MainActivity or its root shell.
+            // Reserve the same manual-tuning lock; the helper connects to root itself.
+            if(!((restarting || fromTile)?root.beginAutomaticRecoveryMode():root.beginAutomaticMode()))
                 throw new IllegalStateException("Root busy or pending edits");
             owned=true;active=true;update(restarting?"Recovering root profile session":"Starting root profile engine");
             profiles=getSharedPreferences("tuning_profiles_v1",MODE_PRIVATE);
@@ -113,6 +121,7 @@ public final class AutoProfileService extends Service {
             delaySettings.registerOnSharedPreferenceChangeListener(delayChanged);
             int initialDelay=AutoProfileSettings.effectiveSeconds(this);
             AutoProfileConfig initial=config();
+            if(initial.assignments.isEmpty())throw new IllegalStateException("Assign at least one app in HYDRA first");
             String apk=getApplicationInfo().sourceDir;
             int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
             if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
@@ -213,6 +222,7 @@ public final class AutoProfileService extends Service {
     }
     private void update(String next){
         status=next;Log.i("HydraProfiles",next);
+        AutoProfileTileService.requestSync();
         try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(next));}catch(RuntimeException ignored){}
     }
     private Notification notification(String message){
@@ -247,6 +257,7 @@ public final class AutoProfileService extends Service {
         }
         commands.shutdownNow();
         if(owned && root!=null){owned=false;root.endAutomaticMode();root.refreshAfterAutomaticMode();}
+        AutoProfileTileService.requestSync();
     }
     @Override public void onTaskRemoved(Intent rootIntent){
         Log.i("HydraProfiles","Recents task removed; foreground service remains owned="+owned);
@@ -255,7 +266,7 @@ public final class AutoProfileService extends Service {
             // callback without first delivering a normal start command.
             // This is an existing system service callback, not a UI/boot launch.
             Log.i("HydraProfiles","Unowned task-removal callback; checking saved session");
-            startSession(true);
+            startSession(true,false);
         }
         super.onTaskRemoved(rootIntent);
     }

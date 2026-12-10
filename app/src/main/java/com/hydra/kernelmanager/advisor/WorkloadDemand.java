@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+/** Paired observations, not a calibrated model of CPU/GPU throughput. */
+final class WorkloadDemand {
+    private static final int MAX_MHZ=10000;
+    private final double[] seconds=new double[MAX_MHZ+1];
+    private double observed, busyClock;
+    void add(double u0,double f0,double u1,double f1,double dt){
+        if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)))return;
+        // Use the more demanding endpoint, rather than averaging away a burst.
+        int bin=(int)Math.ceil(Math.max(u0*f0,u1*f1)/100);
+        seconds[bin]+=dt;observed+=dt;
+        if(u0>=90)busyClock=Math.max(busyClock,f0);
+        if(u1>=90)busyClock=Math.max(busyClock,f1);
+    }
+    private static boolean valid(double u,double f){
+        return u>=0&&u<=100&&f>0&&f<=MAX_MHZ;
+    }
+    double coverage(double duration){return SessionStatistics.coverage(observed,duration);}
+    double required(double percentile,double utilization){
+        if(observed<=0||!(percentile>0&&percentile<=1&&utilization>0&&utilization<=1))return Double.NaN;
+        double threshold=observed*percentile,total=0;
+        for(int i=0;i<seconds.length;i++){
+            total+=seconds[i];
+            if(seconds[i]>0&&total>=threshold-1e-9)
+                return Math.max(i/utilization,busyClock);
+        }
+        return Double.NaN;
+    }
+    // Union bound: protect a shared policy even when different cores spike at different times.
+    static double corePercentile(double policyPercentile,int cores){
+        return 1-(1-policyPercentile)/Math.max(1,cores);
+    }
+}

@@ -456,21 +456,26 @@ public final class AdvisorActivity extends AppCompatActivity {
         void showResult(){
             result.removeAllViews();
             SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective);
-            SessionRecommendations.Trial trial=recommendation.trial;
-            if(trial==null){description(result,recommendation.message);return;}
-            result.addView(text(trial.direction==SessionRecommendations.Direction.LOWER?
-                    "Potential battery savings":"Potential performance improvement",16,R.color.hydra_on_surface,true));
-            description(result,trial.targetLabel);
-            stat(result,"Current maximum",trial.mhz(trial.expected)," MHz");
-            stat(result,"Suggested maximum",trial.mhz(trial.requested)," MHz");
-            description(result,trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
-                    "Evidence: strong measured headroom":"Evidence: moderate");
-            description(result,trial.reason);
-            description(result,trial.risk);
+            if(recommendation.trials.isEmpty()){description(result,recommendation.message);return;}
+            description(result,recommendation.trials.size()+" eligible "+(recommendation.trials.size()==1?"recommendation":"recommendations")+
+                    " · Test one adjustment at a time.");
             String caveat=SessionRecommendations.powerCaveat(stats);
             if(!caveat.isEmpty())description(result,caveat);
-            description(result,"Experimental trial. Benefits are not guaranteed.");
-            result.addView(button("Review & create profile",()->review(trial,advisorObjective)));
+            for(SessionRecommendations.Trial trial:recommendation.trials){
+                line(result);
+                TextView target=text(trial.targetLabel,16,R.color.hydra_on_surface,true);
+                target.setPadding(0,dp(10),0,dp(2));result.addView(target);
+                description(result,trial.direction==SessionRecommendations.Direction.LOWER?
+                        "Potential efficiency improvement":"Potential performance improvement");
+                stat(result,"Current maximum",trial.mhz(trial.expected)," MHz");
+                stat(result,"Suggested maximum",trial.mhz(trial.requested)," MHz");
+                description(result,trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
+                        "Evidence: strong measured headroom":"Evidence: moderate");
+                description(result,trial.reason);
+                description(result,trial.risk);
+                result.addView(button("Review & create profile",()->review(trial,advisorObjective)));
+            }
+            description(result,"Experimental trials. Benefits are not guaranteed.");
         }
         void review(SessionRecommendations.Trial trial,SessionRecommendations.Objective objective){
             if(checking||!alive())return;
@@ -483,7 +488,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             EditText name=new EditText(AdvisorActivity.this);name.setSingleLine(true);
             name.setTextColor(color(R.color.hydra_on_surface));name.setHint("Profile name");
             name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
-            name.setText("Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced"));
+            String targetName=trial.targetLabel.split(" \\(",2)[0];
+            name.setText("Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName);
             body.addView(name);
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
                     .setTitle("Create trial profile").setView(body).setNegativeButton("Cancel",null)
@@ -500,14 +506,15 @@ public final class AdvisorActivity extends AppCompatActivity {
             String unavailable=blocker();
             if(unavailable!=null){failure(unavailable);return;}
             setChecking(true);result.removeAllViews();description(result,"Revalidating reviewed trial…");
-            // Refresh all eligible pages to ensure the exact reviewed candidate is still selected.
+            // Refresh all eligible pages, then locate this exact reviewed candidate.
+            // Another recommendation becoming higher ranked must not invalidate it.
             boolean accepted=controller.prepareProfilePages(pages,snapshot->{
                 if(!alive())return;
                 setChecking(false);
                 if(!current(snapshot)){failure("Hardware revalidation failed. Review again.");return;}
                 SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
-                SessionRecommendations.Trial trial=fresh.trial;
-                if(!AdvisorTrialProfile.matches(reviewed,trial)){
+                SessionRecommendations.Trial trial=AdvisorTrialProfile.findMatching(reviewed,fresh.trials);
+                if(trial==null){
                     checked=snapshot;showResult();
                     Toast.makeText(AdvisorActivity.this,"Recommendation changed. Review again.",Toast.LENGTH_LONG).show();return;
                 }

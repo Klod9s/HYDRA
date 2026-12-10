@@ -21,7 +21,6 @@ import com.hydra.kernelmanager.R;
 import com.hydra.kernelmanager.HydraApplication;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.root.RootController;
-import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.profiles.ProfileStore;
 import com.hydra.kernelmanager.model.DeviceInfo;
@@ -504,18 +503,14 @@ public final class AdvisorActivity extends AppCompatActivity {
                 if(!current(snapshot)){failure("Hardware revalidation failed. Review again.");return;}
                 SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
                 SessionRecommendations.Trial trial=fresh.trial;
-                if(trial==null||!trial.key.equals(reviewed.key)||trial.expected!=reviewed.expected||trial.requested!=reviewed.requested
-                        ||!Long.toString(reviewed.expected).equals(RootController.batchValue(snapshot,reviewed.key))){
+                if(!AdvisorTrialProfile.matches(reviewed,trial)){
                     checked=snapshot;showResult();
                     Toast.makeText(AdvisorActivity.this,"Recommendation changed. Review again.",Toast.LENGTH_LONG).show();return;
                 }
                 checked=snapshot;
                 try{
-                    TuningProfile profile=TuningProfile.create(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
-                            Collections.singletonMap(trial.key,Long.toString(trial.requested)));
-                    ProfilePlanner.Review validation=ProfilePlanner.review(snapshot,profile);
-                    if(!validation.blocked.isEmpty()||validation.changes.size()!=1||!validation.unchanged.isEmpty())
-                        throw new IllegalArgumentException("Profile is not compatible with the current kernel settings");
+                    TuningProfile profile=AdvisorTrialProfile.create(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
+                            reviewed,trial,snapshot);
                     if(!new ProfileStore(AdvisorActivity.this).save(profile))throw new IllegalStateException("Could not save profile");
                     showResult();description(result,"Saved: "+profile.name+". Open Home → Manage profiles to review and apply it.");
                     Toast.makeText(AdvisorActivity.this,"Trial profile saved",Toast.LENGTH_SHORT).show();

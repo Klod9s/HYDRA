@@ -2,59 +2,68 @@
 package com.hydra.kernelmanager.advisor;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.profiles.TuningProfile;
+import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.root.RootController;
 import java.util.*;
 
-/** Builds a reviewed, typed selection after fresh discovery. No writes or storage. */
+/** Save the exact reviewed targets, not a transaction against a transient old limit. */
 final class AdvisorTrialProfile {
     private AdvisorTrialProfile(){}
-    static boolean matches(SessionRecommendations.Trial reviewed,SessionRecommendations.Trial fresh){
-        return reviewed!=null&&fresh!=null&&reviewed.key.equals(fresh.key)
-                &&reviewed.expected==fresh.expected&&reviewed.requested==fresh.requested
-                &&reviewed.targetLabel.equals(fresh.targetLabel)&&reviewed.direction==fresh.direction;
-    }
-    /** Resolve the user's selected trial after fresh discovery, regardless of list order. */
-    static SessionRecommendations.Trial findMatching(SessionRecommendations.Trial reviewed,
-            java.util.List<SessionRecommendations.Trial> fresh){
-        for(SessionRecommendations.Trial candidate:fresh)if(matches(reviewed,candidate))return candidate;
-        return null;
-    }
-    static TuningProfile create(String name,String device,SessionRecommendations.Trial reviewed,
-            SessionRecommendations.Trial fresh,HardwareSnapshot snapshot){
-        return createSelected(name,device,Collections.singletonList(reviewed),Collections.singletonList(fresh),snapshot);
-    }
     static TuningProfile createSelected(String name,String device,List<SessionRecommendations.Trial> reviewed,
-            List<SessionRecommendations.Trial> fresh,HardwareSnapshot snapshot){
-        if(snapshot==null||reviewed==null||fresh==null||reviewed.isEmpty()||reviewed.size()>TuningProfile.MAX_SETTINGS)
+            HardwareSnapshot snapshot){
+        if(snapshot==null||reviewed==null||reviewed.isEmpty()||reviewed.size()>TuningProfile.MAX_SETTINGS)
             throw new IllegalArgumentException("Select compatible recommendations first");
         Map<String,String> values=new LinkedHashMap<>();
         SessionRecommendations.Direction direction=null;
         for(SessionRecommendations.Trial item:reviewed){
-            SessionRecommendations.Trial candidate=findMatching(item,fresh);
             if(item==null)throw new IllegalArgumentException("Invalid selected recommendation");
-            String live=RootController.batchValue(snapshot,item.key);
-            if(!Long.toString(item.expected).equals(live))
-                throw new IllegalArgumentException(item.targetLabel+": current limit changed (review again)");
-            if(candidate==null)
-                throw new IllegalArgumentException(item.targetLabel+": suggested limit changed or is no longer supported (review again)");
+            String requested=Long.toString(item.requested);
+            HardwareSnapshot.Page page=TuningProfile.page(item.key);
+            if(!TuningProfile.valid(item.key,requested)||!snapshot.loaded(page))
+                throw new IllegalArgumentException(item.targetLabel+": hardware data unavailable");
+            if(page==HardwareSnapshot.Page.CPU&&item.key.endsWith("/scaling_max_freq")){
+                String path=item.key.substring(0,item.key.lastIndexOf('/'));
+                HardwareSnapshot.Device policy=null;
+                for(HardwareSnapshot.Device d:snapshot.cpu)if(d.path.equals(path)){policy=d;break;}
+                String label=policy==null?"":"CPU policy "+path.substring(path.lastIndexOf("policy")+6)
+                        +" (cores "+SchedulingPresentation.policyCores(policy.value("related_cpus"))+")";
+                if(policy==null||!label.equals(item.targetLabel)||"no".equals(policy.value("scaling_max_freq_writable")))
+                    throw new IllegalArgumentException(item.targetLabel+": policy topology or write support changed");
+            }else if(page==HardwareSnapshot.Page.GPU&&item.key.equals(GpuLimitTransaction.PATH+"/max_freq")){
+                HardwareSnapshot.Device devfreq=null,kgsl=null;
+                for(HardwareSnapshot.Device d:snapshot.gpu){
+                    if(d.path.equals(GpuLimitTransaction.PATH))devfreq=d;
+                    if(d.path.equals("/sys/class/kgsl/kgsl-3d0"))kgsl=d;
+                }
+                GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(devfreq);
+                long ceiling=GpuLimitTransaction.warningCeiling(caps,GpuLimitTransaction.reportedCeiling(kgsl,caps));
+                if(!caps.canEdit(GpuLimitTransaction.Limit.MAX)||!caps.choices(GpuLimitTransaction.Limit.MAX).contains(item.requested)
+                        ||(ceiling>0&&item.requested>ceiling))
+                    throw new IllegalArgumentException(item.targetLabel+": target no longer meets GPU bounds");
+            }else throw new IllegalArgumentException("Unsupported Advisor target");
             if(direction!=null&&direction!=item.direction)
                 throw new IllegalArgumentException("Do not combine efficiency and performance trials");
             direction=item.direction;
-            if(values.put(item.key,Long.toString(candidate.requested))!=null)
+            if(values.put(item.key,requested)!=null)
                 throw new IllegalArgumentException("Duplicate setting in selection");
+            // A profile is reusable intent. Even an already-active target is
+            // worth saving; only application requires a fresh write review.
+            String live=RootController.batchValue(snapshot,item.key);
+            if(!TuningProfile.valid(item.key,live))
+                throw new IllegalArgumentException(item.targetLabel+": current limit unavailable");
         }
         TuningProfile profile=TuningProfile.create(name,device,values);
         ProfilePlanner.Review validation=ProfilePlanner.review(snapshot,profile);
         if(!validation.blocked.isEmpty()){
             for(SessionRecommendations.Trial item:reviewed)if(validation.blocked.contains(item.key))
-                throw new IllegalArgumentException(item.targetLabel+": profile engine rejected the current hardware bounds");
+                throw new IllegalArgumentException(item.targetLabel+": target is outside current hardware bounds");
             throw new IllegalArgumentException("Selected profile is incompatible with current hardware");
         }
-        if(validation.changes.size()!=values.size()||!validation.unchanged.isEmpty())
-            throw new IllegalArgumentException("Selected limits changed during review");
+        if(validation.changes.size()+validation.unchanged.size()!=values.size())
+            throw new IllegalArgumentException("Selected limits could not be validated");
         return profile;
     }
-
 }

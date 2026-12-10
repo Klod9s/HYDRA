@@ -40,14 +40,23 @@ public final class SessionRecommendations {
         /** Native kernel units: CPU kHz, GPU Hz. Never a recorded historical limit. */
         public final long expected,requested;
         public final String reason,risk;
-        private Trial(Direction direction,long expected,long requested,String reason,String risk){
-            this(direction,GpuLimitTransaction.PATH+"/max_freq","GPU",expected,requested,reason,risk,Confidence.MODERATE);
+        /** The candidate is at or above the recorded peak, not proven savings. */
+        public final boolean unusedHeadroom;
+        private Trial(Direction direction,long expected,long requested,String reason,String risk,boolean unusedHeadroom){
+            this(direction,GpuLimitTransaction.PATH+"/max_freq","GPU",expected,requested,reason,risk,Confidence.MODERATE,unusedHeadroom);
         }
-        private Trial(Direction direction,String key,String label,long expected,long requested,String reason,String risk,Confidence confidence){
+        private Trial(Direction direction,String key,String label,long expected,long requested,String reason,String risk,Confidence confidence,boolean unusedHeadroom){
             this.direction=direction;this.expected=expected;this.requested=requested;
             this.key=key;this.targetLabel=label;this.confidence=confidence;
             if(!TuningProfile.valid(key,Long.toString(requested)))throw new IllegalArgumentException("Unsupported trial");
-            this.reason=reason;this.risk=risk;
+            this.reason=reason;this.risk=risk;this.unusedHeadroom=unusedHeadroom;
+        }
+        public String shortReason(){
+            boolean cpu=TuningProfile.page(key)==HardwareSnapshot.Page.CPU;
+            if(direction==Direction.RAISE)
+                return cpu?"Busy core near its cap during FPS drops; GPU had headroom.":"GPU saturation near its cap during FPS drops.";
+            String summary=cpu?"Low core usage and clock headroom during stable gameplay.":"Low GPU usage and clock headroom during stable gameplay.";
+            return unusedHeadroom?summary+" Recorded peak already fits; savings are unverified.":summary;
         }
         public double mhz(long value){return value/(key.startsWith("/sys/devices/system/cpu/")?1000.0:1000000.0);}
     }
@@ -296,7 +305,7 @@ public final class SessionRecommendations {
                     raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
                          :"All recorded cores in this shared frequency policy showed low utilization and typical clocks below the candidate during stable gameplay."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
                     raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
-                         :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence));
+                         :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence,unusedCap));
         }
         if(candidates.isEmpty())return new SessionRecommendations(Status.NO_SUPPORTED_TRIAL,
                 rejected.isEmpty()?"No CPU frequency policy found.":"No compatible CPU trial on the recorded evidence.",
@@ -368,7 +377,7 @@ public final class SessionRecommendations {
                 lower?"Low GPU usage during stable gameplay, with typical GPU clocks below the candidate. Test the lower supported maximum with clock reserve."+(peakHz<=next?" The recorded peak was already at or below the proposed limit; reducing unused headroom may not change power consumption in the same workload.":"")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
                 lower?"May reduce boost power but can lower FPS or worsen frame pacing. Compare the same workload and restore the original limit if performance falls."
-                     :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.");
+                     :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",lower&&peakHz<=next);
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                 "Experimental frequency trial. Hardware values are from this check; recorded configuration is not known. Metadata matching is not proof that the recording came from this physical device.",Collections.singletonList(trial));
     }

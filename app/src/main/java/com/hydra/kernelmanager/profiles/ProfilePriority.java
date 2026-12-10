@@ -26,10 +26,12 @@ public final class ProfilePriority {
         result.addAll(available);
         return result;
     }
-    /** Only a verified, non-Normal profile may be retained by this rule. */
+    /** Only a verified, non-Normal profile may be retained by this rule.
+     * Rank and grace are logical profile identity, even for equal kernel values.
+     * The engine still avoids redundant writes using value equality. */
     boolean delays(TuningProfile retained,TuningProfile next,TuningProfile normal){
         if(retained==null || next==null || normal==null || retained.id.equals(normal.id)
-                || AutoProfilePlan.sameValues(retained,next))return false;
+                || retained.id.equals(next.id))return false;
         if(next.id.equals(normal.id))return true;
         if(!enabled)return false;
         return ranks.getOrDefault(retained.id,Integer.MAX_VALUE)<ranks.getOrDefault(next.id,Integer.MAX_VALUE);

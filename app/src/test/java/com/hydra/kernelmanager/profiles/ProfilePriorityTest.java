@@ -28,4 +28,17 @@ public class ProfilePriorityTest {
         assertTrue(y.enabled);assertEquals(x.order,y.order);
         try{ProfilePriority.parse("PRIORITY 1 "+a.id+" "+a.id);fail();}catch(java.io.IOException expected){}
     }
+    @Test public void equalValuesStillRespectLogicalProfilePriority(){
+        TuningProfile high=p("Gaming","100"),low=p("Browser","100"),normal=p("Normal","100");
+        ProfilePriority x=new ProfilePriority(true,Arrays.asList(high.id,low.id));
+        assertTrue(AutoProfilePlan.sameValues(high,normal));
+        assertTrue(x.delays(high,normal,normal));
+        assertTrue(x.delays(high,low,normal));
+        assertFalse(x.delays(low,high,normal));
+        assertFalse(x.delays(normal,high,normal));
+        assertFalse(x.delays(high,new TuningProfile(high.id,"Renamed",high.device,high.values),normal));
+        ProfilePriority disabled=new ProfilePriority(false,Arrays.asList(high.id,low.id));
+        assertTrue(disabled.delays(high,normal,normal));
+        assertFalse(disabled.delays(high,low,normal));
+    }
 }

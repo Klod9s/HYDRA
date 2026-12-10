@@ -19,11 +19,13 @@ public final class RootForegroundHelper {
     private String lastStructured="";
     private long lastIndependent;
     private long lastHeartbeat;
-    private long lastQuery;
+    private long lastSafety=-1;
+    private long queryCount,eventQueries,safetyQueries,duplicateReports,publishedReports,dumpReads,maxQueryMs,maxEventWaitMs;
+    private String lastPublished,lastDelivered;
     private Object powerManager,windowManager;
     private Method interactive,keyguardLocked;
     private final java.util.concurrent.atomic.AtomicLong events=new java.util.concurrent.atomic.AtomicLong();
-    private final java.util.concurrent.atomic.AtomicBoolean requested=new java.util.concurrent.atomic.AtomicBoolean();
+    private final ForegroundQueryGate gate=new ForegroundQueryGate();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
     private final ArrayBlockingQueue<String> statuses=new ArrayBlockingQueue<>(16);
     private RootAutoProfileEngine engine;
@@ -34,11 +36,8 @@ public final class RootForegroundHelper {
     private IBinder binder;
     private Method focused,unregister;
     private ScheduledFuture<?> pending;
-    private long burst;
     private boolean registered;
     private long retryAt;
-    private volatile boolean closed;
-    private static final String PREFIX="HYDRA_FG\t";
 
     public static void main(String[] args) {
         if (android.os.Process.myUid()!=0 || args.length!=2) {System.err.println("HYDRA_HELPER invalid uid/args");return;}
@@ -62,7 +61,7 @@ public final class RootForegroundHelper {
                 catch(InterruptedException ignored){}
             },"HydraProfileStatus");writer.setDaemon(true);writer.start();
             helper.engine.start();
-            helper.worker.execute(helper::query);
+            helper.requestFresh();
             helper.worker.scheduleWithFixedDelay(helper::safetyRead,2,2,TimeUnit.SECONDS);
             Thread reader=new Thread(()->{
                 try(BufferedReader input=new BufferedReader(new InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8))){
@@ -93,14 +92,23 @@ public final class RootForegroundHelper {
         String safe=message.replace('\n',' ').replace('\r',' ');
         if(!statuses.offer(safe)){statuses.poll();statuses.offer(safe);}
     }
+    // Worker-only publication; empty string is reserved for confirmed screen/keyguard lock.
     private void deliver(String pkg) {
         if(!valid(pkg) || "com.android.systemui".equals(pkg))return;
+        publish(pkg);
+    }
+    private void publish(String pkg){
+        if(pkg.equals(lastPublished)){duplicateReports++;return;}
+        lastPublished=pkg;publishedReports++;
         latest.set(pkg);
         if(delivery.compareAndSet(false,true))main.post(this::deliverLatest);
     }
     private void deliverLatest(){
         String pkg=latest.getAndSet(null);
-        if(pkg!=null){if(pkg.isEmpty())engine.normal();else engine.foreground(pkg);}
+        if(pkg!=null && !pkg.equals(lastDelivered)){
+            lastDelivered=pkg;
+            if(pkg.isEmpty())engine.normal();else engine.foreground(pkg);
+        }
         delivery.set(false);
         if(latest.get()!=null && delivery.compareAndSet(false,true))main.post(this::deliverLatest);
     }
@@ -109,9 +117,12 @@ public final class RootForegroundHelper {
         long now=SystemClock.elapsedRealtime();
         if(now-lastHeartbeat>=10000) {
             lastHeartbeat=now;
-            android.util.Log.i("HydraRootProfiles","Heartbeat pid="+android.os.Process.myPid()+" callbacks="+events.get());
+            android.util.Log.i("HydraRootProfiles","Heartbeat pid="+android.os.Process.myPid()+" callbacks="+events.get()
+                    +" queries="+queryCount+" eventQueries="+eventQueries+" safetyQueries="+safetyQueries
+                    +" published="+publishedReports+" duplicates="+duplicateReports+" dumpReads="+dumpReads
+                    +" maxQueryMs="+maxQueryMs+" maxEventWaitMs="+maxEventWaitMs);
         }
-        if(now-lastQuery>=(registered?5000:1500))requestFresh();
+        if(lastSafety<0 || now-lastSafety>=(registered?5000:1500))requestFresh();
     }
 
     // Screen state is checked in the privileged process too. A confirmed
@@ -142,24 +153,40 @@ public final class RootForegroundHelper {
         }catch(Throwable ignored){windowManager=null;return false;}
     }
 
-    private void requestFresh() {
-        if(!requested.compareAndSet(false,true)) return;
-        worker.execute(()->{try{query();}finally{requested.set(false);}});
+    private synchronized void requestFresh(){
+        gate.safety();scheduleWake();
     }
 
-    private synchronized void changed() {
-        if (closed) return;
+    private synchronized void changed(){
         events.incrementAndGet();
-        long now=SystemClock.elapsedRealtime();
-        if (pending==null || pending.isDone()) burst=now;
-        else {
-            if(now-burst>=350) return;
-            pending.cancel(false);
+        gate.event(SystemClock.elapsedRealtime());scheduleWake();
+    }
+
+    // One scheduled wake at most. A wake re-evaluates the deadline instead of
+    // canceling/recreating a Future for every framework callback.
+    private void scheduleWake(){
+        if(pending!=null)return;
+        long delay=gate.delay(SystemClock.elapsedRealtime());
+        if(delay>=0)pending=worker.schedule(this::runWake,delay,TimeUnit.MILLISECONDS);
+    }
+
+    private void runWake(){
+        ForegroundQueryGate.Read read;
+        synchronized(this){
+            pending=null;read=gate.begin(SystemClock.elapsedRealtime());
+            if(read==null){scheduleWake();return;}
         }
-        pending=worker.schedule(()->{
-            synchronized(this){pending=null;}
-            query();
-        },Math.max(0,Math.min(120,350-(now-burst))),TimeUnit.MILLISECONDS);
+        long started=SystemClock.elapsedRealtime();
+        queryCount++;
+        if(read.event){eventQueries++;maxEventWaitMs=Math.max(maxEventWaitMs,read.eventWaitMs);}
+        if(read.safety){safetyQueries++;lastSafety=started;}
+        try{query(read.safety);}
+        catch(RuntimeException e){android.util.Log.w("HydraRootProfiles","Foreground query failed",e);}
+        finally{
+            long now=SystemClock.elapsedRealtime();
+            maxQueryMs=Math.max(maxQueryMs,now-started);
+            synchronized(this){gate.finish(now);scheduleWake();}
+        }
     }
 
     private void connect() throws Exception {
@@ -192,11 +219,10 @@ public final class RootForegroundHelper {
         }
     }
 
-    private void query() {
-        lastQuery=SystemClock.elapsedRealtime();
+    private void query(boolean safety) {
+        long sequence=events.get();
         if(locked()){
-            latest.set("");
-            if(delivery.compareAndSet(false,true))main.post(this::deliverLatest);
+            publish("");
             return;
         }
         String pkg="";
@@ -210,19 +236,22 @@ public final class RootForegroundHelper {
         } catch(Throwable e) {System.err.println("HYDRA_HELPER structured query: "+e.getClass().getSimpleName());}
         String transport=registered?"EVENT":"STRUCTURED";
         long now=SystemClock.elapsedRealtime();
-        if(valid(pkg) && pkg.equals(lastStructured) && now-lastIndependent>=4000) {
-            lastIndependent=now;
+        boolean stable=valid(pkg) && pkg.equals(lastStructured);
+        lastStructured=pkg;
+        // Independent cross-check belongs to the periodic safety read, not
+        // every foreground callback. Invalid structured results still fall back immediately.
+        if(safety && stable && now-lastIndependent>=4000 && events.get()==sequence) {
+            lastIndependent=now;dumpReads++;
             String checked=activities.readPackage();
-            if(valid(checked) && !"com.android.systemui".equals(checked)) {
+            if(events.get()==sequence && valid(checked) && !"com.android.systemui".equals(checked)) {
                 if(!pkg.equals(checked)) {pkg=checked;transport="ACTIVITY_BINDER";}
             }
         }
-        lastStructured=pkg;
         if(!valid(pkg) || "com.android.systemui".equals(pkg)) {
-            try{pkg=activities.readPackage();transport="ACTIVITY_BINDER";}catch(Throwable ignored){pkg="";}
+            try{dumpReads++;pkg=activities.readPackage();transport="ACTIVITY_BINDER";}catch(Throwable ignored){pkg="";}
         }
         if(!valid(pkg) || "com.android.systemui".equals(pkg)) {
-            try{pkg=dump.readPackage();transport="WINDOW_BINDER";}catch(Throwable ignored){pkg="";}
+            try{dumpReads++;pkg=dump.readPackage();transport="WINDOW_BINDER";}catch(Throwable ignored){pkg="";}
         }
         if(!valid(pkg)) pkg="";
         String report=transport+":"+(pkg.isEmpty()?"unknown":pkg);

@@ -458,13 +458,41 @@ public final class AdvisorActivity extends AppCompatActivity {
             SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective);
             if(recommendation.trials.isEmpty()){description(result,recommendation.message);return;}
             description(result,recommendation.trials.size()+" eligible "+(recommendation.trials.size()==1?"recommendation":"recommendations")+
-                    " · Test one adjustment at a time.");
+                    " · Select the adjustments you want in your profile.");
             String caveat=SessionRecommendations.powerCaveat(stats);
             if(!caveat.isEmpty())description(result,caveat);
+            final List<SessionRecommendations.Trial> selected=new ArrayList<>();
+            final List<CheckBox> boxes=new ArrayList<>();
+            final MaterialButton selectAll=button("Select all",()->{});
+            final MaterialButton create=button("Review & create profile",()->{
+                if(!selected.isEmpty())review(new ArrayList<>(selected),advisorObjective);
+            });
+            Runnable updateSelection=()->{
+                selected.clear();
+                for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(recommendation.trials.get(i));
+                create.setEnabled(!selected.isEmpty()&&selected.size()<=TuningProfile.MAX_SETTINGS);
+                create.setText(selected.isEmpty()?"Review & create profile":"Review & create profile ("+selected.size()+")");
+                selectAll.setText(selected.size()==boxes.size()?"Deselect all":"Select all");
+            };
+            if(recommendation.trials.size()>1){
+                result.addView(selectAll);
+                selectAll.setOnClickListener(v->{
+                    if(checking)return;
+                    boolean select=selected.size()!=boxes.size();
+                    for(CheckBox box:boxes)box.setChecked(select);
+                    updateSelection.run();
+                });
+            }
             for(SessionRecommendations.Trial trial:recommendation.trials){
                 line(result);
-                TextView target=text(trial.targetLabel,16,R.color.hydra_on_surface,true);
-                target.setPadding(0,dp(10),0,dp(2));result.addView(target);
+                CheckBox target=new CheckBox(AdvisorActivity.this);
+                target.setText(trial.targetLabel);
+                target.setTextSize(16);
+                target.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
+                target.setTextColor(color(R.color.hydra_on_surface));
+                target.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+                boxes.add(target);result.addView(target);
+                target.setOnCheckedChangeListener((view,checkedValue)->updateSelection.run());
                 description(result,trial.direction==SessionRecommendations.Direction.LOWER?
                         "Potential efficiency improvement":"Potential performance improvement");
                 stat(result,"Current maximum",trial.mhz(trial.expected)," MHz");
@@ -473,55 +501,59 @@ public final class AdvisorActivity extends AppCompatActivity {
                         "Evidence: strong measured headroom":"Evidence: moderate");
                 description(result,trial.reason);
                 description(result,trial.risk);
-                result.addView(button("Review & create profile",()->review(trial,advisorObjective)));
             }
-            description(result,"Experimental trials. Benefits are not guaranteed.");
+            result.addView(create);
+            if(boxes.size()==1)boxes.get(0).setChecked(true);
+            updateSelection.run();
+            description(result,"You can test a combined profile to save time. If results worsen, test the adjustments separately to identify the cause.");
         }
-        void review(SessionRecommendations.Trial trial,SessionRecommendations.Objective objective){
-            if(checking||!alive())return;
+        void review(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective){
+            if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
+            final List<SessionRecommendations.Trial> reviewed=Collections.unmodifiableList(new ArrayList<>(trials));
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
-            description(body,trial.targetLabel+" maximum: "+format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"));
-            description(body,trial.risk);
+            for(SessionRecommendations.Trial trial:reviewed){
+                body.addView(text(trial.targetLabel,15,R.color.hydra_on_surface,true));
+                description(body,format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"));
+                description(body,trial.risk);
+            }
+            if(reviewed.size()>1)description(body,"Combined trial: CPU and GPU changes may interact. If FPS or frame pacing worsens, restore your prior limits and test separately.");
             String caveat=SessionRecommendations.powerCaveat(stats);
             if(!caveat.isEmpty())description(body,caveat);
-            description(body,"Save one suggested limit as a new profile. It will not be applied, assigned to apps, or enabled automatically.");
+            description(body,"Save "+reviewed.size()+" selected "+(reviewed.size()==1?"limit":"limits")+" as a new profile. Nothing is applied, assigned or enabled automatically.");
             EditText name=new EditText(AdvisorActivity.this);name.setSingleLine(true);
             name.setTextColor(color(R.color.hydra_on_surface));name.setHint("Profile name");
             name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
-            String targetName=trial.targetLabel.split(" \\(",2)[0];
+            String targetName=reviewed.size()==1?reviewed.get(0).targetLabel.split(" \\(",2)[0]:"Combined";
             name.setText("Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName);
             body.addView(name);
+            ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setTitle("Create trial profile").setView(body).setNegativeButton("Cancel",null)
+                    .setTitle("Create trial profile").setView(reviewScroll).setNegativeButton("Cancel",null)
                     .setPositiveButton("Save",null).create();
             dialog.show();
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
                 String title=name.getText().toString().trim();
                 if(title.isEmpty()){name.setError("Enter a profile name");return;}
-                dialog.dismiss();save(trial,objective,title);
+                dialog.dismiss();save(reviewed,objective,title);
             });
         }
-        void save(SessionRecommendations.Trial reviewed,SessionRecommendations.Objective objective,String title){
+        void save(List<SessionRecommendations.Trial> reviewed,SessionRecommendations.Objective objective,String title){
             if(!alive()||checking)return;
             String unavailable=blocker();
             if(unavailable!=null){failure(unavailable);return;}
-            setChecking(true);result.removeAllViews();description(result,"Revalidating reviewed trial…");
-            // Refresh all eligible pages, then locate this exact reviewed candidate.
-            // Another recommendation becoming higher ranked must not invalidate it.
+            setChecking(true);result.removeAllViews();description(result,"Revalidating all selected limits…");
             boolean accepted=controller.prepareProfilePages(pages,snapshot->{
                 if(!alive())return;
                 setChecking(false);
                 if(!current(snapshot)){failure("Hardware revalidation failed. Review again.");return;}
-                SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
-                SessionRecommendations.Trial trial=AdvisorTrialProfile.findMatching(reviewed,fresh.trials);
-                if(trial==null){
-                    checked=snapshot;showResult();
-                    Toast.makeText(AdvisorActivity.this,"Recommendation changed. Review again.",Toast.LENGTH_LONG).show();return;
+                for(HardwareSnapshot.Page page:pages)if(!snapshot.loaded(page)){
+                    failure("Required hardware data unavailable. Review again.");return;
                 }
+                SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
                 checked=snapshot;
                 try{
-                    TuningProfile profile=AdvisorTrialProfile.create(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
-                            reviewed,trial,snapshot);
+                    TuningProfile profile=AdvisorTrialProfile.createSelected(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
+                            reviewed,fresh.trials,snapshot);
                     if(!new ProfileStore(AdvisorActivity.this).save(profile))throw new IllegalStateException("Could not save profile");
                     showResult();description(result,"Saved: "+profile.name+". Open Home → Manage profiles to review and apply it.");
                     Toast.makeText(AdvisorActivity.this,"Trial profile saved",Toast.LENGTH_SHORT).show();

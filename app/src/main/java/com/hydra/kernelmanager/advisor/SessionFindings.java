@@ -38,6 +38,7 @@ public final class SessionFindings {
     static final class Collector {
         final TreeMap<Integer,Window> windows=new TreeMap<>();
         OnyxCsv.Row previous;
+        final Set<String> modes=new HashSet<>();
         int[] cores;
         double start=Double.NaN,aligned;
         boolean overflow;
@@ -60,6 +61,7 @@ public final class SessionFindings {
             if(!mode.equalsIgnoreCase(previousMode))return;
             double f0=fps(p),f1=fps(r);
             if(!Double.isFinite(f0)||!Double.isFinite(f1))return;
+            if(modes.size()<2)modes.add(mode.toLowerCase(Locale.ROOT));
             double g0=p.percent("GPU Load (%)"),g1=r.percent("GPU Load (%)");
             boolean gpu=Double.isFinite(g0)&&Double.isFinite(g1);
             boolean gpuBusy=gpu&&g0>=90&&g1>=90;
@@ -107,12 +109,12 @@ public final class SessionFindings {
             List<Window> usable=new ArrayList<>();
             for(Window w:windows.values())if(w.seconds>=MIN_WINDOW)usable.add(w);
             if(overflow||stats.session.durationSeconds<60||stats.session.samples<30
-                    ||stats.mixedApps||stats.mixedFpsSources||stats.dominantAppCoverage<.90
+                    ||stats.mixedApps||stats.mixedFpsSources||modes.size()>1||stats.dominantAppCoverage<.90
                     ||stats.appFpsSamples<stats.session.samples*.80||coverage<.80
                     ||stats.session.invalidRows>(stats.session.samples+stats.session.invalidRows)*.05
                     ||usable.size()<5){
                 out.add(new Finding(Kind.INSUFFICIENT_DATA,"Not enough comparable gameplay data",
-                        "Record at least one minute in a single app, with consistent app FPS and precise timestamps. "
+                        "Record at least one minute in a single app, with consistent app FPS, access mode and precise timestamps. "
                                 +"Keep the recording focused on the same workload. No bottleneck or frequency conclusion is made."));
                 return new SessionFindings(out,Double.NaN,coverage,usable.size());
             }

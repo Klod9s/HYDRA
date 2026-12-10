@@ -74,6 +74,10 @@ public final class RootForegroundHelper {
                             int seconds=RestorationGrace.parseCommand(line);
                             helper.main.post(()->helper.engine.setRestorationDelay(seconds));continue;
                         }
+                        if(line.startsWith("PRIORITY ")){
+                            ProfilePriority priority=ProfilePriority.parse(line);
+                            helper.main.post(()->helper.engine.setPriority(priority));continue;
+                        }
                         AutoProfileConfig cfg=AutoProfileConfig.read(input,line,device);
                         helper.main.post(()->helper.engine.configure(cfg));
                     }

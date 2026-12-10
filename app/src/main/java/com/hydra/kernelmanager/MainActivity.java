@@ -45,6 +45,7 @@ import com.hydra.kernelmanager.profiles.AppAssignments;
 import com.hydra.kernelmanager.profiles.AutoProfilePlan;
 import com.hydra.kernelmanager.profiles.AutoProfileService;
 import com.hydra.kernelmanager.profiles.AutoProfileSettings;
+import com.hydra.kernelmanager.profiles.ProfilePriority;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.util.List;
 import java.util.Map;
@@ -2581,6 +2582,10 @@ public final class MainActivity extends AppCompatActivity {
             choice(body,"Normal restoration  •  "+(delay==0?"Immediate":delay+" s"),false,()->{
                 holder[0].dismiss();showRestorationSettings();
             });
+            ProfilePriority priority=AutoProfileSettings.priority(this,saved);
+            choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
+                holder[0].dismiss();showPrioritySettings();
+            });
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
                 known.add(profile.id);
@@ -2601,7 +2606,7 @@ public final class MainActivity extends AppCompatActivity {
                     holder[0].dismiss(); showAssignedApp(pkg,pkg,null,false);
                 });
             }
-            body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,list.getChildCount())*72))));
+            body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(Math.min(dp(300),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,list.getChildCount())*72))));
             if(AutoProfileService.isActive()) body.addView(label(AutoProfileService.status(),13,R.color.hydra_muted,false));
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
@@ -2609,6 +2614,85 @@ public final class MainActivity extends AppCompatActivity {
         minimalDialogSurface(holder[0]);
         styleDialogActions(holder[0]);
         } catch(RuntimeException e) { profileError(e); }
+    }
+
+    private void showPrioritySettings(){
+        try{
+            List<TuningProfile> saved=profiles().list();
+            ProfilePriority config=AutoProfileSettings.priority(this,saved);
+            List<String> order=new java.util.ArrayList<>(config.order);
+            Map<String,String> names=new java.util.HashMap<>();
+            for(TuningProfile p:saved)names.put(p.id,p.name);
+            LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+            androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
+            toggle.setText("Enable profile priority");toggle.setChecked(config.enabled);
+            toggle.setTextColor(color(R.color.hydra_on_surface));
+            toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+            body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
+            body.addView(label("Highest priority at the top. Drag to reorder. Lower ranks wait for the Normal restoration delay.",13,R.color.hydra_muted,false));
+            androidx.recyclerview.widget.RecyclerView list=new androidx.recyclerview.widget.RecyclerView(this);
+            list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
+            class RankRow extends androidx.recyclerview.widget.RecyclerView.ViewHolder{
+                final TextView title;final MaterialButton up,down;
+                RankRow(LinearLayout row,TextView title,MaterialButton up,MaterialButton down){
+                    super(row);this.title=title;this.up=up;this.down=down;
+                }
+            }
+            androidx.recyclerview.widget.RecyclerView.Adapter<RankRow> adapter=new androidx.recyclerview.widget.RecyclerView.Adapter<RankRow>(){
+                @Override public RankRow onCreateViewHolder(android.view.ViewGroup parent,int type){
+                    LinearLayout row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setMinimumHeight(dp(56));row.setPadding(dp(6),dp(3),dp(6),dp(3));
+                    TextView grip=label("≡",24,R.color.hydra_muted,true);row.addView(grip,new LinearLayout.LayoutParams(dp(28),-2));
+                    TextView title=label("",14,R.color.hydra_on_surface,true);
+                    row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+                    MaterialButton up=headerAction(row,"↑","Move up",()->{});
+                    MaterialButton down=headerAction(row,"↓","Move down",()->{});
+                    return new RankRow(row,title,up,down);
+                }
+                private void move(int from,int to){
+                    if(from<0 || to<0 || from>=order.size() || to>=order.size())return;
+                    java.util.Collections.swap(order,from,to);notifyDataSetChanged();
+                }
+                @Override public void onBindViewHolder(RankRow holder,int pos){
+                    holder.title.setText((pos+1)+". "+names.get(order.get(pos)));
+                    holder.up.setEnabled(pos>0);holder.down.setEnabled(pos<order.size()-1);
+                    holder.up.setOnClickListener(v->{int i=holder.getBindingAdapterPosition();if(i>=0)move(i,i-1);});
+                    holder.down.setOnClickListener(v->{int i=holder.getBindingAdapterPosition();if(i>=0)move(i,i+1);});
+                }
+                @Override public int getItemCount(){return order.size();}
+            };
+            list.setAdapter(adapter);
+            androidx.recyclerview.widget.ItemTouchHelper drag=new androidx.recyclerview.widget.ItemTouchHelper(
+                    new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+                        androidx.recyclerview.widget.ItemTouchHelper.UP|androidx.recyclerview.widget.ItemTouchHelper.DOWN,0){
+                        @Override public boolean onMove(androidx.recyclerview.widget.RecyclerView rv,
+                                androidx.recyclerview.widget.RecyclerView.ViewHolder a,androidx.recyclerview.widget.RecyclerView.ViewHolder b){
+                            int from=a.getBindingAdapterPosition(),to=b.getBindingAdapterPosition();
+                            if(from<0 || to<0)return false;
+                            order.add(to,order.remove(from));adapter.notifyItemMoved(from,to);return true;
+                        }
+                        @Override public void clearView(androidx.recyclerview.widget.RecyclerView rv,androidx.recyclerview.widget.RecyclerView.ViewHolder holder){
+                            super.clearView(rv,holder);adapter.notifyDataSetChanged();
+                        }
+                        @Override public void onSwiped(androidx.recyclerview.widget.RecyclerView.ViewHolder holder,int direction){}
+                    });
+            drag.attachToRecyclerView(list);
+            body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(Math.min(dp(320),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,order.size())*60))));
+            body.addView(label("Normal  ·  Always lowest",14,R.color.hydra_muted,true));
+            body.addView(label("If the restoration delay is disabled, all switches are immediate.",12,R.color.hydra_muted,false));
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Profile priority").setView(body)
+                    .setNegativeButton("Cancel",(d,w)->showAppProfiles()).setPositiveButton("Apply",(d,w)->{
+                        try{
+                            List<String> fresh=ProfilePriority.normalize(order,profiles().list());
+                            if(!AutoProfileSettings.savePriority(this,toggle.isChecked(),fresh))
+                                Toast.makeText(this,"Could not save priority",Toast.LENGTH_LONG).show();
+                            showAppProfiles();
+                        }catch(RuntimeException ex){profileError(ex);}
+                    }).create();
+            dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        }catch(RuntimeException ex){profileError(ex);}
     }
 
     private void showRestorationSettings(){

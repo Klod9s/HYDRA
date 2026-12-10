@@ -22,6 +22,20 @@ public final class AutoProfileSettings {
         }catch(ClassCastException e){return RestorationGrace.DEFAULT_SECONDS;}
     }
     public static int effectiveSeconds(Context context){return enabled(context)?seconds(context):0;}
+    public static ProfilePriority priority(Context context,java.util.List<TuningProfile> profiles){
+        boolean enabled=false;
+        java.util.List<String> ids=java.util.Collections.emptyList();
+        try{
+            enabled=preferences(context).getBoolean("priority_enabled",false);
+            ids=java.util.Arrays.asList(preferences(context).getString("priority_order","").split(","));
+        }catch(ClassCastException ignored){}
+        return new ProfilePriority(enabled,ProfilePriority.normalize(ids,profiles));
+    }
+    public static boolean savePriority(Context context,boolean enabled,java.util.List<String> order){
+        ProfilePriority p=new ProfilePriority(enabled,order);
+        return preferences(context).edit().putBoolean("priority_enabled",p.enabled)
+                .putString("priority_order",String.join(",",p.order)).commit();
+    }
     public static boolean save(Context context,boolean enabled,int seconds){
         if(seconds<1 || seconds>MAX_SECONDS)return false;
         return preferences(context).edit().putBoolean("delay_enabled",enabled).putInt("delay_seconds",seconds).commit();

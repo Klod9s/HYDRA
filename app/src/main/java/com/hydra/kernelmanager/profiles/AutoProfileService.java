@@ -78,14 +78,15 @@ public final class AutoProfileService extends Service {
             String apk=getApplicationInfo().sourceDir;
             int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
             if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
-            commands.execute(()->launch(apk,pid,ticks,initial,initialDelay));
+            ProfilePriority initialPriority=AutoProfileSettings.priority(this,initial.profiles);
+            commands.execute(()->launch(apk,pid,ticks,initial,initialDelay,initialPriority));
         }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);}
         return START_NOT_STICKY;
     }
     private AutoProfileConfig config(){
         return new AutoProfileConfig(new ProfileStore(this).list(),new AppAssignments(this).list(),Build.DEVICE+" | "+DeviceInfo.read().kernel);
     }
-    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial,int delay){
+    private void launch(String apk,int pid,long ticks,AutoProfileConfig initial,int delay,ProfilePriority priority){
         try{
             String cmd="CLASSPATH="+quote(apk)+" exec /system/bin/app_process /system/bin --nice-name=hydra_root_helper "+
                     RootForegroundHelper.class.getName()+" "+pid+" "+ticks;
@@ -94,7 +95,7 @@ public final class AutoProfileService extends Service {
             if(closing){child.destroy();return;}
             output=new BufferedWriter(new OutputStreamWriter(child.getOutputStream(),StandardCharsets.UTF_8));
             Thread reader=new Thread(()->read(child),"HydraRootStatus");reader.setDaemon(true);reader.start();
-            output.write(RestorationGrace.command(delay));output.flush();
+            output.write(RestorationGrace.command(delay));output.write(priority.command());output.flush();
             initial.write(output);
         }catch(Exception e){main.post(()->finish("Error · root helper start failed",true));}
     }
@@ -120,8 +121,9 @@ public final class AutoProfileService extends Service {
         if(closing || stopping)return;
         try{
             AutoProfileConfig next=config();
+            ProfilePriority priority=AutoProfileSettings.priority(this,next.profiles);
             commands.execute(()->{
-                try{if(!closing && output!=null)next.write(output);}
+                try{if(!closing && output!=null){output.write(priority.command());next.write(output);}}
                 catch(IOException e){main.post(()->finish("Error · configuration delivery failed",true));}
             });
             update("Updating assignments");
@@ -130,9 +132,10 @@ public final class AutoProfileService extends Service {
     private void sendDelay(){
         if(closing || stopping)return;
         int seconds=AutoProfileSettings.effectiveSeconds(this);
+        ProfilePriority priority=AutoProfileSettings.priority(this,new ProfileStore(this).list());
         commands.execute(()->{
             try{
-                if(!closing && output!=null){output.write(RestorationGrace.command(seconds));output.flush();}
+                if(!closing && output!=null){output.write(RestorationGrace.command(seconds));output.write(priority.command());output.flush();}
             }catch(IOException e){main.post(()->finish("Error · restoration delay delivery failed",true));}
         });
     }

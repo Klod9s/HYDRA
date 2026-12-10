@@ -21,6 +21,7 @@ final class RootAutoProfileEngine {
     private volatile TuningProfile desired;
     private String foreground;
     private int restorationSeconds=RestorationGrace.DEFAULT_SECONDS;
+    private ProfilePriority priority=new ProfilePriority(false,Collections.emptyList());
     private final RestorationGrace restorationGrace=new RestorationGrace();
     private final Runnable restoreLater=()->{resolveForeground(false);pump();};
     private boolean inFlight,stopping,finished,owned;
@@ -43,6 +44,12 @@ final class RootAutoProfileEngine {
         cancelPendingRetry();clearPendingCpu();
         pump();
     }
+    void setPriority(ProfilePriority next){
+        if(finished || stopping)return;
+        priority=next;
+        Log.i("HydraRootProfiles","Profile priority "+(next.enabled?"enabled":"disabled")+" ("+next.order.size()+" ranks)");
+        resolveForeground(false);pump();
+    }
     void setRestorationDelay(int seconds){
         if(finished || stopping)return;
         if(!RestorationGrace.validSeconds(seconds))throw new IllegalArgumentException("Invalid restoration delay");
@@ -64,21 +71,18 @@ final class RootAutoProfileEngine {
         if(finished || stopping || plan==null || loaded!=requested || foreground==null)return;
         boolean assigned=plan.isAssigned(foreground);
         TuningProfile next=plan.forPackage(foreground);
-        if(assigned){
-            if(restorationGrace.pending())Log.i("HydraRootProfiles","Normal restoration cancelled: assigned app returned");
-            cancelRestoration();
-        }else{
-            boolean retain=desired!=null && !AutoProfilePlan.sameValues(desired,plan.fallback);
-            boolean wasPending=restorationGrace.pending();
-            long remaining=restorationGrace.remaining(android.os.SystemClock.uptimeMillis(),restorationSeconds,retain);
-            main.removeCallbacks(restoreLater);
-            if(remaining>0){
-                if(!wasPending)Log.i("HydraRootProfiles","Normal restoration scheduled in "+remaining+" ms; retaining "+desired.name);
-                main.postDelayed(restoreLater,remaining);
-                return;
-            }
-            if(wasPending)Log.i("HydraRootProfiles","Normal restoration delay ended");
+        // Do not retain a partial or obsolete profile. Only a verified current target
+        // qualifies; a higher rank cannot delay entry into a higher-priority target.
+        boolean retain=AutoProfilePlan.sameValues(applied,desired) && priority.delays(desired,next,plan.fallback);
+        boolean wasPending=restorationGrace.pending();
+        long remaining=restorationGrace.remaining(android.os.SystemClock.uptimeMillis(),restorationSeconds,retain);
+        main.removeCallbacks(restoreLater);
+        if(remaining>0){
+            if(!wasPending)Log.i("HydraRootProfiles","Profile downgrade scheduled in "+remaining+" ms; retaining "+desired.name);
+            main.postDelayed(restoreLater,remaining);
+            return;
         }
+        if(wasPending)Log.i("HydraRootProfiles","Profile downgrade delay ended or cancelled; next="+next.name);
         boolean targetChanged=!AutoProfilePlan.sameValues(desired,next);
         if((targetChanged || (assigned && changed)) && !inFlight){pausedTarget=null;staleRetries=0;}
         desired=next;
@@ -157,7 +161,7 @@ final class RootAutoProfileEngine {
         if(AutoProfilePlan.sameValues(applied,desired)){
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
-            report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Normal restoration pending":""));
+            report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Lower-priority switch pending":""));
             return;
         }
         TuningProfile target=desired;

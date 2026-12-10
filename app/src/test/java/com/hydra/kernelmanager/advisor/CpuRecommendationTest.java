@@ -45,6 +45,7 @@ public class CpuRecommendationTest {
     }
     @Test public void batteryUsesSharedPolicyAndNativeKhz()throws Exception{
         SessionStatistics s=read(this::stable);
+        assertTrue(s.findings.findings.stream().anyMatch(f->f.kind==SessionFindings.Kind.CPU_HEADROOM));
         assertEquals(SessionRecommendations.Status.CHECK_HARDWARE,SessionRecommendations.assess(s,LOCAL,null,BATTERY).status);
         assertEquals(EnumSet.of(HardwareSnapshot.Page.CPU),SessionRecommendations.pages(s,LOCAL,BATTERY));
         SessionRecommendations r=SessionRecommendations.assess(s,LOCAL,supported(),BATTERY);
@@ -56,6 +57,11 @@ public class CpuRecommendationTest {
         assertEquals(SessionRecommendations.Direction.LOWER,r.trial.direction);
         assertEquals(SessionRecommendations.Confidence.STRONG_EVIDENCE,r.trial.confidence);
         assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
+    }
+    @Test public void briefPositivePowerStillAllowsCpuEfficiencyTrial()throws Exception{
+        SessionStatistics s=read(i->i==40?stable(i).replace(",-4,1",",0.1,1"):stable(i));
+        assertFalse(s.sustainedPositivePower);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(s,LOCAL,supported(),BATTERY).status);
     }
     @Test public void performanceUsesSaturatedCorePolicyAndNotOtherCores()throws Exception{
         SessionStatistics s=read(this::pressure);

@@ -143,6 +143,20 @@ public class SessionRecommendationsTest {
             }
         }
     }
+    @Test public void lightGpuWorkloadCanSkipUnusedFrequencySteps()throws Exception{
+        SessionStatistics stats=read(META,i->stable(i).replace(",45,600,",",45,400,"));
+        HardwareSnapshot h=hardware("400000000","1100000000",
+                "400000000 500000000 550000000 650000000 800000000 1000000000 1100000000",true,"1100000000");
+        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,h);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+        assertEquals(550000000L,r.trial.requested);
+    }
+    @Test public void largerReductionsRetainPeakReserveAndRespectSupportedBounds(){
+        assertEquals(600L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,500L,600L,800L,1000L),1000,500,450));
+        assertEquals(900L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,600L,900L,1000L),1000,1000,700));
+        assertEquals(-1L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(400L,600L,1000L),1000,1000,500));
+        assertEquals(800L,SessionRecommendations.efficiencyTarget(java.util.Arrays.asList(800L,900L,1000L),1000,300,300));
+    }
     @Test public void rejectsIndependentCeilingAndNoHigherStep()throws Exception{
         SessionStatistics stats=read(META,this::slow);
         assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 550000000 600000000 650000000",true,"550000000")).trial);

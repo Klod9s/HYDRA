@@ -52,10 +52,20 @@ public final class AutoProfileService extends Service {
         context.startService(new Intent(context,AutoProfileService.class).setAction(STOP));
     }
     @Override public IBinder onBind(Intent intent){return null;}
+    @Override public void onCreate(){
+        super.onCreate();
+        Log.i("HydraProfiles","Profile service created pid="+android.os.Process.myPid());
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        final boolean restarting=intent==null;
-        if(!restarting && STOP.equals(intent.getAction())){
-            if(!owned){stopSelf();return START_NOT_STICKY;}
+        String action=intent==null?null:intent.getAction();
+        Log.i("HydraProfiles","Service start action="+action+" flags="+flags+" owned="+owned);
+        if(STOP.equals(action)){
+            if(!owned){
+                // A Stop can arrive before the replacement service has claimed its journal.
+                stopping=true;
+                resume=new AutoProfileResume(this);
+                finish("Off · restart cancelled",false);return START_NOT_STICKY;
+            }
             if(!stopping){
                 stopping=true;
                 if(resume!=null && !resume.disable()){
@@ -65,21 +75,30 @@ public final class AutoProfileService extends Service {
             }
             return START_NOT_STICKY;
         }
-        if(closing)return START_NOT_STICKY;
-        if(owned)return stopping?START_NOT_STICKY:START_STICKY;
-        if(!restarting && !START.equals(intent.getAction()))return START_NOT_STICKY;
+        if(closing || stopping)return START_NOT_STICKY;
+        if(owned)return START_STICKY;
+        if(action!=null && !START.equals(action))return START_NOT_STICKY;
+        boolean restarting=action==null || (flags&(START_FLAG_RETRY|START_FLAG_REDELIVERY))!=0;
+        return startSession(restarting);
+    }
+    /** Used by both normal service starts and a task-removed callback delivered
+     * to a newly recreated service before onStartCommand. */
+    private int startSession(boolean restarting){
+        if(closing || stopping)return START_NOT_STICKY;
+        if(owned)return START_STICKY;
         try{
             NotificationManager manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Automatic profiles",NotificationManager.IMPORTANCE_LOW));
             manager.cancel(NOTIFICATION+1);
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
+            resume=new AutoProfileResume(this);
             if(new BackupStore(this).recoveryPending())throw new IllegalStateException("Backup recovery pending; restart HYDRA");
             root=((HydraApplication)getApplication()).rootController();
-            resume=new AutoProfileResume(this);
             sessionDevice=Build.DEVICE+" | "+DeviceInfo.read().kernel;
             AutoProfileResume.Saved saved=restarting?resume.load(sessionDevice):null;
             if(restarting && saved==null){
+                Log.w("HydraProfiles","Recovery refused: "+resume.recoveryDiagnostic(sessionDevice));
                 finish("Off · no valid same-boot session to resume",false);return START_NOT_STICKY;
             }
             if(!restarting && !resume.disable())throw new IllegalStateException("Could not initialize session journal");
@@ -144,7 +163,10 @@ public final class AutoProfileService extends Service {
                         Integer.parseInt(parts[1]),Long.parseLong(parts[2]));
                 if(!sessionDevice.equals(record.baseline.device))throw new IllegalArgumentException("Baseline device mismatch");
                 // A Stop request must never be re-authorized by an in-flight baseline.
-                if(!stopping && !resume.save(record))throw new IllegalStateException("Could not save session baseline");
+                if(!stopping){
+                    if(!resume.save(record))throw new IllegalStateException("Could not save session baseline");
+                    Log.i("HydraProfiles","Session baseline committed; helper="+record.pid+" "+resume.recoveryDiagnostic(sessionDevice));
+                }
                 commands.execute(()->{
                     try{
                         if(!closing && output!=null){output.write("BASELINE_ACK "+record.baseline.id+"\n");output.flush();}
@@ -167,7 +189,11 @@ public final class AutoProfileService extends Service {
                 catch(IOException e){main.post(()->finish("Error · configuration delivery failed",true));}
             });
             update("Updating assignments");
-        }catch(RuntimeException e){stopping=true;update("Invalid assignments · "+e.getMessage());sendStop();}
+        }catch(RuntimeException e){
+            stopping=true;
+            if(resume!=null && !resume.disable()){finish("Error · could not revoke restart authorization",true);return;}
+            update("Invalid assignments · "+e.getMessage());sendStop();
+        }
     }
     private void sendDelay(){
         if(closing || stopping)return;
@@ -224,11 +250,21 @@ public final class AutoProfileService extends Service {
     }
     @Override public void onTaskRemoved(Intent rootIntent){
         Log.i("HydraProfiles","Recents task removed; foreground service remains owned="+owned);
+        if(AutoProfileResume.recoverOnTaskRemoved(owned,stopping,closing)){
+            // HyperOS can recreate this service for the pending task-removal
+            // callback without first delivering a normal start command.
+            // This is an existing system service callback, not a UI/boot launch.
+            Log.i("HydraProfiles","Unowned task-removal callback; checking saved session");
+            startSession(true);
+        }
         super.onTaskRemoved(rootIntent);
     }
     @Override public void onDestroy(){
-        if(resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record on destroy");
-        Log.i("HydraProfiles","Profile service destroyed");
+        // Explicit Stop and terminal errors revoke the record before release.
+        // Unexpected framework teardown must not erase a valid restart record.
+        boolean preserve=owned && !stopping && !closing;
+        if(!preserve && resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record on destroy");
+        Log.i("HydraProfiles","Profile service destroyed; preserveRestart="+preserve);
         release();super.onDestroy();
     }
 }

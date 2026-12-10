@@ -23,6 +23,18 @@ final class AutoProfileResume {
             this.baseline=baseline;this.pid=pid;this.ticks=ticks;
         }
     }
+    static boolean recoverOnTaskRemoved(boolean owned,boolean stopping,boolean closing){
+        return !owned && !stopping && !closing;
+    }
+    String recoveryDiagnostic(String device){
+        try{
+            int savedBoot=prefs.getInt("boot",-1);
+            if(boot<0)return "boot counter unavailable";
+            if(!prefs.getBoolean("enabled",false))return "restart not authorized";
+            if(savedBoot!=boot)return "boot counter changed";
+            return load(device)!=null?"same-boot resume authorized":"invalid baseline or device mismatch";
+        }catch(RuntimeException invalid){return "invalid restart record";}
+    }
     static boolean authorized(boolean enabled,int savedBoot,int currentBoot){
         return enabled && currentBoot>=0 && currentBoot==savedBoot;
     }

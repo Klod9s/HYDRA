@@ -34,4 +34,10 @@ public class AutoProfileResumeTest {
         assertFalse(AutoProfileResume.compatible(wrongDevice,config));
         assertFalse(AutoProfileResume.compatible(game,config));
     }
+    @Test public void recreatedServiceHandlesTaskRemovalOnlyWhenUnownedAndNotStopping(){
+        assertTrue(AutoProfileResume.recoverOnTaskRemoved(false,false,false));
+        assertFalse(AutoProfileResume.recoverOnTaskRemoved(true,false,false));
+        assertFalse(AutoProfileResume.recoverOnTaskRemoved(false,true,false));
+        assertFalse(AutoProfileResume.recoverOnTaskRemoved(false,false,true));
+    }
 }

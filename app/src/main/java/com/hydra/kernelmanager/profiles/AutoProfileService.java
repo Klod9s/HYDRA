@@ -35,6 +35,7 @@ public final class AutoProfileService extends Service {
     private boolean stopping,owned;
     private AutoProfileResume resume;
     private String sessionDevice;
+    private String lastCommittedBaselineId;
     private SharedPreferences profiles,assignments,delaySettings;
     private final Runnable reloadDelay=()->sendDelay();
     private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{
@@ -157,9 +158,10 @@ public final class AutoProfileService extends Service {
             while((line=AutoProfileConfig.line(in))!=null && !closing){
                 if(!line.startsWith("HYDRA_STATUS\t"))continue;
                 String message=line.substring("HYDRA_STATUS\t".length());
+                if(message.startsWith("BASELINE "))Log.i("HydraProfiles","Baseline received on status pipe; chars="+message.length());
                 main.post(()->receive(message));
             }
-        }catch(IOException ignored){}
+        }catch(IOException e){if(!closing)Log.w("HydraProfiles","Status pipe read failed",e);}
         main.post(()->{if(!closing)finish("Error · root helper exited; current values retained",true);});
     }
     private void receive(String message){
@@ -172,13 +174,18 @@ public final class AutoProfileService extends Service {
                         Integer.parseInt(parts[1]),Long.parseLong(parts[2]));
                 if(!sessionDevice.equals(record.baseline.device))throw new IllegalArgumentException("Baseline device mismatch");
                 // A Stop request must never be re-authorized by an in-flight baseline.
-                if(!stopping){
+                if(!stopping && !record.baseline.id.equals(lastCommittedBaselineId)){
+                    Log.i("HydraProfiles","Committing baseline id="+record.baseline.id);
                     if(!resume.save(record))throw new IllegalStateException("Could not save session baseline");
+                    lastCommittedBaselineId=record.baseline.id;
                     Log.i("HydraProfiles","Session baseline committed; helper="+record.pid+" "+resume.recoveryDiagnostic(sessionDevice));
                 }
                 commands.execute(()->{
                     try{
-                        if(!closing && output!=null){output.write("BASELINE_ACK "+record.baseline.id+"\n");output.flush();}
+                        if(!closing && output!=null){
+                            output.write("BASELINE_ACK "+record.baseline.id+"\n");output.flush();
+                            Log.i("HydraProfiles","Baseline ACK flushed id="+record.baseline.id);
+                        }
                     }catch(IOException ex){main.post(()->finish("Error · baseline acknowledgment failed",true));}
                 });
             }catch(RuntimeException ex){finish("Error · session baseline unavailable",true);}

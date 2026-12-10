@@ -33,8 +33,12 @@ final class AdvisorTrialProfile {
         SessionRecommendations.Direction direction=null;
         for(SessionRecommendations.Trial item:reviewed){
             SessionRecommendations.Trial candidate=findMatching(item,fresh);
-            if(candidate==null||!Long.toString(item.expected).equals(RootController.batchValue(snapshot,item.key)))
-                throw new IllegalArgumentException("Recommendation changed. Review again.");
+            if(item==null)throw new IllegalArgumentException("Invalid selected recommendation");
+            String live=RootController.batchValue(snapshot,item.key);
+            if(!Long.toString(item.expected).equals(live))
+                throw new IllegalArgumentException(item.targetLabel+": current limit changed (review again)");
+            if(candidate==null)
+                throw new IllegalArgumentException(item.targetLabel+": suggested limit changed or is no longer supported (review again)");
             if(direction!=null&&direction!=item.direction)
                 throw new IllegalArgumentException("Do not combine efficiency and performance trials");
             direction=item.direction;
@@ -43,8 +47,13 @@ final class AdvisorTrialProfile {
         }
         TuningProfile profile=TuningProfile.create(name,device,values);
         ProfilePlanner.Review validation=ProfilePlanner.review(snapshot,profile);
-        if(!validation.blocked.isEmpty()||validation.changes.size()!=values.size()||!validation.unchanged.isEmpty())
-            throw new IllegalArgumentException("Selected profile is not compatible with current kernel settings");
+        if(!validation.blocked.isEmpty()){
+            for(SessionRecommendations.Trial item:reviewed)if(validation.blocked.contains(item.key))
+                throw new IllegalArgumentException(item.targetLabel+": profile engine rejected the current hardware bounds");
+            throw new IllegalArgumentException("Selected profile is incompatible with current hardware");
+        }
+        if(validation.changes.size()!=values.size()||!validation.unchanged.isEmpty())
+            throw new IllegalArgumentException("Selected limits changed during review");
         return profile;
     }
 

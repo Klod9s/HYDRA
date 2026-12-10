@@ -6,6 +6,10 @@ import org.junit.Test;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.Arrays;
+import java.util.Set;
+import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import static org.junit.Assert.*;
 import static com.hydra.kernelmanager.advisor.SessionRecommendations.Objective.*;
 
@@ -42,6 +46,64 @@ public class CpuRecommendationTest {
     private HardwareSnapshot supported(){
         return HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000 2200000")
                 +policy(2,"2","1000000","2000000","1000000 1800000 2000000 2200000"));
+    }
+    private SessionStatistics allHeadroom(String power)throws Exception{
+        StringBuilder csv=new StringBuilder(HEADER.trim()).append(",GPU Frequency (MHz)\n");
+        for(int i=0;i<=180;i++){
+            csv.append(i).append(',').append(i*1000).append(',')
+                    .append(stable(i).replace(",70,1800,",",25,1400,").replace(",-4,1",","+power+",1"))
+                    .append(',').append(i%10==0?600:400).append('\n');
+        }
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+    private HardwareSnapshot allHardware(boolean gpuWritable){
+        String path=GpuLimitTransaction.PATH;
+        return HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000 2200000")
+                +policy(2,"2","1000000","2000000","1000000 1800000 2000000 2200000")
+                +"GPU\t"+path+"\tmin_freq\t400000000\n"
+                +"GPU\t"+path+"\tmax_freq\t600000000\n"
+                +"GPU\t"+path+"\tavailable_frequencies\t400000000 550000000 600000000 650000000\n"
+                +"GPU\t"+path+"\tmax_freq_writable\t"+(gpuWritable?"yes":"no")+"\n"
+                +"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n");
+    }
+    @Test public void allEligibleCpuAndGpuTrialsAreVisibleRegardlessOfCharging()throws Exception{
+        Set<String> expected=new HashSet<>(Arrays.asList(ROOT+"0/scaling_max_freq",
+                ROOT+"2/scaling_max_freq",GpuLimitTransaction.PATH+"/max_freq"));
+        for(String power:new String[]{"-4","4"}){
+            SessionStatistics stats=allHeadroom(power);
+            for(SessionRecommendations.Objective objective:new SessionRecommendations.Objective[]{BATTERY,BALANCED}){
+                assertEquals(EnumSet.of(HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.GPU),
+                        SessionRecommendations.pages(stats,LOCAL,objective));
+                SessionRecommendations recommendations=SessionRecommendations.assess(stats,LOCAL,allHardware(true),objective);
+                assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,recommendations.status);
+                assertEquals(3,recommendations.trials.size());
+                Set<String> actual=new HashSet<>();
+                for(SessionRecommendations.Trial trial:recommendations.trials)actual.add(trial.key);
+                assertEquals(expected,actual);
+                assertTrue(SessionRecommendations.assess(stats,LOCAL,allHardware(true),PERFORMANCE).trials.isEmpty());
+            }
+        }
+    }
+    @Test public void ineligibleGpuDoesNotHideEligibleCpuPolicies()throws Exception{
+        SessionRecommendations r=SessionRecommendations.assess(allHeadroom("-4"),LOCAL,allHardware(false),BATTERY);
+        assertEquals(2,r.trials.size());
+        assertTrue(r.trials.stream().allMatch(t->t.key.startsWith(ROOT)));
+    }
+    @Test public void nonFirstTrialCanBeReviewedAndSavedAfterFreshDiscovery()throws Exception{
+        SessionStatistics stats=allHeadroom("-4");
+        HardwareSnapshot snapshot=allHardware(true);
+        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,snapshot,BATTERY);
+        assertEquals(3,r.trials.size());
+        SessionRecommendations.Trial reviewed=r.trials.get(2);
+        assertNotEquals(r.trial.key,reviewed.key);
+        SessionRecommendations fresh=SessionRecommendations.assess(stats,LOCAL,allHardware(true),BATTERY);
+        SessionRecommendations.Trial selected=AdvisorTrialProfile.findMatching(reviewed,fresh.trials);
+        assertNotNull(selected);
+        assertEquals(reviewed.key,selected.key);
+        com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.create("Trial","test | kernel",reviewed,selected,snapshot);
+        assertEquals(1,profile.values.size());
+        assertEquals(Long.toString(reviewed.requested),profile.values.get(reviewed.key));
+        assertNull(AdvisorTrialProfile.findMatching(reviewed,java.util.Collections.emptyList()));
     }
     @Test public void batteryUsesSharedPolicyAndNativeKhz()throws Exception{
         SessionStatistics s=read(this::stable);

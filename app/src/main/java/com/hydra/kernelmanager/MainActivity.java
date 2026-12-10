@@ -46,6 +46,8 @@ import com.hydra.kernelmanager.profiles.AutoProfileService;
 import com.hydra.kernelmanager.profiles.AutoProfileSettings;
 import com.hydra.kernelmanager.profiles.ProfilePriority;
 import com.hydra.kernelmanager.profiles.ProfileDraft;
+import com.hydra.kernelmanager.profiles.BackupArchive;
+import com.hydra.kernelmanager.profiles.BackupStore;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.util.List;
 import java.util.Map;
@@ -79,7 +81,7 @@ public final class MainActivity extends AppCompatActivity {
     private ProfileDraft profileDraft;
     private final TextView[] navLabels=new TextView[5];
     private final View[] navIndicators=new View[5];
-    private static final int SAVE_DIAGNOSTIC = 301, IMPORT_PROFILE=302, EXPORT_PROFILE=303;
+    private static final int SAVE_DIAGNOSTIC = 301, IMPORT_PROFILE=302, EXPORT_PROFILE=303, IMPORT_BACKUP=304, EXPORT_BACKUP=305;
     private AppAssignments appAssignments;
     private String pendingProfileExport;
     private String pendingDiagnostic;
@@ -2308,6 +2310,9 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if(request==IMPORT_BACKUP || request==EXPORT_BACKUP){
+            handleBackupDocument(request,result,data);return;
+        }
         if (request==IMPORT_PROFILE || request==EXPORT_PROFILE) {
             handleProfileDocument(request,result,data);
             return;
@@ -3498,6 +3503,10 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
+        LinearLayout backup=panel("Backup & restore");
+        backup.addView(label("Profiles, app assignments, priority, restoration and appearance.",13,R.color.hydra_muted,false));
+        choice(backup,"Export backup",false,()->openBackupDocument(false));
+        choice(backup,"Import backup",false,()->openBackupDocument(true));
         RootController.State rootState=rootController.state().getValue();
         LinearLayout advanced=panel("Root & troubleshooting");
         boolean ready=rootState!=null && rootState.connected && !rootState.busy;
@@ -3505,6 +3514,116 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
         card("About HYDRA", "0.7.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+    }
+
+    private boolean backupRestoreReady(){
+        RootController.State state=rootController.state().getValue();
+        if(AutoProfileService.isActive() || rootController.automaticMode() || pendingAutomaticStart ||
+                (state!=null && state.busy) || !rootController.stagedItems().isEmpty() || editingProfile!=null){
+            Toast.makeText(this,"Stop automatic profiles and finish pending edits before restoring.",Toast.LENGTH_LONG).show();return false;
+        }
+        return true;
+    }
+
+    private void openBackupDocument(boolean importing){
+        if(importing && !backupRestoreReady())return;
+        if(!importing){
+            try{new BackupStore(this).capture();}
+            catch(RuntimeException ex){profileError(ex);return;}
+        }
+        Intent intent=new Intent(importing?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(importing?"*/*":"application/octet-stream");
+        if(!importing)intent.putExtra(Intent.EXTRA_TITLE,"HYDRA-backup-"+new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US)
+                .format(new java.util.Date())+".hydrabackup");
+        try{startActivityForResult(intent,importing?IMPORT_BACKUP:EXPORT_BACKUP);}
+        catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();}
+    }
+
+    private void handleBackupDocument(int request,int result,Intent data){
+        if(result!=RESULT_OK || data==null || data.getData()==null)return;
+        Uri uri=data.getData();
+        if(!"content".equals(uri.getScheme())){Toast.makeText(this,"Unsupported document URI",Toast.LENGTH_SHORT).show();return;}
+        boolean importing=request==IMPORT_BACKUP;
+        final BackupArchive captured;
+        try{captured=importing?null:new BackupStore(this).capture();}
+        catch(RuntimeException ex){profileError(ex);return;}
+        android.content.ContentResolver resolver=getContentResolver();
+        Context app=getApplicationContext();
+        new Thread(()->{
+            try{
+                if(importing){
+                    BackupArchive archive;
+                    try(java.io.InputStream in=resolver.openInputStream(uri)){archive=BackupArchive.read(in);}
+                    runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())showBackupReview(archive);});
+                }else{
+                    byte[] bytes=captured.encode();
+                    try(OutputStream out=resolver.openOutputStream(uri,"wt")){
+                        if(out==null)throw new java.io.IOException("Cannot open backup");
+                        out.write(bytes);out.flush();
+                    }
+                    runOnUiThread(()->Toast.makeText(app,"Backup exported",Toast.LENGTH_SHORT).show());
+                }
+            }catch(Exception e){
+                android.util.Log.w("HydraBackup","Backup document failed: "+e.getClass().getSimpleName());
+                runOnUiThread(()->Toast.makeText(app,importing?"Invalid, damaged or unsupported backup":"Could not export backup",Toast.LENGTH_LONG).show());
+            }
+        },"HydraBackupDocument").start();
+    }
+
+    private void showBackupReview(BackupArchive incoming){
+        if(!backupRestoreReady())return;
+        final BackupArchive local;
+        try{local=new BackupStore(this).capture();}
+        catch(RuntimeException ex){profileError(ex);return;}
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
+        body.addView(label(incoming.profiles.size()+" profiles • "+incoming.assignments.size()+" app assignments",15,R.color.hydra_on_surface,true));
+        body.addView(label("Restores saved data only. Automatic profiles stay off. Live kernel settings are not changed.",13,R.color.hydra_muted,false));
+        android.widget.RadioGroup modes=new android.widget.RadioGroup(this);modes.setOrientation(LinearLayout.VERTICAL);
+        android.widget.RadioButton merge=new android.widget.RadioButton(this),replace=new android.widget.RadioButton(this);
+        merge.setId(View.generateViewId());replace.setId(View.generateViewId());
+        merge.setText("Merge with existing data");replace.setText("Replace existing data");
+        ColorStateList radioTint=ColorStateList.valueOf(color(R.color.hydra_on_surface));
+        for(android.widget.RadioButton radio:new android.widget.RadioButton[]{merge,replace}){
+            radio.setTextColor(color(R.color.hydra_on_surface));radio.setButtonTintList(radioTint);modes.addView(radio);
+        }
+        body.addView(modes);modes.check(merge.getId());
+        TextView summary=label("",13,R.color.hydra_on_surface,false);
+        summary.setPadding(0,dp(8),0,dp(8));body.addView(summary);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Review backup")
+                .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Restore",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        final BackupArchive.Review[] reviewed={null};
+        Runnable update=()->{
+            boolean replacing=modes.getCheckedRadioButtonId()==replace.getId();
+            try{
+                BackupArchive.Review review=BackupArchive.plan(local,incoming,replacing,profileDevice(),getPackageName());
+                reviewed[0]=review;
+                String details=(replacing?"Existing profiles and assignments will be replaced.":"Existing profiles and assignments take precedence; name conflicts get a suffix.")
+                        +"\n\n"+review.result.profiles.size()+" profiles after restore ("+review.added+" added, "+review.reused+" reused, "+review.renamed+" renamed)"
+                        +"\n"+review.result.assignments.size()+" app assignments ("+review.skippedAssignments+" skipped)"
+                        +"\n"+review.incompatibleProfiles+" imported profiles from a different device or kernel; saved only"
+                        +"\nRestoration: "+(incoming.delayEnabled?incoming.delaySeconds+" s":"Immediate")
+                        +" • Priority: "+(incoming.priority.enabled?"On":"Off")
+                        +"\nImported appearance and automatic preferences will replace local preferences.";
+                summary.setText(details);dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);
+            }catch(RuntimeException ex){
+                reviewed[0]=null;summary.setText(ex.getMessage());dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+            }
+        };
+        modes.setOnCheckedChangeListener((group,id)->update.run());update.run();
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(reviewed[0]==null || !backupRestoreReady())return;
+            try{
+                new BackupStore(this).restore(local,reviewed[0].result);
+                dialog.dismiss();Toast.makeText(this,"Backup restored. Automatic profiles remain off.",Toast.LENGTH_LONG).show();
+                cachedTabs.clear();
+                getDelegate().setLocalNightMode(Appearance.nightMode(this));render();
+            }catch(Exception ex){
+                android.util.Log.w("HydraBackup","Restore failed",ex);
+                summary.setText(ex.getMessage()==null?"Restore failed":ex.getMessage());
+                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+            }
+        });
     }
 
     private void changeNight(int value) {

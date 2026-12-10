@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.profiles;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import com.hydra.kernelmanager.settings.Appearance;
+import java.io.IOException;
+import java.util.*;
+
+/** Main-thread, app-private persistence only. Never starts automatic switching. */
+public final class BackupStore {
+    private final Context app;
+    private final SharedPreferences profiles,assignments,automatic,appearance;
+    public BackupStore(Context context){
+        app=context.getApplicationContext();
+        profiles=app.getSharedPreferences("tuning_profiles_v1",Context.MODE_PRIVATE);
+        assignments=app.getSharedPreferences("app_profiles_v1",Context.MODE_PRIVATE);
+        automatic=AutoProfileSettings.preferences(app);
+        appearance=app.getSharedPreferences("hydra_appearance",Context.MODE_PRIVATE);
+    }
+    public BackupArchive capture(){
+        ProfileStore.ReadResult read=new ProfileStore(app).read();
+        if(read.unreadable!=0)throw new IllegalArgumentException("Unreadable profiles must be resolved before backup or restore");
+        Map<String,String> links=new AppAssignments(app).list();
+        if(links.size()!=assignments.getAll().size())throw new IllegalArgumentException("Invalid stored app assignments");
+        return new BackupArchive(read.profiles,links,AutoProfileSettings.priority(app,read.profiles),
+                AutoProfileSettings.enabled(app),AutoProfileSettings.seconds(app),Appearance.nightMode(app),Appearance.style(app));
+    }
+    public void restore(BackupArchive reviewedLocal,BackupArchive target)throws IOException{
+        if(AutoProfileService.isActive())throw new IOException("Stop automatic profiles before restoring");
+        if(!Arrays.equals(reviewedLocal.encode(),capture().encode()))throw new IOException("Local settings changed. Review again.");
+        List<SharedPreferences> stores=Arrays.asList(profiles,assignments,automatic,appearance);
+        List<Map<String,?>> before=new ArrayList<>();
+        for(SharedPreferences prefs:stores)before.add(new HashMap<>(prefs.getAll()));
+        try{
+            SharedPreferences.Editor p=profiles.edit().clear();
+            for(TuningProfile item:target.profiles)p.putString(item.id,item.encodeStored());
+            require(p.commit());
+            SharedPreferences.Editor a=assignments.edit().clear();
+            for(Map.Entry<String,String> link:target.assignments.entrySet())a.putString(link.getKey(),link.getValue());
+            require(a.commit());
+            require(automatic.edit().putBoolean("priority_enabled",target.priority.enabled)
+                    .putString("priority_order",String.join(",",target.priority.order))
+                    .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds).commit());
+            require(appearance.edit().putInt("night",target.nightMode).putString("style",target.style).commit());
+            if(!Arrays.equals(target.encode(),capture().encode()))throw new IOException("Restore verification failed");
+        }catch(IOException|RuntimeException ex){
+            boolean rolledBack=true;
+            for(int i=0;i<stores.size();i++){
+                try{rolledBack=restoreRaw(stores.get(i),before.get(i))&&rolledBack;}
+                catch(RuntimeException failed){rolledBack=false;}
+            }
+            throw new IOException(rolledBack?"Restore failed; previous settings restored.":"Restore failed and rollback could not be verified. Check saved settings before enabling automatic profiles.",ex);
+        }
+    }
+    private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Preference commit failed");}
+    @SuppressWarnings("unchecked")
+    private static boolean restoreRaw(SharedPreferences prefs,Map<String,?> values){
+        SharedPreferences.Editor out=prefs.edit().clear();
+        for(Map.Entry<String,?> entry:values.entrySet()){
+            String key=entry.getKey();Object value=entry.getValue();
+            if(value instanceof String)out.putString(key,(String)value);
+            else if(value instanceof Boolean)out.putBoolean(key,(Boolean)value);
+            else if(value instanceof Integer)out.putInt(key,(Integer)value);
+            else if(value instanceof Long)out.putLong(key,(Long)value);
+            else if(value instanceof Float)out.putFloat(key,(Float)value);
+            else if(value instanceof Set)out.putStringSet(key,new HashSet<>((Set<String>)value));
+            else throw new IllegalStateException("Unknown preference type");
+        }
+        return out.commit() && prefs.getAll().equals(values);
+    }
+}

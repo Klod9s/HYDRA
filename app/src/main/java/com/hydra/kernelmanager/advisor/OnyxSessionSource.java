@@ -21,13 +21,17 @@ public final class OnyxSessionSource {
     public static final String PERMISSION=PACKAGE+".permission.READ_SESSIONS";
     private static final Uri INDEX=Uri.parse("content://"+AUTHORITY+"/v1/sessions");
     private static final String[] COLUMNS={"session_id","modified_ms","size_bytes"};
+    private static final String[] LABELED_COLUMNS={"session_id","modified_ms","size_bytes","display_name"};
     public static final int MAX_PAGE=100;
     public enum Availability { AVAILABLE, ONYX_NOT_INSTALLED, UPDATE_ONYX, SIGNATURE_MISMATCH, PERMISSION_DENIED }
     public static final class Entry {
-        public final String id;
+        public final String id,displayName;
         public final long modifiedMs,sizeBytes;
         Entry(String id,long modifiedMs,long sizeBytes){
-            this.id=id;this.modifiedMs=modifiedMs;this.sizeBytes=sizeBytes;
+            this(id,modifiedMs,sizeBytes,"");
+        }
+        Entry(String id,long modifiedMs,long sizeBytes,String displayName){
+            this.id=id;this.modifiedMs=modifiedMs;this.sizeBytes=sizeBytes;this.displayName=SessionNames.clean(displayName);
         }
     }
 
@@ -63,20 +67,26 @@ public final class OnyxSessionSource {
         requireAvailable();
         Uri uri=INDEX.buildUpon().appendQueryParameter("offset",Integer.toString(offset))
                 .appendQueryParameter("limit",Integer.toString(limit)).build();
+        try{return queryPage(uri,limit,LABELED_COLUMNS);}
+        catch(IllegalArgumentException oldProvider){return queryPage(uri,limit,COLUMNS);}
+    }
+    private List<Entry> queryPage(Uri uri,int limit,String[] columns)throws IOException{
         List<Entry> rows=new ArrayList<>();
-        try(Cursor cursor=context.getContentResolver().query(uri,COLUMNS,null,null,null)){
+        try(Cursor cursor=context.getContentResolver().query(uri,columns,null,null,null)){
             if(cursor==null)throw new IOException("Session index unavailable");
-            if(cursor.getCount()>limit || cursor.getColumnCount()!=COLUMNS.length)
+            if(cursor.getCount()>limit || cursor.getColumnCount()!=columns.length)
                 throw new IOException("Unexpected session index response");
             int id=cursor.getColumnIndexOrThrow(COLUMNS[0]),modified=cursor.getColumnIndexOrThrow(COLUMNS[1]),
                     size=cursor.getColumnIndexOrThrow(COLUMNS[2]);
+            int label=cursor.getColumnIndex("display_name");
             while(cursor.moveToNext()){
                 String name=cursor.getString(id);
                 long bytes=cursor.getLong(size),stamp=cursor.getLong(modified);
                 if(!validId(name) || bytes<=0 || stamp<0)throw new IOException("Invalid session index row");
-                rows.add(new Entry(name,stamp,bytes));
+                rows.add(new Entry(name,stamp,bytes,label<0?"":cursor.getString(label)));
             }
-        }catch(RuntimeException e){throw new IOException("Unable to read ONYX session index",e);}
+        }catch(IllegalArgumentException e){throw e;}
+        catch(RuntimeException e){throw new IOException("Unable to read ONYX session index",e);}
         return Collections.unmodifiableList(rows);
     }
     /** Read the original session in place. Caller owns and must close the stream. */

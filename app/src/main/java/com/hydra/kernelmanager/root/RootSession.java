@@ -329,6 +329,7 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String path) throws IOException {
+                if(directRoot())return readTransactionNodes(path)[0];
                 Reply reply = transactionCommand("cat '" + path + "'");
                 if (reply.code != 0) {
                     trace.append("\nRead exit=").append(reply.code).append(" ").append(shortOutput(reply.output));
@@ -340,6 +341,7 @@ public final class RootSession implements AutoCloseable {
             @Override public boolean write(String path, String value) throws IOException {
                 if (!CpuGovernorTransaction.validName(value)) throw new IOException("Invalid governor");
                 trace.append("\nWrite ").append(path).append(" = ").append(value);
+                if(tryDirectWrite(path,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -414,6 +416,7 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String path) throws IOException {
+                if(directRoot())return readTransactionNodes(path)[0];
                 Reply reply = transactionCommand("cat '" + path + "'");
                 if (reply.code != 0) {
                     trace.append("\nRead exit=").append(reply.code).append(" ").append(shortOutput(reply.output));
@@ -422,6 +425,9 @@ public final class RootSession implements AutoCloseable {
                 return reply.output.trim();
             }
             @Override public boolean writable(String path) throws IOException {
+                if(directRoot() && new java.io.File(path).canWrite()){
+                    trace.append("\nDirect writable probe passed");return true;
+                }
                 Reply reply = transactionCommand("test -w '" + path + "'");
                 trace.append("\nWritable probe exit=").append(reply.code);
                 return reply.code == 0;
@@ -430,6 +436,7 @@ public final class RootSession implements AutoCloseable {
                 if (!GpuGovernorTransaction.TARGET.equals(path) || !CpuGovernorTransaction.validName(value))
                     throw new IOException("Invalid GPU governor request.");
                 trace.append("\nWrite ").append(path).append(" = ").append(value);
+                if(tryDirectWrite(path,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -558,12 +565,16 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String node) throws IOException {
+                if(directRoot())return readTransactionNodes(node)[0];
                 Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
                 if (reply.code != 0) throw new IOException("Cpuset read failed: " + node);
                 trace.append("\nRead ").append(node).append(" = ").append(shortOutput(reply.output));
                 return reply.output.trim();
             }
             @Override public boolean writable(String node) throws IOException {
+                if(directRoot() && new java.io.File(node).canWrite()){
+                    trace.append("\nDirect writable probe passed");return true;
+                }
                 return transactionCommand("test -w '" + node + "'").code == 0;
             }
             @Override public boolean leaf(String group) throws IOException {
@@ -577,6 +588,7 @@ public final class RootSession implements AutoCloseable {
                 if (!node.equals(path+"/cpus") || !CpusetTransaction.permits(path,allowed,value))
                     throw new IOException("Invalid cpuset write.");
                 trace.append("\nWrite ").append(node).append(" = ").append(value);
+                if(tryDirectWrite(node,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -608,12 +620,16 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String node) throws IOException {
+                if(directRoot())return readTransactionNodes(node)[0];
                 Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
                 if (reply.code != 0) throw new IOException("Clamp read failed: " + node);
                 trace.append("\nRead ").append(node).append(" = ").append(shortOutput(reply.output));
                 return reply.output.trim();
             }
             @Override public boolean writable(String node) throws IOException {
+                if(directRoot() && new java.io.File(node).canWrite()){
+                    trace.append("\nDirect writable probe passed");return true;
+                }
                 return transactionCommand("test -w '" + node + "'").code == 0;
             }
             @Override public boolean leaf(String group) throws IOException {
@@ -627,6 +643,7 @@ public final class RootSession implements AutoCloseable {
                 if (!node.equals(path+"/"+setting.node) || !UclampTransaction.valid(setting,value))
                     throw new IOException("Invalid clamp write.");
                 trace.append("\nWrite ").append(node).append(" = ").append(value);
+                if(tryDirectWrite(node,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -659,18 +676,23 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String node) throws IOException {
+                if(directRoot())return readTransactionNodes(node)[0];
                 Reply reply = transactionCommand("/system/bin/cat '" + node + "'");
                 if (reply.code != 0) throw new IOException("Tunable read failed: " + node);
                 trace.append("\nRead ").append(node).append(" = ").append(shortOutput(reply.output));
                 return reply.output.trim();
             }
             @Override public boolean writable(String node) throws IOException {
+                if(directRoot() && new java.io.File(node).canWrite()){
+                    trace.append("\nDirect writable probe passed");return true;
+                }
                 return transactionCommand("test -w '" + node + "'").code == 0;
             }
             @Override public boolean write(String node,String value) throws IOException {
                 if (!node.equals(path+"/"+setting.node) || !GovernorTunableTransaction.valid(setting,value))
                     throw new IOException("Invalid tunable write.");
                 trace.append("\nWrite ").append(node).append(" = ").append(value);
+                if(tryDirectWrite(node,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -781,9 +803,23 @@ public final class RootSession implements AutoCloseable {
         return path!=null && path.length()<=256 && path.matches("/(?:sys|proc|dev)/[A-Za-z0-9_./-]+")
                 && !path.contains("/../") && !path.endsWith("/..");
     }
+    // Typed transactions already validate requests; this is a second, transport-level guard.
+    // Only cpuset masks may contain commas, and only utilization clamps may contain decimals.
+    static boolean validDirectWriteValue(String path,String value){
+        if(!validTransactionPath(path) || value==null)return false;
+        int split=path.lastIndexOf('/');
+        String base=path.substring(0,split),node=path.substring(split+1);
+        if("cpus".equals(node) && CpusetTransaction.supported(base))
+            return value.length()<=4096 && CpusetTransaction.validMask(value);
+        if(UclampTransaction.supported(base)){
+            for(UclampTransaction.Setting setting:UclampTransaction.Setting.values())
+                if(setting.node.equals(node))return UclampTransaction.valid(setting,value);
+        }
+        return value.matches("[A-Za-z0-9_-]{1,64}");
+    }
     private boolean tryDirectWrite(String path,String value,StringBuilder trace) throws IOException {
         if(!directRoot() || shellWritePaths.contains(path))return false;
-        if(!validTransactionPath(path) || !value.matches("[A-Za-z0-9_-]{1,64}"))
+        if(!validDirectWriteValue(path,value))
             throw new IOException("Invalid direct write");
         if(DirectKernelIo.write(path,value)){
             trace.append("\nDirect kernel write completed");

@@ -394,6 +394,46 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed);
     }
 
+    /** Experimental generic GPU manual transaction. No automatic or profile caller. */
+    synchronized StandardGpuTransaction.Result standardGpu(HardwareSnapshot expected,
+            StandardGpuTransaction.Field field,String requested,boolean dryRun){
+        if(process==null||!process.isAlive()){
+            close();
+            return new StandardGpuTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    "Connect to root first.",null,requested,null);
+        }
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)
+            return new StandardGpuTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                    verified.detail,null,requested,null);
+        return StandardGpuTransaction.run(new StandardGpuTransaction.Io(){
+            HardwareSnapshot fresh;
+            @Override public HardwareSnapshot discover() throws IOException{
+                try{
+                    Reply reply=execute(DiscoveryCommands.GPU,5000);
+                    if(reply.code!=0)throw new IOException("GPU discovery rejected");
+                    fresh=HardwareSnapshot.parse(reply.output);
+                    return fresh;
+                }catch(Failure e){
+                    close();throw new IOException(e.getMessage(),e);
+                }
+            }
+            @Override public boolean writable(String path)throws IOException{
+                // Validate the target against the current candidate before interpolating.
+                StandardGpuTransaction.guardedWriteCommand(fresh,field,path,requested);
+                return transactionCommand("test -w '"+path+"'").code==0;
+            }
+            @Override public boolean write(String path,String value)throws IOException{
+                String command=StandardGpuTransaction.guardedWriteCommand(fresh,field,path,value);
+                Reply reply=transactionCommand(command);
+                // A failed store may have partially changed a driver request.
+                // Never retry through another transport or claim a clean rollback.
+                if(reply.code!=0)throw new IOException("Guarded GPU write not confirmed");
+                return true;
+            }
+        },expected,field,requested,dryRun);
+    }
+
     /** Manual GPU frequency transaction, called on the serialized root worker. */
     public synchronized GpuLimitTransaction.Result gpuLimit(GpuLimitTransaction.Limit limit,
             long expected, long requested, boolean dryRun) {

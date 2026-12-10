@@ -457,7 +457,12 @@ public final class AdvisorActivity extends AppCompatActivity {
         void showResult(){
             result.removeAllViews();
             SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective);
-            if(recommendation.trials.isEmpty()){description(result,recommendation.message);return;}
+            if(recommendation.trials.isEmpty()){
+                description(result,recommendation.message);
+                showSkipped(recommendation);
+                return;
+            }
+            final List<SessionRecommendations.Trial> ordered=recommendation.displayTrials();
             description(result,advisorObjective==SessionRecommendations.Objective.BATTERY?"Battery: stronger reductions based on recorded workload.":advisorObjective==SessionRecommendations.Objective.BALANCED?"Balanced: retain extra clock headroom for demanding scenes.":"Performance: raise limits only where supported by measured pressure.");
             description(result,recommendation.trials.size()+" eligible "+(recommendation.trials.size()==1?"recommendation":"recommendations")+
                     " · Select the adjustments you want in your profile.");
@@ -471,7 +476,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             });
             Runnable updateSelection=()->{
                 selected.clear();
-                for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(recommendation.trials.get(i));
+                for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(ordered.get(i));
                 create.setEnabled(!selected.isEmpty()&&selected.size()<=TuningProfile.MAX_SETTINGS);
                 create.setText(selected.isEmpty()?"Review & create profile":"Review & create profile ("+selected.size()+")");
                 selectAll.setText(selected.size()==boxes.size()?"Deselect all":"Select all");
@@ -485,11 +490,19 @@ public final class AdvisorActivity extends AppCompatActivity {
                     updateSelection.run();
                 });
             }
-            for(SessionRecommendations.Trial trial:recommendation.trials){
+            HardwareSnapshot.Page previousPage=null;
+            for(int i=0;i<ordered.size();i++){
+                SessionRecommendations.Trial trial=ordered.get(i);
+                HardwareSnapshot.Page page=TuningProfile.page(trial.key);
+                if(page!=previousPage){
+                    TextView heading=text(page==HardwareSnapshot.Page.CPU?"CPU":"GPU",16,R.color.hydra_on_surface,true);
+                    heading.setPadding(0,dp(14),0,dp(6));result.addView(heading);
+                    previousPage=page;
+                }
                 line(result);
                 CheckBox target=new CheckBox(AdvisorActivity.this);
                 target.setText(trial.targetLabel);
-                target.setTextSize(16);
+                target.setTextSize(14);
                 target.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);
                 target.setTextColor(color(R.color.hydra_on_surface));
                 target.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
@@ -502,12 +515,39 @@ public final class AdvisorActivity extends AppCompatActivity {
                 description(result,trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
                         "Evidence: strong measured headroom":"Evidence: moderate");
                 description(result,trial.reason);
-                description(result,trial.risk);
+                // Risks are common to the hardware group; avoid repeating them for every CPU policy.
+                if(i==ordered.size()-1||TuningProfile.page(ordered.get(i+1).key)!=page)
+                    description(result,trial.risk);
             }
             result.addView(create);
             if(boxes.size()==1)boxes.get(0).setChecked(true);
             updateSelection.run();
             description(result,"You can test a combined profile to save time. If results worsen, test the adjustments separately to identify the cause.");
+            showSkipped(recommendation);
+        }
+        void showSkipped(SessionRecommendations recommendation){
+            if(recommendation.skipped.isEmpty())return;
+            line(result);
+            LinearLayout details=column();details.setVisibility(View.GONE);
+            MaterialButton toggle=button("Not recommended ("+recommendation.skipped.size()+")",()->{});
+            toggle.setIconResource(R.drawable.ic_dropdown);
+            toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+            toggle.setOnClickListener(v->{
+                boolean open=details.getVisibility()!=View.VISIBLE;
+                details.setVisibility(open?View.VISIBLE:View.GONE);
+                toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+            });
+            result.addView(toggle);
+            description(details,"No change is suggested for these settings. This does not necessarily mean the current limits are optimal.");
+            for(String reason:recommendation.skipped){
+                int split=reason.indexOf(": ");
+                if(split>=0){
+                    TextView label=text(reason.substring(0,split),14,R.color.hydra_on_surface,true);
+                    label.setPadding(0,dp(8),0,0);details.addView(label);
+                    description(details,reason.substring(split+2));
+                }else description(details,reason);
+            }
+            result.addView(details);
         }
         void review(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective){
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;

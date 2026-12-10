@@ -1598,7 +1598,8 @@ public final class MainActivity extends AppCompatActivity {
             List<Object> signature=cardSignature(gpuSnapshot,list);
             if(kgsl==null){
                 // Generic selection depends on every discovered GPU, not just this card.
-                signature.add(gpuSnapshot==null?null:gpuSnapshot.gpu);
+                signature.add(gpuSnapshot);
+                signature.add(rootController.standardGpuPreviousGovernor(gpuSnapshot));
                 signature.add(editingProfile!=null);
                 signature.add(rootController.automaticMode());
             }
@@ -1670,6 +1671,21 @@ public final class MainActivity extends AppCompatActivity {
                     ()->selectStandardGpu(snapshot,field,values,current));
             splitControl(control,name,standardGpuDisplay(field,current));
             control.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
+        }
+        String previous=rootController.standardGpuPreviousGovernor(snapshot);
+        if(previous!=null){
+            MaterialButton undo=choice(body,"Restore previous governor · "+previous,false,()->{
+                if(!standardGpuReady(snapshot)||!previous.equals(rootController.standardGpuPreviousGovernor(snapshot)))return;
+                new MaterialAlertDialogBuilder(this).setTitle("Restore previous governor")
+                        .setMessage("Return to "+previous+"? The GPU interface and current values will be verified again.")
+                        .setNegativeButton("Cancel",null)
+                        .setPositiveButton("Restore",(d,w)->{
+                            if(standardGpuReady(snapshot)&&previous.equals(rootController.standardGpuPreviousGovernor(snapshot))
+                                    &&!rootController.applyStandardGpu(snapshot,StandardGpuTransaction.Field.GOVERNOR,previous))
+                                Toast.makeText(this,"State changed. Refresh GPU and try again.",Toast.LENGTH_LONG).show();
+                        }).show();
+            });
+            undo.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
         }
         return true;
     }

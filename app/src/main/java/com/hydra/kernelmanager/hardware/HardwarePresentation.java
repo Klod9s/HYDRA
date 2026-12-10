@@ -92,10 +92,28 @@ public final class HardwarePresentation {
         out.append("Category full-read times: ").append(snapshot.sectionRefreshMillis).append('\n');
         append(out, "CPU", snapshot.cpu);
         append(out, "GPU", snapshot.gpu);
+        appendGpuCatalog(out,snapshot);
         append(out, "MEMORY", snapshot.memory);
         append(out, "STORAGE", snapshot.storage);
         append(out, "SCHEDULING", snapshot.scheduling);
         return out.toString();
+    }
+
+    private static void appendGpuCatalog(StringBuilder out,HardwareSnapshot snapshot){
+        GpuAdapterCatalog catalog=GpuAdapterCatalog.inspect(snapshot);
+        out.append("\n[GPU ADAPTER CATALOG]\n");
+        out.append("State: ").append(catalog.state).append('\n');
+        out.append("Preferred candidate: ").append(catalog.preferred==null?"None":catalog.preferred.path).append('\n');
+        out.append("Read-only identification; candidate eligibility is not verified tuning support.\n");
+        for(GpuAdapterCatalog.Candidate c:catalog.candidates){
+            out.append(c.path).append('\n');
+            out.append("  Adapter: ").append(c.adapter).append('\n');
+            out.append("  Canonical path: ").append(c.canonicalPath.isEmpty()?"Unavailable":c.canonicalPath).append('\n');
+            out.append("  Driver: ").append(c.driver.isEmpty()?"Unavailable":c.driver).append('\n');
+            out.append("  Unit: ").append(c.eligible?c.unit:GpuAdapterCatalog.Unit.UNKNOWN).append('\n');
+            out.append("  Candidate: ").append(c.eligible?"Eligible for investigation":c.reason).append('\n');
+            out.append("  Min/max access flags: ").append(c.minWritable).append('/').append(c.maxWritable).append('\n');
+        }
     }
 
     private static void append(StringBuilder out, String title, List<HardwareSnapshot.Device> devices) {

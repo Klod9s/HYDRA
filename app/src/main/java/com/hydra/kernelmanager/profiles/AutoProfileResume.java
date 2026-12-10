@@ -23,8 +23,16 @@ final class AutoProfileResume {
             this.baseline=baseline;this.pid=pid;this.ticks=ticks;
         }
     }
+    static boolean authorized(boolean enabled,int savedBoot,int currentBoot){
+        return enabled && currentBoot>=0 && currentBoot==savedBoot;
+    }
+    static boolean compatible(TuningProfile baseline,AutoProfileConfig config){
+        return baseline!=null && config!=null && !config.assignments.isEmpty() &&
+                "Normal".equals(baseline.name) && baseline.device.equals(config.device) &&
+                baseline.values.keySet().equals(AutoProfilePlan.assignedKeys(config.profiles,config.assignments,config.device));
+    }
     Saved load(String device){
-        if(boot<0 || prefs.getInt("boot",-1)!=boot || !prefs.getBoolean("enabled",false))return null;
+        if(!authorized(prefs.getBoolean("enabled",false),prefs.getInt("boot",-1),boot))return null;
         try{
             Saved record=new Saved(TuningProfile.decodeStored(prefs.getString("baseline",null)),
                     prefs.getInt("pid",-1),prefs.getLong("ticks",-1));

@@ -195,7 +195,9 @@ final class RootAutoProfileEngine {
         }
     }
     private void load(AutoProfileConfig config){
-        if(config==null || config.assignments.isEmpty()){finish("STOPPED No assigned apps");return;}
+        if(config==null || config.assignments.isEmpty()){
+            finish(recoveryBaseline==null?"STOPPED No assigned apps":"ERROR Recovery assignments changed; current values retained");return;
+        }
         try{
             Set<String> keys=AutoProfilePlan.assignedKeys(config.profiles,config.assignments,config.device);
             EnumSet<HardwareSnapshot.Page> pages=EnumSet.noneOf(HardwareSnapshot.Page.class);
@@ -210,7 +212,7 @@ final class RootAutoProfileEngine {
                     Map<String,String> baseline=new LinkedHashMap<>();
                     boolean recovered=recoveryBaseline!=null;
                     if(recovered){
-                        if(!recoveryBaseline.device.equals(config.device) || !recoveryBaseline.values.keySet().equals(keys))
+                        if(!AutoProfileResume.compatible(recoveryBaseline,config))
                             throw new IllegalArgumentException("Recovery baseline does not match current settings");
                         baseline.putAll(recoveryBaseline.values);
                     }else for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));

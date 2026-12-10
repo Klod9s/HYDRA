@@ -98,8 +98,7 @@ public final class AutoProfileService extends Service {
             int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
             if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
             ProfilePriority initialPriority=AutoProfileSettings.priority(this,initial.profiles);
-            if(saved!=null && (initial.assignments.isEmpty() ||
-                    !saved.baseline.values.keySet().equals(AutoProfilePlan.assignedKeys(initial.profiles,initial.assignments,initial.device))))
+            if(saved!=null && !AutoProfileResume.compatible(saved.baseline,initial))
                 throw new IllegalStateException("Saved baseline does not match assigned settings");
             commands.execute(()->launch(apk,pid,ticks,initial,initialDelay,initialPriority,saved));
         }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);return START_NOT_STICKY;}

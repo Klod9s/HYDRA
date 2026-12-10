@@ -189,6 +189,8 @@ public class CpuRecommendationTest {
         SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,hardware,BATTERY);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
         assertEquals(1200000L,r.trial.requested);
+        assertTrue(r.trial.unusedHeadroom);
+        assertTrue(r.trial.shortReason().contains("savings are unverified"));
         SessionRecommendations balanced=SessionRecommendations.assess(stats,LOCAL,hardware,BALANCED);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,balanced.status);
         assertEquals(1800000L,balanced.trial.requested);
@@ -206,6 +208,8 @@ public class CpuRecommendationTest {
         assertEquals(1800,r.trial.mhz(r.trial.requested),0);
         assertEquals(SessionRecommendations.Direction.LOWER,r.trial.direction);
         assertEquals(SessionRecommendations.Confidence.STRONG_EVIDENCE,r.trial.confidence);
+        assertFalse(r.trial.unusedHeadroom);
+        assertFalse(r.trial.shortReason().contains("Recorded peak already fits"));
         assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
     }
     @Test public void briefPositivePowerStillAllowsCpuEfficiencyTrial()throws Exception{

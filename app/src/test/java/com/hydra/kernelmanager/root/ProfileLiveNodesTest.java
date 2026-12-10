@@ -71,6 +71,28 @@ public class ProfileLiveNodesTest {
         assertFalse(nodes.contains(SET+"/leaf"));
         assertNull(ProfileLiveNodes.forProfile(cpu(),TuningProfile.create("Game","onyx",values)));
     }
+    @Test public void finalCpusetDriftRequiresPairedCoherentMasksAndStableTopology(){
+        HardwareSnapshot before=cpuset();
+        Map<String,String> expected=new LinkedHashMap<>();
+        expected.put(SET+"/cpus","0-3");expected.put(SET+"/effective_cpus","0-3");
+        expected.put(P+"/scaling_min_freq","441600");
+        Map<String,String> observed=new LinkedHashMap<>(expected);
+        observed.put(SET+"/cpus","0-2");observed.put(SET+"/effective_cpus","0-2");
+        Map<String,String> changed=new LinkedHashMap<>();
+        changed.put(SET+"/cpus","0-2");changed.put(SET+"/effective_cpus","0-2");
+        HardwareSnapshot fresh=before.withLiveFields(changed);
+        assertTrue(RootSession.coherentFinalCpusetDrift(before,fresh,expected,observed));
+        assertFalse(RootSession.coherentFinalCpusetDrift(before,before,expected,observed));
+        assertFalse(RootSession.coherentFinalCpusetDrift(before,
+                fresh.withLiveFields(Collections.singletonMap("/sys/devices/system/cpu/online","0-6")),expected,observed));
+        assertFalse(RootSession.coherentFinalCpusetDrift(before,
+                fresh.withLiveFields(Collections.singletonMap(SET+"/leaf","no")),expected,observed));
+        observed.put(SET+"/effective_cpus","0-1");
+        assertTrue(RootSession.finalCpusetConflictGroups(expected,observed).isEmpty());
+        observed.put(SET+"/effective_cpus","0-2");
+        observed.put(P+"/scaling_min_freq","614400");
+        assertTrue(RootSession.finalCpusetConflictGroups(expected,observed).isEmpty());
+    }
     @Test public void missingCpusetDependencyFallsBack(){
         HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",SET,"cpus","0-3"));
         TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(SET+"/cpus","0-2"));

@@ -137,18 +137,20 @@ public final class SessionRecommendations {
         return adjacent>0&&adjacent>=typicalFloor&&adjacent>=current*.85?adjacent:-1;
     }
     /** Balanced keeps about half of the removable headroom as additional reserve.
-     * Snap upward to a supported cap, without discarding the only valid lower step. */
+     * Use the closest intermediate supported cap, preferring the higher cap on a
+     * tie. Never choose below Battery's target or leave the limit unchanged. */
     static long efficiencyTarget(List<Long> steps,long current,double peak,double typicalFloor,Objective objective){
         long battery=efficiencyTarget(steps,current,peak,typicalFloor);
         if(battery<=0||objective!=Objective.BALANCED)return battery;
         double midpoint=battery+(current-battery)*.5;
-        long best=Long.MAX_VALUE,highestLower=battery;
+        long best=battery;
+        double distance=Double.POSITIVE_INFINITY;
         for(long step:steps){
-            if(step<battery||step>=current)continue;
-            highestLower=Math.max(highestLower,step);
-            if(step>=midpoint)best=Math.min(best,step);
+            if(step<=battery||step>=current)continue;
+            double delta=Math.abs(step-midpoint);
+            if(delta<distance||(delta==distance&&step>best)){best=step;distance=delta;}
         }
-        return best!=Long.MAX_VALUE?best:highestLower;
+        return best;
     }
     /** Discover only categories that could produce a trial for the selected objective. */
     public static EnumSet<HardwareSnapshot.Page> pages(SessionStatistics stats,Identity local,Objective objective){

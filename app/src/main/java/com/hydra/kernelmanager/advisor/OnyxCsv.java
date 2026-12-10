@@ -28,9 +28,14 @@ public final class OnyxCsv {
         private final Map<String,Integer> columns;
         private final List<String> values;
         public final double seconds;
-        Row(Map<String,Integer> columns,List<String> values,double seconds){
+        public final boolean preciseTime;
+        /** Physical data record ordinal, including rejected rows. */
+        public final int record;
+        Row(Map<String,Integer> columns,List<String> values,double seconds,boolean preciseTime,int record){
             this.columns=columns;this.values=values;this.seconds=seconds;
+            this.preciseTime=preciseTime;this.record=record;
         }
+        public Set<String> columnNames(){return Collections.unmodifiableSet(columns.keySet());}
         public String text(String name){
             Integer i=columns.get(name.toLowerCase(Locale.ROOT));
             return i==null || i>=values.size()?"":values.get(i).trim();
@@ -89,13 +94,14 @@ public final class OnyxCsv {
             if(++seen>MAX_ROWS)throw new IOException("Too many samples");
             if(cells.size()==1 && cells.get(0).trim().isEmpty())continue;
             if(cells.size()>columns.size() || cells.size()<columns.get("fps")+1){bad++;continue;}
-            Row raw=new Row(columns,cells,Double.NaN);
+            Row raw=new Row(columns,cells,Double.NaN,false,seen);
             double time=raw.nonnegative("Time (ms)")/1000.0;
-            if(!Double.isFinite(time))time=elapsed(raw.text("Time"));
+            boolean precise=Double.isFinite(time);
+            if(!precise)time=elapsed(raw.text("Time"));
             if(!Double.isFinite(time) || time<0 || (Double.isFinite(last) && time<last)){bad++;continue;}
             if(count==0)first=time;
             last=time;count++;
-            Row row=new Row(columns,cells,time);
+            Row row=new Row(columns,cells,time,precise,seen);
             double fps=row.nonnegative("FPS");
             if(Double.isFinite(fps) && fps<=10000){fpsCount++;fpsSum+=fps;}
             String app=row.text("App");

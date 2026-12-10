@@ -55,7 +55,7 @@ public final class SessionRecommendations {
             boolean cpu=TuningProfile.page(key)==HardwareSnapshot.Page.CPU;
             if(direction==Direction.RAISE)
                 return cpu?"Busy core near its cap during FPS drops; GPU had headroom.":"GPU saturation near its cap during FPS drops.";
-            String summary=cpu?"Low core usage and clock headroom during stable gameplay.":"Low GPU usage and clock headroom during stable gameplay.";
+            String summary=cpu?"Estimated shared-core workload fits a lower cap.":"Estimated GPU workload fits a lower cap.";
             return unusedHeadroom?summary+" Recorded peak already fits; savings are unverified.":summary;
         }
         public double mhz(long value){return value/(key.startsWith("/sys/devices/system/cpu/")?1000.0:1000000.0);}
@@ -163,39 +163,18 @@ public final class SessionRecommendations {
         return new SessionRecommendations(status,"GPU: "+gpu.message+"\nCPU: "+cpu.message,
                 Collections.emptyList(),cpu.skipped);
     }
-    /** For a light workload, skip unused steps while retaining 20% clock reserve
-     * over the observed peak and at least half the existing ceiling. If peak
-     * already approaches the ceiling, keep the previous small exploratory step.
-     * Table choices already respect the current opposite limit. */
-    static long efficiencyTarget(List<Long> steps,long current,double peak,double typicalFloor){
-        if(current<=0||!Double.isFinite(peak)||peak<=0||!Double.isFinite(typicalFloor))return -1;
-        double floor=Math.max(current*.5,Math.max(peak*1.20,typicalFloor));
-        long best=Long.MAX_VALUE,adjacent=-1;
-        for(long step:steps){
-            if(step<=0||step>=current)continue;
-            adjacent=Math.max(adjacent,step);
-            if(step>=floor)best=Math.min(best,step);
-        }
-        if(best!=Long.MAX_VALUE)return best;
-        // Only make a small potentially binding trial when the usual clocks fit.
-        return adjacent>0&&adjacent>=typicalFloor&&adjacent>=current*.85?adjacent:-1;
+    /** Initial trial cap: 80% utilization at P95 for Battery, 65% at P99
+     * for Balanced. Demand is already adjusted for shared-policy tail risk.
+     * Round up, honor opposite bounds and never exceed the initial reduction budget. */
+    static long demandTarget(List<Long> steps,long current,double required,Objective objective){
+        if(current<=0||!Double.isFinite(required)||required<0||objective==Objective.PERFORMANCE)return -1;
+        double floor=Math.max(required,current*(objective==Objective.BATTERY?.50:.70));
+        long best=Long.MAX_VALUE;
+        for(long step:steps)if(step>0&&step<current&&step>=floor)best=Math.min(best,step);
+        return best==Long.MAX_VALUE?-1:best;
     }
-    /** Balanced keeps about half of the removable headroom as additional reserve.
-     * Use the closest intermediate supported cap, preferring the higher cap on a
-     * tie. Never choose below Battery's target or leave the limit unchanged. */
-    static long efficiencyTarget(List<Long> steps,long current,double peak,double typicalFloor,Objective objective){
-        long battery=efficiencyTarget(steps,current,peak,typicalFloor);
-        if(battery<=0||objective!=Objective.BALANCED)return battery;
-        double midpoint=battery+(current-battery)*.5;
-        long best=battery;
-        double distance=Double.POSITIVE_INFINITY;
-        for(long step:steps){
-            if(step<=battery||step>=current)continue;
-            double delta=Math.abs(step-midpoint);
-            if(delta<distance||(delta==distance&&step>best)){best=step;distance=delta;}
-        }
-        return best;
-    }
+    private static double percentile(Objective objective){return objective==Objective.BATTERY?.95:.99;}
+    private static double utilization(Objective objective){return objective==Objective.BATTERY?.80:.65;}
     /** Discover only categories that could produce a trial for the selected objective. */
     public static EnumSet<HardwareSnapshot.Page> pages(SessionStatistics stats,Identity local,Objective objective){
         EnumSet<HardwareSnapshot.Page> pages=EnumSet.noneOf(HardwareSnapshot.Page.class);
@@ -224,7 +203,8 @@ public final class SessionRecommendations {
         boolean possible=false;
         for(Map.Entry<Integer,SessionFindings.CoreEvidence> entry:stats.findings.cores.entrySet()){
             SessionFindings.CoreEvidence e=entry.getValue();
-            if(covered(stats.cpuFrequency.get(entry.getKey()))&&(raise?e.slowBusyCoverage>=.60:e.stableLowCoverage>=.90)){
+            WorkloadDemand demand=stats.findings.cpuDemand.get(entry.getKey());
+            if(covered(stats.cpuFrequency.get(entry.getKey()))&&(raise?e.slowBusyCoverage>=.60:demand!=null&&demand.coverage(stats.session.durationSeconds)>=.90)){
                 possible=true;break;
             }
         }
@@ -262,7 +242,7 @@ public final class SessionRecommendations {
                 rejected.add(policyName+": limit is read-only");continue;
             }
             boolean eligible=true,matchedPeak=false,busyCore=false;
-            double missingJoint=0,weakest=1,peakKhz=0,typicalFloor=0;
+            double missingJoint=0,peakKhz=0,requiredKhz=0;
             String rejection="";
             for(int core:cores){
                 SessionStatistics.Metric frequency=stats.cpuFrequency.get(core);
@@ -279,31 +259,34 @@ public final class SessionRecommendations {
                     if(evidence.slowBusyCoverage>=.60&&evidence.slowBusyMeanMhz*1000>=current*.95
                             &&frequency.max*1000>=current*.95)busyCore=true;
                 }else{
-                    missingJoint+=1-Math.min(1,evidence.stableLowCoverage);
-                    weakest=Math.min(weakest,evidence.stableLowCoverage);
-                    if(evidence.stableLowCoverage<.90||!Double.isFinite(evidence.stableLowMeanMhz)){
-                        eligible=false;rejection=String.format(Locale.US,"core %d has low-load clock evidence for %.0f%% of stable gameplay (90%% required)",core,evidence.stableLowCoverage*100);break;
+                    WorkloadDemand demand=stats.findings.cpuDemand.get(core);
+                    double coverage=demand==null?0:demand.coverage(stats.session.durationSeconds);
+                    double required=demand==null?Double.NaN:demand.required(
+                            WorkloadDemand.corePercentile(percentile(objective),cores.size()),utilization(objective));
+                    missingJoint+=1-coverage;
+                    if(coverage<.90||!Double.isFinite(required)){
+                        eligible=false;rejection=String.format(Locale.US,"core %d has paired workload data for %.0f%% of recording (90%% required)",core,coverage*100);break;
                     }
-                    typicalFloor=Math.max(typicalFloor,evidence.stableLowMeanMhz*1000/.90);
+                    requiredKhz=Math.max(requiredKhz,required*1000);
                 }
             }
             if(!eligible){rejected.add(policyName+": "+rejection);continue;}
             if(raise&&(!matchedPeak||!busyCore)){
                 rejected.add(policyName+": no sustained busy core near the current cap");continue;
             }
-            if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient simultaneous low-load evidence across the shared cores");continue;}
-            if(!raise)next=efficiencyTarget(caps.values,current,peakKhz,typicalFloor,objective);
+            if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient simultaneous clock and usage coverage across the shared cores");continue;}
+            if(!raise)next=demandTarget(caps.values,current,requiredKhz,objective);
             if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){
-                rejected.add(policyName+": no supported target with sufficient clock reserve (current cap "+String.format(Locale.US,"%.0f",current/1000.0)+" MHz)");continue;
+                rejected.add(policyName+": no supported lower target with sufficient estimated capacity (current cap "+String.format(Locale.US,"%.0f",current/1000.0)+" MHz)");continue;
             }
             String label="CPU policy "+caps.policy+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
             boolean unusedCap=!raise&&peakKhz<=next;
-            Confidence confidence=!raise&&!unusedCap&&canEvaluateDischarge(stats)&&missingJoint<=.05&&weakest>=.95&&stats.findings.alignedCoverage>=.95
-                    ?Confidence.STRONG_EVIDENCE:Confidence.MODERATE;
+            // The utilization model is uncalibrated until a controlled retest.
+            Confidence confidence=Confidence.MODERATE;
             candidates.add(new Trial(raise?Direction.RAISE:Direction.LOWER,d.path+"/scaling_max_freq",label,current,next,
                     raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
-                         :"All recorded cores in this shared frequency policy showed low utilization and typical clocks below the candidate during stable gameplay."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
+                         :"Paired usage and clock readings suggest this shared CPU policy can sustain the workload at a lower cap. High-load observations and every related core are protected."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
                     raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
                          :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence,unusedCap));
         }
@@ -322,7 +305,9 @@ public final class SessionRecommendations {
             return result(Status.NOT_ELIGIBLE,"Thermal pressure detected. Improve cooling or reduce the game's graphics settings before tuning. Keep thermal protection enabled.");
         if(has(stats,SessionFindings.Kind.CPU_PRESSURE))
             return result(Status.NOT_ELIGIBLE,"Possible CPU pressure. A busy core alone does not identify the responsible game thread or a safe CPU policy change. No frequency change suggested yet.");
-        boolean lower=has(stats,SessionFindings.Kind.GPU_HEADROOM)
+        boolean lower=objective!=Objective.PERFORMANCE&&has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
+                &&stats.findings.stableSeconds>=stats.session.durationSeconds*.70
+                &&!has(stats,SessionFindings.Kind.GPU_PRESSURE)
                 &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
         boolean raise=has(stats,SessionFindings.Kind.GPU_PRESSURE)&&!lower;
         if(!lower&&!raise)return result(Status.NOT_ELIGIBLE,"No sufficiently supported frequency trial. Keep your current settings and collect another representative recording if needed.");
@@ -335,8 +320,9 @@ public final class SessionRecommendations {
         if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2))
             return result(Status.NOT_ELIGIBLE,"Reliable low thermal-status readings are needed for a frequency trial. No change suggested.");
         SessionFindings evidence=stats.findings;
-        if(lower&&(evidence.stableLowGpuFrequencyCoverage<.80||!Double.isFinite(evidence.stableLowGpuMeanMhz)))
-            return result(Status.NOT_ELIGIBLE,"GPU clocks were not consistently measured during low-load, stable gameplay.");
+        double requiredGpu=lower?evidence.gpuDemand.required(percentile(objective),utilization(objective)):Double.NaN;
+        if(lower&&(evidence.gpuDemand.coverage(stats.session.durationSeconds)<.90||!Double.isFinite(requiredGpu)))
+            return result(Status.NOT_ELIGIBLE,"GPU needs paired clock and usage readings for at least 90% of the recording.");
         if(raise&&(evidence.slowBusyGpuFrequencyCoverage<.60||!Double.isFinite(evidence.slowBusyGpuMeanMhz)))
             return result(Status.NOT_ELIGIBLE,"GPU clocks were not consistently measured during saturated, slower gameplay.");
         if(hardware==null||!hardware.loaded(HardwareSnapshot.Page.GPU))
@@ -365,16 +351,14 @@ public final class SessionRecommendations {
         int index=steps.indexOf(current),nextIndex=index+(lower?-1:1);
         if(index<0||nextIndex<0||nextIndex>=steps.size())
             return result(Status.NO_SUPPORTED_TRIAL,"No adjacent supported GPU frequency step is available in the suggested direction.");
-        long next=lower?efficiencyTarget(steps,current,peakHz,evidence.stableLowGpuMeanMhz*1000000.0/.95,objective):steps.get(nextIndex);
+        long next=lower?demandTarget(steps,current,requiredGpu*1000000.0,objective):steps.get(nextIndex);
         if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)||(vendorCeiling>0&&next>vendorCeiling)
                 ||!TuningProfile.valid(GpuLimitTransaction.PATH+"/max_freq",Long.toString(next)))
             return result(Status.NO_SUPPORTED_TRIAL,"No supported GPU target meets the clock reserve or safe trial bounds.");
-        if(lower&&evidence.stableLowGpuMeanMhz*1000000.0>next*.95)
-            return result(Status.NO_SUPPORTED_TRIAL,"The usual GPU clock is too close to or above the lower step. Avoid reducing the maximum on this evidence.");
         if(raise&&evidence.slowBusyGpuMeanMhz*1000000.0<current*.95)
             return result(Status.NO_SUPPORTED_TRIAL,"The GPU was not consistently close to the current cap during slower gameplay. Raising it is not supported by the evidence.");
         Trial trial=new Trial(lower?Direction.LOWER:Direction.RAISE,current,next,
-                lower?"Low GPU usage during stable gameplay, with typical GPU clocks below the candidate. Test the lower supported maximum with clock reserve."+(peakHz<=next?" The recorded peak was already at or below the proposed limit; reducing unused headroom may not change power consumption in the same workload.":"")
+                lower?"Paired GPU utilization and clocks suggest the recorded workload fits a lower maximum. High-load observations are protected; retest the candidate."+(peakHz<=next?" The recorded peak was already at or below the proposed limit; reducing unused headroom may not change power consumption in the same workload.":"")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
                 lower?"May reduce boost power but can lower FPS or worsen frame pacing. Compare the same workload and restore the original limit if performance falls."
                      :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",lower&&peakHz<=next);

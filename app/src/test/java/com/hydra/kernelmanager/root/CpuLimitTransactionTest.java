@@ -29,7 +29,6 @@ public class CpuLimitTransactionTest {
             return key;
         }
         @Override public String read(String path) throws IOException { return nodes.get(key(path)); }
-        @Override public void awaitReadback(long millis) throws IOException { /* deterministic fake clock */ }
         @Override public boolean write(String path, long value) throws IOException {
             String k = key(path);
             writes++;
@@ -181,46 +180,22 @@ public class CpuLimitTransactionTest {
         assertFalse(lost.max(2054400,2169600,false).knownUnchangedAfterWrite);
     }
 
-    @Test public void manualAcceptedWriteCanVerifyAfterDelayWithoutRewriting(){
-        Fake io=new Fake(){
-            int checks;
-            @Override public boolean write(String path,long value){writes++;return true;}
-            @Override public void awaitReadback(long millis){
-                if(++checks==2)nodes.put("scaling_max_freq","2169600");
-            }
-        };
-        CpuLimitTransaction.Result result=io.max(2054400,2169600,false);
-        assertEquals(APPLIED,result.status);
-        assertEquals(2169600L,result.observed);
-        assertEquals(1,io.writes);
-    }
-    @Test public void manualPersistentCapRemainsRejectedAfterBoundedReadback(){
-        final int[] checks={0};
+    @Test public void manualConstraintRequiresAcceptedWriteAndUnchangedTargetAndCompanion(){
         Fake io=new Fake(){
             @Override public boolean write(String path,long value){writes++;return true;}
-            @Override public void awaitReadback(long millis){checks[0]++;}
         };
         CpuLimitTransaction.Result result=io.max(2054400,2169600,false);
         assertEquals(REJECTED,result.status);
-        assertTrue(result.knownUnchangedAfterWrite);
-        assertEquals(3,checks[0]);
+        assertFalse(result.acceptedPending);
+        assertTrue(RootController.verifiedUnchangedCpuConstraint(result,"2054400","633600"));
+        assertFalse(RootController.verifiedUnchangedCpuConstraint(result,"2169600","633600"));
+        assertFalse(RootController.verifiedUnchangedCpuConstraint(result,"2054400","787200"));
+        assertFalse(RootController.verifiedUnchangedCpuConstraint(result,"2054400",null));
         assertEquals(1,io.writes);
-    }
-    @Test public void manualDelayedCompanionConflictStopsWithoutRollback(){
-        Fake io=new Fake(){
-            @Override public boolean write(String path,long value){writes++;return true;}
-            @Override public void awaitReadback(long millis){nodes.put("scaling_min_freq","787200");}
-        };
-        assertEquals(UNCERTAIN,io.max(2054400,2169600,false).status);
-        assertEquals(1,io.writes);
-    }
-    @Test public void manualDelayedUnexpectedCapStopsWithoutRollback(){
-        Fake io=new Fake(){
-            @Override public boolean write(String path,long value){writes++;return true;}
-            @Override public void awaitReadback(long millis){nodes.put("scaling_max_freq","1920000");}
-        };
-        assertEquals(UNCERTAIN,io.max(2054400,2169600,false).status);
-        assertEquals(1,io.writes);
+        Fake rejected=new Fake();rejected.reject=true;
+        assertFalse(RootController.verifiedUnchangedCpuConstraint(rejected.max(2054400,2169600,false),"2054400","633600"));
+        Fake lost=new Fake();lost.loseReply=true;
+        assertFalse(RootController.verifiedUnchangedCpuConstraint(lost.max(2054400,2169600,false),"2054400","633600"));
     }
     @Test public void onlyAcceptedAutomaticUnchangedWriteIsPending(){
         Fake io=new Fake(){

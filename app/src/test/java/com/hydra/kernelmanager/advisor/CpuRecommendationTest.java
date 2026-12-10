@@ -92,6 +92,23 @@ public class CpuRecommendationTest {
         assertEquals(GpuLimitTransaction.PATH+"/max_freq",r.displayTrials().get(2).key);
         assertEquals(3,r.trials.size());
     }
+    @Test public void matchingCpuEvidenceSharesOneGroupWithoutLosingTargets()throws Exception{
+        SessionStatistics stats=read(i->stable(i).replace(",70,1800,",",25,"+(i%10==0?2000:1400)+","));
+        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,supported(),BATTERY);
+        assertEquals(2,r.trials.size());
+        assertEquals(1,r.displayGroups().size());
+        assertEquals(2,r.displayGroups().get(0).size());
+        assertEquals(ROOT+"0/scaling_max_freq",r.displayGroups().get(0).get(0).key);
+        assertEquals(ROOT+"2/scaling_max_freq",r.displayGroups().get(0).get(1).key);
+    }
+    @Test public void differingExplanationsAndHardwareStaySeparate()throws Exception{
+        SessionRecommendations r=SessionRecommendations.assess(allHeadroom("4"),LOCAL,allHardware(true),BATTERY);
+        assertEquals(3,r.trials.size());
+        assertEquals(3,r.displayGroups().size());
+        assertEquals(ROOT+"0/scaling_max_freq",r.displayGroups().get(0).get(0).key);
+        assertEquals(ROOT+"2/scaling_max_freq",r.displayGroups().get(1).get(0).key);
+        assertEquals(GpuLimitTransaction.PATH+"/max_freq",r.displayGroups().get(2).get(0).key);
+    }
     @Test public void skippedPolicyIsExplainedEvenWithOtherEligibleRecommendations()throws Exception{
         SessionRecommendations r=SessionRecommendations.assess(
                 read(this::stable),LOCAL,supported(),BATTERY);

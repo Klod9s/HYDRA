@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.io.IOException;
+import java.util.*;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class DirectGovernorDiscoveryTest {
+    private static final String ROOT="/sys/devices/system/cpu/cpufreq",P=ROOT+"/policy0",W=P+"/walt";
+    private static final String GROUP="/dev/cpuset/background";
+    private static final class Fake implements DirectGovernorDiscovery.Source {
+        final Map<String,String[]> dirs=new HashMap<>();
+        final Map<String,String> nodes=new HashMap<>();
+        final Set<String> writable=new HashSet<>();
+        final Set<String> unreadable=new HashSet<>();
+        public DirectGovernorDiscovery.Kind kind(String p){
+            if(dirs.containsKey(p))return DirectGovernorDiscovery.Kind.DIRECTORY;
+            if(nodes.containsKey(p))return DirectGovernorDiscovery.Kind.REGULAR;
+            return DirectGovernorDiscovery.Kind.MISSING;
+        }
+        public String[] list(String p)throws IOException{
+            if(!dirs.containsKey(p))throw new IOException("not a directory");
+            return dirs.get(p).clone();
+        }
+        public String read(String p)throws IOException{
+            if(unreadable.contains(p) || !nodes.containsKey(p))throw new IOException("read failed");
+            return nodes.get(p);
+        }
+        public boolean writable(String p){return writable.contains(p);}
+    }
+    private Fake device(){
+        Fake f=new Fake();
+        f.dirs.put(ROOT,new String[]{"policy0","boost"});
+        f.dirs.put(P,new String[]{"walt","scaling_governor"});
+        f.dirs.put(W,new String[]{"hispeed_load","boost"});
+        f.nodes.put(P+"/scaling_governor","walt");
+        f.nodes.put(P+"/scaling_available_frequencies","441600 614400 1286400");
+        f.nodes.put(W+"/hispeed_load","85");
+        f.nodes.put(W+"/boost","0");
+        f.writable.add(W+"/hispeed_load");
+        return f;
+    }
+    @Test public void discoversCpuAndGovernorCapabilitiesWithoutInventingNodes()throws IOException{
+        HardwareSnapshot s=DirectGovernorDiscovery.scan(device(),true);
+        assertEquals(1,s.cpu.size());
+        assertEquals(P,s.cpu.get(0).path);
+        assertEquals("walt",s.cpu.get(0).value("scaling_governor"));
+        HardwareSnapshot.Device w=CpusetTransaction.find(s,W);
+        assertNotNull(w);
+        assertEquals("85",w.value("hispeed_load"));
+        assertEquals("yes",w.value("hispeed_load_writable"));
+        assertEquals("no",w.value("boost_writable"));
+        assertFalse(w.fields.containsKey("hispeed_freq"));
+        assertFalse(w.fields.containsKey("hispeed_freq_writable"));
+    }
+    @Test public void cpuOnlyAndUnsupportedGovernorRemainSeparate()throws IOException{
+        Fake f=device();
+        assertTrue(DirectGovernorDiscovery.scan(f,false).scheduling.isEmpty());
+        f.dirs.remove(W);
+        assertTrue(DirectGovernorDiscovery.scan(f,true).scheduling.isEmpty());
+    }
+    @Test(expected=IOException.class) public void unreadableExistingFieldRequiresFallback()throws IOException{
+        Fake f=device();f.unreadable.add(W+"/hispeed_load");
+        DirectGovernorDiscovery.scan(f,true);
+    }
+    @Test(expected=IOException.class) public void unexpectedPolicyNameRequiresFallback()throws IOException{
+        Fake f=device();f.dirs.put(ROOT,new String[]{"policy0","policy01"});
+        DirectGovernorDiscovery.scan(f,true);
+    }
+    @Test public void leafProbeIncludesHiddenDirectoriesAndRejectsMissingChildren()throws IOException{
+        Fake f=device();f.dirs.put(GROUP,new String[]{"cpus",".hidden"});
+        f.nodes.put(GROUP+"/cpus","0-2");f.nodes.put(GROUP+"/.hidden","1");
+        assertTrue(DirectGovernorDiscovery.leaf(f,GROUP));
+        f.nodes.remove(GROUP+"/.hidden");f.dirs.put(GROUP+"/.hidden",new String[0]);
+        assertFalse(DirectGovernorDiscovery.leaf(f,GROUP));
+        f.dirs.remove(GROUP+"/.hidden");
+        try{DirectGovernorDiscovery.leaf(f,GROUP);fail("ambiguous listing must fall back");}
+        catch(IOException expected){}
+    }
+}

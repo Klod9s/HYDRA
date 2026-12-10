@@ -196,6 +196,30 @@ public final class RootSession implements AutoCloseable {
         }
         return refresh(previous,"CPUSET",path);
     }
+    // Only after a successful automatic typed transaction. Manual edits and
+    // rejected/uncertain outcomes retain full capability discovery.
+    synchronized Result refreshVerifiedAutomaticGovernor(HardwareSnapshot previous,String path,
+            GovernorTunableTransaction.Setting setting,String requested){
+        if(directRoot() && previous!=null){
+            Result fast=refreshLive(previous,ProfileLiveNodes.afterGovernorWrite(previous,path,setting),
+                    "Targeted WALT_TUNABLE live refresh");
+            if(fast!=null && fast.snapshot!=null &&
+                    ProfileLiveNodes.governorWriteStillValid(fast.snapshot,path,setting,requested))
+                return fast; // Controller still compares every peer's actual value.
+        }
+        return refresh(previous,"WALT_TUNABLE",null);
+    }
+    synchronized Result refreshVerifiedAutomaticUclamp(HardwareSnapshot previous,String path,
+            UclampTransaction.Setting setting,String requested,String companion){
+        if(directRoot() && previous!=null){
+            Result fast=refreshLive(previous,ProfileLiveNodes.forScope(previous,"PROFILE_UCLAMP",path),
+                    "Targeted UCLAMP live refresh");
+            if(fast!=null && fast.snapshot!=null &&
+                    ProfileLiveNodes.clampWriteStillValid(fast.snapshot,path,setting,requested,companion))
+                return fast;
+        }
+        return refresh(previous,"UCLAMP",path);
+    }
     private Result refreshLive(HardwareSnapshot previous,java.util.Set<String> nodes,String label){
         if(nodes==null || nodes.isEmpty() || process==null || !process.isAlive())return null;
         long start=System.nanoTime(),commands=commandCount;

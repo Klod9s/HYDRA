@@ -305,20 +305,37 @@ public final class AdvisorActivity extends AppCompatActivity {
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout p=panel("Session comparison");
         description(p,"Baseline · "+a.title());description(p,"Tuned · "+b.title());
-        description(p,"Recorded values only. Workload comparability and tuning effectiveness are not yet assessed.");
-        comparisonRow(p,"Average FPS",first.session.averageFps,second.session.averageFps," FPS");
-        comparisonRow(p,"1% low",first.onePercentLow,second.onePercentLow," FPS");
+        SessionComparison comparison=SessionComparison.assess(first,second);
+        if(comparison.performanceComparable){
+            description(p,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
+        }else{
+            description(p,"Inconclusive · recording checks did not pass.");
+            for(String reason:comparison.blockers)description(p,reason);
+        }
+        if(!comparison.powerComparable)
+            for(String reason:comparison.powerBlockers)description(p,reason);
+        comparisonRow(p,"Average FPS",first.session.averageFps,second.session.averageFps," FPS",comparison.fpsChange);
+        comparisonRow(p,"1% low",first.onePercentLow,second.onePercentLow," FPS",comparison.lowChange);
         comparisonRow(p,"Discharge",SessionRecommendations.canEvaluateDischarge(first)?first.averageDischargeWatts:Double.NaN,
-                SessionRecommendations.canEvaluateDischarge(second)?second.averageDischargeWatts:Double.NaN," W");
+                SessionRecommendations.canEvaluateDischarge(second)?second.averageDischargeWatts:Double.NaN," W",comparison.powerChange);
         comparisonRow(p,"FPS/W",SessionRecommendations.canEvaluateDischarge(first)?first.fpsPerWatt:Double.NaN,
-                SessionRecommendations.canEvaluateDischarge(second)?second.fpsPerWatt:Double.NaN,"");
+                SessionRecommendations.canEvaluateDischarge(second)?second.fpsPerWatt:Double.NaN,"",comparison.efficiencyChange);
+        if(comparison.powerComparable)
+            comparisonRow(p,"Energy per estimated frame",1000/first.fpsPerWatt,1000/second.fpsPerWatt," mJ",comparison.energyPerFrameChange);
+        if(!comparison.frameLowsComparable)
+            description(p,"Frame pacing comparison unavailable or incomplete; captured lows alone cannot establish equivalent pacing.");
+        description(p,"Changes are observational, not proof of tuning effectiveness.");
         content.addView(button("Swap baseline and tuned",()->{
             baseline=b;tuned=a;renderComparison(b,a,second,first);
         }));
         content.addView(button("Back to sessions",this::renderHistory));
     }
-    private void comparisonRow(LinearLayout p,String label,double first,double second,String unit){
-        line(p);p.addView(text(label,13,R.color.hydra_muted,true));
+    private void comparisonRow(LinearLayout p,String label,double first,double second,String unit,double change){
+        line(p);
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(text(label,13,R.color.hydra_muted,true),new LinearLayout.LayoutParams(0,-2,1f));
+        if(Double.isFinite(change))header.addView(text(String.format(Locale.US,"%+.1f%%",change),13,R.color.hydra_on_surface,true));
+        p.addView(header);
         LinearLayout row=new LinearLayout(this);
         summaryMetric(row,"Baseline",first,unit);summaryMetric(row,"Tuned",second,unit);
         p.addView(row);

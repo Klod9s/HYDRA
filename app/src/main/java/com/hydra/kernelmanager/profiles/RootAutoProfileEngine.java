@@ -20,9 +20,27 @@ final class RootAutoProfileEngine {
     private AutoProfilePlan awaitingPlan;
     private AutoProfileConfig awaitingConfig;
     private boolean awaitingRecovered;
+    private static final long BASELINE_ACK_TIMEOUT_MS=10000, BASELINE_RETRY_MS=2000;
+    private static final int MAX_BASELINE_SENDS=4;
+    private int baselineSends;
+    private final Runnable baselineRetry=this::retryBaseline;
     private final Runnable baselineTimeout=()->{
+        main.removeCallbacks(baselineRetry);
+        Log.w("HydraRootProfiles","Baseline ACK missing after "+baselineSends+" sends");
         awaitingPlan=null;awaitingConfig=null;inFlight=false;fail("Session baseline acknowledgment timed out");
     };
+    private void retryBaseline(){
+        if(finished || awaitingPlan==null || baselineSends>=MAX_BASELINE_SENDS)return;
+        try{
+            baselineSends++;
+            Log.i("HydraRootProfiles","Baseline offer "+baselineSends+"/"+MAX_BASELINE_SENDS+" id="+awaitingPlan.fallback.id);
+            baselineSink.accept(awaitingPlan.fallback);
+            if(baselineSends<MAX_BASELINE_SENDS)main.postDelayed(baselineRetry,BASELINE_RETRY_MS);
+        }catch(RuntimeException e){
+            main.removeCallbacks(baselineTimeout);main.removeCallbacks(baselineRetry);
+            awaitingPlan=null;awaitingConfig=null;inFlight=false;fail("Baseline delivery failed");
+        }
+    }
     private AutoProfileConfig requested,loaded;
     private AutoProfilePlan plan;
     private TuningProfile applied;
@@ -51,7 +69,8 @@ final class RootAutoProfileEngine {
     }
     void ackBaseline(String id){
         if(finished || awaitingPlan==null || !awaitingPlan.fallback.id.equals(id))return;
-        main.removeCallbacks(baselineTimeout);
+        main.removeCallbacks(baselineTimeout);main.removeCallbacks(baselineRetry);
+        Log.i("HydraRootProfiles","Baseline ACK accepted id="+id+" sends="+baselineSends);
         plan=awaitingPlan;loaded=awaitingConfig;applied=awaitingRecovered?null:plan.fallback;
         awaitingPlan=null;awaitingConfig=null;recoveryBaseline=null;inFlight=false;
         desired=stopping || loaded!=requested?plan.fallback:plan.forPackage(foreground);
@@ -159,7 +178,7 @@ final class RootAutoProfileEngine {
         if(!AutoProfilePlan.sameValues(target,desired))pump();
     }
     private void finish(String message){
-        if(finished)return;finished=true;cancelRestoration();main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);main.removeCallbacks(baselineTimeout);
+        if(finished)return;finished=true;cancelRestoration();main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);main.removeCallbacks(baselineTimeout);main.removeCallbacks(baselineRetry);
         report(message);
         // Terminal status is emitted by a separate writer; allow it to drain.
         main.postDelayed(()->System.exit(0),750);
@@ -219,11 +238,12 @@ final class RootAutoProfileEngine {
                     awaitingPlan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
                     awaitingConfig=config;awaitingRecovered=recovered;
                     inFlight=true;
-                    main.postDelayed(baselineTimeout,10000);
-                    baselineSink.accept(awaitingPlan.fallback);
+                    baselineSends=0;
+                    main.postDelayed(baselineTimeout,BASELINE_ACK_TIMEOUT_MS);
+                    retryBaseline();
                     if(recovered)Log.i("HydraRootProfiles","Restored original session baseline; awaiting durable acknowledgment");
                 }catch(RuntimeException e){
-                    inFlight=false;awaitingPlan=null;awaitingConfig=null;main.removeCallbacks(baselineTimeout);
+                    inFlight=false;awaitingPlan=null;awaitingConfig=null;main.removeCallbacks(baselineTimeout);main.removeCallbacks(baselineRetry);
                     fail("Baseline incompatible: "+e.getMessage());
                 }
             })){inFlight=false;fail("Baseline discovery rejected");}

@@ -155,4 +155,40 @@ public class ProfilePlannerTest {
         values.put(SWAP,"100");
         assertNull(ProfilePlanner.launchExpected(s,TuningProfile.create("Game","onyx",values),true));
     }
+
+    private static HardwareSnapshot gpu(String min,String max,String table,boolean writable){
+        String path=GpuLimitTransaction.PATH;
+        return HardwareSnapshot.parse("GPU\t"+path+"\tmin_freq\t"+min+"\n"+
+                "GPU\t"+path+"\tmax_freq\t"+max+"\n"+
+                "GPU\t"+path+"\tavailable_frequencies\t"+table+"\n"+
+                "GPU\t"+path+"\tmin_freq_writable\t"+(writable?"yes":"no")+"\n"+
+                "GPU\t"+path+"\tmax_freq_writable\tyes\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t"+max+"\n");
+    }
+    @Test public void automaticUnchangedGpuMinimumWithOnlyOneChoiceDoesNotBlock(){
+        String key=GpuLimitTransaction.PATH+"/min_freq";
+        HardwareSnapshot s=gpu("264000000","264000000","264000000 400000000 600000000",true);
+        TuningProfile p=TuningProfile.create("Browser","onyx",Collections.singletonMap(key,"264000000"));
+        ProfilePlanner.Review r=ProfilePlanner.reviewAutomatic(s,p);
+        assertTrue(r.blocked.isEmpty());
+        assertTrue(r.changes.isEmpty());
+        assertEquals(Collections.singletonList(key),r.unchanged);
+        Map<String,String> expected=ProfilePlanner.launchExpected(s,p,true);
+        assertNotNull(expected);
+        assertEquals("264000000",expected.get(GpuLimitTransaction.PATH+"/max_freq"));
+        assertFalse(ProfilePlanner.capture(s).containsKey(key));
+    }
+    @Test public void automaticUnchangedReadOnlyGpuLimitCanBeVerifiedButNotChanged(){
+        String key=GpuLimitTransaction.PATH+"/min_freq";
+        HardwareSnapshot s=gpu("264000000","600000000","264000000 400000000 600000000",false);
+        TuningProfile same=TuningProfile.create("Normal","onyx",Collections.singletonMap(key,"264000000"));
+        assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(s,same).unchanged);
+        assertNotNull(ProfilePlanner.launchExpected(s,same,true));
+        TuningProfile different=TuningProfile.create("Game","onyx",Collections.singletonMap(key,"400000000"));
+        assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(s,different).blocked);
+        assertNull(ProfilePlanner.launchExpected(s,different,true));
+        HardwareSnapshot incomplete=gpu("264000000","600000000","Unavailable",false);
+        assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(incomplete,same).blocked);
+        assertNull(ProfilePlanner.launchExpected(incomplete,same,true));
+    }
 }

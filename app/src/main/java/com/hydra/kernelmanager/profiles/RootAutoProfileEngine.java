@@ -289,9 +289,15 @@ final class RootAutoProfileEngine {
         if(!review.blocked.isEmpty()){
             for(String key:review.blocked) {
                 String path=key.substring(0,key.lastIndexOf('/'));
+                boolean gpu=GpuLimitTransaction.PATH.equals(path);
+                String min=path+(gpu?"/min_freq":"/scaling_min_freq");
+                String max=path+(gpu?"/max_freq":"/scaling_max_freq");
                 Log.w("HydraRootProfiles","Blocked "+key+" current="+RootController.batchValue(snapshot,key)+" requested="+target.values.get(key)
-                        +" min="+RootController.batchValue(snapshot,path+"/scaling_min_freq")+" max="+RootController.batchValue(snapshot,path+"/scaling_max_freq")
-                        +" targetMin="+target.values.get(path+"/scaling_min_freq")+" targetMax="+target.values.get(path+"/scaling_max_freq"));
+                        +" min="+RootController.batchValue(snapshot,min)+" max="+RootController.batchValue(snapshot,max)
+                        +" targetMin="+target.values.get(min)+" targetMax="+target.values.get(max)
+                        +(gpu?" steps="+RootController.batchValue(snapshot,path+"/available_frequencies")
+                            +" minWritable="+RootController.batchValue(snapshot,path+"/min_freq_writable")
+                            +" maxWritable="+RootController.batchValue(snapshot,path+"/max_freq_writable"):""));
             }
             pause(target,"Incompatible setting: "+review.blocked.get(0));return;
         }

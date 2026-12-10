@@ -65,8 +65,17 @@ public final class SessionRecommendations {
         return false;
     }
     private static boolean covered(SessionStatistics.Metric m){return m!=null&&m.coverage>=.80;}
-    private static String positivePowerMessage(SessionStatistics stats){
-        return String.format(Locale.US,"Sustained positive battery power (%d/%d samples, %.0f s measured). The recording may include charging or incorrect power polarity; the CSV does not contain actual charger state. Check ONYX power readings and record unplugged before tuning.",stats.chargingSamples,stats.session.samples,stats.positivePowerSeconds);
+    /** Power describes battery flow, not total device consumption. Eligibility is
+     * based on gameplay evidence and thermal/hardware limits, not battery polarity. */
+    public static boolean canEvaluateDischarge(SessionStatistics stats){
+        return stats!=null&&!stats.sustainedPositivePower
+                &&SessionStatistics.coverage(stats.dischargeSeconds,stats.session.durationSeconds)>=.80;
+    }
+    public static String powerCaveat(SessionStatistics stats){
+        if(canEvaluateDischarge(stats))return "";
+        if(stats.sustainedPositivePower)
+            return "Positive battery power was recorded (possible charging). CPU/GPU tuning is still available, but battery readings cannot establish total power savings. Retest unplugged to measure battery efficiency.";
+        return "Insufficient discharge data to verify battery savings. The trial is based on utilization, clocks and FPS, not measured power savings.";
     }
     public static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware){
         return assess(stats,local,hardware,Objective.BALANCED);
@@ -121,9 +130,6 @@ public final class SessionRecommendations {
         SessionStatistics.Metric thermal=stats.metrics.get("Thermal Status");
         if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2))
             return result(Status.NOT_ELIGIBLE,"CPU trial needs reliable low thermal status.");
-        if(stats.sustainedPositivePower)return result(Status.NOT_ELIGIBLE,positivePowerMessage(stats));
-        if(!raise&&SessionStatistics.coverage(stats.dischargeSeconds,stats.session.durationSeconds)<.80)
-            return result(Status.NOT_ELIGIBLE,"Record valid battery discharge data before an efficiency trial.");
         if(!raise&&stats.findings.stableSeconds<stats.session.durationSeconds*.70)
             return result(Status.NOT_ELIGIBLE,"Not enough stable gameplay for a CPU efficiency trial.");
         boolean possible=false;
@@ -178,7 +184,7 @@ public final class SessionRecommendations {
             }
             if(!eligible||!matchedPeak||(raise?!busyCore:missingJoint>.20))continue;
             String label="CPU policy "+caps.policy+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
-            Confidence confidence=!raise&&missingJoint<=.05&&weakest>=.95&&stats.findings.alignedCoverage>=.95
+            Confidence confidence=!raise&&canEvaluateDischarge(stats)&&missingJoint<=.05&&weakest>=.95&&stats.findings.alignedCoverage>=.95
                     ?Confidence.STRONG_EVIDENCE:Confidence.MODERATE;
             candidates.add(new Trial(raise?Direction.RAISE:Direction.LOWER,d.path+"/scaling_max_freq",label,current,next,
                     raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
@@ -213,9 +219,6 @@ public final class SessionRecommendations {
             return result(Status.NOT_ELIGIBLE,"GPU clock readings are missing or incomplete. Record with GPU utilization and GPU frequency enabled, using Root if needed.");
         if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2))
             return result(Status.NOT_ELIGIBLE,"Reliable low thermal-status readings are needed for a frequency trial. No change suggested.");
-        if(stats.sustainedPositivePower)return result(Status.NOT_ELIGIBLE,positivePowerMessage(stats));
-        if(lower&&SessionStatistics.coverage(stats.dischargeSeconds,stats.session.durationSeconds)<.80)
-            return result(Status.NOT_ELIGIBLE,"Record with valid battery discharge readings to evaluate an efficiency trial.");
         SessionFindings evidence=stats.findings;
         if(lower&&(evidence.stableLowGpuFrequencyCoverage<.80||!Double.isFinite(evidence.stableLowGpuMeanMhz)))
             return result(Status.NOT_ELIGIBLE,"GPU clocks were not consistently measured during low-load, stable gameplay.");

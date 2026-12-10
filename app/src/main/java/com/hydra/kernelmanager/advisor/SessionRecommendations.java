@@ -93,7 +93,10 @@ public final class SessionRecommendations {
         if(cpu.status==Status.TRIAL_AVAILABLE)return cpu;
         if(gpu.status==Status.CHECK_HARDWARE)return gpu;
         if(cpu.status==Status.CHECK_HARDWARE)return cpu;
-        return cpu.status==Status.NO_SUPPORTED_TRIAL?cpu:gpu;
+        if(cpu.message.equals(gpu.message))return gpu;
+        Status status=cpu.status==Status.NO_SUPPORTED_TRIAL||gpu.status==Status.NO_SUPPORTED_TRIAL
+                ?Status.NO_SUPPORTED_TRIAL:Status.NOT_ELIGIBLE;
+        return result(status,"GPU: "+gpu.message+"\nCPU: "+cpu.message);
     }
     /** Discover only categories that could produce a trial for the selected objective. */
     public static EnumSet<HardwareSnapshot.Page> pages(SessionStatistics stats,Identity local,Objective objective){

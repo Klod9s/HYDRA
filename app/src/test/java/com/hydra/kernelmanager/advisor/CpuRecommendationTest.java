@@ -76,6 +76,23 @@ public class CpuRecommendationTest {
         SessionStatistics hotPlugged=read(i->pressure(i).replace(",1800,0,-4,1",",1800,3,4,1"));
         assertNull(SessionRecommendations.assess(hotPlugged,LOCAL,supported(),PERFORMANCE).trial);
     }
+    @Test public void lightCpuWorkloadDoesNotNeedToReachMaximumRegardlessOfCharging()throws Exception{
+        for(String power:new String[]{"-4","4"}){
+            SessionStatistics stats=read(i->stable(i).replace(",2000,",",1400,").replace(",-4,1",","+power+",1"));
+            for(SessionRecommendations.Objective objective:new SessionRecommendations.Objective[]{BATTERY,BALANCED}){
+                SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,supported(),objective);
+                assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+                assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
+                assertEquals(1800000L,r.trial.requested);
+                assertEquals(SessionRecommendations.Confidence.MODERATE,r.trial.confidence);
+                assertTrue(r.trial.reason.contains("recorded peak"));
+            }
+        }
+    }
+    @Test public void recordedCpuClockAboveCurrentCapStillRejectsTrial()throws Exception{
+        SessionStatistics stats=read(i->stable(i).replace(",2000,",",2200,"));
+        assertNull(SessionRecommendations.assess(stats,LOCAL,supported(),BATTERY).trial);
+    }
     @Test public void performanceUsesSaturatedCorePolicyAndNotOtherCores()throws Exception{
         SessionStatistics s=read(this::pressure);
         SessionRecommendations r=SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE);

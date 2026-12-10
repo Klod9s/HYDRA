@@ -79,6 +79,18 @@ public final class SessionRecommendations {
         ordered.sort(Comparator.comparingInt(SessionRecommendations::policyOrder).thenComparing(t->t.key));
         return Collections.unmodifiableList(ordered);
     }
+    /** Group identical explanations within each hardware category, keeping
+     * individual targets selectable. Distinct risks or evidence are never merged. */
+    public List<List<Trial>> displayGroups(){
+        Map<List<Object>,List<Trial>> groups=new LinkedHashMap<>();
+        for(Trial item:displayTrials()){
+            List<Object> key=Arrays.asList(TuningProfile.page(item.key),item.direction,item.confidence,item.reason,item.risk);
+            groups.computeIfAbsent(key,ignored->new ArrayList<>()).add(item);
+        }
+        List<List<Trial>> result=new ArrayList<>();
+        for(List<Trial> group:groups.values())result.add(Collections.unmodifiableList(group));
+        return Collections.unmodifiableList(result);
+    }
     private static int policyOrder(Trial trial){
         if(TuningProfile.page(trial.key)!=HardwareSnapshot.Page.CPU)return Integer.MAX_VALUE;
         String path=trial.key.substring(0,trial.key.lastIndexOf('/'));

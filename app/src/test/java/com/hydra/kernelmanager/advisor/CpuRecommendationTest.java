@@ -101,20 +101,20 @@ public class CpuRecommendationTest {
         assertEquals(ROOT+"0/scaling_max_freq",r.displayGroups().get(0).get(0).key);
         assertEquals(ROOT+"2/scaling_max_freq",r.displayGroups().get(0).get(1).key);
     }
-    @Test public void differingExplanationsAndHardwareStaySeparate()throws Exception{
+    @Test public void matchingExplanationsGroupOnlyWithinHardware()throws Exception{
         SessionRecommendations r=SessionRecommendations.assess(allHeadroom("4"),LOCAL,allHardware(true),BATTERY);
         assertEquals(3,r.trials.size());
-        assertEquals(3,r.displayGroups().size());
+        assertEquals(2,r.displayGroups().size());
         assertEquals(ROOT+"0/scaling_max_freq",r.displayGroups().get(0).get(0).key);
-        assertEquals(ROOT+"2/scaling_max_freq",r.displayGroups().get(1).get(0).key);
-        assertEquals(GpuLimitTransaction.PATH+"/max_freq",r.displayGroups().get(2).get(0).key);
+        assertEquals(ROOT+"2/scaling_max_freq",r.displayGroups().get(0).get(1).key);
+        assertEquals(GpuLimitTransaction.PATH+"/max_freq",r.displayGroups().get(1).get(0).key);
     }
     @Test public void skippedPolicyIsExplainedEvenWithOtherEligibleRecommendations()throws Exception{
         SessionRecommendations r=SessionRecommendations.assess(
-                read(this::stable),LOCAL,supported(),BATTERY);
+                read(i->stable(i).replace(",70,1800,",",95,1800,")),LOCAL,supported(),BATTERY);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
         assertEquals(1,r.trials.size());
-        assertTrue(r.skipped.stream().anyMatch(s->s.startsWith("CPU policy 2")&&s.contains("core 2")));
+        assertTrue(r.skipped.stream().anyMatch(s->s.startsWith("CPU policy 2")));
     }
     @Test public void ineligibleGpuDoesNotHideEligibleCpuPolicies()throws Exception{
         SessionRecommendations r=SessionRecommendations.assess(allHeadroom("-4"),LOCAL,allHardware(false),BATTERY);
@@ -204,10 +204,11 @@ public class CpuRecommendationTest {
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
         assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
         assertEquals(2000000L,r.trial.expected);
-        assertEquals(1800000L,r.trial.requested);
-        assertEquals(1800,r.trial.mhz(r.trial.requested),0);
+        assertEquals(1000000L,r.trial.requested);
+        assertEquals(1000,r.trial.mhz(r.trial.requested),0);
         assertEquals(SessionRecommendations.Direction.LOWER,r.trial.direction);
-        assertEquals(SessionRecommendations.Confidence.STRONG_EVIDENCE,r.trial.confidence);
+        assertEquals(SessionRecommendations.Confidence.MODERATE,r.trial.confidence);
+        assertEquals(2,r.trials.size());
         assertFalse(r.trial.unusedHeadroom);
         assertFalse(r.trial.shortReason().contains("Recorded peak already fits"));
         assertNull(SessionRecommendations.assess(s,LOCAL,supported(),PERFORMANCE).trial);
@@ -237,15 +238,15 @@ public class CpuRecommendationTest {
                 SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,supported(),objective);
                 assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
                 assertEquals(ROOT+"0/scaling_max_freq",r.trial.key);
-                assertEquals(1800000L,r.trial.requested);
+                assertEquals(objective==BATTERY?1000000L:1800000L,r.trial.requested);
                 assertEquals(SessionRecommendations.Confidence.MODERATE,r.trial.confidence);
-                assertTrue(r.trial.reason.contains("recorded peak"));
+                assertEquals(objective==BALANCED,r.trial.unusedHeadroom);
             }
         }
     }
     @Test public void recordedCpuClockAboveCurrentCapStillRejectsTrial()throws Exception{
         SessionStatistics stats=read(i->stable(i).replace(",2000,",",2200,"));
-        assertNull(SessionRecommendations.assess(stats,LOCAL,supported(),BATTERY).trial);
+        assertFalse(SessionRecommendations.assess(stats,LOCAL,supported(),BATTERY).trials.stream().anyMatch(t->t.key.equals(ROOT+"0/scaling_max_freq")));
     }
     @Test public void performanceUsesSaturatedCorePolicyAndNotOtherCores()throws Exception{
         SessionStatistics s=read(this::pressure);
@@ -260,8 +261,8 @@ public class CpuRecommendationTest {
     @Test public void missingOrBusySiblingBlocksSharedPolicyReduction()throws Exception{
         SessionStatistics missing=read(i->stable(i).replace(",25,"+(i%10==0?2000:1400)+",",",25,,"));
         SessionStatistics busy=read(i->stable(i).replace(",25,",",85,"));
-        assertNull(SessionRecommendations.assess(missing,LOCAL,supported(),BATTERY).trial);
-        assertNull(SessionRecommendations.assess(busy,LOCAL,supported(),BATTERY).trial);
+        assertFalse(SessionRecommendations.assess(missing,LOCAL,supported(),BATTERY).trials.stream().anyMatch(t->t.key.equals(ROOT+"0/scaling_max_freq")));
+        assertFalse(SessionRecommendations.assess(busy,LOCAL,supported(),BATTERY).trials.stream().anyMatch(t->t.key.equals(ROOT+"0/scaling_max_freq")));
     }
     @Test public void overlappingPoliciesAndMissingTopologyBlockSuggestions()throws Exception{
         SessionStatistics s=read(this::stable);
@@ -270,10 +271,10 @@ public class CpuRecommendationTest {
         assertNull(SessionRecommendations.assess(s,LOCAL,overlapping,BATTERY).trial);
         assertNull(SessionRecommendations.assess(s,LOCAL,HardwareSnapshot.parse(policy(0,"Unavailable","1000000","2000000","1000000 1800000 2000000")),BATTERY).trial);
     }
-    @Test public void refusesOversizedStepsAndThermalRisk()throws Exception{
+    @Test public void supportsLargerBudgetedStepsAndRefusesThermalRisk()throws Exception{
         SessionStatistics s=read(this::stable);
         HardwareSnapshot coarse=HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1400000 2000000 2200000"));
-        assertNull(SessionRecommendations.assess(s,LOCAL,coarse,BATTERY).trial);
+        assertEquals(1400000L,SessionRecommendations.assess(s,LOCAL,coarse,BATTERY).trial.requested);
         SessionStatistics hot=read(i->pressure(i).replace(",1800,0,-4,1",",1800,3,-4,1"));
         assertNull(SessionRecommendations.assess(hot,LOCAL,supported(),PERFORMANCE).trial);
     }

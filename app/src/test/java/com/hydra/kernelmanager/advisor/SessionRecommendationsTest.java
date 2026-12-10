@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.root.GpuLimitTransaction;
+import org.junit.Test;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import static org.junit.Assert.*;
+
+public class SessionRecommendationsTest {
+    private static final SessionRecommendations.Identity LOCAL=
+            new SessionRecommendations.Identity("Test Phone","Test Phone (Test SoC)","vendor/test/build","6.1-test");
+    private static final String META="SESSION INFO\nDevice,Test Phone (Test SoC)\nMode,ROOT\n"+
+            "Meta Build fingerprint,vendor/test/build\nMeta Kernel,6.1-test\nPERFORMANCE READINGS\n";
+    private static final String HEADER="Time,Time (ms),App,FPS,FPS Source,Access Mode,GPU Load (%),GPU Frequency (MHz),"+
+            "CPU 0 (%),Thermal Status,Power (W),Power Valid\n";
+    interface Row {String at(int i);}
+    private SessionStatistics read(String meta,Row rows)throws IOException{
+        StringBuilder csv=new StringBuilder(meta).append(HEADER);
+        for(int i=0;i<=180;i++)csv.append(i).append(',').append(i*1000).append(',').append(rows.at(i)).append('\n');
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+    private String stable(int i){
+        return "game,120,SF Counter,ROOT,45,"+(i%10==0?600:400)+",30,0,-4,1";
+    }
+    private String slow(int i){
+        return "game,"+(i<90?"120,SF Counter,ROOT,50,400":"75,SF Counter,ROOT,98,600")+",30,0,-4,1";
+    }
+    private HardwareSnapshot hardware(String min,String max,String steps,boolean writable,String ceiling){
+        String path=GpuLimitTransaction.PATH;
+        return HardwareSnapshot.parse("GPU\t"+path+"\tmin_freq\t"+min+"\n"+
+                "GPU\t"+path+"\tmax_freq\t"+max+"\n"+
+                "GPU\t"+path+"\tavailable_frequencies\t"+steps+"\n"+
+                "GPU\t"+path+"\tmax_freq_writable\t"+(writable?"yes":"no")+"\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t"+ceiling+"\n");
+    }
+    private HardwareSnapshot supported(){
+        return hardware("400000000","600000000","400000000 550000000 600000000 650000000",true,"600000000");
+    }
+    @Test public void offersSingleLowerSupportedStepOnlyAfterHardwareCheck()throws Exception{
+        SessionStatistics stats=read(META,this::stable);
+        assertEquals(SessionRecommendations.Status.CHECK_HARDWARE,SessionRecommendations.assess(stats,LOCAL,null).status);
+        SessionRecommendations result=SessionRecommendations.assess(stats,LOCAL,supported());
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,result.status);
+        assertEquals(SessionRecommendations.Direction.LOWER,result.trial.direction);
+        assertEquals(600000000L,result.trial.expected);
+        assertEquals(550000000L,result.trial.requested);
+        assertEquals(GpuLimitTransaction.PATH+"/max_freq",result.trial.key);
+    }
+    @Test public void offersHigherStepOnlyForSaturatedSlowPeriodsNearCap()throws Exception{
+        SessionRecommendations result=SessionRecommendations.assess(read(META,this::slow),LOCAL,supported());
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,result.status);
+        assertEquals(SessionRecommendations.Direction.RAISE,result.trial.direction);
+        assertEquals(650000000L,result.trial.requested);
+        SessionStatistics lowClock=read(META,i->slow(i).replace(",98,600,",",98,400,"));
+        assertNull(SessionRecommendations.assess(lowClock,LOCAL,supported()).trial);
+    }
+    @Test public void rejectsForeignAndIncompleteMetadataEvenWithSameDeviceName()throws Exception{
+        assertEquals(SessionRecommendations.Status.NOT_ELIGIBLE,SessionRecommendations.assess(
+                read(META.replace("vendor/test/build","vendor/other/build"),this::stable),LOCAL,supported()).status);
+        assertNull(SessionRecommendations.assess(read(META.replace("Meta Kernel,6.1-test\n",""),this::stable),LOCAL,supported()).trial);
+    }
+    @Test public void refusesMissingClockPowerAndThermalReadings()throws Exception{
+        assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",45,"+(i%10==0?600:400)+",",",45,,")),LOCAL,supported()).trial);
+        assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",30,0,-4,1",",30,,-4,1")),LOCAL,supported()).trial);
+        assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",-4,1",",-4,0")),LOCAL,supported()).trial);
+    }
+    @Test public void refusesChargingAndThermalPressure()throws Exception{
+        assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",-4,1",",4,1")),LOCAL,supported()).trial);
+        assertNull(SessionRecommendations.assess(read(META,i->slow(i).replace(",30,0,-4,1",",30,3,-4,1")),LOCAL,supported()).trial);
+    }
+    @Test public void refusesUnsupportedReadOnlyAndOversizedSteps()throws Exception{
+        SessionStatistics stats=read(META,this::stable);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,HardwareSnapshot.empty().loadedPage(
+                HardwareSnapshot.Page.GPU,HardwareSnapshot.parse(""))).trial);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 550000000 600000000",false,"600000000")).trial);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 600000000",true,"600000000")).trial);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","650000000","400000000 550000000 600000000 650000000",true,"650000000")).trial);
+    }
+    @Test public void rejectsIndependentCeilingAndNoHigherStep()throws Exception{
+        SessionStatistics stats=read(META,this::slow);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 550000000 600000000 650000000",true,"550000000")).trial);
+        assertNull(SessionRecommendations.assess(stats,LOCAL,hardware("400000000","600000000","400000000 550000000 600000000",true,"600000000")).trial);
+    }
+    @Test public void busyCoreIsNotEnoughForGpuTrial()throws Exception{
+        SessionStatistics stats=read(META,i->i<90?stable(i):"game,75,SF Counter,ROOT,45,600,98,0,-4,1");
+        assertEquals(SessionRecommendations.Status.NOT_ELIGIBLE,SessionRecommendations.assess(stats,LOCAL,supported()).status);
+    }
+}

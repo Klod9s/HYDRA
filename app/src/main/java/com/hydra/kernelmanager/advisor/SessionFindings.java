@@ -23,6 +23,7 @@ public final class SessionFindings {
     public final double stableSeconds,slowSeconds;
     final Map<Integer,WorkloadDemand> cpuDemand;
     final WorkloadDemand gpuDemand;
+    final CpuWorkload cpuWorkload;
     public static final class CoreEvidence {
         public final double stableLowCoverage,stableLowMeanMhz,slowBusyCoverage,slowBusyMeanMhz;
         CoreEvidence(double low,double lowMean,double busy,double busyMean){
@@ -31,16 +32,16 @@ public final class SessionFindings {
     }
     public final double stableLowGpuFrequencyCoverage,stableLowGpuMeanMhz,slowBusyGpuFrequencyCoverage,slowBusyGpuMeanMhz;
     private SessionFindings(List<Finding> findings,double referenceFps,double alignedCoverage,int usableWindows){
-        this(findings,referenceFps,alignedCoverage,usableWindows,0,Double.NaN,0,Double.NaN,Collections.emptyMap(),0,0,Collections.emptyMap(),new WorkloadDemand());
+        this(findings,referenceFps,alignedCoverage,usableWindows,0,Double.NaN,0,Double.NaN,Collections.emptyMap(),0,0,Collections.emptyMap(),new WorkloadDemand(),CpuWorkload.empty());
     }
     private SessionFindings(List<Finding> findings,double referenceFps,double alignedCoverage,int usableWindows,
-            double stableCoverage,double stableMean,double slowCoverage,double slowMean,Map<Integer,CoreEvidence> cores,double stableSeconds,double slowSeconds,Map<Integer,WorkloadDemand> cpuDemand,WorkloadDemand gpuDemand){
+            double stableCoverage,double stableMean,double slowCoverage,double slowMean,Map<Integer,CoreEvidence> cores,double stableSeconds,double slowSeconds,Map<Integer,WorkloadDemand> cpuDemand,WorkloadDemand gpuDemand,CpuWorkload cpuWorkload){
         this.findings=Collections.unmodifiableList(new ArrayList<>(findings));
         this.referenceFps=referenceFps;this.alignedCoverage=alignedCoverage;this.usableWindows=usableWindows;
         stableLowGpuFrequencyCoverage=stableCoverage;stableLowGpuMeanMhz=stableMean;
         slowBusyGpuFrequencyCoverage=slowCoverage;slowBusyGpuMeanMhz=slowMean;
         this.cores=Collections.unmodifiableMap(new TreeMap<>(cores));this.stableSeconds=stableSeconds;this.slowSeconds=slowSeconds;
-        this.cpuDemand=Collections.unmodifiableMap(new TreeMap<>(cpuDemand));this.gpuDemand=gpuDemand;
+        this.cpuDemand=Collections.unmodifiableMap(new TreeMap<>(cpuDemand));this.gpuDemand=gpuDemand;this.cpuWorkload=cpuWorkload;
     }
     private static final double WINDOW=10,MAX_STEP=2,MIN_WINDOW=8;
     private static final int MAX_WINDOWS=10000;
@@ -63,6 +64,7 @@ public final class SessionFindings {
         final Map<Integer,WorkloadDemand> cpuDemand=new TreeMap<>();
         final WorkloadDemand gpuDemand=new WorkloadDemand();
         int[] cores;
+        CpuWorkload.Collector workload;
         double start=Double.NaN,aligned;
         boolean overflow;
         void accept(OnyxCsv.Row r){
@@ -71,6 +73,7 @@ public final class SessionFindings {
                 ArrayList<Integer> ids=new ArrayList<>();
                 for(int i=0;i<128;i++)if(r.hasColumn("CPU "+i+" (%)"))ids.add(i);
                 cores=new int[ids.size()];for(int i=0;i<cores.length;i++)cores[i]=ids.get(i);
+                workload=new CpuWorkload.Collector(cores);
             }
             OnyxCsv.Row p=previous;previous=r;
             if(p==null||overflow)return;
@@ -92,6 +95,7 @@ public final class SessionFindings {
             double q0=gpuFrequency(p),q1=gpuFrequency(r);
             boolean gpuFrequency=Double.isFinite(q0)&&Double.isFinite(q1);
             gpuDemand.add(g0,q0,g1,q1,dt);
+            workload.accept(p,r,dt);
             boolean cpuValid=false,cpuBusy=false;
             double[] lowClock=new double[cores.length],busyClock=new double[cores.length];
             Arrays.fill(lowClock,Double.NaN);Arrays.fill(busyClock,Double.NaN);
@@ -269,7 +273,7 @@ public final class SessionFindings {
             }
             return new SessionFindings(out,reference,coverage,usable.size(),
                     stable>0?stableFreqTime/stable:0,stableFreqTime>0?stableFreqSum/stableFreqTime:Double.NaN,
-                    slow>0?slowFreqTime/slow:0,slowFreqTime>0?slowFreqSum/slowFreqTime:Double.NaN,evidence,stable,slow,cpuDemand,gpuDemand);
+                    slow>0?slowFreqTime/slow:0,slowFreqTime>0?slowFreqSum/slowFreqTime:Double.NaN,evidence,stable,slow,cpuDemand,gpuDemand,workload==null?CpuWorkload.empty():workload.finish(stats.session.durationSeconds));
         }
         private boolean thermalDecline(List<Window> windows,List<Finding> out){
             // Compare the first and last thirds, keeping each temperature sensor separate.

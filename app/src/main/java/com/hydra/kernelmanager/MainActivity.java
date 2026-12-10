@@ -3527,7 +3527,7 @@ public final class MainActivity extends AppCompatActivity {
                         showPreparedProfile(profile,snapshot,review,null);return;
                     }
                 }
-                if(!rootController.runBatch(snapshot,review.changes))
+                if(!rootController.runManualProfileBatch(snapshot,review.changes))
                     Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_SHORT).show();
             }catch(RuntimeException e){profileError(e);}
         }))Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
@@ -3620,7 +3620,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"Profile not fully verified. App not launched.",Toast.LENGTH_LONG).show();
                 })) dialog.dismiss();
                 else Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show();
-            } else if (!items.isEmpty() && rootController.runBatch(snapshot,items)) dialog.dismiss();
+            } else if (!items.isEmpty() && rootController.runManualProfileBatch(snapshot,items)) dialog.dismiss();
             else Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show();
         });
         update.run();

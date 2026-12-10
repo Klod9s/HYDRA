@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import org.junit.Test;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import static org.junit.Assert.*;
+
+public class OnyxCsvTest {
+    private static InputStream csv(String body){
+        return new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8));
+    }
+    private static final String META="SESSION INFO\nDevice,\"Test device, model\"\nMode,ROOT\nMeta Kernel,6.1\nSummary\n\"First line\nSecond \"\"quoted\"\" line\"\n\nPERFORMANCE READINGS\n";
+    @Test public void readsModernHeaderAndMissingMetrics()throws Exception{
+        List<OnyxCsv.Row> rows=new ArrayList<>();
+        OnyxCsv.Summary s=OnyxCsv.read(csv(META+
+                "Time,Time (ms),App,FPS,Power (W),GPU Load (%),CPU 8 (%),Frame Intervals (ms),Power Valid\n"+
+                "00:00,100,\"game, test\",120,-1,50,20,\"8.33;8.34\",1\n"+
+                "00:01,1100,\"game, test\",,0,,101,\"\",0\n"+
+                "00:02,2100,other,90,-2,40,30,\"\",1\n"),rows::add);
+        assertEquals("Test device, model",s.metadata.get("Device"));
+        assertEquals("game, test",s.mainApp);
+        assertEquals(3,s.samples);assertEquals(2,s.fpsSamples);
+        assertEquals(2,s.durationSeconds,0.00001);assertEquals(105,s.averageFps,0.00001);
+        assertEquals(-1,rows.get(0).power(),0);assertTrue(Double.isNaN(rows.get(1).power()));
+        assertTrue(Double.isNaN(rows.get(1).nonnegative("FPS")));
+        assertTrue(Double.isNaN(rows.get(1).percent("CPU 8 (%)")));
+        assertEquals("8.33;8.34",rows.get(0).text("Frame Intervals (ms)"));
+        assertEquals(20,rows.get(0).percent("CPU 8 (%)"),0);
+    }
+    @Test public void readsLegacyTimesAndSignedPowerWithoutInventingData()throws Exception{
+        List<OnyxCsv.Row> rows=new ArrayList<>();
+        OnyxCsv.Summary s=OnyxCsv.read(csv(META+"Time,App,FPS,Power (W),Seconds per 1% drain\r\n"+
+                "01:00,game,0,-1,10\r\n01:01,game,60,-2,20"),rows::add);
+        assertEquals(1,s.durationSeconds,0);assertEquals(30,s.averageFps,0);
+        assertTrue(Double.isNaN(rows.get(0).power()));assertEquals(-2,rows.get(1).power(),0);
+        assertFalse(rows.get(0).hasColumn("GPU Load (%)"));
+    }
+    @Test public void rejectsOutOfOrderRowsAndKeepsMissingFpsUnavailable()throws Exception{
+        OnyxCsv.Summary s=OnyxCsv.read(csv(META+"Time,App,FPS\n00:02,app,\n00:01,app,120\n00:03,app,-1\n"),null);
+        assertEquals(2,s.samples);assertEquals(1,s.invalidRows);assertEquals(0,s.fpsSamples);
+        assertTrue(Double.isNaN(s.averageFps));
+    }
+    @Test(expected=IOException.class) public void rejectsArbitraryCsv()throws Exception{
+        OnyxCsv.read(csv("Time,App,FPS\n0,game,60\n"),null);
+    }
+    @Test(expected=IOException.class) public void rejectsEmptySession()throws Exception{
+        OnyxCsv.read(csv(META+"Time,App,FPS\n"),null);
+    }
+    @Test(expected=IOException.class) public void rejectsBrokenQuotedRecord()throws Exception{
+        OnyxCsv.read(csv(META+"Time,App,FPS\n0,\"app,60\n"),null);
+    }
+    @Test(expected=IOException.class) public void rejectsDuplicateColumns()throws Exception{
+        OnyxCsv.read(csv(META+"Time,App,FPS,fps\n0,app,60,60\n"),null);
+    }
+    @Test(expected=IOException.class) public void rejectsOversizedRecord()throws Exception{
+        char[] huge=new char[300000];Arrays.fill(huge,'x');
+        OnyxCsv.read(csv(META+"Time,App,FPS\n0,"+new String(huge)+",60\n"),null);
+    }
+}

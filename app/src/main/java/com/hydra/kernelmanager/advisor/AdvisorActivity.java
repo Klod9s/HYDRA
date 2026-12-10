@@ -541,10 +541,10 @@ public final class AdvisorActivity extends AppCompatActivity {
             body.addView(saveStatus);
             body.setFocusableInTouchMode(true);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
-            TextView title=text("Create profile",22,R.color.hydra_on_surface,true);
-            title.setPadding(dp(20),dp(18),dp(20),dp(10));
+            TextView dialogTitle=text("Create profile",22,R.color.hydra_on_surface,true);
+            dialogTitle.setPadding(dp(20),dp(18),dp(20),dp(10));
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setCustomTitle(title).setView(reviewScroll).setNegativeButton("Cancel",null)
+                    .setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)
                     .setPositiveButton("Save",null).create();
             dialog.show();
             ProfileDialogStyle.surface(dialog);

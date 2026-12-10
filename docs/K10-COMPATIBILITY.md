@@ -1,6 +1,6 @@
 # K10 — Hardware compatibility expansion
 
-Status: K10.1 and K10.2a implemented; K10.2b live read-only discovery and diagnostics implemented. K10.2b passed Snapdragon testing and follow-up build; K10.3a.1 transaction foundation implemented, pending build. This inventory records candidates, not a supported-device list.
+Status: K10.1 and K10.2a implemented; K10.2b live read-only discovery and diagnostics implemented. K10.2b passed Snapdragon testing and follow-up build; K10.3a.1 build passed; K10.3a.2 experimental manual root transport and controls implemented, pending build and hardware validation. This inventory records candidates, not a supported-device list.
 
 ## Reference evidence
 
@@ -95,3 +95,16 @@ Upstream devfreq reads aggregate effective ranges, while stores update user PM Q
 `StandardGpuTransaction` is a separate pure Java foundation for min/max/governor operations with a fresh-discovery transport contract. It accepts only an unambiguous standard Devfreq candidate, checks identity, both bounds, frequency table and governor choices before writing, uses a typed node on the canonical endpoint, and verifies the resulting value and companions. Only exact kHz-aligned listed frequency steps are offered initially. Ambiguous identity, stale state, non-table or zero/unlimited bounds, unavailable access, or unsupported choices reject. An uncertain result never triggers retry or rollback. Eight new simulated transport tests exercise this behavior.
 
 No production root transport, UI write controls, profile keys or Advisor integration yet. K10.3a.2 must validate the real driver ABI and safe restore/reset semantics with non-KGSL diagnostics before enabling the controls. Keep generic devices read-only until then. KGSL remains unchanged. A reversible governor path can be considered separately from frequency request restoration. Device-level testing is required even when unit tests pass.
+
+## K10.3a.2 experimental manual integration
+
+The previously tested transaction foundation is now connected to the existing serialized RootSession and RootController worker. A single confirmed standard-devfreq candidate can expose manual min/max/governor selectors; unsupported or ambiguous candidates stay read-only. The governor must be identified and listed, bounds must be positive advertised steps, and controls require observed writable access and meaningful choices. Actual support remains unverified on non-Adreno devices.
+
+- Explicit Review / Apply now confirmation, no silent application or batch staging. Generic writes are blocked while an automatic profile, pending edit or profile editor is active.
+- Root transport verifies UID 0, discovers the GPU before the transaction, revalidates before writing and afterward, and checks the resolved alias and canonical leaf immediately before a typed, quoted shell write. No arbitrary paths or alternate write fallback.
+- Final GPU-page discovery rechecks identity, requested value, table and companions. Uncertain outcomes invalidate the cached snapshot and require a scan, with no automatic retry or rollback.
+- A successful governor change offers a one-step restore to the previous governor while the exact verified snapshot remains current. The restore uses the same guarded transaction and explicit confirmation. No generic frequency restore history: old effective QoS values do not necessarily represent the original requests. No claim that a manual reselection restores prior QoS policy.
+- No generic profile serialization, automatic switching, Advisor integration, new background loops or changes to existing KGSL transactions. Generic changes apply immediately after confirmation rather than through the existing staged-edit system; later integration is planned only after restoration semantics are established.
+- Three additional regression tests exercise shell command generation, invalid targets and values, final refresh identity/companion verification and missing governor evidence. Build and device validation remain pending.
+
+Snapdragon regression test: verify GPU controls, profile switching, and diagnostic report are unchanged. On a supported-looking non-Adreno device, collect full diagnostics before attempting manual writes. Verify a conservative single change against the actual driver ABI and observed read-back; record logs under HydraGpuWrite. Do not advertise chipset-wide support until real-device validation.

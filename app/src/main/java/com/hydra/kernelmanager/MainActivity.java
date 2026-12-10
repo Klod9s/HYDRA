@@ -1015,14 +1015,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void minimalDialogSurface(androidx.appcompat.app.AlertDialog dialog) {
-        android.view.Window window=dialog.getWindow();
-        if (window==null) return;
-        int surface=color(R.color.hydra_card);
-        android.graphics.drawable.GradientDrawable panel=roundedSurface(surface,color(R.color.hydra_outline),6);
-        window.setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(panel,dp(16)));
-        window.setLayout(-1,-2);
-        View parent=dialog.findViewById(androidx.appcompat.R.id.parentPanel);
-        if (parent!=null) parent.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        com.hydra.kernelmanager.ui.ProfileDialogStyle.surface(dialog);
     }
 
     private android.graphics.drawable.Drawable minimalSelection(boolean selected) {
@@ -1035,20 +1028,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void styleDialogActions(androidx.appcompat.app.AlertDialog dialog) {
-        int ink=color(R.color.hydra_on_surface);
-        for (int id:new int[]{android.content.DialogInterface.BUTTON_NEGATIVE,
-                android.content.DialogInterface.BUTTON_POSITIVE,android.content.DialogInterface.BUTTON_NEUTRAL}) {
-            android.widget.Button b=dialog.getButton(id);
-            if (b==null) continue;
-            b.setBackgroundTintList(null);
-            b.setStateListAnimator(null);
-            b.setElevation(0f);
-            b.setAllCaps(false);
-            b.setBackground(minimalSelection(false));
-            b.setTextColor(new ColorStateList(
-                    new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                    new int[]{androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100),ink}));
-        }
+        com.hydra.kernelmanager.ui.ProfileDialogStyle.actions(dialog);
     }
 
     private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog,int initial) {
@@ -3085,11 +3065,18 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();beginProfileEditor(active[0]);
         });
         edit.setEnabled(compatible && currentSnapshot()!=null && !rootController.automaticMode());
-        MaterialButton apply=choice(body,"Review & apply",false,()->{
+        MaterialButton apply=choice(body,"Apply",false,()->{
             holder[0].dismiss();
-            reviewProfile(active[0]);
+            applyProfileDirect(active[0]);
         });
-        apply.setEnabled(compatible && currentSnapshot()!=null && rootController.stagedItems().isEmpty());
+        RootController.State live=rootController.state().getValue();
+        boolean canApply=compatible && live!=null && live.connected && !live.busy && live.snapshot!=null
+                && !rootController.automaticMode() && rootController.stagedItems().isEmpty();
+        apply.setEnabled(canApply);
+        choice(body,"Review",false,()->{
+            holder[0].dismiss();
+            showSavedProfileReview(active[0]);
+        });
         MaterialButton update=choice(body,"Update from pending edits",false,()->{
             holder[0].dismiss();
             createFromPending(active[0]);
@@ -3318,19 +3305,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private android.widget.EditText profileNameField(String value) {
-        android.widget.EditText name=new androidx.appcompat.widget.AppCompatEditText(this);
-        name.setSingleLine(true);
-        name.setHint("Profile name");
-        name.setTextSize(16);
-        name.setTextColor(color(R.color.hydra_on_surface));
-        name.setHintTextColor(color(R.color.hydra_muted));
-        name.setPadding(dp(14),dp(12),dp(14),dp(12));
-        name.setMinHeight(dp(48));
-        name.setBackgroundTintList(null);
-        name.setBackground(roundedSurface(color(R.color.hydra_surface),color(R.color.hydra_outline),6));
-        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
-        name.setText(value);
-        return name;
+        return com.hydra.kernelmanager.ui.ProfileDialogStyle.nameField(this,value);
     }
 
     private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,boolean selectInitially) {
@@ -3410,7 +3385,75 @@ public final class MainActivity extends AppCompatActivity {
         update.run();
     }
 
-    private void reviewProfile(TuningProfile profile) { reviewProfile(profile,null); }
+    /** Review stored intent without requiring root or writing settings. */
+    private void showSavedProfileReview(TuningProfile profile) {
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(6),dp(20),dp(8));
+        boolean compatible=profile.device.equals(profileDevice());
+        body.addView(label(profile.values.size()+" saved settings"+(compatible?"":" · Different device or kernel"),
+                13,R.color.hydra_muted,false));
+        ScrollView reviewScroll=new ScrollView(this);
+        LinearLayout list=vertical();reviewScroll.addView(list);
+        for(Map.Entry<String,String> entry:profile.values.entrySet()){
+            addChromeDivider(list);
+            LinearLayout row=new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(12),0,dp(12));
+            row.addView(label(batchTitle(entry.getKey()),14,R.color.hydra_on_surface,true),
+                    new LinearLayout.LayoutParams(0,-2,1f));
+            TextView value=label(formatBatchValue(entry.getKey(),entry.getValue()),14,R.color.hydra_on_surface,false);
+            value.setGravity(Gravity.END);value.setMaxWidth(dp(148));
+            row.addView(value,new LinearLayout.LayoutParams(-2,-2));
+            list.addView(row);
+        }
+        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,profile.values.size())*62))));
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(profile.name)
+                .setView(body).setNegativeButton("Close",null).setNeutralButton("Review live changes",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        RootController.State state=rootController.state().getValue();
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setEnabled(compatible&&state!=null
+                &&state.connected&&!state.busy&&state.snapshot!=null&&!rootController.automaticMode()
+                &&rootController.stagedItems().isEmpty());
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+            dialog.dismiss();reviewProfile(profile,null);
+        });
+    }
+
+    /** Apply all saved values on explicit request; preflight is not a confirmation dialog. */
+    private void applyProfileDirect(TuningProfile profile) {
+        if(rootController.automaticMode()){
+            Toast.makeText(this,"Stop automatic switching before applying a manual profile.",Toast.LENGTH_SHORT).show();return;
+        }
+        if(profile==null||!profile.device.equals(profileDevice()))return;
+        if(!rootController.stagedItems().isEmpty()){
+            Toast.makeText(this,"Apply or discard pending edits first.",Toast.LENGTH_LONG).show();return;
+        }
+        if(!rootController.prepareProfile(profile,snapshot->{
+            if(isFinishing()||isDestroyed()||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
+            if(snapshot==null||currentSnapshot()!=snapshot||rootController.automaticMode()||!rootController.stagedItems().isEmpty()){
+                Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_LONG).show();return;
+            }
+            try{
+                boolean same=false;
+                for(TuningProfile saved:profiles().list())if(saved.id.equals(profile.id)&&saved.encode().equals(profile.encode())){same=true;break;}
+                if(!same){Toast.makeText(this,"Profile changed. Reopen it before applying.",Toast.LENGTH_LONG).show();return;}
+                ProfilePlanner.Review review=ProfilePlanner.review(snapshot,profile);
+                if(!review.blocked.isEmpty()){
+                    Toast.makeText(this,review.blocked.size()+" incompatible settings. Open Review to inspect them. Nothing applied.",Toast.LENGTH_LONG).show();return;
+                }
+                if(review.changes.isEmpty()){
+                    Toast.makeText(this,"Profile already applied",Toast.LENGTH_SHORT).show();return;
+                }
+                for(RootController.BatchItem item:review.changes){
+                    if(item.key.startsWith(GpuLimitTransaction.PATH+"/")&&
+                            (item.key.endsWith("/min_freq")||item.key.endsWith("/max_freq"))&&
+                            RootController.batchGpuWarningRequired(snapshot,Long.parseLong(item.requested))){
+                        showPreparedProfile(profile,snapshot,review,null);return;
+                    }
+                }
+                if(!rootController.runBatch(snapshot,review.changes))
+                    Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_SHORT).show();
+            }catch(RuntimeException e){profileError(e);}
+        }))Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
+    }
 
     private void reviewProfile(TuningProfile profile,String launchPackage) {
         if (rootController.automaticMode()) {

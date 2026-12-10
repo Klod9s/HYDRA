@@ -2,6 +2,9 @@
 package com.hydra.kernelmanager.advisor;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
+import com.hydra.kernelmanager.hardware.SchedulingPresentation;
+import com.hydra.kernelmanager.root.CpuLimitTransaction;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import java.util.*;
@@ -12,6 +15,8 @@ import java.util.*;
 public final class SessionRecommendations {
     public enum Status { NOT_ELIGIBLE, CHECK_HARDWARE, NO_SUPPORTED_TRIAL, TRIAL_AVAILABLE }
     public enum Direction { LOWER, RAISE }
+    public enum Objective { BATTERY, BALANCED, PERFORMANCE }
+    public enum Confidence { MODERATE, STRONG_EVIDENCE }
     public static final class Identity {
         public final String device,deviceWithSoc,fingerprint,kernel;
         public Identity(String device,String deviceWithSoc,String fingerprint,String kernel){
@@ -30,15 +35,21 @@ public final class SessionRecommendations {
     public static final class Trial {
         public final Direction direction;
         public final String key;
-        /** Native kernel Hz; old value is a reviewed local snapshot, not recorded session settings. */
+        public final String targetLabel;
+        public final Confidence confidence;
+        /** Native kernel units: CPU kHz, GPU Hz. Never a recorded historical limit. */
         public final long expected,requested;
         public final String reason,risk;
         private Trial(Direction direction,long expected,long requested,String reason,String risk){
+            this(direction,GpuLimitTransaction.PATH+"/max_freq","GPU",expected,requested,reason,risk,Confidence.MODERATE);
+        }
+        private Trial(Direction direction,String key,String label,long expected,long requested,String reason,String risk,Confidence confidence){
             this.direction=direction;this.expected=expected;this.requested=requested;
-            key=GpuLimitTransaction.PATH+"/max_freq";
+            this.key=key;this.targetLabel=label;this.confidence=confidence;
             if(!TuningProfile.valid(key,Long.toString(requested)))throw new IllegalArgumentException("Unsupported trial");
             this.reason=reason;this.risk=risk;
         }
+        public double mhz(long value){return value/(key.startsWith("/sys/devices/system/cpu/")?1000.0:1000000.0);}
     }
     public final Status status;
     public final String message;
@@ -55,6 +66,127 @@ public final class SessionRecommendations {
     }
     private static boolean covered(SessionStatistics.Metric m){return m!=null&&m.coverage>=.80;}
     public static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware){
+        return assess(stats,local,hardware,Objective.BALANCED);
+    }
+    public static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective){
+        if(objective==null)objective=Objective.BALANCED;
+        SessionRecommendations gpu=assessGpu(stats,local,hardware);
+        if(stats==null)return gpu;
+        boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);
+        boolean gpuPressure=has(stats,SessionFindings.Kind.GPU_PRESSURE);
+        if(cpuPressure&&gpuPressure)return result(Status.NOT_ELIGIBLE,"Both CPU and GPU pressure appear in the recording. Isolate the workload before changing frequency limits.");
+        boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
+                &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
+        if(objective==Objective.BATTERY&&(cpuPressure||gpuPressure))
+            return result(Status.NOT_ELIGIBLE,"Battery objective: performance pressure is already present. Lowering limits may worsen gameplay. Try reducing in-game graphics or FPS first.");
+        if(objective==Objective.PERFORMANCE&&!cpuPressure&&!gpuPressure)
+            return result(Status.NOT_ELIGIBLE,"Performance objective: no measured CPU or GPU limitation justifies raising a frequency limit.");
+        SessionRecommendations cpu=assessCpu(stats,local,hardware,objective,stable,cpuPressure);
+        if(cpuPressure)return cpu;
+        if(gpuPressure)return gpu;
+        // Prefer one supported GPU trial when both components have efficiency headroom.
+        // Never combine limits in a single experiment.
+        if(gpu.status==Status.TRIAL_AVAILABLE)return gpu;
+        if(cpu.status==Status.TRIAL_AVAILABLE)return cpu;
+        if(gpu.status==Status.CHECK_HARDWARE)return gpu;
+        if(cpu.status==Status.CHECK_HARDWARE)return cpu;
+        return cpu.status==Status.NO_SUPPORTED_TRIAL?cpu:gpu;
+    }
+    /** Discover only categories that could produce a trial for the selected objective. */
+    public static EnumSet<HardwareSnapshot.Page> pages(SessionStatistics stats,Identity local,Objective objective){
+        EnumSet<HardwareSnapshot.Page> pages=EnumSet.noneOf(HardwareSnapshot.Page.class);
+        if(assess(stats,local,null,objective).status!=Status.CHECK_HARDWARE)return pages;
+        boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);
+        boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
+                &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
+        if(assessCpu(stats,local,null,objective,stable,cpuPressure).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.CPU);
+        if(!cpuPressure&&assessGpu(stats,local,null).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.GPU);
+        return pages;
+    }
+    private static SessionRecommendations assessCpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,
+            Objective objective,boolean stable,boolean raise){
+        if(has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)||stats.session.durationSeconds<120
+                ||has(stats,SessionFindings.Kind.THERMAL_PRESSURE)||has(stats,SessionFindings.Kind.THERMAL_DEGRADATION)
+                ||has(stats,SessionFindings.Kind.GPU_PRESSURE)||(!raise&&!stable)
+                ||(raise&&objective==Objective.BATTERY)||(!raise&&objective==Objective.PERFORMANCE))
+            return result(Status.NOT_ELIGIBLE,"No supported CPU trial for this objective and recording.");
+        if(local==null||!local.matches(stats.session.metadata))
+            return result(Status.NOT_ELIGIBLE,"CPU trials require matching local device, build and kernel metadata.");
+        SessionStatistics.Metric thermal=stats.metrics.get("Thermal Status");
+        if(!covered(thermal)||thermal.min<0||thermal.max>(raise?1:2)||stats.chargingSamples>0)
+            return result(Status.NOT_ELIGIBLE,"CPU trial needs reliable low thermal status and unplugged gameplay.");
+        if(!raise&&SessionStatistics.coverage(stats.dischargeSeconds,stats.session.durationSeconds)<.80)
+            return result(Status.NOT_ELIGIBLE,"Record valid battery discharge data before an efficiency trial.");
+        if(!raise&&stats.findings.stableSeconds<stats.session.durationSeconds*.70)
+            return result(Status.NOT_ELIGIBLE,"Not enough stable gameplay for a CPU efficiency trial.");
+        boolean possible=false;
+        for(Map.Entry<Integer,SessionFindings.CoreEvidence> entry:stats.findings.cores.entrySet()){
+            SessionFindings.CoreEvidence e=entry.getValue();
+            if(covered(stats.cpuFrequency.get(entry.getKey()))&&(raise?e.slowBusyCoverage>=.60:e.stableLowCoverage>=.90)){
+                possible=true;break;
+            }
+        }
+        if(!possible)return result(Status.NOT_ELIGIBLE,"CPU policy trials require aligned per-core usage and frequency data.");
+        if(hardware==null||!hardware.loaded(HardwareSnapshot.Page.CPU))
+            return result(Status.CHECK_HARDWARE,"A possible CPU trial was found. Check local CPU policies and supported frequencies.");
+        Map<Integer,String> owners=new HashMap<>();
+        Map<HardwareSnapshot.Device,List<Integer>> policies=new LinkedHashMap<>();
+        for(HardwareSnapshot.Device d:hardware.cpu){
+            if(!d.path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})"))continue;
+            String normalized=d.value("related_cpus").trim().replaceAll("\\s*,\\s*",",").replaceAll("\\s+",",");
+            List<Integer> cores=SchedulingPresentation.cpuList(normalized);
+            if(cores.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"CPU policy topology is incomplete.");
+            for(int core:cores)if(owners.put(core,d.path)!=null)
+                return result(Status.NO_SUPPORTED_TRIAL,"Overlapping CPU policies prevent a reliable core mapping.");
+            policies.put(d,cores);
+        }
+        List<Trial> candidates=new ArrayList<>();
+        for(Map.Entry<HardwareSnapshot.Device,List<Integer>> entry:policies.entrySet()){
+            HardwareSnapshot.Device d=entry.getKey();
+            List<Integer> cores=entry.getValue();
+            CpuFrequencyChoices caps=CpuFrequencyChoices.from(d,CpuLimitTransaction.Limit.MAX);
+            int index=caps.values.indexOf(caps.current),nextIndex=index+(raise?1:-1);
+            if(index<0||nextIndex<0||nextIndex>=caps.values.size())continue;
+            long current=caps.current,next=caps.values.get(nextIndex);
+            if(Math.abs(next-current)/(double)current>.15||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))
+                    ||"no".equals(d.value("scaling_max_freq_writable")))continue;
+            boolean eligible=true,matchedPeak=false,busyCore=false;
+            double missingJoint=0,weakest=1;
+            for(int core:cores){
+                SessionStatistics.Metric frequency=stats.cpuFrequency.get(core);
+                SessionFindings.CoreEvidence evidence=stats.findings.cores.get(core);
+                if(!covered(frequency)||evidence==null||frequency.max*1000>current*1.02){
+                    eligible=false;break;
+                }
+                if(frequency.max*1000>=current*.95)matchedPeak=true;
+                if(raise){
+                    if(evidence.slowBusyCoverage>=.60&&evidence.slowBusyMeanMhz*1000>=current*.95
+                            &&frequency.max*1000>=current*.95)busyCore=true;
+                }else{
+                    missingJoint+=1-Math.min(1,evidence.stableLowCoverage);
+                    weakest=Math.min(weakest,evidence.stableLowCoverage);
+                    if(evidence.stableLowCoverage<.90||!Double.isFinite(evidence.stableLowMeanMhz)
+                            ||evidence.stableLowMeanMhz*1000>next*.90){eligible=false;break;}
+                }
+            }
+            if(!eligible||!matchedPeak||(raise?!busyCore:missingJoint>.20))continue;
+            String label="CPU policy "+caps.policy+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
+            Confidence confidence=!raise&&missingJoint<=.05&&weakest>=.95&&stats.findings.alignedCoverage>=.95
+                    ?Confidence.STRONG_EVIDENCE:Confidence.MODERATE;
+            candidates.add(new Trial(raise?Direction.RAISE:Direction.LOWER,d.path+"/scaling_max_freq",label,current,next,
+                    raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
+                         :"All recorded cores in this shared frequency policy showed low utilization and clocks below the candidate during stable gameplay.",
+                    raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
+                         :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence));
+        }
+        if(candidates.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"No CPU policy has sufficiently matched evidence and an adjacent supported frequency step.");
+        if(raise&&candidates.size()!=1)return result(Status.NO_SUPPORTED_TRIAL,"More than one CPU policy may contribute to the slowdown. Isolate the cause before raising a limit.");
+        // Pick the smallest relative adjustment deterministically; test one policy only.
+        candidates.sort(Comparator.comparingDouble((Trial t)->Math.abs(t.requested-t.expected)/(double)t.expected).thenComparing(t->t.key));
+        return new SessionRecommendations(Status.TRIAL_AVAILABLE,
+                "Experimental single-policy trial. Current hardware table checked; write permission and live bounds must be revalidated before application. Recorded kernel limits are not known.",candidates.get(0));
+    }
+    private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware){
         if(stats==null)return result(Status.NOT_ELIGIBLE,"Open a recorded session first.");
         if(has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)||stats.session.durationSeconds<120)
             return result(Status.NOT_ELIGIBLE,"Record at least two minutes of comparable gameplay before trying kernel changes.");

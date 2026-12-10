@@ -240,12 +240,13 @@ public final class AdvisorActivity extends AppCompatActivity {
         begin("Reading session…");
         worker.execute(()->{
             try(InputStream in=opener.open()){
-                OnyxCsv.Summary summary=OnyxCsv.read(in,null);
-                post(()->renderPreview(name,source,summary,localEntry));
+                SessionStatistics stats=SessionStatistics.read(in);
+                post(()->renderPreview(name,source,stats,localEntry));
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
     }
-    private void renderPreview(String name,String source,OnyxCsv.Summary s,ImportedSessionStore.Entry localEntry){
+    private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry){
+        OnyxCsv.Summary s=stats.session;
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout p=panel("Session overview");description(p,source);description(p,name);
         for(String key:new String[]{"Device","Android","Mode","Meta SoC","Meta Kernel","Meta Build fingerprint"}){
@@ -257,10 +258,75 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(readings,"Samples: "+s.samples);
         description(readings,"Sample average FPS: "+(Double.isFinite(s.averageFps)?String.format(Locale.US,"%.1f (%d samples)",s.averageFps,s.fpsSamples):"Unavailable"));
         if(s.invalidRows>0)description(readings,"Skipped invalid rows: "+s.invalidRows);
-        description(readings,"Preview only. Detailed analysis and recommendations are not enabled yet.");
+        LinearLayout performance=panel("Performance");
+        metric(performance,"Average FPS",stats.metrics.get("FPS"),"");
+        stat(performance,"1% low (captured frames)",stats.onePercentLow," FPS");
+        stat(performance,"0.1% low (captured frames)",stats.pointOnePercentLow," FPS");
+        stat(performance,"Average captured frame time",stats.averageFrameMs," ms");
+        stat(performance,"Captured frame variation",stats.frameDeviationMs," ms");
+        description(performance,stats.frameCount+" valid frame intervals · "+stats.frameSamples+" sample windows");
+        if(stats.frameCount==0){
+            metric(performance,"Sampled frame time",stats.metrics.get("Average Frame Time (ms)")," ms");
+            metric(performance,"Sampled frame variation",stats.metrics.get("Frame Time Std Dev (ms)")," ms");
+        }
+
+        LinearLayout power=panel("Battery and efficiency");
+        stat(power,"Average discharge (time-weighted)",stats.averageDischargeWatts," W");
+        stat(power,"Measured discharge energy",stats.measuredEnergyWh," Wh");
+        stat(power,"FPS per watt (matched intervals)",stats.fpsPerWatt," FPS/W");
+        description(power,"Discharge coverage: "+percent(SessionStatistics.coverage(stats.dischargeSeconds,s.durationSeconds))+
+                " · matched FPS and power: "+percent(SessionStatistics.coverage(stats.pairedSeconds,s.durationSeconds)));
+        metric(power,"Battery level",stats.metrics.get("Battery (%)"),"%");
+
+        LinearLayout hardware=panel("Hardware utilization");
+        metric(hardware,"GPU usage",stats.metrics.get("GPU Load (%)"),"%");
+        metric(hardware,"GPU frequency",stats.metrics.get("GPU Frequency (MHz)")," MHz");
+        metric(hardware,"RAM usage",stats.metrics.get("RAM Usage (%)"),"%");
+        TreeSet<Integer> cores=new TreeSet<>(stats.cpuUsage.keySet());cores.addAll(stats.cpuFrequency.keySet());
+        if(cores.isEmpty())description(hardware,"Per-core CPU readings unavailable");
+        for(int core:cores){
+            SessionStatistics.Metric usage=stats.cpuUsage.get(core),freq=stats.cpuFrequency.get(core);
+            if((usage==null||usage.count==0)&&(freq==null||freq.count==0))continue;
+            line(hardware);
+            hardware.addView(text("CPU "+core,14,R.color.hydra_on_surface,true));
+            metric(hardware,"Usage",usage,"%");
+            metric(hardware,"Frequency",freq," MHz");
+        }
+        LinearLayout thermal=panel("Temperature");
+        metric(thermal,"Battery",stats.metrics.get("Temperature (°C)")," °C");
+        metric(thermal,"CPU",stats.metrics.get("CPU Temperature (°C)")," °C");
+        metric(thermal,"GPU",stats.metrics.get("GPU Temperature (°C)")," °C");
+        metric(thermal,"SoC sensor",stats.metrics.get("SoC sensor (°C)")," °C");
+        metric(thermal,"SoC estimate",stats.metrics.get("SoC estimate (°C)")," °C");
+
+        LinearLayout quality=panel("Data quality");
+        description(quality,"Precise timestamps: "+percent(stats.preciseSamples/(double)s.samples));
+        description(quality,"Identified dominant app: "+percent(stats.dominantAppCoverage)+" of samples");
+        description(quality,"App-specific FPS: "+percent(stats.appFpsSamples/(double)s.samples));
+        if(stats.warnings.isEmpty())description(quality,"No basic data-quality warnings detected.");
+        else for(String warning:stats.warnings)description(quality,"• "+warning);
+        description(quality,"Recommendations will be enabled in a later phase. No kernel settings are changed.");
         content.addView(button("Back to sessions",this::renderHistory));
         if(localEntry!=null)content.addView(button("Delete imported session",()->confirmDelete(localEntry)));
     }
+    private String percent(double value){return String.format(Locale.US,"%.0f%%",100*value);}
+    private String format(double value,String unit){
+        return Double.isFinite(value)?String.format(Locale.US,"%.2f",value)+unit:"Unavailable";
+    }
+    private void stat(LinearLayout panel,String label,double value,String unit){
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView key=text(label,13,R.color.hydra_muted,false);
+        row.addView(key,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView reading=text(format(value,unit),14,R.color.hydra_on_surface,true);
+        reading.setGravity(Gravity.END);row.addView(reading,new LinearLayout.LayoutParams(-2,-2));
+        row.setPadding(0,dp(7),0,dp(4));panel.addView(row);
+    }
+    private void metric(LinearLayout panel,String label,SessionStatistics.Metric metric,String unit){
+        stat(panel,label,metric==null?Double.NaN:metric.average,unit);
+        if(metric!=null && metric.count>0)
+            description(panel,"Range "+format(metric.min,unit)+" – "+format(metric.max,unit)+" · "+percent(metric.coverage)+" coverage");
+    }
+
     private void confirmDelete(ImportedSessionStore.Entry entry){
         new MaterialAlertDialogBuilder(this).setTitle("Delete imported session?")
                 .setMessage("Only this HYDRA copy will be deleted. ONYX and the original CSV remain untouched.")

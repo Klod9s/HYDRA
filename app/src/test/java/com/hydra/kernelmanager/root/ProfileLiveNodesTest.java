@@ -92,6 +92,38 @@ public class ProfileLiveNodesTest {
         assertNotNull(nodes);assertEquals(5,nodes.size());assertTrue(nodes.contains(P+"/scaling_governor"));
         assertTrue(nodes.contains(P+"/scaling_available_frequencies"));assertFalse(nodes.contains(WALT+"/boost"));
     }
+    private HardwareSnapshot waltPeers(boolean peerDependencies){
+        String peer=P.replace("policy0","policy2");
+        String rows=row("CPU",P,"scaling_governor","walt")+
+                row("CPU",P,"cpuinfo_min_freq","441600")+row("CPU",P,"cpuinfo_max_freq","1286400")+
+                row("CPU",P,"scaling_available_frequencies","441600 614400 1286400")+
+                row("SCHED",WALT,"hispeed_load","85")+row("SCHED",WALT,"hispeed_load_writable","yes")+
+                row("SCHED",WALT,"boost","0")+row("SCHED",peer+"/walt","hispeed_load","90");
+        if(peerDependencies)rows+=row("CPU",peer,"scaling_governor","walt")+
+                row("CPU",peer,"cpuinfo_min_freq","441600")+row("CPU",peer,"cpuinfo_max_freq","1286400")+
+                row("CPU",peer,"scaling_available_frequencies","441600 614400 1286400");
+        return HardwareSnapshot.parse(rows);
+    }
+    @Test public void postWriteGovernorReadsAllKnownPeersAndDependencies(){
+        HardwareSnapshot h=waltPeers(true);
+        Set<String> nodes=ProfileLiveNodes.afterGovernorWrite(h,WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD);
+        assertNotNull(nodes);assertEquals(10,nodes.size());
+        assertTrue(nodes.contains(WALT+"/hispeed_load"));
+        assertTrue(nodes.contains(P.replace("policy0","policy2")+"/walt/hispeed_load"));
+        assertFalse(nodes.contains(WALT+"/boost"));
+        assertNull(ProfileLiveNodes.afterGovernorWrite(waltPeers(false),WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD));
+        assertTrue(ProfileLiveNodes.governorWriteStillValid(h,WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD,"85"));
+        assertFalse(ProfileLiveNodes.governorWriteStillValid(h,WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD,"90"));
+        HardwareSnapshot inactive=h.withLiveFields(Collections.singletonMap(P+"/scaling_governor","schedutil"));
+        assertFalse(ProfileLiveNodes.governorWriteStillValid(inactive,WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD,"85"));
+    }
+    @Test public void postWriteClampRequiresBothVerifiedBounds(){
+        HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",CLAMP,"cpu.uclamp.min","25.00")+
+                row("SCHED",CLAMP,"cpu.uclamp.max","max"));
+        assertTrue(ProfileLiveNodes.clampWriteStillValid(h,CLAMP,UclampTransaction.Setting.MIN,"25.00","max"));
+        assertFalse(ProfileLiveNodes.clampWriteStillValid(h,CLAMP,UclampTransaction.Setting.MIN,"30.00","max"));
+        assertFalse(ProfileLiveNodes.clampWriteStillValid(h,CLAMP,UclampTransaction.Setting.MIN,"25.00","75.00"));
+    }
     @Test public void storageReadsOnlyRequestedQueueField(){
         HardwareSnapshot h=HardwareSnapshot.parse(row("IO",QUEUE,"scheduler","[none] mq-deadline")+
                 row("IO",QUEUE,"read_ahead_kb","128"));

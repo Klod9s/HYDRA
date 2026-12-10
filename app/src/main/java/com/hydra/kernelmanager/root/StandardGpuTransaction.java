@@ -8,7 +8,7 @@ import java.util.*;
 
 /**
  * Standard devfreq manual transaction foundation. No KGSL or vendor fallback.
- * Not wired to production writes until a device-specific ABI is validated.
+ * Experimental manual writes only; no profile or automatic restoration contract.
  * Upstream min/max show effective QoS bounds, not necessarily original requests.
  */
 public final class StandardGpuTransaction {
@@ -27,7 +27,7 @@ public final class StandardGpuTransaction {
     public static final class Result {
         public final CpuLimitTransaction.Status status;
         public final String detail,original,requested,observed;
-        private Result(CpuLimitTransaction.Status status,String detail,String original,String requested,String observed){
+        Result(CpuLimitTransaction.Status status,String detail,String original,String requested,String observed){
             this.status=status;this.detail=detail;this.original=original;this.requested=requested;this.observed=observed;
         }
     }
@@ -86,6 +86,26 @@ public final class StandardGpuTransaction {
         Live live=inspect(snapshot);
         return live==null||field==null?Collections.emptyList():
                 Collections.unmodifiableList(new ArrayList<>(live.choices(field)));
+    }
+    /** Fixed typed command; caller still needs fresh validation and read-back. */
+    static String guardedWriteCommand(HardwareSnapshot snapshot,Field field,String path,String requested){
+        Live live=inspect(snapshot);
+        if(live==null||field==null||!live.choices(field).contains(requested)
+                ||!path.equals(live.candidate.canonicalPath+"/"+field.node))
+            throw new IllegalArgumentException("Invalid standard GPU write target");
+        String alias=live.candidate.path,real=live.candidate.canonicalPath;
+        if(!alias.matches("/sys/class/devfreq/[A-Za-z0-9_.,:@+-]{1,128}")
+                ||!real.matches("/sys/devices/[A-Za-z0-9_.,:@+/-]+")
+                ||!requested.matches("[A-Za-z0-9_-]{1,63}"))
+            throw new IllegalArgumentException("Invalid standard GPU command");
+        // Refuse alias or leaf substitution immediately before the shell write.
+        return "test \"$(readlink -f '"+alias+"' 2>/dev/null)\" = '"+real+"' && "
+                +"test \"$(readlink -f '"+path+"' 2>/dev/null)\" = '"+path+"' && "
+                +"test -w '"+path+"' && printf '%s\\n' '"+requested+"' > '"+path+"'";
+    }
+    public static String current(HardwareSnapshot snapshot,Field field){
+        Live live=inspect(snapshot);
+        return live==null||field==null?null:live.value(field);
     }
     static Result run(Io io,HardwareSnapshot expectedSnapshot,Field field,String requested,boolean dryRun){
         Live expected=inspect(expectedSnapshot);

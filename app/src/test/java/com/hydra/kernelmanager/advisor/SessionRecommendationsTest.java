@@ -86,10 +86,13 @@ public class SessionRecommendationsTest {
                 read(META.replace("vendor/test/build","vendor/other/build"),this::stable),LOCAL,supported()).status);
         assertNull(SessionRecommendations.assess(read(META.replace("Meta Kernel,6.1-test\n",""),this::stable),LOCAL,supported()).trial);
     }
-    @Test public void refusesMissingClockPowerAndThermalReadings()throws Exception{
+    @Test public void refusesMissingClockAndThermalReadingsButAllowsMissingPower()throws Exception{
         assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",45,"+(i%10==0?600:400)+",",",45,,")),LOCAL,supported()).trial);
         assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",30,0,-4,1",",30,,-4,1")),LOCAL,supported()).trial);
-        assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",-4,1",",-4,0")),LOCAL,supported()).trial);
+        SessionStatistics missing=read(META,i->stable(i).replace(",-4,1",",-4,0"));
+        assertNotNull(SessionRecommendations.assess(missing,LOCAL,supported()).trial);
+        assertFalse(SessionRecommendations.canEvaluateDischarge(missing));
+        assertFalse(SessionRecommendations.powerCaveat(missing).isEmpty());
     }
     @Test public void isolatedPositivePowerDoesNotRejectDischargeTrial()throws Exception{
         SessionStatistics stats=read(META,i->i==35||i==90?stable(i).replace(",-4,1",",0.1,1"):stable(i));
@@ -99,15 +102,25 @@ public class SessionRecommendationsTest {
         assertEquals(176,stats.dischargeSeconds,1e-9);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(stats,LOCAL,supported()).status);
     }
-    @Test public void sustainedPositivePowerWithholdsTrialEvenWithMostlyDischarge()throws Exception{
+    @Test public void sustainedPositivePowerAllowsTrialButNotEfficiencyVerification()throws Exception{
         SessionStatistics stats=read(META,i->i>=50&&i<=60?stable(i).replace(",-4,1",",2,1"):stable(i));
         assertEquals(10,stats.longestPositivePowerRun,1e-9);
         assertTrue(stats.sustainedPositivePower);
-        assertNull(SessionRecommendations.assess(stats,LOCAL,supported()).trial);
+        assertNotNull(SessionRecommendations.assess(stats,LOCAL,supported()).trial);
+        assertFalse(SessionRecommendations.canEvaluateDischarge(stats));
+        assertFalse(SessionRecommendations.powerCaveat(stats).isEmpty());
     }
-    @Test public void refusesChargingAndThermalPressure()throws Exception{
-        assertNull(SessionRecommendations.assess(read(META,i->stable(i).replace(",-4,1",",4,1")),LOCAL,supported()).trial);
-        assertNull(SessionRecommendations.assess(read(META,i->slow(i).replace(",30,0,-4,1",",30,3,-4,1")),LOCAL,supported()).trial);
+    @Test public void pluggedInGpuTrialsStillRequireLowThermalStatus()throws Exception{
+        SessionStatistics stablePlugged=read(META,i->stable(i).replace(",-4,1",",4,1"));
+        for(SessionRecommendations.Objective objective:new SessionRecommendations.Objective[]{
+                SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+            assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(stablePlugged,LOCAL,supported(),objective).status);
+        }
+        assertFalse(SessionRecommendations.canEvaluateDischarge(stablePlugged));
+        assertNull(SessionRecommendations.assess(stablePlugged,LOCAL,supported(),SessionRecommendations.Objective.PERFORMANCE).trial);
+        SessionStatistics slowPlugged=read(META,i->slow(i).replace(",-4,1",",4,1"));
+        assertEquals(SessionRecommendations.Direction.RAISE,SessionRecommendations.assess(slowPlugged,LOCAL,supported(),SessionRecommendations.Objective.PERFORMANCE).trial.direction);
+        assertNull(SessionRecommendations.assess(read(META,i->slow(i).replace(",30,0,-4,1",",30,3,4,1")),LOCAL,supported()).trial);
     }
     @Test public void refusesUnsupportedReadOnlyAndOversizedSteps()throws Exception{
         SessionStatistics stats=read(META,this::stable);

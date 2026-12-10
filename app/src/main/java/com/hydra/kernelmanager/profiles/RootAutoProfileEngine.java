@@ -25,7 +25,8 @@ final class RootAutoProfileEngine {
     private String lastStatus;
     private static final int MAX_STALE_RETRIES=2;
     private int staleRetries;
-    private TuningProfile pausedTarget,retryTarget;
+    private TuningProfile pausedTarget,retryTarget,pendingProfile;
+    private final PendingCpuVerification pendingCpu=new PendingCpuVerification();
     private final Runnable pumpLater=()->pump();
     private final Runnable retryLater=()->{retryTarget=null;inFlight=false;pump();};
     RootAutoProfileEngine(Consumer<String> status){this.status=status;}
@@ -35,7 +36,7 @@ final class RootAutoProfileEngine {
         requested=config;
         pausedTarget=null;staleRetries=0;
         if(plan!=null)desired=plan.fallback;
-        cancelPendingRetry();
+        cancelPendingRetry();clearPendingCpu();
         pump();
     }
     void foreground(String pkg){
@@ -57,10 +58,17 @@ final class RootAutoProfileEngine {
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
-    void stop(){stopping=true;pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;cancelPendingRetry();pump();}
+    void stop(){stopping=true;pausedTarget=null;staleRetries=0;if(plan!=null)desired=plan.fallback;cancelPendingRetry();clearPendingCpu();pump();}
+    private void clearPendingCpu(){pendingProfile=null;pendingCpu.reset();}
+    private void waitForPendingCpu(TuningProfile target,long delay){
+        retryTarget=target;inFlight=true;
+        report("VERIFYING "+target.name+" · Waiting for effective CPU limits");
+        Log.i("HydraRootProfiles","Read-only CPU verification in "+delay+" ms");
+        main.postDelayed(retryLater,delay);
+    }
     private void cancelPendingRetry(){
         if(retryTarget==null)return;
-        main.removeCallbacks(retryLater);retryTarget=null;inFlight=false;staleRetries=0;
+        main.removeCallbacks(retryLater);retryTarget=null;inFlight=false;staleRetries=0;clearPendingCpu();
     }
     private void scheduleRetry(TuningProfile target,long delay,String reason){
         staleRetries++;retryTarget=target;inFlight=true;
@@ -80,7 +88,7 @@ final class RootAutoProfileEngine {
     private void report(String s){if(s.equals(lastStatus))return;lastStatus=s;Log.i("HydraRootProfiles",s);status.accept(s); }
     private void fail(String why){failure=why;pump();}
     private void pause(TuningProfile target,String why){
-        inFlight=false;applied=null;
+        inFlight=false;applied=null;clearPendingCpu();
         if(stopping){fail("Could not restore Normal: "+why);return;}
         pausedTarget=target;staleRetries=0;
         report("PAUSED "+target.name+" · "+why);
@@ -149,6 +157,24 @@ final class RootAutoProfileEngine {
     private void preflight(TuningProfile target,HardwareSnapshot snapshot){
         if(failure!=null || !AutoProfilePlan.sameValues(target,desired)){inFlight=false;pump();return;}
         if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
+        if(!AutoProfilePlan.sameValues(pendingProfile,target))clearPendingCpu();
+        if(pendingCpu.waiting()){
+            for(String key:new ArrayList<>(pendingCpu.keys())){
+                String actual=RootController.batchValue(snapshot,key);
+                if(!TuningProfile.valid(key,actual)){
+                    inFlight=false;fail("Pending CPU read-back unavailable");return;
+                }
+                pendingCpu.observed(key,actual);
+            }
+            if(pendingCpu.waiting()){
+                long delay=pendingCpu.nextDelay();
+                if(delay>=0){waitForPendingCpu(target,delay);return;}
+                if(!pendingCpu.allowRewrite()){
+                    pause(target,"CPU limit remains constrained after read-only verification");return;
+                }
+                Log.i("HydraRootProfiles","CPU settle budget exhausted; one fresh validated replan");
+            }else Log.i("HydraRootProfiles","Pending CPU limits now verified by live preflight");
+        }
         for(Map.Entry<String,String> e:target.values.entrySet()){
             String key=e.getKey();
             if((key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq"))
@@ -183,6 +209,17 @@ final class RootAutoProfileEngine {
                 // last verified profile still represents the kernel after a partial batch.
                 applied=null;
                 boolean readable=failed!=null && failed.connected && failed.snapshot!=null;
+                Map<String,String> pending=root.automaticPendingCpuTargets();
+                if(readable && !pending.isEmpty()){
+                    if(!AutoProfilePlan.sameValues(target,desired)){
+                        clearPendingCpu();staleRetries=0;inFlight=false;pump();return;
+                    }
+                    if(!AutoProfilePlan.sameValues(pendingProfile,target)){
+                        clearPendingCpu();pendingProfile=target;
+                    }
+                    pendingCpu.accept(pending);
+                    waitForPendingCpu(target,pendingCpu.nextDelay());return;
+                }
                 if(readable && (root.wasAutomaticSuperseded() || root.canRetryAutomaticCpuStale()
                         || root.hasAutomaticCpuUnchangedConflict() || root.hasAutomaticCpuDrift())
                         && !AutoProfilePlan.sameValues(target,desired)){
@@ -225,7 +262,7 @@ final class RootAutoProfileEngine {
                 }
                 fail("Profile verification failed; current values retained");return;
             }
-            staleRetries=0;applied=target;
+            staleRetries=0;clearPendingCpu();applied=target;
             if(AutoProfilePlan.sameValues(target,desired))report("ACTIVE "+target.name);
             pump();
         })){inFlight=false;fail("Verification rejected");}

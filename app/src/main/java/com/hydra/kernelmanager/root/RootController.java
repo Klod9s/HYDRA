@@ -149,6 +149,7 @@ public final class RootController extends ViewModel {
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
         automaticBatchCurrent=stillCurrent;
+        pendingCpuTargets.clear();automaticPendingVerification=false;automaticCpuPendingStep=false;
         automaticSuperseded=false;
         automaticCpuUnchangedConflict=false;
         automaticCpuStale=false;
@@ -167,6 +168,13 @@ public final class RootController extends ViewModel {
     private volatile java.util.function.BooleanSupplier automaticBatchCurrent=()->true;
     private volatile boolean automaticSuperseded;
     private volatile boolean automaticCpuUnchangedConflict;
+    private volatile boolean automaticCpuPendingStep;
+    private boolean automaticPendingVerification;
+    private final java.util.Map<String,String> pendingCpuTargets=new java.util.LinkedHashMap<>();
+    /** Main-thread batch result; never represents a verified application. */
+    public java.util.Map<String,String> automaticPendingCpuTargets(){
+        return automaticPendingVerification?new java.util.LinkedHashMap<>(pendingCpuTargets):java.util.Collections.emptyMap();
+    }
     public boolean wasAutomaticSuperseded(){return automaticSuperseded;}
     public boolean hasAutomaticCpuUnchangedConflict(){return automaticCpuUnchangedConflict;}
     private volatile boolean automaticCpuStale;
@@ -182,14 +190,27 @@ public final class RootController extends ViewModel {
             batchLog.append("Foreground changed; cancel remaining batch steps.\n");
             finishBatch(current,false);return;
         }
+        // A dependent CPU operation must wait until the pending effective limit
+        // is observed. Independent operations retain their normal typed validation.
+        while(automaticMode && batchIndex<batchItems.size() &&
+                PendingCpuBatch.defer(batchItems.get(batchIndex).key,pendingCpuTargets.keySet())){
+            batchLog.append("Deferred dependent setting: ").append(batchItems.get(batchIndex).key).append('\n');
+            batchIndex++;
+        }
         if (batchIndex>=batchItems.size()) {
+            if(automaticMode && !pendingCpuTargets.isEmpty()){
+                automaticPendingVerification=true;
+                batchLog.append("Accepted CPU writes awaiting effective read-back; profile not yet verified.\n");
+                finishBatch(current,false);return;
+            }
             // One item already passed its transaction read-back and targeted refresh.
             if (batchItems.size()==1) finishBatch(current,true);
             else verifyCompletedBatch(current);
             return;
         }
         BatchItem item=batchItems.get(batchIndex);
-        automaticCpuUnchanged=false;
+        automaticCpuUnchanged=false;automaticCpuPendingStep=false;
+        automaticCpuUnchangedConflict=false;automaticCpuStale=false;
         boolean accepted=false;
         stepState=current;
         dispatching=true;
@@ -212,6 +233,12 @@ public final class RootController extends ViewModel {
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
                 && !detail.contains("Another policy changed") && !detail.contains("no longer present")
                 && !detail.contains("became unavailable");
+        if(automaticMode && automaticCpuPendingStep && completed.connected && completed.snapshot!=null){
+            pendingCpuTargets.put(item.key,item.requested);
+            batchLog.append("CPU write accepted; pending live verification. Continuing independent settings.\n");
+            android.util.Log.i("HydraPerf","Pending CPU read-back: "+item.key+" → "+item.requested);
+            batchIndex++;dispatchBatch(completed);return;
+        }
         if (!success) {
             batchLog.append("Batch verification failed or refresh did not match the requested value.\n");
             // Only a previously verified CPU write followed by valid observed drift
@@ -387,8 +414,8 @@ public final class RootController extends ViewModel {
 
     private void finishBatch(State current,boolean success) {
         int count=batchItems.size();
-        String detail="Batch / "+(success?"APPLIED":"STOPPED")+" — "+batchApplied+"/"+count
-                +" settings verified individually. "+(success?"Verified read-back passed.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
+        String detail="Batch / "+(success?"APPLIED":automaticPendingVerification?"PENDING":"STOPPED")+" — "+batchApplied+"/"+count
+                +" settings verified individually. "+(success?"Verified read-back passed.":automaticPendingVerification?"Waiting for effective CPU limits; dependent settings deferred.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
                 +"\n\n"+batchLog;
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";
@@ -663,7 +690,7 @@ public final class RootController extends ViewModel {
                 CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false,automatic,stillCurrent);
                 if(automatic && result.status==CpuLimitTransaction.Status.UNCHANGED) automaticCpuUnchanged=true;
                 if(automatic && result.retryableBeforeWrite) automaticCpuStale=true;
-                if(automatic && result.knownUnchangedAfterWrite) automaticCpuUnchangedConflict=true;
+                if(automatic && result.knownUnchangedAfterWrite && !result.acceptedPending) automaticCpuUnchangedConflict=true;
                 restoreHistory.record(policy, field, result.status, Long.toString(result.original),
                         Long.toString(result.requested), Long.toString(result.observed));
                 String detail = prefix + result.status + " — " + result.detail;
@@ -689,6 +716,22 @@ public final class RootController extends ViewModel {
                                     !Long.toString(requested).equals(after))
                                 detail += "\nFrequency limit changed again after verification: " + after + " kHz.";
                         }
+                    }
+                }
+                if(automatic && result.acceptedPending){
+                    String base=GovernorTunableTransaction.ROOT+"policy"+policy;
+                    String target=base+"/"+limit.node;
+                    String companion=base+"/"+(limit==CpuLimitTransaction.Limit.MIN?"scaling_max_freq":"scaling_min_freq");
+                    String observed=batchValue(snapshot,target),other=batchValue(snapshot,companion);
+                    boolean stable=connected && snapshot!=null && Long.toString(result.pendingCompanion).equals(other)
+                            && (Long.toString(result.original).equals(observed)||Long.toString(requested).equals(observed));
+                    if(stable){
+                        automaticCpuPendingStep=true;
+                        restoreHistory.invalidate(policy,field);
+                        detail+="\nAccepted CPU write; pending effective verification.";
+                    }else{
+                        snapshot=null;
+                        detail+="\nPending CPU write could not be reconciled safely; scan required.";
                     }
                 }
                 if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {

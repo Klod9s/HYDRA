@@ -179,4 +179,19 @@ public class CpuLimitTransactionTest {
         Fake lost=new Fake();lost.loseReply=true;
         assertFalse(lost.max(2054400,2169600,false).knownUnchangedAfterWrite);
     }
+
+    @Test public void onlyAcceptedAutomaticUnchangedWriteIsPending(){
+        Fake io=new Fake(){
+            @Override public boolean write(String path,long value){writes++;return true;}
+        };
+        CpuLimitTransaction.Result automatic=CpuLimitTransaction.run(io,7,MIN,633600,787200,false,true).withTrace(" trace");
+        assertEquals(REJECTED,automatic.status);
+        assertTrue(automatic.acceptedPending);
+        assertEquals(2054400L,automatic.pendingCompanion);
+        assertFalse(io.max(2054400,2169600,false).acceptedPending);
+        Fake rejected=new Fake();rejected.reject=true;
+        assertFalse(CpuLimitTransaction.run(rejected,7,MIN,633600,787200,false,true).acceptedPending);
+        Fake lost=new Fake();lost.loseReply=true;
+        assertFalse(CpuLimitTransaction.run(lost,7,MIN,633600,787200,false,true).acceptedPending);
+    }
 }

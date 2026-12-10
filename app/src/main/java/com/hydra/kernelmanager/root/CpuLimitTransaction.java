@@ -17,15 +17,17 @@ public final class CpuLimitTransaction {
         public final Status status;
         public final String detail;
         public final long original, requested, observed;
-        public final boolean retryableBeforeWrite,knownUnchangedAfterWrite;
+        public final boolean retryableBeforeWrite,knownUnchangedAfterWrite,acceptedPending;
+        public final long pendingCompanion;
         Result(Status status, String detail, long original, long requested, long observed) {
-            this(status,detail,original,requested,observed,false,false);
+            this(status,detail,original,requested,observed,false,false,false,-1);
         }
-        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite,knownUnchangedAfterWrite); }
-        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite,boolean knownUnchangedAfterWrite) {
+        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite,knownUnchangedAfterWrite,acceptedPending,pendingCompanion); }
+        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite,boolean knownUnchangedAfterWrite,boolean acceptedPending,long pendingCompanion) {
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed;
             this.retryableBeforeWrite=retryableBeforeWrite;this.knownUnchangedAfterWrite=knownUnchangedAfterWrite;
+            this.acceptedPending=acceptedPending;this.pendingCompanion=pendingCompanion;
         }
     }
     interface Io extends KernelReadIo {
@@ -96,7 +98,8 @@ public final class CpuLimitTransaction {
             if (actual == original)
                 return new Result(Status.REJECTED, written
                         ? "Kernel accepted the write, but effective read-back stayed at the original value."
-                        : "Shell rejected the write; original value still verified.", original, requested, actual,false,true);
+                        : "Shell rejected the write; original value still verified.", original, requested, actual,false,true,
+                        automatic && written,automatic && written?otherOriginal:-1);
 
             // A rejected shell write followed by a different value may be an external
             // writer. We have no evidence that our command caused that change.
@@ -135,7 +138,7 @@ public final class CpuLimitTransaction {
     }
 
     private static Result stale(String detail,long original,long requested,long observed) {
-        return new Result(Status.REJECTED,detail,original,requested,observed,true,false);
+        return new Result(Status.REJECTED,detail,original,requested,observed,true,false,false,-1);
     }
 
     private static Result result(Status status, String detail, long original, long requested, long observed) {

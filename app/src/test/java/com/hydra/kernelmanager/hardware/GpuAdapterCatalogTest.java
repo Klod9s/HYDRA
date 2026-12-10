@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.hardware;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+import static com.hydra.kernelmanager.hardware.GpuAdapterCatalog.*;
+
+public class GpuAdapterCatalogTest {
+    private static final String MALI="/sys/class/devfreq/13000000.mali";
+    private static final String MALI_REAL="/sys/devices/platform/13000000.mali/devfreq/13000000.mali";
+    private static final String KGSL_REAL="/sys/devices/platform/soc/kgsl-3d0/devfreq/kgsl-3d0";
+    private static final String TABLE="264000000 400000000 800000000";
+    private String row(String path,String key,String value){return "GPU\t"+path+"\t"+key+"\t"+value+"\n";}
+    private String device(String path,String real,String driver,String min,String max,String table){
+        return row(path,"interface","devfreq")+row(path,"canonical_path",real)+row(path,"driver",driver)
+                +row(path,"min_freq",min)+row(path,"max_freq",max)+row(path,"available_frequencies",table)
+                +row(path,"min_freq_writable","yes")+row(path,"max_freq_writable","yes");
+    }
+    private String valid(String path,String real,String driver){
+        return device(path,real,driver,"264000000","800000000",TABLE);
+    }
+    private GpuAdapterCatalog catalog(String raw){return inspect(HardwareSnapshot.parse(raw));}
+    @Test public void legacyKgslStillRecognizedWithoutNewMetadata(){
+        GpuAdapterCatalog c=catalog(valid(KGSL,"Unavailable","Unavailable"));
+        assertEquals(State.CANDIDATE,c.state);
+        assertEquals(Adapter.KGSL,c.preferred.adapter);
+        assertEquals(KGSL,c.preferred.path);
+        assertEquals(800,c.preferred.toMhz(c.preferred.max),1e-9);
+    }
+    @Test public void standardMaliAndXclipseCandidatesRequireDriverEvidence(){
+        GpuAdapterCatalog mali=catalog(valid(MALI,MALI_REAL,"mali"));
+        assertEquals(State.CANDIDATE,mali.state);
+        assertEquals(Adapter.STANDARD_DEVFREQ,mali.preferred.adapter);
+        assertEquals(Unit.HZ,mali.preferred.unit);
+        assertEquals(3,mali.preferred.steps.size());
+        GpuAdapterCatalog xclipse=catalog(valid("/sys/class/devfreq/1c500000.gpu",
+                "/sys/devices/platform/1c500000.gpu/devfreq/1c500000.gpu","sgpu"));
+        assertEquals(State.CANDIDATE,xclipse.state);
+        assertEquals(State.INCOMPLETE,catalog(valid(MALI,MALI_REAL,"Unavailable")).state);
+        assertEquals(State.INCOMPLETE,catalog(valid(MALI,MALI_REAL,"unknown")).state);
+    }
+    @Test public void unrelatedDomainsDoNotBecomeGpuTargets(){
+        String bus=valid("/sys/class/devfreq/gpu-bus","/sys/devices/platform/gpu-bus/devfreq/gpu-bus","mali");
+        String memory=valid("/sys/class/devfreq/ddr","/sys/devices/platform/ddr/devfreq/ddr","ddr");
+        assertEquals(State.UNAVAILABLE,catalog(bus+memory).state);
+        GpuAdapterCatalog c=catalog(valid(MALI,MALI_REAL,"mali")+bus+memory);
+        assertEquals(State.CANDIDATE,c.state);
+        assertEquals(MALI,c.preferred.path);
+        assertEquals(3,c.candidates.size());
+    }
+    @Test public void canonicalAliasesDeduplicateAndPreferExistingKgslKey(){
+        String alias="/sys/class/devfreq/kgsl-3d0";
+        GpuAdapterCatalog c=catalog(valid(alias,KGSL_REAL,"kgsl")+valid(KGSL,KGSL_REAL,"kgsl"));
+        assertEquals(State.CANDIDATE,c.state);
+        assertEquals(KGSL,c.preferred.path);
+        String maliAlias="/sys/class/devfreq/mali0";
+        assertEquals(State.CANDIDATE,catalog(valid(MALI,MALI_REAL,"mali")+valid(maliAlias,MALI_REAL,"mali")).state);
+        assertEquals(State.AMBIGUOUS,catalog(valid(MALI,MALI_REAL,"mali")
+                +device(maliAlias,MALI_REAL,"mali","264000000","400000000",TABLE)).state);
+    }
+    @Test public void separateGpuDomainsAreAmbiguous(){
+        GpuAdapterCatalog c=catalog(valid(MALI,MALI_REAL,"mali")+valid(KGSL,KGSL_REAL,"kgsl"));
+        assertEquals(State.AMBIGUOUS,c.state);
+        assertNull(c.preferred);
+        assertEquals(State.INCOMPLETE,catalog(valid(KGSL,KGSL_REAL,"kgsl")+valid(MALI,"Unavailable","mali")).state);
+    }
+    @Test public void malformedPathsDoNotQualify(){
+        for(String path:new String[]{"/sys/class/devfreq/../gpu","/sys/class/devfreq/gpu;echo",
+                "/sys/class/devfreq/gpu/extra","/tmp/gpu"}){
+            assertNull(catalog(valid(path,MALI_REAL,"mali")).preferred);
+        }
+        assertNull(catalog(valid(MALI,"/sys/devices/platform/../mali/devfreq/mali","mali")).preferred);
+        assertNull(catalog(valid(MALI,"/tmp/mali","mali")).preferred);
+    }
+    @Test public void malformedMissingOrUnconfirmedFrequencyUnitsAreWithheld(){
+        for(String table:new String[]{"Unavailable","264000 400000 800000","264000000 garbage 800000000",
+                "264000000 800000000 10000000001","400000000 800000000"}){
+            GpuAdapterCatalog c=catalog(device(MALI,MALI_REAL,"mali","264000000","800000000",table));
+            assertEquals(State.INCOMPLETE,c.state);assertNull(c.preferred);
+            assertTrue(Double.isNaN(c.candidates.get(0).toMhz(800000000)));
+        }
+        assertNull(catalog(device(MALI,MALI_REAL,"mali","0","800000000",TABLE)).preferred);
+        assertNull(catalog(device(MALI,MALI_REAL,"mali","800000000","264000000",TABLE)).preferred);
+        assertNull(catalog(valid("/sys/class/devfreq/pvr","/sys/devices/platform/dfrgx/devfreq/pvr","pvr")).preferred);
+    }
+    @Test public void missingPageAndReadOnlyCapabilitiesAreExplicit(){
+        assertEquals(State.UNAVAILABLE,inspect(HardwareSnapshot.empty()).state);
+        GpuAdapterCatalog c=catalog(valid(MALI,MALI_REAL,"mali").replace("writable\tyes","writable\tno"));
+        assertEquals(State.CANDIDATE,c.state);
+        assertFalse(c.preferred.minWritable);
+        assertFalse(c.preferred.maxWritable);
+    }
+}

@@ -106,9 +106,9 @@ public final class GpuAdapterCatalog {
                 adapter=Adapter.UNKNOWN;reason="No GPU identity evidence";
             }else if(canonical.isEmpty()||!gpuName(leaf(canonical))||!gpuDriver(driver)){
                 reason="GPU driver or canonical endpoint identity is unconfirmed";
-            }else if(driver.equals("kgsl")||driver.equals("kgsl-3d0")||driver.equals("adreno")){
+            }else if(driver.equals("kgsl")||driver.equals("kgsl-3d")||driver.equals("kgsl-3d0")||driver.equals("adreno")){
                 // Never classify KGSL as generic, even when class/devfreq exposes an alias.
-                if(canonical.contains("/kgsl-3d0/"))adapter=Adapter.KGSL;
+                if(kgslEndpoint(canonical))adapter=Adapter.KGSL;
                 else reason="Unrecognized KGSL alias";
             }else if(canonical.toLowerCase(Locale.ROOT).contains("/dfrgx/")){
                 reason="Legacy PowerVR units require a separate adapter";
@@ -128,7 +128,7 @@ public final class GpuAdapterCatalog {
     }
     private static boolean safeSegment(String s){
         return s!=null&&s.length()>0&&s.length()<=128&&!s.equals(".")&&!s.equals("..")
-                &&s.matches("[A-Za-z0-9_.:@+-]+");
+                &&s.matches("[A-Za-z0-9_.,:@+-]+");
     }
     private static boolean safeCanonical(String s){
         if(s==null||s.length()>1024||!s.startsWith("/sys/devices/"))return false;
@@ -142,11 +142,16 @@ public final class GpuAdapterCatalog {
     }
     private static boolean gpuName(String s){
         return s!=null&&!nonGpu(s)&&s.toLowerCase(Locale.ROOT)
-                .matches("(?:[a-z0-9]+[.:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0|sgpu|amdgpu|panfrost|panthor)[0-9]*");
+                .matches("(?:[a-z0-9]+[.,:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0|sgpu|amdgpu|panfrost|panthor)[0-9]*");
+    }
+    private static boolean kgslEndpoint(String canonical){
+        if(canonical.isEmpty())return false;
+        String parent=canonical.substring(0,canonical.lastIndexOf("/devfreq/"));
+        return leaf(parent).matches("(?:[A-Za-z0-9_.,:@+-]+[.,_-])?kgsl-3d0");
     }
     private static boolean gpuDriver(String s){
         return Arrays.asList("mali","mali_kbase","mali-kbase","kbase","panfrost","panthor",
-                "amdgpu","exynos-amdgpu","sgpu","pvrsrvkm","pvr","powervr","kgsl","kgsl-3d0","adreno").contains(s);
+                "amdgpu","exynos-amdgpu","sgpu","pvrsrvkm","pvr","powervr","kgsl","kgsl-3d","kgsl-3d0","adreno").contains(s);
     }
     private static long number(String s){
         try{return s!=null&&s.matches("0|[1-9][0-9]{0,10}")?Long.parseLong(s):-1;}

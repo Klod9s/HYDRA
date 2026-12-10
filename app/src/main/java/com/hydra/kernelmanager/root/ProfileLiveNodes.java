@@ -76,6 +76,33 @@ final class ProfileLiveNodes {
                 !add(out,snapshot.scheduling,path,node))return null;
         return out;
     }
+    // A WALT attribute may be shared across policy directories.
+    static Set<String> afterGovernorWrite(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting){
+        if(snapshot==null || setting==null || !snapshot.loaded(HardwareSnapshot.Page.GOVERNOR))return null;
+        Set<String> out=governor(snapshot,path,setting.node);
+        if(out==null)return null;
+        for(HardwareSnapshot.Device peer:snapshot.scheduling){
+            if(path.equals(peer.path) || !GovernorTunableTransaction.supported(peer.path)
+                    || !peer.fields.containsKey(setting.node))continue;
+            Set<String> nodes=governor(snapshot,peer.path,setting.node);
+            if(nodes==null)return null;
+            out.addAll(nodes);
+        }
+        return out;
+    }
+    static boolean governorWriteStillValid(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,String requested){
+        HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+        return d!=null && requested.equals(d.value(setting.node))
+                && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested);
+    }
+    static boolean clampWriteStillValid(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,String requested,String companion){
+        HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+        UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
+                ?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
+        return d!=null && requested.equals(UclampTransaction.normalize(setting,d.value(setting.node)))
+                && companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
+                && UclampTransaction.compatible(d.value(UclampTransaction.Setting.MIN.node),d.value(UclampTransaction.Setting.MAX.node));
+    }
     private static Set<String> storage(HardwareSnapshot snapshot,String path,String node){
         if(!SystemTuningTransaction.supportedQueue(path) ||
                 !("scheduler".equals(node)||"read_ahead_kb".equals(node)))return null;

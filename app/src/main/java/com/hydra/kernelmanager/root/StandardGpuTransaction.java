@@ -39,7 +39,7 @@ public final class StandardGpuTransaction {
         Live(GpuAdapterCatalog.Candidate candidate,HardwareSnapshot.Device device){
             this.candidate=candidate;this.device=device;
             governor=device.value("governor");
-            governors=CpuGovernorTransaction.available(device.value("available_governors"));
+            governors=governorNames(device.value("available_governors"));
         }
         String value(Field field){
             return field==Field.MIN?Long.toString(candidate.min):
@@ -56,6 +56,7 @@ public final class StandardGpuTransaction {
                     &&new HashSet<>(governors).equals(new HashSet<>(other.governors));
         }
         List<String> choices(Field field){
+            if(!governors.contains(governor))return Collections.emptyList();
             if(field==Field.GOVERNOR){
                 return "yes".equals(device.value("governor_writable"))&&governors.contains(governor)?
                         governors:Collections.emptyList();
@@ -71,6 +72,14 @@ public final class StandardGpuTransaction {
             // No zero/unlimited or non-table bounds in this initial contract.
             return out.contains(value(field))?out:Collections.emptyList();
         }
+    }
+    private static List<String> governorNames(String raw){
+        if(raw==null||raw.length()>4096||"Unavailable".equals(raw))return Collections.emptyList();
+        String[] tokens=raw.trim().split("\\s+");
+        if(tokens.length>128)return Collections.emptyList();
+        for(String name:tokens)if(!CpuGovernorTransaction.validName(name)||"Unavailable".equals(name))
+            return Collections.emptyList();
+        return CpuGovernorTransaction.available(raw);
     }
     private static Live inspect(HardwareSnapshot snapshot){
         GpuAdapterCatalog catalog=GpuAdapterCatalog.inspect(snapshot);
@@ -90,7 +99,7 @@ public final class StandardGpuTransaction {
     /** Fixed typed command; caller still needs fresh validation and read-back. */
     static String guardedWriteCommand(HardwareSnapshot snapshot,Field field,String path,String requested){
         Live live=inspect(snapshot);
-        if(live==null||field==null||!live.choices(field).contains(requested)
+        if(live==null||field==null||requested==null||path==null||!live.choices(field).contains(requested)
                 ||!path.equals(live.candidate.canonicalPath+"/"+field.node))
             throw new IllegalArgumentException("Invalid standard GPU write target");
         String alias=live.candidate.path,real=live.candidate.canonicalPath;
@@ -106,6 +115,19 @@ public final class StandardGpuTransaction {
     public static String current(HardwareSnapshot snapshot,Field field){
         Live live=inspect(snapshot);
         return live==null||field==null?null:live.value(field);
+    }
+    /** Compare the final refreshed GPU to the exact identity and companion state of the edit. */
+    static boolean confirms(HardwareSnapshot expected,HardwareSnapshot after,Field field,String requested){
+        Live first=inspect(expected),last=inspect(after);
+        return first!=null&&field!=null&&requested!=null&&first.sameIdentity(last)
+                &&requested.equals(last.value(field))&&companionsMatch(first,last,field);
+    }
+    private static boolean companionsMatch(Live first,Live last,Field field){
+        return first.candidate.steps.equals(last.candidate.steps)
+                &&new HashSet<>(first.governors).equals(new HashSet<>(last.governors))
+                &&(field==Field.MIN||first.candidate.min==last.candidate.min)
+                &&(field==Field.MAX||first.candidate.max==last.candidate.max)
+                &&(field==Field.GOVERNOR||first.governor.equals(last.governor));
     }
     static Result run(Io io,HardwareSnapshot expectedSnapshot,Field field,String requested,boolean dryRun){
         Live expected=inspect(expectedSnapshot);
@@ -133,12 +155,7 @@ public final class StandardGpuTransaction {
             if(!checked.sameIdentity(after))
                 return result(CpuLimitTransaction.Status.UNCERTAIN,"GPU identity or effective bounds unavailable after write.",original,requested,null);
             String observed=after.value(field);
-            boolean companions=checked.candidate.steps.equals(after.candidate.steps)
-                    &&new HashSet<>(checked.governors).equals(new HashSet<>(after.governors))
-                    &&(field==Field.MIN||checked.candidate.min==after.candidate.min)
-                    &&(field==Field.MAX||checked.candidate.max==after.candidate.max)
-                    &&(field==Field.GOVERNOR||checked.governor.equals(after.governor));
-            if(!companions)return result(CpuLimitTransaction.Status.UNCERTAIN,
+            if(!companionsMatch(checked,after,field))return result(CpuLimitTransaction.Status.UNCERTAIN,
                     "Companion settings changed. No automatic rollback; rescan.",original,requested,observed);
             if(written&&requested.equals(observed))return result(CpuLimitTransaction.Status.APPLIED,
                     "Requested value observed; effective read-back does not prove ownership of the kernel request.",original,requested,observed);

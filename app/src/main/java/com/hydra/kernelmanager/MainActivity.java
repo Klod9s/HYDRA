@@ -90,7 +90,7 @@ public final class MainActivity extends AppCompatActivity {
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
     private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
     private MaterialButton groupsButton;
-    private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab;
+    private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab,exitProfileFab;
     private LinearLayout floatingActions;
     private RootController.State previousState;
     private int renderGeneration;
@@ -313,6 +313,18 @@ public final class MainActivity extends AppCompatActivity {
         android.widget.FrameLayout.LayoutParams floatParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
         floatParams.setMargins(dp(8),0,dp(16),dp(12));
         workspace.addView(floatingActions,floatParams);
+        exitProfileFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
+        exitProfileFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
+        exitProfileFab.setImageResource(R.drawable.ic_cancel_rename);
+        exitProfileFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
+        exitProfileFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        exitProfileFab.setContentDescription("Exit profile editor");
+        exitProfileFab.setTooltipText("Exit profile editor");
+        exitProfileFab.setVisibility(View.GONE);
+        exitProfileFab.setOnClickListener(v->confirmExitProfileEditorButton());
+        android.widget.FrameLayout.LayoutParams exitParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
+        exitParams.setMargins(dp(16),0,dp(8),dp(12));
+        workspace.addView(exitProfileFab,exitParams);
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1f));
 
         addChromeDivider(root);
@@ -647,6 +659,9 @@ public final class MainActivity extends AppCompatActivity {
         boolean editing=editingProfile!=null;
         int restores=ready && !editing?rootController.restoreCandidates(state.snapshot).size():0;
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
+        exitProfileFab.setVisibility(hardware&&editing?View.VISIBLE:View.GONE);
+        exitProfileFab.setEnabled(state==null||!state.busy);
+        exitProfileFab.setAlpha(exitProfileFab.isEnabled()?1f:.52f);
         applyFab.setVisibility(!editing && pending.isEmpty()?View.GONE:View.VISIBLE);
         restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
         content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
@@ -2854,10 +2869,6 @@ public final class MainActivity extends AppCompatActivity {
                 if(enabled) startAutomaticProfiles();
                 else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}
             });
-            int delay=AutoProfileSettings.effectiveSeconds(this);
-            choice(body,"Normal restoration  •  "+(delay==0?"Immediate":delay+" s"),false,()->{
-                holder[0].dismiss();showRestorationSettings();
-            });
             ProfilePriority priority=AutoProfileSettings.priority(this,saved);
             choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
                 holder[0].dismiss();showPrioritySettings();
@@ -2907,7 +2918,7 @@ public final class MainActivity extends AppCompatActivity {
                     new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
             toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
             body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
-            body.addView(label("Highest priority at the top. Drag or tap the chevrons to reorder. Lower ranks wait for the Normal restoration delay.",13,R.color.hydra_muted,false));
+            body.addView(label("Highest priority at the top. Drag or tap the chevrons to reorder.",13,R.color.hydra_muted,false));
             androidx.recyclerview.widget.RecyclerView list=new androidx.recyclerview.widget.RecyclerView(this);
             list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
             final androidx.recyclerview.widget.ItemTouchHelper[] dragHandle=new androidx.recyclerview.widget.ItemTouchHelper[1];
@@ -2972,58 +2983,53 @@ public final class MainActivity extends AppCompatActivity {
             drag.attachToRecyclerView(list);
             body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(Math.min(dp(320),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,order.size())*60))));
             body.addView(label("Normal  ·  Always lowest",14,R.color.hydra_muted,true));
-            body.addView(label("If the restoration delay is disabled, all switches are immediate.",12,R.color.hydra_muted,false));
+            addChromeDivider(body);
+            androidx.appcompat.widget.SwitchCompat delayToggle=new androidx.appcompat.widget.SwitchCompat(this);
+            delayToggle.setText("Delay profile activation");
+            delayToggle.setChecked(AutoProfileSettings.enabled(this));
+            delayToggle.setTextColor(color(R.color.hydra_on_surface));
+            delayToggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            delayToggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+            body.addView(delayToggle,new LinearLayout.LayoutParams(-1,dp(48)));
+            LinearLayout delayDetails=vertical();
+            delayDetails.addView(label("Lower-priority profiles (including Normal) wait before activation. Higher-priority profiles activate immediately.",12,R.color.hydra_muted,false));
+            TextView delayValue=label("Delay · "+AutoProfileSettings.seconds(this)+" s",14,R.color.hydra_on_surface,true);
+            delayValue.setPadding(0,dp(8),0,0);delayDetails.addView(delayValue);
+            androidx.appcompat.widget.AppCompatSeekBar delaySlider=new androidx.appcompat.widget.AppCompatSeekBar(this);
+            delaySlider.setMax(AutoProfileSettings.MAX_SECONDS-1);
+            delaySlider.setProgress(AutoProfileSettings.seconds(this)-1);
+            delaySlider.setProgressTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
+            delaySlider.setThumbTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
+            delaySlider.setContentDescription("Profile activation delay in seconds");
+            delayDetails.addView(delaySlider,new LinearLayout.LayoutParams(-1,dp(40)));
+            body.addView(delayDetails);
+            Runnable delayVisibility=()->{
+                delayToggle.setVisibility(toggle.isChecked()?View.VISIBLE:View.GONE);
+                delayDetails.setVisibility(toggle.isChecked()&&delayToggle.isChecked()?View.VISIBLE:View.GONE);
+            };
+            toggle.setOnCheckedChangeListener((v,enabled)->delayVisibility.run());
+            delayToggle.setOnCheckedChangeListener((v,enabled)->delayVisibility.run());
+            delaySlider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+                @Override public void onProgressChanged(android.widget.SeekBar bar,int progress,boolean fromUser){
+                    delayValue.setText("Delay · "+(progress+1)+" s");
+                }
+                @Override public void onStartTrackingTouch(android.widget.SeekBar bar){}
+                @Override public void onStopTrackingTouch(android.widget.SeekBar bar){}
+            });
+            delayVisibility.run();
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Profile priority").setView(body)
                     .setNegativeButton("Cancel",(d,w)->showAppProfiles()).setPositiveButton("Apply",(d,w)->{
                         try{
                             List<String> fresh=ProfilePriority.normalize(order,profiles().list());
-                            if(!AutoProfileSettings.savePriority(this,toggle.isChecked(),fresh))
+                            if(!AutoProfileSettings.savePriorityAndDelay(this,toggle.isChecked(),fresh,
+                                    delayToggle.isChecked(),delaySlider.getProgress()+1))
                                 Toast.makeText(this,"Could not save priority",Toast.LENGTH_LONG).show();
                             showAppProfiles();
                         }catch(RuntimeException ex){profileError(ex);}
                     }).create();
             dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
         }catch(RuntimeException ex){profileError(ex);}
-    }
-
-    private void showRestorationSettings(){
-        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        row.addView(label("Delayed restoration",15,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
-        androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
-        toggle.setChecked(AutoProfileSettings.enabled(this));
-        toggle.setContentDescription("Delayed restoration");
-        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
-                new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
-        toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
-        row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));body.addView(row,new LinearLayout.LayoutParams(-1,dp(48)));
-        body.addView(label("Retain the current profile briefly when leaving an assigned app.",13,R.color.hydra_muted,false));
-        TextView value=label("Restoration delay  •  "+AutoProfileSettings.seconds(this)+" s",15,R.color.hydra_on_surface,true);
-        value.setPadding(0,dp(12),0,0);body.addView(value);
-        androidx.appcompat.widget.AppCompatSeekBar slider=new androidx.appcompat.widget.AppCompatSeekBar(this);
-        slider.setMax(AutoProfileSettings.MAX_SECONDS-1);
-        slider.setProgress(AutoProfileSettings.seconds(this)-1);
-        slider.setProgressTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
-        slider.setThumbTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
-        slider.setContentDescription("Restoration delay in seconds");
-        slider.setEnabled(toggle.isChecked());body.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
-        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
-            @Override public void onProgressChanged(android.widget.SeekBar bar,int progress,boolean fromUser){
-                value.setText("Restoration delay  •  "+(progress+1)+" s");
-            }
-            @Override public void onStartTrackingTouch(android.widget.SeekBar bar){}
-            @Override public void onStopTrackingTouch(android.widget.SeekBar bar){}
-        });
-        toggle.setOnCheckedChangeListener((v,enabled)->slider.setEnabled(enabled));
-        body.addView(label("Assigned apps switch immediately. Screen-off and stopping automatic profiles bypass the delay.",13,R.color.hydra_muted,false));
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Normal restoration")
-                .setView(body).setNegativeButton("Cancel",(d,w)->showAppProfiles())
-                .setPositiveButton("Apply",(d,w)->{
-                    if(!AutoProfileSettings.save(this,toggle.isChecked(),slider.getProgress()+1))
-                        Toast.makeText(this,"Could not save restoration settings",Toast.LENGTH_LONG).show();
-                    showAppProfiles();
-                }).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
     }
 
     private void startAutomaticProfiles() {
@@ -3262,6 +3268,18 @@ public final class MainActivity extends AppCompatActivity {
         editingProfile=null;profileDraft=null;cachedTabs.clear();previousCards=java.util.Collections.emptyMap();
         cardBindings.clear();renderedPage=-1;render();
     }
+    private void confirmExitProfileEditorButton(){
+        if(editingProfile==null)return;
+        final TuningProfile original=editingProfile;
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Exit profile editor?")
+                .setMessage("Any unsaved changes will be discarded. Your saved profile and current kernel settings stay unchanged.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Exit",(d,w)->{
+                    if(editingProfile!=original)return;
+                    endProfileEditor();selectNavigation(HOME);showProfiles();
+                }).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+    }
     private void confirmExitProfileEditor(Runnable after){
         if(editingProfile==null){after.run();return;}
         if(profileDraft.values().equals(editingProfile.values)){endProfileEditor();after.run();return;}
@@ -3411,11 +3429,25 @@ public final class MainActivity extends AppCompatActivity {
             check.setBackground(minimalSelection(check.isChecked()));
             list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
         }
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(reviewOnly?existing.name:existing==null?"New profile":"Update profile")
-                .setView(body).setNegativeButton(reviewOnly?"Close":"Cancel",null)
-                .setNeutralButton("Select all / clear",null).setPositiveButton(reviewOnly?"Save changes":"Save",null).create();
+        MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this)
+                .setView(body).setNeutralButton("Select all / clear",null)
+                .setPositiveButton(reviewOnly?"Save changes":"Save",null);
+        final MaterialButton closeReview;
+        if(reviewOnly){
+            LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            titleRow.setPadding(dp(20),dp(10),dp(12),0);
+            TextView title=label(existing.name,22,R.color.hydra_on_surface,true);
+            title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+            closeReview=compactIcon(titleRow,R.drawable.ic_cancel_rename,"Close review",()->{});
+            builder.setCustomTitle(titleRow);
+        }else{
+            closeReview=null;
+            builder.setTitle(existing==null?"New profile":"Update profile").setNegativeButton("Cancel",null);
+        }
+        androidx.appcompat.app.AlertDialog dialog=builder.create();
         dialog.show();
+        if(closeReview!=null)closeReview.setOnClickListener(v->dialog.dismiss());
         minimalDialogSurface(dialog);
         styleDialogActions(dialog);
         Runnable update=()->{

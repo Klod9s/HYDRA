@@ -269,7 +269,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(p,source+" · "+String.format(Locale.US,"%.1f min",s.durationSeconds/60));
         LinearLayout summary=new LinearLayout(this);summary.setGravity(Gravity.CENTER_VERTICAL);
         summaryMetric(summary,"Average FPS",s.averageFps,"");
-        summaryMetric(summary,"Power",stats.averageDischargeWatts," W");
+        summaryMetric(summary,"Discharge",SessionRecommendations.canEvaluateDischarge(stats)?stats.averageDischargeWatts:Double.NaN," W");
         SessionStatistics.Metric batteryTemp=stats.metrics.get("Temperature (°C)");
         summaryMetric(summary,"Battery temp",batteryTemp==null?Double.NaN:batteryTemp.average,"°C");
         p.addView(summary);
@@ -467,6 +467,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                     "Evidence: strong measured headroom":"Evidence: moderate");
             description(result,trial.reason);
             description(result,trial.risk);
+            String caveat=SessionRecommendations.powerCaveat(stats);
+            if(!caveat.isEmpty())description(result,caveat);
             description(result,"Experimental trial. Benefits are not guaranteed.");
             result.addView(button("Review & create profile",()->review(trial,advisorObjective)));
         }
@@ -475,6 +477,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
             description(body,trial.targetLabel+" maximum: "+format(trial.mhz(trial.expected)," MHz")+" → "+format(trial.mhz(trial.requested)," MHz"));
             description(body,trial.risk);
+            String caveat=SessionRecommendations.powerCaveat(stats);
+            if(!caveat.isEmpty())description(body,caveat);
             description(body,"Save one suggested limit as a new profile. It will not be applied, assigned to apps, or enabled automatically.");
             EditText name=new EditText(AdvisorActivity.this);name.setSingleLine(true);
             name.setTextColor(color(R.color.hydra_on_surface));name.setHint("Profile name");

@@ -491,7 +491,16 @@ public final class MainActivity extends AppCompatActivity {
                     if (category==key) devices.add(d);
                 }
         }
-        return cardSignature(data,devices);
+        List<Object> signature=cardSignature(data,devices);
+        if(page==HardwareSnapshot.Page.GPU){
+            GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(data).preferred;
+            if(candidate!=null&&candidate.adapter==GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ){
+                signature.add(data);
+                signature.add(rootController.standardGpuPreviousGovernor(data));
+                signature.add(rootController.automaticMode());
+            }
+        }
+        return signature;
     }
 
     private void rememberPage() {

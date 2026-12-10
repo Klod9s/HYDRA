@@ -88,6 +88,26 @@ final class DirectGovernorDiscovery {
                 }else if(kind!=Kind.MISSING)throw new IOException("Unexpected WALT interface");
             }
         }
+        if(governor){
+            List<String> candidates=new ArrayList<>();
+            candidates.add(ROOT+"/schedutil");
+            for(String path:policies)candidates.add(path+"/schedutil");
+            List<String> present=new ArrayList<>();
+            for(String dir:candidates){
+                Kind kind=source.kind(dir);
+                if(kind==Kind.MISSING)continue;
+                if(kind!=Kind.DIRECTORY)throw new IOException("Unexpected schedutil interface");
+                present.add(dir);
+                for(String field:new String[]{"rate_limit_us","up_rate_limit_us","down_rate_limit_us"}){
+                    readField(source,rows,"SCHED",dir,field);
+                    if(source.kind(dir+"/"+field)==Kind.REGULAR)
+                        emit(rows,"SCHED",dir,field+"_writable",source.writable(dir+"/"+field)?"yes":"no");
+                }
+            }
+            for(String dir:candidates)
+                if((source.kind(dir)==Kind.DIRECTORY)!=present.contains(dir))
+                    throw new IOException("Schedutil topology changed");
+        }
         if(!policies.equals(policies(source)))throw new IOException("CPU topology changed");
         if(governor){
             for(String path:policies){

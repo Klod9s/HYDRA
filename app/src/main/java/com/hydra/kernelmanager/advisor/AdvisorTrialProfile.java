@@ -4,6 +4,7 @@ package com.hydra.kernelmanager.advisor;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.profiles.TuningProfile;
+import com.hydra.kernelmanager.profiles.ProfileDraft;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.root.RootController;
@@ -65,5 +66,26 @@ final class AdvisorTrialProfile {
         if(validation.changes.size()+validation.unchanged.size()!=values.size())
             throw new IllegalArgumentException("Selected limits could not be validated");
         return profile;
+    }
+
+    /** Merge only the selected and freshly validated targets. Existing profile identity,
+     * app mappings and unrelated settings stay intact. No kernel writes. */
+    static TuningProfile updateSelected(TuningProfile existing,String device,
+            List<SessionRecommendations.Trial> reviewed,HardwareSnapshot snapshot){
+        if(existing==null||!existing.device.equals(device))
+            throw new IllegalArgumentException("Choose a compatible existing profile");
+        TuningProfile selected=createSelected(existing.name,device,reviewed,snapshot);
+        Map<String,String> merged=ProfileDraft.merge(existing.values,selected.values);
+        if(merged.size()>TuningProfile.MAX_SETTINGS)
+            throw new IllegalArgumentException("Updated profile exceeds 64 settings");
+        ProfileDraft.validatePairs(merged);
+        return new TuningProfile(existing.id,existing.name,existing.device,merged);
+    }
+
+    static boolean stillCurrent(TuningProfile existing,List<TuningProfile> saved){
+        if(existing==null||saved==null)return false;
+        for(TuningProfile profile:saved)
+            if(existing.id.equals(profile.id))return existing.encode().equals(profile.encode());
+        return false;
     }
 }

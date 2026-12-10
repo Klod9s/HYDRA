@@ -1,6 +1,6 @@
 # K10 — Hardware compatibility expansion
 
-Status: K10.1 source audit complete; K10.2a read-only model implemented. Runtime discovery integration and device validation pending. This inventory records candidates, not a supported-device list.
+Status: K10.1 and K10.2a implemented; K10.2b live read-only discovery and diagnostics implemented. Build and device validation of K10.2b pending. This inventory records candidates, not a supported-device list.
 
 ## Reference evidence
 
@@ -75,3 +75,13 @@ Braces denote node alternatives, not executable shell commands. No arbitrary fil
 - Eight JUnit tests in `GpuAdapterCatalogTest` cover legacy KGSL, generic candidates, unrelated domains, alias collisions, multiple GPUs, malformed paths/tables and missing metadata.
 
 Next: K10.2b bounded discovery and diagnostics. Full Gradle/device validation is pending.
+
+## K10.2b implementation handoff
+
+Full GPU discovery collects resolved devfreq endpoint paths and driver basenames from sysfs driver symlinks (device link, then canonical devfreq parent). Generic candidates include raw current/min/max, available frequencies/governors and access flags. The class scan is capped at 128 directory entries and reports truncation explicitly. Known KGSL aliases are skipped during full discovery. A missing driver or unconfirmed units remain unresolved. Existing targeted KGSL refresh remains scoped and may omit full-scan identity metadata; collect full diagnostics before exporting a compatibility report.
+
+The existing Hardware diagnostics export now includes [GPU ADAPTER CATALOG] with selection state, preferred candidate, adapter, canonical path, driver, observed access flags and reasons for rejection. Generic GPU cards remain read-only. No new write actions, profile keys or Advisor changes. Four regression tests cover truncated scans, bandwidth exclusion, diagnostic evidence and scoped KGSL refresh.
+
+Device verification: collect full diagnostics on current Snapdragon, verify KGSL controls and saved profile behavior unchanged, export the report. On non-Adreno test phones, verify raw interfaces and catalog classification before enabling tuning. The model still supports only preliminary standard-devfreq identification; vendor paths and driver-specific units require separate evidence.
+
+Next: K10.3a standard devfreq manual transaction foundation, gated by real diagnostics and explicit unit/limit semantics.

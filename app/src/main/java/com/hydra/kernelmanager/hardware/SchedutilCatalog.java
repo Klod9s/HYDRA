@@ -62,7 +62,8 @@ public final class SchedutilCatalog {
             else if(global&&local)reason="Mixed global and per-policy schedutil scopes";
             else if(affected.isEmpty())reason="No active schedutil policy";
             else if(!validRate(rate))reason="Standard rate limit missing or outside supported range";
-            else if(d.fields.containsKey("up_rate_limit_us")||d.fields.containsKey("down_rate_limit_us"))
+            else if(d.fields.containsKey("up_rate_limit_us")||d.fields.containsKey("down_rate_limit_us")
+                    ||d.fields.containsKey("up_rate_limit_us_writable")||d.fields.containsKey("down_rate_limit_us_writable"))
                 reason="Vendor split-rate interface requires separate validation";
             else if(!writable)reason="Rate limit is read-only";
             result.add(new Candidate(d.path,rate,affected,writable,reason));

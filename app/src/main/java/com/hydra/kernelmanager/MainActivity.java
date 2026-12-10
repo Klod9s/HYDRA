@@ -990,9 +990,6 @@ public final class MainActivity extends AppCompatActivity {
         if (list==null) return;
         android.widget.ListAdapter original=list.getAdapter();
         if (original==null) return;
-        final int mode=list.getChoiceMode();
-        final android.util.SparseBooleanArray checked=list.getCheckedItemPositions();
-        final android.util.SparseBooleanArray saved=checked==null?new android.util.SparseBooleanArray():checked.clone();
         final int selected=initial;
         final int[] activePosition={initial};
         final android.widget.AdapterView.OnItemClickListener listener=list.getOnItemClickListener();
@@ -2137,8 +2134,7 @@ public final class MainActivity extends AppCompatActivity {
         if(low>high)return;
         int start=Math.max(low,Math.min(high,initial));
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(12));
-        java.util.function.IntFunction<String> format=n->scale==100?
-                java.math.BigDecimal.valueOf(n,2).stripTrailingZeros().toPlainString():Integer.toString(n);
+        java.util.function.IntFunction<String> format=n->com.hydra.kernelmanager.settings.LinearPickerValue.format(n,scale);
         body.addView(label("Range: "+format.apply(low)+" – "+format.apply(high)+(unit.isEmpty()?"":" "+unit),
                 13,R.color.hydra_muted,false));
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2151,7 +2147,8 @@ public final class MainActivity extends AppCompatActivity {
         input.setTextColor(color(R.color.hydra_on_surface));input.setTextSize(20);
         input.setBackgroundTintList(null);
         input.setBackground(roundedSurface(color(R.color.hydra_surface),dialogBorder(),6));
-        input.setPadding(dp(8),dp(8),dp(8),dp(8));input.setText(format.apply(start));input.setSelectAllOnFocus(true);
+        input.setPadding(dp(8),dp(8),dp(8),dp(8));input.setText(format.apply(initial));input.setSelectAllOnFocus(true);
+        if(initial!=start)body.addView(label("Saved or pending value is outside the current allowed range. Adjust it before continuing.",12,R.color.hydra_muted,false));
         LinearLayout.LayoutParams inputParams=new LinearLayout.LayoutParams(0,dp(48),1f);inputParams.setMargins(dp(6),0,dp(6),0);
         row.addView(input,inputParams);
         MaterialButton up=headerAction(row,"↑","Increase value",()->{});
@@ -2166,14 +2163,8 @@ public final class MainActivity extends AppCompatActivity {
         dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
         if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         final boolean[] syncing={false};
-        java.util.function.Supplier<Integer> read=()->{
-            try{
-                String raw=input.getText().toString().trim();
-                if(!raw.matches("-?[0-9]{1,9}"+(scale==100?"(\\.[0-9]{1,2})?":"")))return null;
-                int n=new java.math.BigDecimal(raw).multiply(java.math.BigDecimal.valueOf(scale)).intValueExact();
-                return n>=low && n<=high?n:null;
-            }catch(RuntimeException ex){return null;}
-        };
+        java.util.function.Supplier<Integer> read=()->com.hydra.kernelmanager.settings.LinearPickerValue.parse(
+                input.getText().toString(),low,high,scale);
         Runnable update=()->{
             Integer n=read.get();
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n!=null);

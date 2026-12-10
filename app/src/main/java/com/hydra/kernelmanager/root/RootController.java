@@ -1055,7 +1055,7 @@ public final class RootController extends ViewModel {
         for (HardwareSnapshot.Device d : current.snapshot.storage) {
             if (queue.equals(d.path) && expected.equals(SystemTuningTransaction.currentValue(d, setting))
                     && (SystemTuningTransaction.storageChoices(d, setting).contains(requested)
-                    || (restoring && setting == SystemTuningTransaction.Setting.READ_AHEAD
+                    || (setting == SystemTuningTransaction.Setting.READ_AHEAD
                         && SystemTuningTransaction.canEdit(d, setting)))) {
                 eligible = true;
                 break;
@@ -1270,7 +1270,7 @@ public final class RootController extends ViewModel {
         if (d==null || !expected.equals(UclampTransaction.normalize(setting,d.value(setting.node)))
                 || !companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
                 || !(UclampTransaction.choices(d,setting).contains(requested)
-                        || (restoring && !UclampTransaction.choices(d,setting).isEmpty()))) return false;
+                        || (!UclampTransaction.choices(d,setting).isEmpty()))) return false;
         String prefix="Uclamp / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
@@ -1330,7 +1330,8 @@ public final class RootController extends ViewModel {
         HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
         if (d==null || !expected.equals(d.value(setting.node))
                 || !(GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)
-                        || (restoring && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
+                        || ((restoring || !GovernorTunableTransaction.frequency(setting))
+                            && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
         String prefix="WALT / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {

@@ -771,7 +771,9 @@ public final class MainActivity extends AppCompatActivity {
     private void bindPending(MaterialButton button,String key) {
         String[] parts=button.getText().toString().split("  •  ",2);
         String name=parts[0],value=parts.length==2?parts[1]:"";
-        boolean numeric=key.equals("/proc/sys/vm/swappiness") || key.equals("/proc/sys/vm/dirty_ratio") || key.equals("/proc/sys/vm/dirty_background_ratio");
+        String node=key.substring(key.lastIndexOf('/')+1);
+        boolean numeric=key.startsWith("/proc/sys/vm/") || node.equals("read_ahead_kb") || node.startsWith("cpu.uclamp.") ||
+                (key.contains("/walt/") && java.util.Arrays.asList("hispeed_load","boost","up_rate_limit_us","down_rate_limit_us","pl").contains(node));
         TextView displayed=splitControl(button,name,value,!numeric);
         button.setTag(new PendingLabel(key,name,value,displayed));
     }
@@ -823,11 +825,14 @@ public final class MainActivity extends AppCompatActivity {
             MaterialButton button=(MaterialButton)view;
             PendingLabel binding=(PendingLabel)view.getTag();
             String value=values.get(binding.key);
+            String saved=editingProfile==null?null:editingProfile.values.get(binding.key);
+            String state=editingProfile==null?(value==null?"":"pending"):
+                    value==null?"not saved":java.util.Objects.equals(saved,value)?"saved":"pending";
             String shown=editingProfile!=null?
-                    (value==null?binding.original+" · Not saved":formatBatchValue(binding.key,value)):
-                    value==null?binding.original:(binding.original.isEmpty()?"":binding.original+" → ")+formatBatchValue(binding.key,value);
+                    (value==null?binding.original+"  ×":formatBatchValue(binding.key,value)+(state.equals("saved")?"  ✓":"  –")):
+                    value==null?binding.original:(binding.original.isEmpty()?"":binding.original+" → ")+formatBatchValue(binding.key,value)+"  –";
             binding.value.setText(shown);
-            button.setContentDescription(binding.name+(shown.isEmpty()?"":", "+shown)+(value==null?"":", pending"));
+            button.setContentDescription(binding.name+(shown.isEmpty()?"":", "+shown)+(state.isEmpty()?"":", "+state));
         }
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group=(android.view.ViewGroup)view;
@@ -860,6 +865,7 @@ public final class MainActivity extends AppCompatActivity {
         if (node.equals("hispeed_load") || node.equals("dirty_ratio") || node.equals("dirty_background_ratio")) return value+"%";
         if (node.endsWith("_rate_limit_us")) return value+" µs";
         if (node.equals("read_ahead_kb")) return value+" KiB";
+        if (node.equals("cpus")) return SchedulingPresentation.policyCores(value);
         return value;
     }
 
@@ -977,7 +983,7 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog) {
+    private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog,int initial) {
         minimalDialogSurface(dialog);
         styleDialogActions(dialog);
         android.widget.ListView list=dialog.getListView();
@@ -987,7 +993,9 @@ public final class MainActivity extends AppCompatActivity {
         final int mode=list.getChoiceMode();
         final android.util.SparseBooleanArray checked=list.getCheckedItemPositions();
         final android.util.SparseBooleanArray saved=checked==null?new android.util.SparseBooleanArray():checked.clone();
-        final int selected=list.getCheckedItemPosition();
+        final int selected=initial;
+        final int[] activePosition={initial};
+        final android.widget.AdapterView.OnItemClickListener listener=list.getOnItemClickListener();
         final int count=original.getCount();
         final String[] labels=new String[count];
         for(int i=0;i<count;i++) labels[i]=String.valueOf(original.getItem(i));
@@ -997,7 +1005,7 @@ public final class MainActivity extends AppCompatActivity {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(dp(14),dp(10),dp(14),dp(10));
                 row.setMinimumHeight(dp(52));
-                boolean active=list.isItemChecked(position);
+                boolean active=activePosition[0]==position;
                 int ink=color(R.color.hydra_on_surface);
                 row.setBackground(minimalSelection(active));
                 TextView title=label(getItem(position),15,R.color.hydra_on_surface,active);
@@ -1018,11 +1026,12 @@ public final class MainActivity extends AppCompatActivity {
         list.setPadding(0,dp(6),0,dp(6));
         list.setClipToPadding(false);
         list.setAdapter(adapter);
-        list.setChoiceMode(mode);
-        for(int i=0;i<saved.size();i++) if(saved.valueAt(i)) list.setItemChecked(saved.keyAt(i),true);
-        if(mode==android.widget.ListView.CHOICE_MODE_SINGLE && selected>=0) list.setItemChecked(selected,true);
-        android.widget.AdapterView.OnItemClickListener listener=list.getOnItemClickListener();
+        list.setChoiceMode(android.widget.ListView.CHOICE_MODE_SINGLE);
+        list.clearChoices();
+        if(selected>=0 && selected<count)list.setItemChecked(selected,true);
+        adapter.notifyDataSetChanged();
         list.setOnItemClickListener((parent,view,position,id)->{
+            activePosition[0]=position;list.setItemChecked(position,true);
             if(listener!=null) listener.onItemClick(parent,view,position,id);
             adapter.notifyDataSetChanged();
         });
@@ -1382,7 +1391,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .create();
         dialog.show();
-        styleValuePicker(dialog);
+        styleValuePicker(dialog,initial);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && selectedIndex[0]>=0);
     }
 
@@ -1422,7 +1431,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .create();
         dialog.show();
-        styleValuePicker(dialog);
+        styleValuePicker(dialog,initial);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && selectedIndex[0]>=0);
     }
 
@@ -1550,7 +1559,7 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
-        styleValuePicker(dialog);
+        styleValuePicker(dialog,initial);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && selectedIndex[0]>=0);
     }
 
@@ -1622,7 +1631,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .create();
         dialog.show();
-        styleValuePicker(dialog);
+        styleValuePicker(dialog,initial);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && selectedIndex[0]>=0);
     }
 
@@ -1737,6 +1746,27 @@ public final class MainActivity extends AppCompatActivity {
             String name,String expected,List<String> choices) {
         int index=choices.indexOf(expected);
         if (index<0 || choices.size()<2) return;
+        String key=path+"/"+setting.node;
+        String pending=pendingValue(key);
+        String initialValue=pending==null?expected:pending;
+        if(setting==GovernorTunableTransaction.Setting.PREDICTIVE_LOAD){
+            String requested="1".equals(initialValue)?"0":"1";
+            if(!stageOrApply(snapshot,key,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested)))
+                Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(!GovernorTunableTransaction.frequency(setting)){
+            int low=setting==GovernorTunableTransaction.Setting.BOOST?-100:0;
+            int high=setting==GovernorTunableTransaction.Setting.BOOST?1000:
+                    setting==GovernorTunableTransaction.Setting.HISPEED_LOAD?100:1000000;
+            String unit=setting==GovernorTunableTransaction.Setting.BOOST || setting==GovernorTunableTransaction.Setting.HISPEED_LOAD?"%":"µs";
+            showLinearPicker(basename(GovernorTunableTransaction.policyPath(path))+" — "+name,low,high,Integer.parseInt(initialValue),1,unit,n->{
+                String requested=Integer.toString(n);
+                return GovernorTunableTransaction.valid(setting,requested) &&
+                        stageOrApply(snapshot,key,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested));
+            });
+            return;
+        }
         String[] options=new String[choices.size()];
         for (int i=0;i<options.length;i++) options[i]=GovernorTunableTransaction.display(setting,choices.get(i));
         final int initial=pendingIndex(path+"/"+setting.node,choices,index);
@@ -1746,7 +1776,7 @@ public final class MainActivity extends AppCompatActivity {
                 .setSingleChoiceItems(options,initial,(d,which)->{
                     selected[0]=which;
                     ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which!=initial);
+                            .setEnabled(editingProfile!=null || which!=initial);
                 })
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton(applyLabel(),(d,which)->{
@@ -1756,8 +1786,8 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
-        styleValuePicker(dialog);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        styleValuePicker(dialog,initial);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && initial>=0);
         if (dialog.getListView()!=null) dialog.getListView().setSelection(initial);
     }
 
@@ -1780,30 +1810,20 @@ public final class MainActivity extends AppCompatActivity {
 
     private void selectUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
             String name,String expected,String companion,List<String> choices) {
-        int index=choices.indexOf(expected);
-        if (index<0 || choices.size()<2) return;
-        String[] options=new String[choices.size()];
-        for (int i=0;i<options.length;i++) options[i]=UclampTransaction.display(setting,choices.get(i));
-        final int initial=pendingIndex(path+"/"+setting.node,choices,index);
-        final int[] selected={initial};
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(basename(path)+" — "+name)
-                .setSingleChoiceItems(options,initial,(d,which)->{
-                    selected[0]=which;
-                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled(which!=initial);
-                })
-                .setNegativeButton("Cancel",null)
-                .setPositiveButton(applyLabel(),(d,which)->{
-                    String requested=choices.get(selected[0]);
-                    if (!UclampTransaction.permits(setting,expected,companion,requested)) return;
-                    if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyUclamp(fresh,path,setting,expected,companion,requested)))
-                        Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
-                }).create();
-        dialog.show();
-        styleValuePicker(dialog);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
-        if (dialog.getListView()!=null) dialog.getListView().setSelection(initial);
+        if(choices.isEmpty())return;
+        UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
+        int boundary=UclampTransaction.hundredths(other,companion);
+        if(boundary<0)return;
+        int low=setting==UclampTransaction.Setting.MIN?0:boundary;
+        int high=setting==UclampTransaction.Setting.MIN?boundary:10000;
+        String key=path+"/"+setting.node;
+        String pending=pendingValue(key);
+        int initial=UclampTransaction.hundredths(setting,pending==null?expected:pending);
+        showLinearPicker(basename(path)+" — "+name,low,high,initial,100,"%",n->{
+            String requested=UclampTransaction.normalize(setting,java.math.BigDecimal.valueOf(n,2).toPlainString());
+            if(!UclampTransaction.permits(setting,expected,companion,requested))return false;
+            return stageOrApply(snapshot,key,expected,requested,(c,fresh)->c.applyUclamp(fresh,path,setting,expected,companion,requested));
+        });
     }
 
     private void addCpusetControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device group) {
@@ -1819,39 +1839,43 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
-        if (allowed.isEmpty()) return;
+        if(allowed.isEmpty())return;
         String pending=pendingValue(path+"/cpus");
         String initial=pending!=null && CpusetTransaction.permits(path,allowed,pending)?pending:expected;
         List<Integer> original=SchedulingPresentation.cpuList(initial);
-        String[] names = new String[allowed.size()];
-        boolean[] selected = new boolean[allowed.size()];
-        for (int i=0;i<allowed.size();i++) {
-            names[i] = "CPU " + allowed.get(i);
-            selected[i] = original.contains(allowed.get(i));
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(6),dp(20),dp(8));
+        ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);
+        List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
+        for(int cpu:allowed){
+            com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
+            check.setText("CPU "+cpu);check.setTextColor(color(R.color.hydra_on_surface));
+            check.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+            check.setChecked(original.contains(cpu));check.setMinHeight(dp(48));
+            check.setBackground(minimalSelection(check.isChecked()));checks.add(check);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(4);list.addView(check,lp);
         }
-        java.util.function.Supplier<String> mask = () -> {
-            java.util.ArrayList<Integer> values = new java.util.ArrayList<>();
-            for (int i=0;i<allowed.size();i++) if (selected[i]) values.add(allowed.get(i));
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(52*allowed.size()))));
+        java.util.function.Supplier<String> mask=()->{
+            List<Integer> values=new java.util.ArrayList<>();
+            for(int i=0;i<checks.size();i++)if(checks.get(i).isChecked())values.add(allowed.get(i));
             return CpusetTransaction.canonical(values);
         };
-        androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                .setTitle(basename(path) + " — Allowed CPUs")
-                .setMultiChoiceItems(names,selected,(d,which,checked) -> {
-                    selected[which] = checked;
-                    String requested = mask.get();
-                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                            .setEnabled((editingProfile!=null || !initial.equals(requested)) && CpusetTransaction.permits(path,allowed,requested));
-                })
-                .setNegativeButton("Cancel",null)
-                .setPositiveButton(applyLabel(),(d,which)->{
-                    String requested=mask.get();
-                    if (!CpusetTransaction.permits(path,allowed,requested)) return;
-                    if (!stageOrApply(snapshot,path+"/cpus",expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))
-                        Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
-                }).create();
-        dialog.show();
-        styleValuePicker(dialog);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(basename(path)+" — Allowed CPUs").setView(body)
+                .setNegativeButton("Cancel",null).setPositiveButton("Done",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        Runnable update=()->dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setEnabled(CpusetTransaction.permits(path,allowed,mask.get()));
+        for(com.google.android.material.checkbox.MaterialCheckBox check:checks)
+            check.setOnCheckedChangeListener((v,checked)->{check.setBackground(minimalSelection(checked));update.run();});
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            String requested=mask.get();
+            if(!CpusetTransaction.permits(path,allowed,requested))return;
+            if(editingProfile==null && requested.equals(initial)){dialog.dismiss();return;}
+            if(stageOrApply(snapshot,path+"/cpus",expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))dialog.dismiss();
+            else Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+        });
+        update.run();
     }
 
     private void showSystem(HardwareSnapshot data) {
@@ -1993,7 +2017,7 @@ public final class MainActivity extends AppCompatActivity {
                     else submit.run();
                 }).create();
         dialog.show();
-        styleValuePicker(dialog);
+        styleValuePicker(dialog,selected[0]);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
     }
 
@@ -2046,6 +2070,16 @@ public final class MainActivity extends AppCompatActivity {
             SystemTuningTransaction.Setting setting, String current, List<String> choices, String suffix) {
         int index = choices.indexOf(current);
         if (index < 0 || choices.size() < 2) return;
+        if(setting==SystemTuningTransaction.Setting.READ_AHEAD){
+            String key=queue+"/"+setting.node;
+            String pending=pendingValue(key);
+            showLinearPicker(basename(queue.substring(0,queue.length()-"/queue".length()))+" — "+name,
+                    0,4096,Integer.parseInt(pending==null?current:pending),1,"KiB",n->{
+                String requested=Integer.toString(n);
+                return stageOrApply(snapshot,key,current,requested,(c,fresh)->c.applyStorageSetting(fresh,queue,setting,current,requested));
+            });
+            return;
+        }
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++) options[i] = choices.get(i) + suffix;
         final int initial=pendingIndex(queue+"/"+setting.node,choices,index);
@@ -2066,8 +2100,8 @@ public final class MainActivity extends AppCompatActivity {
                         Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
                 }).create();
         dialog.show();
-        styleValuePicker(dialog);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        styleValuePicker(dialog,initial);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && initial>=0);
         if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
     }
 
@@ -2084,66 +2118,90 @@ public final class MainActivity extends AppCompatActivity {
                 && choices.size() > 1 && choices.contains(current));
     }
 
-    private void selectMemoryValue(HardwareSnapshot snapshot, String name, SystemTuningTransaction.Setting setting,
-            String current, List<String> choices, String suffix) {
-        if (!choices.contains(current) || choices.size()<2) return;
+    private void selectMemoryValue(HardwareSnapshot snapshot,String name,SystemTuningTransaction.Setting setting,
+            String current,List<String> choices,String suffix){
+        if(!choices.contains(current) || choices.size()<2)return;
         String key=SystemTuningTransaction.VM+"/"+setting.node;
         String pending=pendingValue(key);
-        String initial=pending!=null && choices.contains(pending)?pending:current;
-        LinearLayout body=vertical();
-        body.setPadding(dp(20),dp(8),dp(20),dp(12));
-        TextView range=label("Range: "+choices.get(0)+"–"+choices.get(choices.size()-1)+suffix.trim(),
-                13,R.color.hydra_muted,false);
-        body.addView(range);
+        showLinearPicker(name,Integer.parseInt(choices.get(0)),Integer.parseInt(choices.get(choices.size()-1)),
+                Integer.parseInt(pending==null?current:pending),1,suffix.trim(),n->{
+            String requested=Integer.toString(n);
+            return choices.contains(requested) && stageOrApply(snapshot,key,current,requested,
+                    (c,fresh)->c.applyMemorySetting(fresh,setting,current,requested));
+        });
+    }
+
+    /** Integer ticks avoid floating point drift; scale 100 preserves clamp hundredths. */
+    private void showLinearPicker(String title,int low,int high,int initial,int scale,String unit,
+            java.util.function.IntPredicate submit){
+        if(low>high)return;
+        int start=Math.max(low,Math.min(high,initial));
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        java.util.function.IntFunction<String> format=n->scale==100?
+                java.math.BigDecimal.valueOf(n,2).stripTrailingZeros().toPlainString():Integer.toString(n);
+        body.addView(label("Range: "+format.apply(low)+" – "+format.apply(high)+(unit.isEmpty()?"":" "+unit),
+                13,R.color.hydra_muted,false));
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        MaterialButton down=headerAction(row,"↓","Decrease value",()->{});
         android.widget.EditText input=new androidx.appcompat.widget.AppCompatEditText(this);
-        input.setSingleLine(true);
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        input.setTextColor(color(R.color.hydra_on_surface));
-        input.setTextSize(20);
-        input.setPadding(dp(14),dp(12),dp(14),dp(12));
-        input.setBackground(roundedSurface(color(R.color.hydra_surface),dialogBorder(),6));
+        input.setSingleLine(true);input.setGravity(Gravity.CENTER);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER |
+                (scale==100?android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL:0) |
+                (low<0?android.text.InputType.TYPE_NUMBER_FLAG_SIGNED:0));
+        input.setTextColor(color(R.color.hydra_on_surface));input.setTextSize(20);
         input.setBackgroundTintList(null);
-        input.setText(initial);
-        input.setSelectAllOnFocus(true);
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
-        params.topMargin=dp(10);
-        body.addView(input,params);
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle(name).setView(body).setNegativeButton("Cancel",null)
-                .setPositiveButton("Done",null).create();
-        dialog.show();
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
-        java.util.function.Supplier<String> value=()->{
-            try {
+        input.setBackground(roundedSurface(color(R.color.hydra_surface),dialogBorder(),6));
+        input.setPadding(dp(8),dp(8),dp(8),dp(8));input.setText(format.apply(start));input.setSelectAllOnFocus(true);
+        LinearLayout.LayoutParams inputParams=new LinearLayout.LayoutParams(0,dp(48),1f);inputParams.setMargins(dp(6),0,dp(6),0);
+        row.addView(input,inputParams);
+        MaterialButton up=headerAction(row,"↑","Increase value",()->{});
+        body.addView(row,new LinearLayout.LayoutParams(-1,dp(60)));
+        androidx.appcompat.widget.AppCompatSeekBar slider=new androidx.appcompat.widget.AppCompatSeekBar(this);
+        slider.setMax(high-low);slider.setProgress(start-low);
+        slider.setProgressTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
+        slider.setThumbTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
+        slider.setContentDescription(title+" slider");body.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(title)
+                .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Done",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        final boolean[] syncing={false};
+        java.util.function.Supplier<Integer> read=()->{
+            try{
                 String raw=input.getText().toString().trim();
-                if (!raw.matches("[0-9]{1,9}")) return null;
-                String normalized=Integer.toString(Integer.parseInt(raw));
-                return choices.contains(normalized)?normalized:null;
-            } catch (NumberFormatException e) { return null; }
+                if(!raw.matches("-?[0-9]{1,9}"+(scale==100?"(\\.[0-9]{1,2})?":"")))return null;
+                int n=new java.math.BigDecimal(raw).multiply(java.math.BigDecimal.valueOf(scale)).intValueExact();
+                return n>=low && n<=high?n:null;
+            }catch(RuntimeException ex){return null;}
         };
         Runnable update=()->{
-            String requested=value.get();
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
-                    .setEnabled(requested!=null && (editingProfile!=null || !requested.equals(initial)));
+            Integer n=read.get();
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n!=null);
+            down.setEnabled(n!=null && n>low);up.setEnabled(n!=null && n<high);
+            if(n!=null){syncing[0]=true;slider.setProgress(n-low);syncing[0]=false;}
         };
-        input.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
-            @Override public void onTextChanged(CharSequence s,int start,int before,int count) { update.run(); }
-            @Override public void afterTextChanged(android.text.Editable s) {}
+        java.util.function.IntConsumer set=n->{input.setText(format.apply(n));input.setSelection(input.length());};
+        down.setOnClickListener(v->{Integer n=read.get();if(n!=null && n>low)set.accept(n-1);});
+        up.setOnClickListener(v->{Integer n=read.get();if(n!=null && n<high)set.accept(n+1);});
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
+            @Override public void onProgressChanged(android.widget.SeekBar bar,int progress,boolean fromUser){
+                if(fromUser && !syncing[0])set.accept(low+progress);
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar bar){}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar){}
+        });
+        input.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count){update.run();}
+            @Override public void afterTextChanged(android.text.Editable s){}
         });
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-            String requested=value.get();
-            if (requested==null || (editingProfile==null && requested.equals(initial))) return;
-            if (!stageOrApply(snapshot,key,current,requested,(c,fresh)->c.applyMemorySetting(fresh,setting,current,requested)))
-                Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
-            dialog.dismiss();
+            Integer n=read.get();if(n==null)return;
+            if(editingProfile==null && n==initial){dialog.dismiss();return;}
+            if(submit.test(n))dialog.dismiss();
+            else Toast.makeText(this,"Value unavailable or state changed. Reopen the setting.",Toast.LENGTH_SHORT).show();
         });
-        update.run();
-        input.requestFocus();
-        if (dialog.getWindow()!=null) dialog.getWindow().setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE |
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        update.run();body.setFocusableInTouchMode(true);body.requestFocus();
     }
 
     private String freq(HardwareSnapshot.Device device, String key, long divisor) {
@@ -2706,35 +2764,35 @@ public final class MainActivity extends AppCompatActivity {
                     new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
             toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
             body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
-            body.addView(label("Highest priority at the top. Drag to reorder. Lower ranks wait for the Normal restoration delay.",13,R.color.hydra_muted,false));
+            body.addView(label("Highest priority at the top. Drag the handle to reorder. Lower ranks wait for the Normal restoration delay.",13,R.color.hydra_muted,false));
             androidx.recyclerview.widget.RecyclerView list=new androidx.recyclerview.widget.RecyclerView(this);
             list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
+            final androidx.recyclerview.widget.ItemTouchHelper[] dragHandle=new androidx.recyclerview.widget.ItemTouchHelper[1];
             class RankRow extends androidx.recyclerview.widget.RecyclerView.ViewHolder{
-                final TextView title;final MaterialButton up,down;
-                RankRow(LinearLayout row,TextView title,MaterialButton up,MaterialButton down){
-                    super(row);this.title=title;this.up=up;this.down=down;
-                }
+                final TextView title,grip;
+                RankRow(LinearLayout row,TextView title,TextView grip){super(row);this.title=title;this.grip=grip;}
             }
             androidx.recyclerview.widget.RecyclerView.Adapter<RankRow> adapter=new androidx.recyclerview.widget.RecyclerView.Adapter<RankRow>(){
                 @Override public RankRow onCreateViewHolder(android.view.ViewGroup parent,int type){
                     LinearLayout row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setMinimumHeight(dp(56));row.setPadding(dp(6),dp(3),dp(6),dp(3));
-                    TextView grip=label("≡",24,R.color.hydra_muted,true);row.addView(grip,new LinearLayout.LayoutParams(dp(28),-2));
+                    row.setLayoutParams(new androidx.recyclerview.widget.RecyclerView.LayoutParams(-1,dp(60)));
+                    row.setPadding(dp(8),dp(4),dp(8),dp(4));row.setBackground(minimalSelection(false));
                     TextView title=label("",14,R.color.hydra_on_surface,true);
                     row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
-                    MaterialButton up=headerAction(row,"↑","Move up",()->{});
-                    MaterialButton down=headerAction(row,"↓","Move down",()->{});
-                    return new RankRow(row,title,up,down);
-                }
-                private void move(int from,int to){
-                    if(from<0 || to<0 || from>=order.size() || to>=order.size())return;
-                    java.util.Collections.swap(order,from,to);notifyDataSetChanged();
+                    TextView grip=label("≡",26,R.color.hydra_muted,true);grip.setGravity(Gravity.CENTER);
+                    grip.setContentDescription("Drag to reorder profile");
+                    row.addView(grip,new LinearLayout.LayoutParams(dp(48),-1));
+                    RankRow holder=new RankRow(row,title,grip);
+                    grip.setOnTouchListener((v,event)->{
+                        if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN && dragHandle[0]!=null){
+                            dragHandle[0].startDrag(holder);return true;
+                        }
+                        return false;
+                    });
+                    return holder;
                 }
                 @Override public void onBindViewHolder(RankRow holder,int pos){
                     holder.title.setText((pos+1)+". "+names.get(order.get(pos)));
-                    holder.up.setEnabled(pos>0);holder.down.setEnabled(pos<order.size()-1);
-                    holder.up.setOnClickListener(v->{int i=holder.getBindingAdapterPosition();if(i>=0)move(i,i-1);});
-                    holder.down.setOnClickListener(v->{int i=holder.getBindingAdapterPosition();if(i>=0)move(i,i+1);});
                 }
                 @Override public int getItemCount(){return order.size();}
             };
@@ -2742,10 +2800,11 @@ public final class MainActivity extends AppCompatActivity {
             androidx.recyclerview.widget.ItemTouchHelper drag=new androidx.recyclerview.widget.ItemTouchHelper(
                     new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
                         androidx.recyclerview.widget.ItemTouchHelper.UP|androidx.recyclerview.widget.ItemTouchHelper.DOWN,0){
+                        @Override public boolean isLongPressDragEnabled(){return true;}
                         @Override public boolean onMove(androidx.recyclerview.widget.RecyclerView rv,
                                 androidx.recyclerview.widget.RecyclerView.ViewHolder a,androidx.recyclerview.widget.RecyclerView.ViewHolder b){
                             int from=a.getBindingAdapterPosition(),to=b.getBindingAdapterPosition();
-                            if(from<0 || to<0)return false;
+                            if(from<0 || to<0 || from>=order.size() || to>=order.size())return false;
                             order.add(to,order.remove(from));adapter.notifyItemMoved(from,to);return true;
                         }
                         @Override public void clearView(androidx.recyclerview.widget.RecyclerView rv,androidx.recyclerview.widget.RecyclerView.ViewHolder holder){
@@ -2753,6 +2812,7 @@ public final class MainActivity extends AppCompatActivity {
                         }
                         @Override public void onSwiped(androidx.recyclerview.widget.RecyclerView.ViewHolder holder,int direction){}
                     });
+            dragHandle[0]=drag;
             drag.attachToRecyclerView(list);
             body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(Math.min(dp(320),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,order.size())*60))));
             body.addView(label("Normal  ·  Always lowest",14,R.color.hydra_muted,true));

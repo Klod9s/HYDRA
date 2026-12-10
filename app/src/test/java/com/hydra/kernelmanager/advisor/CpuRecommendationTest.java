@@ -96,38 +96,58 @@ public class CpuRecommendationTest {
         assertEquals(3,r.trials.size());
         SessionRecommendations.Trial reviewed=r.trials.get(2);
         assertNotEquals(r.trial.key,reviewed.key);
-        SessionRecommendations fresh=SessionRecommendations.assess(stats,LOCAL,allHardware(true),BATTERY);
-        SessionRecommendations.Trial selected=AdvisorTrialProfile.findMatching(reviewed,fresh.trials);
-        assertNotNull(selected);
-        assertEquals(reviewed.key,selected.key);
-        com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.create("Trial","test | kernel",reviewed,selected,snapshot);
+        com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.createSelected(
+                "Trial","test | kernel",java.util.Collections.singletonList(reviewed),allHardware(true));
         assertEquals(1,profile.values.size());
         assertEquals(Long.toString(reviewed.requested),profile.values.get(reviewed.key));
-        assertNull(AdvisorTrialProfile.findMatching(reviewed,java.util.Collections.emptyList()));
     }
-    @Test public void combinedProfileContainsEverySelectedSettingAndRejectsStaleSubset()throws Exception{
+    @Test public void combinedProfileContainsEverySelectedSettingAndRejectsIncompatibleSubset()throws Exception{
         SessionStatistics stats=allHeadroom("-4");
         HardwareSnapshot snapshot=allHardware(true);
         SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,snapshot,BATTERY);
         assertEquals(3,r.trials.size());
         com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.createSelected(
-                "Combined","test | kernel",r.trials,r.trials,snapshot);
+                "Combined","test | kernel",r.trials,snapshot);
         assertEquals(3,profile.values.size());
         for(SessionRecommendations.Trial trial:r.trials)
             assertEquals(Long.toString(trial.requested),profile.values.get(trial.key));
         java.util.List<SessionRecommendations.Trial> subset=r.trials.subList(1,3);
-        assertEquals(2,AdvisorTrialProfile.createSelected("Subset","test | kernel",subset,r.trials,snapshot).values.size());
+        assertEquals(2,AdvisorTrialProfile.createSelected("Subset","test | kernel",subset,snapshot).values.size());
         try{
-            AdvisorTrialProfile.createSelected("Stale","test | kernel",r.trials,r.trials.subList(0,2),snapshot);
-            fail("Missing selected recommendation must reject entire profile");
+            AdvisorTrialProfile.createSelected("Unsupported","test | kernel",r.trials,allHardware(false));
+            fail("Read-only selected GPU must reject entire profile");
         }catch(IllegalArgumentException expected){}
         try{
-            AdvisorTrialProfile.createSelected("Duplicate","test | kernel",Arrays.asList(r.trial,r.trial),r.trials,snapshot);
+            AdvisorTrialProfile.createSelected("Duplicate","test | kernel",Arrays.asList(r.trial,r.trial),snapshot);
             fail("Duplicate selection must reject entire profile");
         }catch(IllegalArgumentException expected){}
         try{
-            AdvisorTrialProfile.createSelected("Empty","test | kernel",java.util.Collections.emptyList(),r.trials,snapshot);
+            AdvisorTrialProfile.createSelected("Empty","test | kernel",java.util.Collections.emptyList(),snapshot);
             fail("Empty selection must reject profile");
+        }catch(IllegalArgumentException expected){}
+    }
+    @Test public void cpuLimitDriftDoesNotInvalidateSavedIntent()throws Exception{
+        SessionStatistics stats=read(this::stable);
+        HardwareSnapshot before=supported();
+        SessionRecommendations.Trial trial=SessionRecommendations.assess(stats,LOCAL,before,BATTERY).trial;
+        assertNotNull(trial);
+        java.util.List<SessionRecommendations.Trial> selected=java.util.Collections.singletonList(trial);
+        for(String max:new String[]{"2200000","1800000"}){
+            HardwareSnapshot drifted=HardwareSnapshot.parse(policy(0,"0 1","1000000",max,
+                    "1000000 1800000 2000000 2200000"));
+            com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.createSelected(
+                    "Drift","test | kernel",selected,drifted);
+            assertEquals(Long.toString(trial.requested),profile.values.get(trial.key));
+        }
+        try{
+            AdvisorTrialProfile.createSelected("Topology","test | kernel",selected,
+                    HardwareSnapshot.parse(policy(0,"0","1000000","2000000","1000000 1800000 2000000 2200000")));
+            fail("Changed policy topology must reject profile");
+        }catch(IllegalArgumentException expected){}
+        try{
+            AdvisorTrialProfile.createSelected("Bounds","test | kernel",selected,
+                    HardwareSnapshot.parse(policy(0,"0 1","2000000","2200000","1000000 1800000 2000000 2200000")));
+            fail("Target below current minimum must reject profile");
         }catch(IllegalArgumentException expected){}
     }
     @Test public void cpuLightLoadCanSkipSeveralSupportedSteps()throws Exception{

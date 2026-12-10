@@ -54,10 +54,16 @@ public final class SessionRecommendations {
     public final Status status;
     public final String message;
     public final List<Trial> trials;
+    /** Reasons for individual policies or components without a suggested change. */
+    public final List<String> skipped;
     /** First ranked trial, retained for existing single-candidate callers. */
     public final Trial trial;
     private SessionRecommendations(Status status,String message,List<Trial> trials){
+        this(status,message,trials,Collections.emptyList());
+    }
+    private SessionRecommendations(Status status,String message,List<Trial> trials,List<String> skipped){
         this.status=status;this.message=message;
+        this.skipped=Collections.unmodifiableList(new ArrayList<>(skipped));
         List<Trial> sorted=new ArrayList<>(trials);
         // Prefer stronger measured evidence, then a smaller relative adjustment.
         // Neither CPU nor GPU gets a fixed priority.
@@ -66,6 +72,17 @@ public final class SessionRecommendations {
                 .thenComparing(t->t.key));
         this.trials=Collections.unmodifiableList(sorted);
         this.trial=sorted.isEmpty()?null:sorted.get(0);
+    }
+    /** Hardware order for display, separate from evidence ranking. */
+    public List<Trial> displayTrials(){
+        List<Trial> ordered=new ArrayList<>(trials);
+        ordered.sort(Comparator.comparingInt(SessionRecommendations::policyOrder).thenComparing(t->t.key));
+        return Collections.unmodifiableList(ordered);
+    }
+    private static int policyOrder(Trial trial){
+        if(TuningProfile.page(trial.key)!=HardwareSnapshot.Page.CPU)return Integer.MAX_VALUE;
+        String path=trial.key.substring(0,trial.key.lastIndexOf('/'));
+        return Integer.parseInt(path.substring(path.lastIndexOf("policy")+6));
     }
     private static SessionRecommendations result(Status status,String message){
         return new SessionRecommendations(status,message,Collections.emptyList());
@@ -112,12 +129,18 @@ public final class SessionRecommendations {
             return result(Status.CHECK_HARDWARE,"Checking relevant CPU and GPU frequency policies.");
         List<Trial> all=new ArrayList<>(cpu.trials);
         all.addAll(gpu.trials);
-        if(!all.isEmpty())return new SessionRecommendations(Status.TRIAL_AVAILABLE,
-                "Experimental trials. Select one or more compatible limits to review.",all);
+        if(!all.isEmpty()){
+            List<String> skipped=new ArrayList<>(cpu.skipped);
+            if(cpu.trials.isEmpty()&&skipped.isEmpty())skipped.add("CPU: "+cpu.message);
+            if(gpu.trials.isEmpty())skipped.add("GPU: "+gpu.message);
+            return new SessionRecommendations(Status.TRIAL_AVAILABLE,
+                    "Experimental trials. Select one or more compatible limits to review.",all,skipped);
+        }
         if(cpu.message.equals(gpu.message))return gpu;
         Status status=cpu.status==Status.NO_SUPPORTED_TRIAL||gpu.status==Status.NO_SUPPORTED_TRIAL
                 ?Status.NO_SUPPORTED_TRIAL:Status.NOT_ELIGIBLE;
-        return result(status,"GPU: "+gpu.message+"\nCPU: "+cpu.message);
+        return new SessionRecommendations(status,"GPU: "+gpu.message+"\nCPU: "+cpu.message,
+                Collections.emptyList(),cpu.skipped);
     }
     /** For a light workload, skip unused steps while retaining 20% clock reserve
      * over the observed peak and at least half the existing ceiling. If peak
@@ -204,10 +227,14 @@ public final class SessionRecommendations {
             HardwareSnapshot.Device d=entry.getKey();
             List<Integer> cores=entry.getValue();
             CpuFrequencyChoices caps=CpuFrequencyChoices.from(d,CpuLimitTransaction.Limit.MAX);
-            String policyName="Policy "+d.path.substring(d.path.lastIndexOf("policy")+6);
+            String policyName="CPU policy "+d.path.substring(d.path.lastIndexOf("policy")+6)
+                    +" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
             int index=caps.values.indexOf(caps.current),nextIndex=index+(raise?1:-1);
-            if(index<0||nextIndex<0||nextIndex>=caps.values.size()){
-                rejected.add(policyName+": no compatible adjacent frequency step");continue;
+            if(index<0){
+                rejected.add(policyName+": current limits or supported frequency table unavailable");continue;
+            }
+            if(nextIndex<0||nextIndex>=caps.values.size()){
+                rejected.add(policyName+": no supported "+(raise?"higher":"lower")+" frequency within current min/max bounds");continue;
             }
             long current=caps.current,next=caps.values.get(nextIndex);
             if("no".equals(d.value("scaling_max_freq_writable"))){
@@ -223,7 +250,7 @@ public final class SessionRecommendations {
                     eligible=false;rejection="missing core "+core+" clock or usage evidence";break;
                 }
                 if(frequency.max*1000>current*1.02){
-                    eligible=false;rejection="recorded core "+core+" clock exceeds current maximum";break;
+                    eligible=false;rejection=String.format(Locale.US,"core %d recorded peak %.0f MHz exceeds current cap %.0f MHz",core,frequency.max,current/1000.0);break;
                 }
                 peakKhz=Math.max(peakKhz,frequency.max*1000);
                 if(frequency.max*1000>=current*.95)matchedPeak=true;
@@ -234,7 +261,7 @@ public final class SessionRecommendations {
                     missingJoint+=1-Math.min(1,evidence.stableLowCoverage);
                     weakest=Math.min(weakest,evidence.stableLowCoverage);
                     if(evidence.stableLowCoverage<.90||!Double.isFinite(evidence.stableLowMeanMhz)){
-                        eligible=false;rejection="core "+core+" lacks sustained low-load clock headroom";break;
+                        eligible=false;rejection=String.format(Locale.US,"core %d has low-load clock evidence for %.0f%% of stable gameplay (90%% required)",core,evidence.stableLowCoverage*100);break;
                     }
                     typicalFloor=Math.max(typicalFloor,evidence.stableLowMeanMhz*1000/.90);
                 }
@@ -243,11 +270,11 @@ public final class SessionRecommendations {
             if(raise&&(!matchedPeak||!busyCore)){
                 rejected.add(policyName+": no sustained busy core near the current cap");continue;
             }
-            if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient shared-core headroom");continue;}
+            if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient simultaneous low-load evidence across the shared cores");continue;}
             if(!raise)next=efficiencyTarget(caps.values,current,peakKhz,typicalFloor,objective);
             if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){
-                rejected.add(policyName+": no supported target with sufficient clock reserve");continue;
+                rejected.add(policyName+": no supported target with sufficient clock reserve (current cap "+String.format(Locale.US,"%.0f",current/1000.0)+" MHz)");continue;
             }
             String label="CPU policy "+caps.policy+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
             boolean unusedCap=!raise&&peakKhz<=next;
@@ -259,10 +286,12 @@ public final class SessionRecommendations {
                     raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
                          :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence));
         }
-        if(candidates.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"No compatible CPU trial. "+(rejected.isEmpty()?"No CPU frequency policy found.":String.join("; ",rejected.subList(0,Math.min(8,rejected.size())))));
+        if(candidates.isEmpty())return new SessionRecommendations(Status.NO_SUPPORTED_TRIAL,
+                rejected.isEmpty()?"No CPU frequency policy found.":"No compatible CPU trial on the recorded evidence.",
+                Collections.emptyList(),rejected);
         if(raise&&candidates.size()!=1)return result(Status.NO_SUPPORTED_TRIAL,"More than one CPU policy may contribute to the slowdown. Isolate the cause before raising a limit.");
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
-                "Experimental CPU policy trials. Recorded kernel limits are not known.",candidates);
+                "Experimental CPU policy trials. Recorded kernel limits are not known.",candidates,rejected);
     }
     private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective){
         if(stats==null)return result(Status.NOT_ELIGIBLE,"Open a recorded session first.");

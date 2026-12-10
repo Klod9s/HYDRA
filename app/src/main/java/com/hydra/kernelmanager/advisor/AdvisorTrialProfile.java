@@ -15,6 +15,12 @@ final class AdvisorTrialProfile {
                 &&reviewed.expected==fresh.expected&&reviewed.requested==fresh.requested
                 &&reviewed.targetLabel.equals(fresh.targetLabel)&&reviewed.direction==fresh.direction;
     }
+    /** Resolve the user's selected trial after fresh discovery, regardless of list order. */
+    static SessionRecommendations.Trial findMatching(SessionRecommendations.Trial reviewed,
+            java.util.List<SessionRecommendations.Trial> fresh){
+        for(SessionRecommendations.Trial candidate:fresh)if(matches(reviewed,candidate))return candidate;
+        return null;
+    }
     static TuningProfile create(String name,String device,SessionRecommendations.Trial reviewed,
             SessionRecommendations.Trial fresh,HardwareSnapshot snapshot){
         if(!matches(reviewed,fresh)||snapshot==null

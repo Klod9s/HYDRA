@@ -90,4 +90,42 @@ public class GpuAdapterCatalogTest {
         assertFalse(c.preferred.minWritable);
         assertFalse(c.preferred.maxWritable);
     }
+
+    @Test public void boundedDiscoveryWithholdsPreferredCandidateWhenTruncated(){
+        String raw=valid(MALI,MALI_REAL,"mali")+row(SCAN_STATUS_PATH,"scan_status","truncated");
+        GpuAdapterCatalog c=catalog(raw);
+        assertEquals(State.INCOMPLETE,c.state);
+        assertNull(c.preferred);
+        assertEquals(1,c.candidates.size());
+        String diagnostics=HardwarePresentation.diagnostic(HardwareSnapshot.parse(raw));
+        assertTrue(diagnostics.contains("[GPU ADAPTER CATALOG]"));
+        assertTrue(diagnostics.contains("State: INCOMPLETE"));
+        assertTrue(diagnostics.contains("Preferred candidate: None"));
+        assertTrue(diagnostics.contains("Driver: mali"));
+        assertTrue(diagnostics.contains("scan_status: truncated"));
+    }
+    @Test public void gpuBandwidthGovernorIsNotAGenericCoreCandidate(){
+        String raw=valid(MALI,MALI_REAL,"mali")+row(MALI,"governor","gpubw_mon");
+        GpuAdapterCatalog c=catalog(raw);
+        assertEquals(State.UNAVAILABLE,c.state);
+        assertNull(c.preferred);
+    }
+    @Test public void fullDiscoveryIncludesIdentityWhileLegacyRefreshStaysScoped(){
+        String full=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.GPU)[0];
+        assertTrue(full.contains("canonical_path"));
+        assertTrue(full.contains("device/driver"));
+        assertTrue(full.contains("scan_status truncated"));
+        assertTrue(full.contains("ga_node}_writable"));
+        String refresh=DiscoveryCommands.refreshBatches("GPU",null)[0];
+        assertFalse(refresh.contains("gpu_identity"));
+        assertFalse(refresh.contains("/sys/class/devfreq/*"));
+        assertTrue(refresh.contains("/sys/class/kgsl/kgsl-3d0/devfreq"));
+    }
+    @Test public void diagnosticIncludesIdentityAndRejectionReason(){
+        String raw=valid(MALI,MALI_REAL,"Unavailable");
+        String report=HardwarePresentation.diagnostic(HardwareSnapshot.parse(raw));
+        assertTrue(report.contains("State: INCOMPLETE"));
+        assertTrue(report.contains("GPU driver or canonical endpoint identity is unconfirmed"));
+        assertTrue(report.contains("Canonical path: "+MALI_REAL));
+    }
 }

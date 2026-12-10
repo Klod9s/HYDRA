@@ -105,6 +105,39 @@ public class CpuRecommendationTest {
         assertEquals(Long.toString(reviewed.requested),profile.values.get(reviewed.key));
         assertNull(AdvisorTrialProfile.findMatching(reviewed,java.util.Collections.emptyList()));
     }
+    @Test public void combinedProfileContainsEverySelectedSettingAndRejectsStaleSubset()throws Exception{
+        SessionStatistics stats=allHeadroom("-4");
+        HardwareSnapshot snapshot=allHardware(true);
+        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,snapshot,BATTERY);
+        assertEquals(3,r.trials.size());
+        com.hydra.kernelmanager.profiles.TuningProfile profile=AdvisorTrialProfile.createSelected(
+                "Combined","test | kernel",r.trials,r.trials,snapshot);
+        assertEquals(3,profile.values.size());
+        for(SessionRecommendations.Trial trial:r.trials)
+            assertEquals(Long.toString(trial.requested),profile.values.get(trial.key));
+        java.util.List<SessionRecommendations.Trial> subset=r.trials.subList(1,3);
+        assertEquals(2,AdvisorTrialProfile.createSelected("Subset","test | kernel",subset,r.trials,snapshot).values.size());
+        try{
+            AdvisorTrialProfile.createSelected("Stale","test | kernel",r.trials,r.trials.subList(0,2),snapshot);
+            fail("Missing selected recommendation must reject entire profile");
+        }catch(IllegalArgumentException expected){}
+        try{
+            AdvisorTrialProfile.createSelected("Duplicate","test | kernel",Arrays.asList(r.trial,r.trial),r.trials,snapshot);
+            fail("Duplicate selection must reject entire profile");
+        }catch(IllegalArgumentException expected){}
+        try{
+            AdvisorTrialProfile.createSelected("Empty","test | kernel",java.util.Collections.emptyList(),r.trials,snapshot);
+            fail("Empty selection must reject profile");
+        }catch(IllegalArgumentException expected){}
+    }
+    @Test public void cpuLightLoadCanSkipSeveralSupportedSteps()throws Exception{
+        SessionStatistics stats=read(i->stable(i).replace(",2000,",",1000,").replace(",1400,",",1000,"));
+        HardwareSnapshot hardware=HardwareSnapshot.parse(policy(0,"0 1","1000000","2200000",
+                "1000000 1200000 1400000 1800000 2000000 2200000"));
+        SessionRecommendations r=SessionRecommendations.assess(stats,LOCAL,hardware,BATTERY);
+        assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,r.status);
+        assertEquals(1200000L,r.trial.requested);
+    }
     @Test public void batteryUsesSharedPolicyAndNativeKhz()throws Exception{
         SessionStatistics s=read(this::stable);
         assertTrue(s.findings.findings.stream().anyMatch(f->f.kind==SessionFindings.Kind.CPU_HEADROOM));

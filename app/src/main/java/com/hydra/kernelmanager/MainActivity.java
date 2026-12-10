@@ -269,11 +269,26 @@ public final class MainActivity extends AppCompatActivity {
         groupsButton.setMinWidth(0);groupsButton.setMinimumWidth(0);
         groupsButton.setMinHeight(0);groupsButton.setMinimumHeight(0);
         groupsButton.setInsetTop(0);groupsButton.setInsetBottom(0);groupsButton.setPadding(0,0,0,0);
-        groupsButton.setCornerRadius(dp(6));outlineButton(groupsButton,false);
+        outlineButton(groupsButton,false);
+        // Left corners only; the inner layer reaches the right edge with no right stroke.
+        float radius=dp(6);
+        android.graphics.drawable.GradientDrawable outer=new android.graphics.drawable.GradientDrawable();
+        outer.setColor(color(R.color.hydra_outline));
+        outer.setCornerRadii(new float[]{radius,radius,0,0,0,0,radius,radius});
+        android.graphics.drawable.GradientDrawable inner=new android.graphics.drawable.GradientDrawable();
+        inner.setColor(color(R.color.hydra_card));
+        float insetRadius=Math.max(0,radius-dp(1));
+        inner.setCornerRadii(new float[]{insetRadius,insetRadius,0,0,0,0,insetRadius,insetRadius});
+        android.graphics.drawable.LayerDrawable edge=new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{outer,inner});
+        edge.setLayerInset(1,dp(1),dp(1),0,dp(1));
+        groupsButton.setBackgroundTintList(null);
+        groupsButton.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)),edge,null));
         groupsButton.setOnClickListener(v->showGroupNavigation());
         groupsButton.setVisibility(View.GONE);
-        android.widget.FrameLayout.LayoutParams groupParams=new android.widget.FrameLayout.LayoutParams(dp(42),dp(38),Gravity.TOP|Gravity.END);
-        groupParams.setMarginEnd(dp(4));groupParams.topMargin=dp(2);
+        android.widget.FrameLayout.LayoutParams groupParams=new android.widget.FrameLayout.LayoutParams(dp(42),dp(38),Gravity.TOP|Gravity.RIGHT);
+        groupParams.topMargin=dp(2);
         workspace.addView(groupsButton,groupParams);
         floatingActions=new LinearLayout(this);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
@@ -625,8 +640,7 @@ public final class MainActivity extends AppCompatActivity {
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
         applyFab.setVisibility(!editing && pending.isEmpty()?View.GONE:View.VISIBLE);
         restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
-        // Leave a narrow gutter for the edge shortcut, so it cannot intercept tuning controls.
-        content.setPadding(dp(16),dp(8),dp(canJump?48:16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
+        content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
         applyFab.setContentDescription(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
         restoreFab.setContentDescription("Restore changed settings ("+restores+")");
         applyFab.setTooltipText(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
@@ -3021,6 +3035,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showProfileActions(TuningProfile profile) {
+        final TuningProfile[] active={profile};
         boolean compatible=profile.device.equals(profileDevice());
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(6),dp(20),dp(12));
@@ -3028,37 +3043,37 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label(profile.values.size()+" saved settings",14,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
         MaterialButton edit=choice(body,"Edit",false,()->{
-            holder[0].dismiss();beginProfileEditor(profile);
+            holder[0].dismiss();beginProfileEditor(active[0]);
         });
         edit.setEnabled(compatible && currentSnapshot()!=null && !rootController.automaticMode());
         MaterialButton apply=choice(body,"Review & apply",false,()->{
             holder[0].dismiss();
-            reviewProfile(profile);
+            reviewProfile(active[0]);
         });
         apply.setEnabled(compatible && currentSnapshot()!=null && rootController.stagedItems().isEmpty());
         MaterialButton update=choice(body,"Update from pending edits",false,()->{
             holder[0].dismiss();
-            createFromPending(profile);
+            createFromPending(active[0]);
         });
         update.setEnabled(compatible && currentSnapshot()!=null && !rootController.stagedItems().isEmpty());
         choice(body,"Compare profiles",false,()->{
             holder[0].dismiss();
-            chooseComparison(profile);
+            chooseComparison(active[0]);
         });
         choice(body,"Export profile",false,()->{
             holder[0].dismiss();
-            exportProfile(profile);
+            exportProfile(active[0]);
         });
         choice(body,"Delete profile",false,()->{
             holder[0].dismiss();
-            new MaterialAlertDialogBuilder(this).setTitle("Delete "+profile.name+"?")
+            new MaterialAlertDialogBuilder(this).setTitle("Delete "+active[0].name+"?")
                     .setMessage("Saved profile only. Current kernel settings stay unchanged.")
                     .setNegativeButton("Cancel",null)
                     .setPositiveButton("Delete",(d,w)->{
                         try {
-                            if (!profiles().delete(profile)) Toast.makeText(this,"Could not delete profile",Toast.LENGTH_SHORT).show();
+                            if (!profiles().delete(active[0])) Toast.makeText(this,"Could not delete profile",Toast.LENGTH_SHORT).show();
                             else {
-                                if (!assignments().removeProfile(profile.id))
+                                if (!assignments().removeProfile(active[0].id))
                                     Toast.makeText(this,"Profile deleted; stale assignments can be removed in App profiles.",Toast.LENGTH_LONG).show();
                                 showProfiles();
                             }
@@ -3067,13 +3082,77 @@ public final class MainActivity extends AppCompatActivity {
         });
         LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setPadding(dp(20),dp(10),dp(12),0);
-        titleRow.addView(label(profile.name,22,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
-        compactIcon(titleRow,R.drawable.ic_rename,"Rename profile",()->{holder[0].dismiss();renameProfile(profile);});
+        TextView title=label(profile.name,22,R.color.hydra_on_surface,true);
+        title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        android.widget.EditText name=profileNameField(profile.name);
+        name.setTextSize(18);name.setPadding(dp(8),dp(6),dp(8),dp(6));
+        name.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        name.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        name.setVisibility(View.GONE);titleRow.addView(name,new LinearLayout.LayoutParams(0,-2,1f));
+        MaterialButton pencil=compactIcon(titleRow,R.drawable.ic_rename,"Rename profile",()->{});
+        MaterialButton save=compactIcon(titleRow,R.drawable.ic_apply_tuning,"Save profile name",()->{});
+        MaterialButton cancel=compactIcon(titleRow,R.drawable.ic_cancel_rename,"Cancel rename",()->{});
+        save.setVisibility(View.GONE);cancel.setVisibility(View.GONE);
+        Map<View,Boolean> enabled=new java.util.LinkedHashMap<>();
+        for(int i=0;i<body.getChildCount();i++){
+            View child=body.getChildAt(i);
+            if(child instanceof MaterialButton)enabled.put(child,child.isEnabled());
+        }
+        Runnable endRename=()->{
+            name.clearFocus();name.setError(null);
+            android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE);
+            if(ime!=null)ime.hideSoftInputFromWindow(name.getWindowToken(),0);
+            name.setVisibility(View.GONE);save.setVisibility(View.GONE);cancel.setVisibility(View.GONE);
+            title.setText(active[0].name);title.setVisibility(View.VISIBLE);pencil.setVisibility(View.VISIBLE);
+            for(Map.Entry<View,Boolean> entry:enabled.entrySet())entry.getKey().setEnabled(entry.getValue());
+        };
+        Runnable saveName=()->{
+            String requested=name.getText().toString().trim();
+            if(requested.isEmpty()){name.setError("Enter a name");return;}
+            try{
+                TuningProfile latest=null;
+                for(TuningProfile stored:profiles().list())if(stored.id.equals(active[0].id)){latest=stored;break;}
+                if(latest==null || !latest.encode().equals(active[0].encode())){
+                    name.setError("Profile changed. Reopen it before renaming.");return;
+                }
+                if(!requested.equals(latest.name)){
+                    TuningProfile renamed=new TuningProfile(latest.id,requested,latest.device,latest.values);
+                    if(!profiles().save(renamed)){name.setError("Could not save profile");return;}
+                    active[0]=renamed;
+                }
+                endRename.run();
+            }catch(RuntimeException ex){
+                name.setError(ex instanceof IllegalArgumentException && ex.getMessage()!=null?ex.getMessage():"Could not save profile");
+            }
+        };
+        pencil.setOnClickListener(v->{
+            name.setText(active[0].name);name.setError(null);
+            title.setVisibility(View.GONE);pencil.setVisibility(View.GONE);
+            name.setVisibility(View.VISIBLE);save.setVisibility(View.VISIBLE);cancel.setVisibility(View.VISIBLE);
+            for(View child:enabled.keySet())child.setEnabled(false);
+            name.requestFocus();name.setSelection(name.length());
+            name.post(()->{
+                android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE);
+                if(ime!=null && name.isShown() && name.hasFocus())ime.showSoftInput(name,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            });
+        });
+        save.setOnClickListener(v->saveName.run());cancel.setOnClickListener(v->endRename.run());
+        name.setOnEditorActionListener((v,action,event)->{
+            if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){saveName.run();return true;}
+            return false;
+        });
         holder[0]=new MaterialAlertDialogBuilder(this).setCustomTitle(titleRow).setView(body)
-                .setNegativeButton("Back",(d,w)->showProfiles()).create();
+                .setNegativeButton("Back",null).create();
         holder[0].show();
         minimalDialogSurface(holder[0]);
         styleDialogActions(holder[0]);
+        if(holder[0].getWindow()!=null)holder[0].getWindow().setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        holder[0].getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->{
+            if(name.getVisibility()==View.VISIBLE){endRename.run();return;}
+            holder[0].dismiss();showProfiles();
+        });
     }
 
     private void beginProfileEditor(TuningProfile profile){
@@ -3213,25 +3292,6 @@ public final class MainActivity extends AppCompatActivity {
         name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
         name.setText(value);
         return name;
-    }
-
-    private void renameProfile(TuningProfile profile) {
-        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
-        android.widget.EditText name=profileNameField(profile.name);
-        body.addView(name,new LinearLayout.LayoutParams(-1,-2));
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle("Rename profile").setView(body).setNegativeButton("Cancel",(d,w)->showProfileActions(profile))
-                .setPositiveButton("Save",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-            String title=name.getText().toString().trim();
-            if (title.isEmpty()) { name.setError("Enter a name");return; }
-            try {
-                if (profiles().save(new TuningProfile(profile.id,title,profile.device,profile.values))) {
-                    dialog.dismiss();showProfiles();
-                } else Toast.makeText(this,"Could not save profile",Toast.LENGTH_SHORT).show();
-            } catch(RuntimeException e) { profileError(e); }
-        });
     }
 
     private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,boolean selectInitially) {

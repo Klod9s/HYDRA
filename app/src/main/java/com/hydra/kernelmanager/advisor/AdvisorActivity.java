@@ -457,6 +457,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             result.removeAllViews();
             SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective);
             if(recommendation.trials.isEmpty()){description(result,recommendation.message);return;}
+            description(result,advisorObjective==SessionRecommendations.Objective.BATTERY?"Battery: stronger reductions based on recorded workload.":advisorObjective==SessionRecommendations.Objective.BALANCED?"Balanced: retain extra clock headroom for demanding scenes.":"Performance: raise limits only where supported by measured pressure.");
             description(result,recommendation.trials.size()+" eligible "+(recommendation.trials.size()==1?"recommendation":"recommendations")+
                     " · Select the adjustments you want in your profile.");
             String caveat=SessionRecommendations.powerCaveat(stats);
@@ -524,8 +525,11 @@ public final class AdvisorActivity extends AppCompatActivity {
             name.setTextColor(color(R.color.hydra_on_surface));name.setHint("Profile name");
             name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
             String targetName=reviewed.size()==1?reviewed.get(0).targetLabel.split(" \\(",2)[0]:"Combined";
-            name.setText("Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName);
+            String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
+            name.setText(availableProfileName(base));
             body.addView(name);
+            TextView saveStatus=text("",13,R.color.hydra_muted,false);
+            body.addView(saveStatus);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
                     .setTitle("Create trial profile").setView(reviewScroll).setNegativeButton("Cancel",null)
@@ -534,34 +538,86 @@ public final class AdvisorActivity extends AppCompatActivity {
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
                 String title=name.getText().toString().trim();
                 if(title.isEmpty()){name.setError("Enter a profile name");return;}
-                dialog.dismiss();save(reviewed,objective,title);
+                save(reviewed,objective,title,dialog,saveStatus);
             });
         }
-        void save(List<SessionRecommendations.Trial> reviewed,SessionRecommendations.Objective objective,String title){
+        String availableProfileName(String base){
+            try{
+                Set<String> used=new HashSet<>();
+                for(TuningProfile profile:new ProfileStore(AdvisorActivity.this).list())used.add(profile.name.toLowerCase(Locale.ROOT));
+                if(!used.contains(base.toLowerCase(Locale.ROOT)))return base;
+                for(int i=2;i<=TuningProfile.MAX_PROFILES+1;i++){
+                    String suffix=" "+i;
+                    String next=base.substring(0,Math.min(base.length(),48-suffix.length()))+suffix;
+                    if(!used.contains(next.toLowerCase(Locale.ROOT)))return next;
+                }
+            }catch(RuntimeException e){android.util.Log.w("HydraAdvisor","Unable to check existing profile names",e);}
+            return base;
+        }
+        void saveError(androidx.appcompat.app.AlertDialog dialog,TextView status,String reason,boolean stale){
+            setChecking(false);
+            if(!alive()||!dialog.isShowing())return;
+            android.util.Log.w("HydraAdvisor","Profile save blocked: "+reason);
+            status.setText(reason);
+            dialog.setCancelable(true);
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(true);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(!stale);
+            Toast.makeText(AdvisorActivity.this,reason,Toast.LENGTH_LONG).show();
+        }
+        void save(List<SessionRecommendations.Trial> reviewed,SessionRecommendations.Objective objective,String title,
+                androidx.appcompat.app.AlertDialog dialog,TextView status){
             if(!alive()||checking)return;
             String unavailable=blocker();
-            if(unavailable!=null){failure(unavailable);return;}
-            setChecking(true);result.removeAllViews();description(result,"Revalidating all selected limits…");
-            boolean accepted=controller.prepareProfilePages(pages,snapshot->{
-                if(!alive())return;
-                setChecking(false);
-                if(!current(snapshot)){failure("Hardware revalidation failed. Review again.");return;}
-                for(HardwareSnapshot.Page page:pages)if(!snapshot.loaded(page)){
-                    failure("Required hardware data unavailable. Review again.");return;
+            if(unavailable!=null){saveError(dialog,status,unavailable,false);return;}
+            EnumSet<HardwareSnapshot.Page> selectedPages=EnumSet.noneOf(HardwareSnapshot.Page.class);
+            for(SessionRecommendations.Trial item:reviewed)selectedPages.add(TuningProfile.page(item.key));
+            setChecking(true);
+            dialog.setCancelable(false);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
+            status.setText("Revalidating selected limits…");
+            // Refresh selected hardware only. Other cached pages cannot block a
+            // valid selected setting merely because an unrelated read failed.
+            boolean accepted=controller.prepareProfilePages(selectedPages,snapshot->{
+                if(!alive()||!dialog.isShowing())return;
+                if(!current(snapshot)){
+                    saveError(dialog,status,"Hardware revalidation failed. Retry when root is ready.",false);return;
                 }
-                SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
+                for(HardwareSnapshot.Page page:selectedPages)if(!snapshot.loaded(page)){
+                    saveError(dialog,status,"Selected hardware data unavailable: "+page,false);return;
+                }
                 checked=snapshot;
+                final TuningProfile profile;
                 try{
-                    TuningProfile profile=AdvisorTrialProfile.createSelected(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
+                    SessionRecommendations fresh=SessionRecommendations.assess(stats,identity,snapshot,objective);
+                    profile=AdvisorTrialProfile.createSelected(title,Build.DEVICE+" | "+DeviceInfo.read().kernel,
                             reviewed,fresh.trials,snapshot);
-                    if(!new ProfileStore(AdvisorActivity.this).save(profile))throw new IllegalStateException("Could not save profile");
-                    showResult();description(result,"Saved: "+profile.name+". Open Home → Manage profiles to review and apply it.");
-                    Toast.makeText(AdvisorActivity.this,"Trial profile saved",Toast.LENGTH_SHORT).show();
                 }catch(RuntimeException e){
-                    showResult();description(result,message(e));
+                    // Never silently change a reviewed target. Leave the reason
+                    // visible in the dialog; closing it permits a fresh selection.
+                    showResult();
+                    String reason=message(e);
+                    saveError(dialog,status,reason+" · Close and review again.",true);return;
+                }
+                try{
+                    ProfileStore store=new ProfileStore(AdvisorActivity.this);
+                    if(!store.save(profile))throw new IllegalStateException("Profile storage commit failed");
+                    boolean persisted=false;
+                    for(TuningProfile saved:store.list())if(saved.id.equals(profile.id)&&saved.values.equals(profile.values)){
+                        persisted=true;break;
+                    }
+                    if(!persisted)throw new IllegalStateException("Saved profile readback failed");
+                    android.util.Log.i("HydraAdvisor","Profile saved and verified; settings="+profile.values.size());
+                    setChecking(false);dialog.dismiss();
+                    showResult();description(result,"Saved: "+profile.name+". Open Home → Manage profiles to review and apply it.");
+                    new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile saved")
+                            .setMessage(profile.name+" · "+profile.values.size()+" settings.\nAvailable in Home → Manage profiles. No kernel settings were applied.")
+                            .setPositiveButton("OK",null).show();
+                }catch(RuntimeException e){
+                    saveError(dialog,status,message(e),false);
                 }
             });
-            if(!accepted)failure("Hardware revalidation unavailable. Review again.");
+            if(!accepted)saveError(dialog,status,"Hardware revalidation unavailable. Finish pending root operations first.",false);
         }
     }
 

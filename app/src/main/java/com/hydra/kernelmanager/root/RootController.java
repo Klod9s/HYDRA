@@ -38,6 +38,11 @@ public final class RootController extends ViewModel {
 
     public LiveData<State> state() { return state; }
 
+    /** Called by HydraApplication before the UI can request root discovery. */
+    public void configureManualDiscovery(String installedApk) {
+        session.configureManualDiscovery(installedApk);
+    }
+
     // Main-thread only. Prevent manual staging/batches while the service owns tuning.
     private boolean automaticMode;
     public boolean automaticMode() { return automaticMode; }

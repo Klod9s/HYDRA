@@ -49,6 +49,30 @@ public final class RootSession implements AutoCloseable {
     private final boolean allowDirect;
     private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
     private boolean directReadDisabled;
+    private String discoveryApk;
+    private final java.util.EnumSet<ManualGovernorDiscovery.Mode> unavailableDiscovery=
+            java.util.EnumSet.noneOf(ManualGovernorDiscovery.Mode.class);
+
+    synchronized void configureManualDiscovery(String installedApk){
+        if(process!=null)throw new IllegalStateException("Root session already started");
+        discoveryApk=ManualGovernorDiscovery.validApk(installedApk)?installedApk:null;
+        unavailableDiscovery.clear();
+    }
+
+    /** One request on the already verified root shell. A clean unsupported
+     * response falls back to normal shell discovery. A broken stream must
+     * still be closed; never reuse a desynchronized root connection. */
+    private HardwareSnapshot manualDiscovery(ManualGovernorDiscovery.Mode mode)throws Failure{
+        if(directRoot() || discoveryApk==null || unavailableDiscovery.contains(mode))return null;
+        Reply reply=execute(ManualGovernorDiscovery.command(discoveryApk,mode),5000);
+        if(reply.code==0){
+            try{return ManualGovernorDiscovery.decode(mode,reply.output);}
+            catch(IOException | RuntimeException invalid){/* Fall back on clean protocol rejection. */}
+        }
+        unavailableDiscovery.add(mode);
+        android.util.Log.i("HydraPerf","Manual "+mode+" direct discovery unavailable; shell fallback");
+        return null;
+    }
     private final java.util.Set<String> shellWritePaths=new java.util.HashSet<>();
     private final long connectMs, commandMs;
     private Process process;
@@ -176,6 +200,14 @@ public final class RootSession implements AutoCloseable {
             }
         }
         try {
+            if(page==HardwareSnapshot.Page.CPU || page==HardwareSnapshot.Page.GOVERNOR){
+                HardwareSnapshot fast=manualDiscovery(page==HardwareSnapshot.Page.CPU
+                        ?ManualGovernorDiscovery.Mode.CPU:ManualGovernorDiscovery.Mode.GOVERNOR);
+                if(fast!=null)return new Result(Status.CONNECTED,"Loaded "+page+": "+
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
+                        (commandCount-commands)+" shell requests. Manual direct discovery",
+                        previous.loadedPage(page,fast));
+            }
             java.util.List<String> outputs=new java.util.ArrayList<>();
             int batch=0;
             StringBuilder batchTimes=new StringBuilder();
@@ -289,6 +321,13 @@ public final class RootSession implements AutoCloseable {
             }
         }
         try {
+            if("WALT".equals(scope)){
+                HardwareSnapshot fast=manualDiscovery(ManualGovernorDiscovery.Mode.SWITCH);
+                if(fast!=null)return new Result(Status.CONNECTED,"Targeted WALT refresh: "+
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
+                        (commandCount-commands)+" shell requests. Manual direct governor rediscovery",
+                        previous.refreshed(fast,scope,path).loadedPage(HardwareSnapshot.Page.GOVERNOR,fast));
+            }
             java.util.List<String> outputs=new java.util.ArrayList<>();
             for (String command:DiscoveryCommands.refreshBatches(scope,path)) {
                 Reply reply=execute(command,5000);
@@ -1204,6 +1243,7 @@ public final class RootSession implements AutoCloseable {
         writer = null;
         reader = null;
         events = null;
+        unavailableDiscovery.clear();
         if (oldReader != null) oldReader.interrupt();
         if (old != null) {
             // Terminate before closing pipes so a blocked reader cannot hold cleanup.

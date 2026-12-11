@@ -928,6 +928,57 @@ public final class RootController extends ViewModel {
         return false;
     }
 
+    private static final class SchedutilUndo {
+        final HardwareSnapshot snapshot;
+        final String path,previous;
+        SchedutilUndo(HardwareSnapshot snapshot,String path,String previous){
+            this.snapshot=snapshot;this.path=path;this.previous=previous;
+        }
+    }
+    private volatile SchedutilUndo schedutilUndo;
+    public String previousSchedutilRate(HardwareSnapshot snapshot,String path){
+        SchedutilUndo entry=schedutilUndo;
+        if(entry==null||snapshot==null||entry.snapshot!=snapshot||!entry.path.equals(path))return null;
+        com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate candidate=
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.find(snapshot,path);
+        return candidate!=null&&candidate.eligible&&!entry.previous.equals(candidate.rate)?entry.previous:null;
+    }
+    public boolean applySchedutilRate(HardwareSnapshot expected,String path,String requested,boolean restore){
+        State current=currentState();
+        if(automaticMode||batchRunning||dispatching||current==null||!current.connected||current.busy
+                ||expected==null||current.snapshot!=expected||worker.isShutdown()||!stagedItems().isEmpty()
+                ||!com.hydra.kernelmanager.hardware.SchedutilCatalog.validRate(requested))return false;
+        com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate candidate=
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.find(expected,path);
+        if(candidate==null||!candidate.eligible||requested.equals(candidate.rate)
+                ||(restore?!requested.equals(previousSchedutilRate(expected,path)):
+                    !com.hydra.kernelmanager.hardware.SchedutilCatalog.choices(candidate).contains(requested)))return false;
+        schedutilUndo=null;
+        String prefix="Schedutil / "+path+": ";
+        beginStep(new State("Applying…",prefix+"Validating shared or policy-local scope…",true,true,expected));
+        worker.execute(()->{
+            try{
+                SchedutilTransaction.Result result=session.schedutil(expected,path,requested,restore);
+                HardwareSnapshot snapshot=result.snapshot;
+                RootSession.Result connection=session.test();
+                boolean connected=connection.status==RootSession.Status.CONNECTED;
+                if(!connected||result.status==CpuLimitTransaction.Status.UNCERTAIN)snapshot=null;
+                if(snapshot!=null&&result.status==CpuLimitTransaction.Status.APPLIED)
+                    schedutilUndo=new SchedutilUndo(snapshot,path,result.original);
+                String detail=prefix+result.status+" — "+result.detail
+                        +"\nOriginal="+result.original+" requested="+requested+" observed="+result.observed+" µs";
+                if(snapshot==null)detail+="\nRefresh failed or outcome uncertain; scan hardware before editing.";
+                reconcileHistory(snapshot);
+                android.util.Log.i("HydraSchedutil",detail);
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,snapshot));
+            }catch(RuntimeException e){
+                session.close();
+                publish(new State("Root error",prefix+"Outcome unknown. Reconnect and scan.",false,false));
+            }
+        });
+        return true;
+    }
+
     private static final class StandardGovernorUndo {
         final HardwareSnapshot snapshot;
         final String previous;

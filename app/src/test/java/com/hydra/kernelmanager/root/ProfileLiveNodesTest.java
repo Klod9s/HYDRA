@@ -139,6 +139,16 @@ public class ProfileLiveNodesTest {
         HardwareSnapshot inactive=h.withLiveFields(Collections.singletonMap(P+"/scaling_governor","schedutil"));
         assertFalse(ProfileLiveNodes.governorWriteStillValid(inactive,WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD,"85"));
     }
+    @Test public void manualWaltReviewAndPeerReadUseTypedScope(){
+        HardwareSnapshot h=waltPeers(true);
+        TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(WALT+"/hispeed_load","90"));
+        Set<String> selected=ProfileLiveNodes.forManualWaltProfile(h,p);
+        assertEquals(new HashSet<>(Arrays.asList(P+"/scaling_governor",WALT+"/hispeed_load")),selected);
+        Set<String> peers=ProfileLiveNodes.manualWaltPeers(h,WALT,GovernorTunableTransaction.Setting.HISPEED_LOAD);
+        assertEquals(4,peers.size());
+        assertTrue(peers.contains(P.replace("policy0","policy2")+"/walt/hispeed_load"));
+        assertFalse(peers.contains(WALT+"/boost"));
+    }
     @Test public void postWriteClampRequiresBothVerifiedBounds(){
         HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",CLAMP,"cpu.uclamp.min","25.00")+
                 row("SCHED",CLAMP,"cpu.uclamp.max","max"));

@@ -76,6 +76,47 @@ final class ProfileLiveNodes {
                 !add(out,snapshot.scheduling,path,node))return null;
         return out;
     }
+    // Match the transaction's read transport and dependencies for manual review.
+    // Non-frequency attributes do not require a frequency table.
+    private static Set<String> manualGovernor(HardwareSnapshot snapshot,String path,
+            GovernorTunableTransaction.Setting setting){
+        if(snapshot==null || !GovernorTunableTransaction.supported(path) || setting==null)return null;
+        Set<String> out=new LinkedHashSet<>();
+        String policy=GovernorTunableTransaction.policyPath(path);
+        if(!add(out,snapshot.cpu,policy,"scaling_governor")
+                || !add(out,snapshot.scheduling,path,setting.node))return null;
+        if(GovernorTunableTransaction.frequency(setting)
+                && !add(out,snapshot.cpu,policy,"cpuinfo_min_freq","cpuinfo_max_freq","scaling_available_frequencies"))return null;
+        return out;
+    }
+    static Set<String> forManualWaltProfile(HardwareSnapshot snapshot,TuningProfile profile){
+        Set<String> out=new LinkedHashSet<>();
+        for(String key:profile.values.keySet()){
+            int split=key.lastIndexOf('/');
+            String path=key.substring(0,split);
+            GovernorTunableTransaction.Setting setting=GovernorTunableTransaction.fromNode(key.substring(split+1));
+            if(!GovernorTunableTransaction.supported(path)||setting==null)continue;
+            HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+            // Missing/incompatible controls are handled by the normal profile review.
+            if(d==null || !d.fields.containsKey(setting.node))continue;
+            Set<String> nodes=manualGovernor(snapshot,path,setting);
+            if(nodes==null)return null;
+            out.addAll(nodes);
+        }
+        return out;
+    }
+    static Set<String> manualWaltPeers(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting){
+        Set<String> out=manualGovernor(snapshot,path,setting);
+        if(out==null)return null;
+        for(HardwareSnapshot.Device peer:snapshot.scheduling){
+            if(path.equals(peer.path)||!GovernorTunableTransaction.supported(peer.path)
+                    ||!peer.fields.containsKey(setting.node))continue;
+            Set<String> nodes=manualGovernor(snapshot,peer.path,setting);
+            if(nodes==null)return null;
+            out.addAll(nodes);
+        }
+        return out;
+    }
     // A WALT attribute may be shared across policy directories.
     static Set<String> afterGovernorWrite(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting){
         if(snapshot==null || setting==null || !snapshot.loaded(HardwareSnapshot.Page.GOVERNOR))return null;

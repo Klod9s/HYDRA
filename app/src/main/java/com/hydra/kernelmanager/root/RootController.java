@@ -185,6 +185,7 @@ public final class RootController extends ViewModel {
         batchLegacyIdentities=legacy;
         automaticBatchCurrent=stillCurrent;
         manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
+        manualWaltRetryKey=null;manualWaltVerifiedKey=null;manualWaltRetries=0;
         skippedManualTargets.clear();constrainedCpuTargets.clear();
         pendingCpuTargets.clear();automaticPendingVerification=false;automaticCpuPendingStep=false;
         automaticSuperseded=false;
@@ -239,6 +240,55 @@ public final class RootController extends ViewModel {
         return identities;
     }
     private volatile boolean manualProfileBatch;
+    private volatile String manualWaltRetryKey,manualWaltVerifiedKey;
+    private int manualWaltRetries;
+    private static final int MAX_MANUAL_WALT_REPLANS=3;
+
+    static GovernorTunableTransaction.Setting manualWaltSetting(String key){
+        if(key==null||key.lastIndexOf('/')<=0)return null;
+        int split=key.lastIndexOf('/');
+        return GovernorTunableTransaction.supported(key.substring(0,split))
+                ?GovernorTunableTransaction.fromNode(key.substring(split+1)):null;
+    }
+    static boolean manualWaltTargetAllowed(HardwareSnapshot snapshot,String key,String requested){
+        GovernorTunableTransaction.Setting setting=manualWaltSetting(key);
+        if(snapshot==null||setting==null)return false;
+        String path=key.substring(0,key.lastIndexOf('/'));
+        HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+        return d!=null&&GovernorTunableTransaction.canRestore(snapshot,d,setting,requested);
+    }
+    /** Rebind only an explicitly selected WALT target. The typed transaction
+     * still validates the live expected value, including no-write verification. */
+    private boolean dispatchManualWalt(HardwareSnapshot snapshot,BatchItem item){
+        if(!manualWaltTargetAllowed(snapshot,item.key,item.requested))return false;
+        String path=item.key.substring(0,item.key.lastIndexOf('/'));
+        return applyGovernorTunable(snapshot,path,manualWaltSetting(item.key),
+                batchValue(snapshot,item.key),item.requested,true);
+    }
+    /** Requeue previously verified WALT peers only if fresh evidence shows
+     * that a later verified WALT step changed them. Preserve original approved
+     * keys and targets; never replay non-WALT operations. */
+    private boolean requeueManualWaltPeers(State completed,GovernorTunableTransaction.Setting setting){
+        java.util.List<BatchItem> changed=new java.util.ArrayList<>();
+        for(int i=0;i<batchIndex;i++){
+            BatchItem prior=batchItems.get(i);
+            if(manualWaltSetting(prior.key)!=setting || skippedManualTargets.contains(prior.key)
+                    || prior.requested.equals(batchValue(completed.snapshot,prior.key)))continue;
+            if(!manualWaltTargetAllowed(completed.snapshot,prior.key,prior.requested))return false;
+            changed.add(prior);
+        }
+        if(changed.isEmpty())return true;
+        if(manualWaltRetries>=MAX_MANUAL_WALT_REPLANS)return false;
+        manualWaltRetries++;
+        for(BatchItem prior:changed){
+            batchItems.remove(prior);batchIndex--;batchApplied--;
+        }
+        batchItems.addAll(batchIndex,changed);
+        batchLog.append("Manual WALT peer replan ").append(manualWaltRetries).append('/')
+                .append(MAX_MANUAL_WALT_REPLANS).append(": ").append(changed.size()).append(" previously verified target(s).\n");
+        android.util.Log.i("HydraPerf","Manual WALT peer replan "+manualWaltRetries+"/"+MAX_MANUAL_WALT_REPLANS);
+        return true;
+    }
     private volatile String manualCpuConstraintKey;
     private final java.util.Set<String> skippedManualTargets=new java.util.LinkedHashSet<>();
     private final java.util.Set<String> constrainedCpuTargets=new java.util.LinkedHashSet<>();
@@ -335,12 +385,14 @@ public final class RootController extends ViewModel {
         }
         BatchItem item=batchItems.get(batchIndex);
         manualCpuConstraintKey=null;
+        manualWaltRetryKey=null;manualWaltVerifiedKey=null;
         automaticCpuUnchanged=false;automaticCpuPendingStep=false;
         automaticCpuUnchangedConflict=false;automaticCpuStale=false;
         boolean accepted=false;
         stepState=current;
         dispatching=true;
-        try { accepted=item.action.run(this,current.snapshot); }
+        try { accepted=manualProfileBatch && manualWaltSetting(item.key)!=null
+                ?dispatchManualWalt(current.snapshot,item):item.action.run(this,current.snapshot); }
         catch (RuntimeException e) { batchLog.append("Dispatch error: ").append(e.getClass().getSimpleName()).append('\n'); }
         finally { dispatching=false; stepState=null; }
         if (!accepted) {
@@ -371,6 +423,21 @@ public final class RootController extends ViewModel {
             batchLog.append("Skipped unchanged effective CPU limit: ").append(item.key).append('\n');
             batchIndex++;dispatchBatch(completed);return;
         }
+        if(manualProfileBatch && completed.connected && completed.snapshot!=null
+                && item.key.equals(manualWaltRetryKey)){
+            if(manualWaltRetries<MAX_MANUAL_WALT_REPLANS){
+                manualWaltRetries++;
+                batchLog.append("Manual WALT pre-write replan ").append(manualWaltRetries).append('/')
+                        .append(MAX_MANUAL_WALT_REPLANS).append(": ").append(item.key).append('\n');
+                android.util.Log.i("HydraPerf","Manual WALT pre-write replan "+manualWaltRetries+"/"+MAX_MANUAL_WALT_REPLANS);
+                dispatchBatch(completed);return;
+            }
+            batchLog.append("Manual WALT replan budget exhausted.\n");
+        }
+        boolean verifiedManualWalt=manualProfileBatch && completed.connected && completed.snapshot!=null
+                && item.key.equals(manualWaltVerifiedKey)
+                && item.requested.equals(batchValue(completed.snapshot,item.key));
+        if(verifiedManualWalt)success=true;
         if (!success) {
             batchLog.append("Batch verification failed or refresh did not match the requested value.\n");
             // Only a previously verified CPU write followed by valid observed drift
@@ -394,6 +461,10 @@ public final class RootController extends ViewModel {
             finishBatch(next,false);return;
         }
         batchApplied++; batchIndex++;
+        if(verifiedManualWalt && !requeueManualWaltPeers(completed,manualWaltSetting(item.key))){
+            batchLog.append("Manual WALT peer state incompatible or replan budget exhausted.\n");
+            finishBatch(completed,false);return;
+        }
         dispatchBatch(completed);
     }
     static boolean isVerifiedBatchDetail(String detail) {
@@ -603,7 +674,8 @@ public final class RootController extends ViewModel {
         if(partial)android.util.Log.w("HydraPerf",detail);
         batchRunning=false; batchItems=null; batchLog=null;
         batchLegacyIdentities=java.util.Collections.emptyMap();
-        manualProfileBatch=false;manualCpuConstraintKey=null;skippedManualTargets.clear();constrainedCpuTargets.clear();
+        manualProfileBatch=false;manualCpuConstraintKey=null;manualWaltRetryKey=null;manualWaltVerifiedKey=null;
+        manualWaltRetries=0;skippedManualTargets.clear();constrainedCpuTargets.clear();
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
         if (completion!=null) completion.accept(success && !partial && current.connected && current.snapshot!=null);
     }
@@ -765,7 +837,6 @@ public final class RootController extends ViewModel {
     public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.Consumer<HardwareSnapshot> completed) {
         if (profile==null) return false;
-        if(!automaticMode)return prepareProfilePages(profile.pages(),completed);
         return prepareProfilePages(profile.pages(),profile,completed);
     }
 
@@ -789,7 +860,7 @@ public final class RootController extends ViewModel {
             RootSession.Result result;
             HardwareSnapshot baseline=before.snapshot;
             try {
-                result=profile==null?null:session.refreshProfileLive(baseline,profile);
+                result=profile==null||!automaticMode?null:session.refreshProfileLive(baseline,profile);
                 if(result!=null)android.util.Log.i("HydraPerf","Profile / "+result.detail);
                 else {
                     result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
@@ -799,6 +870,10 @@ public final class RootController extends ViewModel {
                         if (result.snapshot==null || result.status!=RootSession.Status.CONNECTED) break;
                         baseline=result.snapshot;
                     }
+                }
+                if(!automaticMode && profile!=null && result.status==RootSession.Status.CONNECTED && result.snapshot!=null){
+                    result=session.refreshManualWaltProfile(result.snapshot,profile);
+                    android.util.Log.i("HydraPerf","Profile / "+result.detail);
                 }
                 if (result.snapshot!=null) reconcileHistory(result.snapshot);
             } catch (RuntimeException e) {
@@ -1725,10 +1800,11 @@ public final class RootController extends ViewModel {
     private boolean applyGovernorTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
             String expected,String requested,boolean restoring) {
         State current=currentState();
+        final boolean manual=manualProfileBatch && batchRunning && dispatching && !automaticMode && restoring;
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !GovernorTunableTransaction.supported(path)
                 || !GovernorTunableTransaction.valid(setting,expected) || !GovernorTunableTransaction.valid(setting,requested)
-                || expected.equals(requested)) return false;
+                || (!manual && expected.equals(requested))) return false;
         HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
         if (d==null || !expected.equals(d.value(setting.node))
                 || !(GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)
@@ -1746,7 +1822,7 @@ public final class RootController extends ViewModel {
                 android.util.Log.i("HydraWaltWrite",detail);
                 RootSession.Result refreshed=automatic && result.status==CpuLimitTransaction.Status.APPLIED
                         ?session.refreshVerifiedAutomaticGovernor(snapshot,path,setting,requested)
-                        :session.refresh(snapshot,"WALT_TUNABLE",null);
+                        :automatic?session.refresh(snapshot,"WALT_TUNABLE",null):session.refreshManualWalt(snapshot,path,setting);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -1754,12 +1830,19 @@ public final class RootController extends ViewModel {
                 HardwareSnapshot next=refreshed.snapshot;
                 reconcileHistory(next);
                 if (next==null) detail+="\nRefresh failed: "+refreshed.detail;
-                if (automatic && connected && recoverableWaltStale(next,path,setting,expected,requested,result)) {
-                    automaticWaltConflict=true;
+                if ((automatic||manual) && connected && recoverableWaltStale(next,path,setting,expected,requested,result)) {
+                    if(automatic)automaticWaltConflict=true;
+                    else manualWaltRetryKey=path+"/"+setting.node;
                     schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                     detail+="\nCoherent WALT pre-write conflict: expected="+expected+
                             " live="+result.observed+" requested="+requested+
                             "; fresh profile replan required.";
+                }
+                if(manual && connected && result.status==CpuLimitTransaction.Status.UNCHANGED
+                        && expected.equals(requested) && requested.equals(result.observed)
+                        && coherentWaltValue(next,path,setting,requested)){
+                    manualWaltVerifiedKey=path+"/"+setting.node;
+                    detail+="\nManual profile target already satisfied; verified without writing.";
                 }
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
                     boolean coherentPeers=true, changedPeer=false;
@@ -1778,6 +1861,10 @@ public final class RootController extends ViewModel {
                             detail+="\nAnother policy changed or became unavailable: "+previous.path
                                     +" (restoration blocked for this field)";
                         }
+                    }
+                    if(manual && connected && coherentPeers && coherentWaltValue(next,path,setting,requested)){
+                        manualWaltVerifiedKey=path+"/"+setting.node;
+                        if(changedPeer)detail+="\nCoherent manual WALT peer change; revalidate remaining selected settings.";
                     }
                     if (automatic && connected && changedPeer && coherentPeers
                             && coherentWaltValue(next,path,setting,requested)) {

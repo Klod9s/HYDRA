@@ -274,8 +274,45 @@ public final class RootSession implements AutoCloseable {
         }
         return refresh(previous,"CPUSET",path);
     }
-    // Only after a successful automatic typed transaction. Manual edits and
-    // rejected/uncertain outcomes retain full capability discovery.
+    /** Manual review uses the same shell read path as the typed WALT transaction.
+     * Cross-check discovery rather than assuming the helper and shell see the
+     * same mutable values on every vendor kernel. */
+    synchronized Result refreshManualWaltProfile(HardwareSnapshot snapshot,
+            com.hydra.kernelmanager.profiles.TuningProfile profile){
+        if(snapshot==null||profile==null)return null;
+        java.util.Set<String> nodes=ProfileLiveNodes.forManualWaltProfile(snapshot,profile);
+        if(nodes==null)return new Result(Status.CONNECTED,"Manual WALT dependencies unavailable.");
+        if(nodes.isEmpty())return new Result(Status.CONNECTED,"Profile ready.",snapshot);
+        Result live=refreshLive(snapshot,nodes,"Manual WALT profile preflight");
+        if(live==null)return new Result(process!=null&&process.isAlive()?Status.CONNECTED:Status.DISCONNECTED,
+                "Manual WALT preflight read failed; rescan.");
+        logWaltReadDifferences(snapshot,live.snapshot,nodes);
+        return live;
+    }
+    private static void logWaltReadDifferences(HardwareSnapshot before,HardwareSnapshot after,
+            java.util.Set<String> nodes){
+        for(String key:nodes)if(key.contains("/walt/")){
+            String old=RootController.batchValue(before,key),now=RootController.batchValue(after,key);
+            if(!java.util.Objects.equals(old,now))
+                android.util.Log.i("HydraPerf","Manual WALT discovery/live difference: "+key+
+                        " discovered="+old+" live="+now);
+        }
+    }
+    /** Preserve known peer topology but refresh discovery through the fast
+     * helper when available. Shell corroboration covers the target and every
+     * known peer of that field, even when helper discovery is inconsistent. */
+    synchronized Result refreshManualWalt(HardwareSnapshot previous,String path,GovernorTunableTransaction.Setting setting){
+        Result discovered=refresh(previous,"WALT_TUNABLE",null);
+        if(discovered.status!=Status.CONNECTED||discovered.snapshot==null)return discovered;
+        java.util.Set<String> nodes=ProfileLiveNodes.manualWaltPeers(discovered.snapshot,path,setting);
+        if(nodes==null)return discovered; // Missing dependencies will fail typed/coherent verification.
+        Result live=refreshLive(discovered.snapshot,nodes,"Manual WALT peer read-back");
+        if(live==null)return new Result(process!=null&&process.isAlive()?Status.CONNECTED:Status.DISCONNECTED,
+                "Manual WALT peer read-back failed; rescan.");
+        logWaltReadDifferences(discovered.snapshot,live.snapshot,nodes);
+        return new Result(Status.CONNECTED,discovered.detail+"\n"+live.detail,live.snapshot);
+    }
+    // Only after a successful automatic typed transaction.
     synchronized Result refreshVerifiedAutomaticGovernor(HardwareSnapshot previous,String path,
             GovernorTunableTransaction.Setting setting,String requested){
         if(directRoot() && previous!=null){
@@ -350,12 +387,16 @@ public final class RootSession implements AutoCloseable {
             }
         }
         try {
-            if("WALT".equals(scope)){
-                HardwareSnapshot fast=manualDiscovery(ManualGovernorDiscovery.Mode.SWITCH);
-                if(fast!=null)return new Result(Status.CONNECTED,"Targeted WALT refresh: "+
+            if("WALT".equals(scope)||"WALT_TUNABLE".equals(scope)){
+                boolean switching="WALT".equals(scope);
+                HardwareSnapshot fast=manualDiscovery(switching?ManualGovernorDiscovery.Mode.SWITCH:ManualGovernorDiscovery.Mode.GOVERNOR);
+                if(fast!=null){
+                    HardwareSnapshot merged=previous.refreshed(fast,scope,path);
+                    if(switching)merged=merged.loadedPage(HardwareSnapshot.Page.GOVERNOR,fast);
+                    return new Result(Status.CONNECTED,"Targeted "+scope+" refresh: "+
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
-                        (commandCount-commands)+" shell requests. Manual direct governor rediscovery",
-                        previous.refreshed(fast,scope,path).loadedPage(HardwareSnapshot.Page.GOVERNOR,fast));
+                        (commandCount-commands)+" shell requests. Manual direct governor rediscovery",merged);
+                }
             }
             java.util.List<String> outputs=new java.util.ArrayList<>();
             for (String command:DiscoveryCommands.refreshBatches(scope,path)) {

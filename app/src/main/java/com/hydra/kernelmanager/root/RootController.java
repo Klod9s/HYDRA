@@ -465,13 +465,26 @@ public final class RootController extends ViewModel {
                 automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
                 automaticCpusetDrift=automaticMode && connected && checked.cpusetDrift;
                 automaticWaltConflict=automaticMode && connected && checked.waltDrift;
-                // Discard stale discovery data, but permit a full fresh discovery
-                // when the user changes apps. The batch itself remains failed.
-                HardwareSnapshot next=(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)?HardwareSnapshot.empty():checked.snapshot;
+                // Preserve topology for WALT-only retry; CPU/cpuset drift still requires discovery.
+                // The batch itself remains failed.
+                HardwareSnapshot next=retrySnapshot(current.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict);
                 finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,next),
                         checked.snapshot!=null && connected);
             });
         });
+    }
+
+    /** A known WALT-only conflict invalidates values, not discovered topology.
+     * This template is consumed by automatic profile preflight, which reads all
+     * target nodes and dependencies again; failed reads still trigger discovery.
+     * A failed verification never becomes successful by retaining this template.
+     */
+    static HardwareSnapshot retrySnapshot(HardwareSnapshot previous,RootSession.Result checked,
+            boolean cpuDrift,boolean cpusetDrift,boolean waltDrift){
+        if(cpuDrift || cpusetDrift)return HardwareSnapshot.empty();
+        if(waltDrift && checked.status==RootSession.Status.CONNECTED && checked.waltDrift)
+            return previous==null?HardwareSnapshot.empty():previous;
+        return checked.snapshot;
     }
 
     private static void addBatchCompanion(java.util.Map<String,String> expected,HardwareSnapshot snapshot,String key) {
@@ -757,7 +770,7 @@ public final class RootController extends ViewModel {
                 android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed")+" — "+checked.detail);
                 if(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)for(String key:expected.keySet())invalidateBatchHistory(key);
                 state.setValue(new State(connected?"Connected":"Root disconnected",checked.detail,false,
-                        connected,(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)?HardwareSnapshot.empty():checked.snapshot));
+                        connected,retrySnapshot(before.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict)));
                 completed.accept(success);
             });
         });

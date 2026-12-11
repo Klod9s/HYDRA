@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-/** Separate, serialized read-only channel. Never desynchronizes the root shell. */
+/** Separate, serialized typed channel. Never desynchronizes the root shell. */
 final class ManualDiscoveryClient implements AutoCloseable {
     private final Process process;
     private final BufferedWriter input;
@@ -30,14 +30,21 @@ final class ManualDiscoveryClient implements AutoCloseable {
     }
     boolean alive(){return process.isAlive() && reader.isAlive();}
     HardwareSnapshot scan(ManualGovernorDiscovery.Mode mode)throws IOException{
+        String frame=request(mode.name());
+        if(ManualGovernorDiscovery.UNSUPPORTED.equals(frame))return null;
+        return ManualGovernorDiscovery.decode(mode,frame);
+    }
+    CpuGovernorTransaction.Result governor(int policy,String expected,String requested)throws IOException{
+        return ManualGovernorCommand.decode(request(ManualGovernorCommand.request(policy,expected,requested)),expected,requested);
+    }
+    private String request(String command)throws IOException{
         if(!alive())throw new IOException("Discovery helper exited");
-        input.write(mode.name());input.newLine();input.flush();
+        input.write(command);input.newLine();input.flush();
         Reply reply;
         try{reply=replies.poll(5000,TimeUnit.MILLISECONDS);}
         catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Discovery interrupted",e);}
         if(reply==null || reply.frame==null)throw new IOException("Discovery helper timed out or exited");
-        if(ManualGovernorDiscovery.UNSUPPORTED.equals(reply.frame))return null;
-        return ManualGovernorDiscovery.decode(mode,reply.frame);
+        return reply.frame;
     }
     private void read(){
         try(Reader stream=new BufferedReader(new InputStreamReader(process.getInputStream(),StandardCharsets.UTF_8))){
@@ -47,7 +54,8 @@ final class ManualDiscoveryClient implements AutoCloseable {
                 if(frame.length()+line.length()>=MAX_REPLY)throw new IOException("Discovery frame too large");
                 if(ch!='\n'){line.append((char)ch);continue;}
                 String value=line.toString();line.setLength(0);
-                if(frame.length()==0 && ManualGovernorDiscovery.UNSUPPORTED.equals(value)){
+                if(frame.length()==0 && (ManualGovernorDiscovery.UNSUPPORTED.equals(value)
+                        || value.startsWith(ManualGovernorCommand.PREFIX))){
                     replies.put(new Reply(value));continue;
                 }
                 if(frame.length()==0 && !value.startsWith("HYDRA_DISCOVERY_V1 "))

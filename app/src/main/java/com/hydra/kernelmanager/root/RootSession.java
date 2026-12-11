@@ -284,6 +284,8 @@ public final class RootSession implements AutoCloseable {
             if(fast!=null && fast.snapshot!=null &&
                     ProfileLiveNodes.governorWriteStillValid(fast.snapshot,path,setting,requested))
                 return fast; // Controller still compares every peer's actual value.
+            android.util.Log.i("HydraPerf","WALT live refresh requires rediscovery: "+
+                    (fast==null?"live read unavailable":"target or dependency drift"));
         }
         return refresh(previous,"WALT_TUNABLE",null);
     }
@@ -330,18 +332,20 @@ public final class RootSession implements AutoCloseable {
         long start=System.nanoTime(), commands=commandCount;
         Result verified=verify(commandMs);
         if (verified.status!=Status.CONNECTED) return verified;
-        if("WALT".equals(scope) && directRoot() && !directReadDisabled){
+        if(("WALT".equals(scope) || "WALT_TUNABLE".equals(scope)) && directRoot() && !directReadDisabled){
             try{
-                HardwareSnapshot fresh=DirectGovernorDiscovery.scanAfterSwitch(DirectGovernorDiscovery.FILES);
+                boolean switching="WALT".equals(scope);
+                HardwareSnapshot fresh=switching?DirectGovernorDiscovery.scanAfterSwitch(DirectGovernorDiscovery.FILES)
+                        :DirectGovernorDiscovery.scan(DirectGovernorDiscovery.FILES,true);
                 HardwareSnapshot merged=previous.refreshed(fresh,scope,path);
                 // Full governor discovery has already been performed, even
                 // when switching from the CPU page before visiting Governor.
-                merged=merged.loadedPage(HardwareSnapshot.Page.GOVERNOR,fresh);
-                return new Result(Status.CONNECTED,"Targeted WALT refresh: "+
+                if(switching)merged=merged.loadedPage(HardwareSnapshot.Page.GOVERNOR,fresh);
+                return new Result(Status.CONNECTED,"Targeted "+scope+" refresh: "+
                         TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
                         (commandCount-commands)+" shell requests. Direct governor rediscovery",merged);
             }catch(IOException | RuntimeException ex){
-                android.util.Log.i("HydraPerf","Direct governor switch refresh fallback: "+
+                android.util.Log.i("HydraPerf","Direct "+scope+" refresh fallback: "+
                         ex.getClass().getSimpleName()+" / "+shortOutput(ex.getMessage()));
             }
         }
@@ -475,6 +479,26 @@ public final class RootSession implements AutoCloseable {
         if (verified.status != Status.CONNECTED)
             return new CpuGovernorTransaction.Result(CpuLimitTransaction.Status.REJECTED,
                     verified.detail, null, requested, null);
+        // Do not start a cold process just for a write. Reuse a visible,
+        // already-running helper; no retry if a transmitted write is uncertain.
+        if(!directRoot() && manualDiscoveryVisible && manualClient!=null && manualClient.alive()
+                && policy>=0 && policy<=999999 && CpuGovernorTransaction.validName(expected)
+                && CpuGovernorTransaction.validName(requested)){
+            long start=System.nanoTime();
+            try{
+                CpuGovernorTransaction.Result fast=manualClient.governor(policy,expected,requested);
+                if(fast!=null){
+                    android.util.Log.i("HydraPerf","Manual governor transaction warm: "+
+                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; 1 helper request");
+                    return fast;
+                }
+                android.util.Log.i("HydraPerf","Manual governor direct access unavailable before write; shell fallback");
+            }catch(IOException | RuntimeException failure){
+                closeManualDiscovery();
+                return new CpuGovernorTransaction.Result(CpuLimitTransaction.Status.UNCERTAIN,
+                        "Manual governor response lost; no write retry. Rescan.",null,requested,null);
+            }
+        }
         StringBuilder trace = new StringBuilder();
         CpuGovernorTransaction.Result result = CpuGovernorTransaction.run(new CpuGovernorTransaction.Io() {
             @Override public String[] readMany(String... paths) throws IOException {

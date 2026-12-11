@@ -6,8 +6,8 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
-/** Read-only root entry point with a bounded private stdin/stdout protocol.
- * No socket, service, polling or write API. Idle or orphaned helpers exit.
+/** Root entry point with a bounded private stdin/stdout protocol.
+ * Fixed discovery and typed modern CPU governor operations only. Idle or orphaned helpers exit.
  */
 public final class ManualGovernorDiscovery {
     enum Mode { CPU, GOVERNOR, SWITCH }
@@ -54,7 +54,10 @@ public final class ManualGovernorDiscovery {
             try{
                 serve(new java.io.InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8),
                         new java.io.OutputStreamWriter(System.out,java.nio.charset.StandardCharsets.UTF_8),
-                        ManualGovernorDiscovery::scan,timeout);
+                        ManualGovernorDiscovery::scan,timeout,command->command.execute(new ManualGovernorCommand.Access(){
+                            public String read(String path)throws IOException{return DirectKernelIo.read(path);}
+                            public boolean write(String path,String value)throws IOException{return DirectKernelIo.write(path,value);}
+                        }));
             }catch(IOException | RuntimeException failure){System.exit(3);}
             finally{timeout.shutdownNow();}
             return;
@@ -69,24 +72,35 @@ public final class ManualGovernorDiscovery {
     }
 
     interface Scanner { HardwareSnapshot scan(Mode mode)throws IOException; }
+    interface Governor { String execute(ManualGovernorCommand command); }
 
     static void serve(java.io.Reader input,java.io.Writer output,Scanner scanner,
             java.util.concurrent.ScheduledExecutorService timeout)throws IOException{
+        serve(input,output,scanner,timeout,null);
+    }
+
+    static void serve(java.io.Reader input,java.io.Writer output,Scanner scanner,
+            java.util.concurrent.ScheduledExecutorService timeout,Governor governor)throws IOException{
         for(;;){
             java.util.concurrent.ScheduledFuture<?> idle=timeout.schedule(()->System.exit(0),
                     IDLE_SECONDS,java.util.concurrent.TimeUnit.SECONDS);
             String request;
             try{request=readRequest(input);}finally{idle.cancel(false);}
             if(request==null || "QUIT".equals(request))return;
-            Mode mode;
-            try{mode=Mode.valueOf(request);}
-            catch(IllegalArgumentException invalid){throw new IOException("Invalid discovery request");}
             java.util.concurrent.ScheduledFuture<?> deadline=timeout.schedule(()->System.exit(3),
                     10,java.util.concurrent.TimeUnit.SECONDS);
             try{
                 String response;
-                try{response=encode(mode,scanner.scan(mode));}
-                catch(IOException | RuntimeException unavailable){response=UNSUPPORTED+"\n";}
+                if(request.startsWith("GOV ")){
+                    if(governor==null)throw new IOException("Governor operation unavailable");
+                    response=governor.execute(ManualGovernorCommand.parse(request))+"\n";
+                }else{
+                    Mode mode;
+                    try{mode=Mode.valueOf(request);}
+                    catch(IllegalArgumentException invalid){throw new IOException("Invalid discovery request");}
+                    try{response=encode(mode,scanner.scan(mode));}
+                    catch(IOException | RuntimeException unavailable){response=UNSUPPORTED+"\n";}
+                }
                 output.write(response);
                 output.flush();
             }finally{deadline.cancel(false);}
@@ -96,8 +110,15 @@ public final class ManualGovernorDiscovery {
     static String readRequest(java.io.Reader input)throws IOException{
         StringBuilder line=new StringBuilder();
         for(int ch;(ch=input.read())!=-1;){
-            if(ch=='\n')return line.toString();
-            if(line.length()>=16 || ch<'A' || ch>'Z')throw new IOException("Invalid discovery request");
+            if(ch=='\n'){
+                String request=line.toString();
+                if(request.startsWith("GOV "))ManualGovernorCommand.parse(request);
+                else if(!request.matches("[A-Z]{1,16}"))throw new IOException("Invalid discovery request");
+                return request;
+            }
+            if(line.length()>=144 || !(ch==' ' || ch=='_' || ch=='-' ||
+                    ch>='A' && ch<='Z' || ch>='a' && ch<='z' || ch>='0' && ch<='9'))
+                throw new IOException("Invalid discovery request");
             line.append((char)ch);
         }
         if(line.length()!=0)throw new IOException("Incomplete discovery request");

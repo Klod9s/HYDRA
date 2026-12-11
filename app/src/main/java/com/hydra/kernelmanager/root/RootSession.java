@@ -301,11 +301,21 @@ public final class RootSession implements AutoCloseable {
     /** Preserve known peer topology but refresh discovery through the fast
      * helper when available. Shell corroboration covers the target and every
      * known peer of that field, even when helper discovery is inconsistent. */
-    synchronized Result refreshManualWalt(HardwareSnapshot previous,String path,GovernorTunableTransaction.Setting setting){
+    synchronized Result refreshManualWalt(HardwareSnapshot previous,String path,GovernorTunableTransaction.Setting setting,
+            java.util.Set<String> priorKeys){
+        java.util.Set<String> priorNodes=ProfileLiveNodes.manualWaltVerificationNodes(previous,path,setting,priorKeys);
         Result discovered=refresh(previous,"WALT_TUNABLE",null);
         if(discovered.status!=Status.CONNECTED||discovered.snapshot==null)return discovered;
-        java.util.Set<String> nodes=ProfileLiveNodes.manualWaltPeers(discovered.snapshot,path,setting);
-        if(nodes==null)return discovered; // Missing dependencies will fail typed/coherent verification.
+        java.util.Set<String> nodes=ProfileLiveNodes.manualWaltVerificationNodes(discovered.snapshot,path,setting,priorKeys);
+        if(nodes==null || (priorNodes!=null&&!nodes.containsAll(priorNodes))){
+            // The helper's discovery may omit fields on some kernels. Retry
+            // discovery only, not the write, using the original shell scan.
+            discovered=refresh(previous,"WALT_TUNABLE",null,false);
+            if(discovered.status!=Status.CONNECTED||discovered.snapshot==null)return discovered;
+            nodes=ProfileLiveNodes.manualWaltVerificationNodes(discovered.snapshot,path,setting,priorKeys);
+            if(nodes==null || (priorNodes!=null&&!nodes.containsAll(priorNodes)))
+                return new Result(Status.CONNECTED,"Manual WALT target or peer dependencies unavailable; rescan.");
+        }
         Result live=refreshLive(discovered.snapshot,nodes,"Manual WALT peer read-back");
         if(live==null)return new Result(process!=null&&process.isAlive()?Status.CONNECTED:Status.DISCONNECTED,
                 "Manual WALT peer read-back failed; rescan.");
@@ -358,6 +368,9 @@ public final class RootSession implements AutoCloseable {
 
     /** Refresh only affected interfaces. Unrelated values retain their original scan age. */
     public synchronized Result refresh(HardwareSnapshot previous,String scope,String path) {
+        return refresh(previous,scope,path,true);
+    }
+    private Result refresh(HardwareSnapshot previous,String scope,String path,boolean allowManualHelper) {
         if (previous==null) return new Result(Status.CONNECTED,"No baseline snapshot; scan first.");
         if(directRoot()){
             Result fast=refreshLive(previous,ProfileLiveNodes.forScope(previous,scope,path),"Targeted "+scope+" live refresh");
@@ -387,7 +400,7 @@ public final class RootSession implements AutoCloseable {
             }
         }
         try {
-            if("WALT".equals(scope)||"WALT_TUNABLE".equals(scope)){
+            if(allowManualHelper && ("WALT".equals(scope)||"WALT_TUNABLE".equals(scope))){
                 boolean switching="WALT".equals(scope);
                 HardwareSnapshot fast=manualDiscovery(switching?ManualGovernorDiscovery.Mode.SWITCH:ManualGovernorDiscovery.Mode.GOVERNOR);
                 if(fast!=null){

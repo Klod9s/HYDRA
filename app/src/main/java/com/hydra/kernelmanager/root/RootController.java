@@ -268,11 +268,11 @@ public final class RootController extends ViewModel {
     /** Requeue previously verified WALT peers only if fresh evidence shows
      * that a later verified WALT step changed them. Preserve original approved
      * keys and targets; never replay non-WALT operations. */
-    private boolean requeueManualWaltPeers(State completed,GovernorTunableTransaction.Setting setting){
+    private boolean requeueManualWaltPeers(State completed){
         java.util.List<BatchItem> changed=new java.util.ArrayList<>();
         for(int i=0;i<batchIndex;i++){
             BatchItem prior=batchItems.get(i);
-            if(manualWaltSetting(prior.key)!=setting || skippedManualTargets.contains(prior.key)
+            if(manualWaltSetting(prior.key)==null || skippedManualTargets.contains(prior.key)
                     || prior.requested.equals(batchValue(completed.snapshot,prior.key)))continue;
             if(!manualWaltTargetAllowed(completed.snapshot,prior.key,prior.requested))return false;
             changed.add(prior);
@@ -461,7 +461,7 @@ public final class RootController extends ViewModel {
             finishBatch(next,false);return;
         }
         batchApplied++; batchIndex++;
-        if(verifiedManualWalt && !requeueManualWaltPeers(completed,manualWaltSetting(item.key))){
+        if(verifiedManualWalt && !requeueManualWaltPeers(completed)){
             batchLog.append("Manual WALT peer state incompatible or replan budget exhausted.\n");
             finishBatch(completed,false);return;
         }
@@ -1811,6 +1811,11 @@ public final class RootController extends ViewModel {
                         || ((restoring || !GovernorTunableTransaction.frequency(setting))
                             && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
         final boolean automatic=automaticMode && batchRunning;
+        final java.util.Set<String> priorWaltKeys=new java.util.LinkedHashSet<>();
+        if(manual)for(int i=0;i<batchIndex;i++){
+            String key=batchItems.get(i).key;
+            if(manualWaltSetting(key)!=null&&!skippedManualTargets.contains(key))priorWaltKeys.add(key);
+        }
         String prefix="WALT / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
         worker.execute(() -> {
@@ -1822,7 +1827,7 @@ public final class RootController extends ViewModel {
                 android.util.Log.i("HydraWaltWrite",detail);
                 RootSession.Result refreshed=automatic && result.status==CpuLimitTransaction.Status.APPLIED
                         ?session.refreshVerifiedAutomaticGovernor(snapshot,path,setting,requested)
-                        :automatic?session.refresh(snapshot,"WALT_TUNABLE",null):session.refreshManualWalt(snapshot,path,setting);
+                        :automatic?session.refresh(snapshot,"WALT_TUNABLE",null):session.refreshManualWalt(snapshot,path,setting,priorWaltKeys);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));

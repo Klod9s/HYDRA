@@ -222,17 +222,20 @@ public class GovernorTunableTransactionTest {
                 PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",unknown));
     }
     @Test public void manualAdaptiveConflictCanVerifyAlreadySatisfiedWithoutWriting(){
-        Fake f=new Fake();f.nodes.put(PATH+"/adaptive_high_freq","0");
-        SystemTuningTransaction.Result rejected=f.run(ADAPTIVE_HIGH_FREQ,"748800","0");
+        Fake f=new Fake();f.nodes.put(PATH+"/adaptive_level_1","0");
+        SystemTuningTransaction.Result rejected=f.run(ADAPTIVE_LEVEL_1,"748800","0");
         assertTrue(rejected.retryableWaltConflict);
-        HardwareSnapshot fresh=adaptiveSnapshot("0","walt","yes");
-        String key=PATH+"/adaptive_high_freq";
-        assertTrue(RootController.recoverableWaltStale(fresh,PATH,ADAPTIVE_HIGH_FREQ,"748800","0",rejected));
+        HardwareSnapshot fresh=HardwareSnapshot.parse("CPU\t"+POLICY+"\tscaling_governor\twalt\n"+
+                "CPU\t"+POLICY+"\tcpuinfo_min_freq\t364800\nCPU\t"+POLICY+"\tcpuinfo_max_freq\t2016000\n"+
+                "CPU\t"+POLICY+"\tscaling_available_frequencies\t364800 748800 2016000\n"+
+                "SCHED\t"+PATH+"\tadaptive_level_1\t0\nSCHED\t"+PATH+"\tadaptive_level_1_writable\tyes\n");
+        String key=PATH+"/adaptive_level_1";
+        assertTrue(RootController.recoverableWaltStale(fresh,PATH,ADAPTIVE_LEVEL_1,"748800","0",rejected));
         assertTrue(RootController.manualWaltTargetAllowed(fresh,key,"0"));
         assertFalse(RootController.manualWaltTargetAllowed(adaptiveSnapshot("0","schedutil","yes"),key,"0"));
         assertFalse(RootController.manualWaltTargetAllowed(fresh,key,"3000000"));
         assertNull(RootController.manualWaltSetting(POLICY+"/schedutil/rate_limit_us"));
-        SystemTuningTransaction.Result verified=f.run(ADAPTIVE_HIGH_FREQ,"0","0");
+        SystemTuningTransaction.Result verified=f.run(ADAPTIVE_LEVEL_1,"0","0");
         assertEquals(UNCHANGED,verified.status);
         assertEquals("0",verified.observed);
         assertEquals(0,f.writes);

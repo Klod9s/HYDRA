@@ -148,6 +148,12 @@ public class ProfileLiveNodesTest {
         assertEquals(4,peers.size());
         assertTrue(peers.contains(P.replace("policy0","policy2")+"/walt/hispeed_load"));
         assertFalse(peers.contains(WALT+"/boost"));
+        Set<String> verified=ProfileLiveNodes.manualWaltVerificationNodes(h,WALT,
+                GovernorTunableTransaction.Setting.HISPEED_LOAD,Collections.singleton(WALT+"/boost"));
+        assertEquals(5,verified.size());
+        assertTrue(verified.contains(WALT+"/boost"));
+        assertNull(ProfileLiveNodes.manualWaltVerificationNodes(h,WALT,
+                GovernorTunableTransaction.Setting.HISPEED_LOAD,Collections.singleton(WALT+"/adaptive_level_1")));
     }
     @Test public void postWriteClampRequiresBothVerifiedBounds(){
         HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",CLAMP,"cpu.uclamp.min","25.00")+

@@ -105,6 +105,23 @@ final class ProfileLiveNodes {
         }
         return out;
     }
+    /** Previously verified selected targets can change as a side effect of
+     * another tunable. Corroborate them too, rather than overwrite their
+     * shell-confirmed values with a different discovery transport's values. */
+    static Set<String> manualWaltVerificationNodes(HardwareSnapshot snapshot,String path,
+            GovernorTunableTransaction.Setting setting,Set<String> priorKeys){
+        Set<String> out=manualWaltPeers(snapshot,path,setting);
+        if(out==null)return null;
+        for(String key:priorKeys){
+            int split=key.lastIndexOf('/');
+            if(split<=0)return null;
+            Set<String> nodes=manualGovernor(snapshot,key.substring(0,split),
+                    GovernorTunableTransaction.fromNode(key.substring(split+1)));
+            if(nodes==null)return null;
+            out.addAll(nodes);
+        }
+        return out;
+    }
     static Set<String> manualWaltPeers(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting){
         Set<String> out=manualGovernor(snapshot,path,setting);
         if(out==null)return null;

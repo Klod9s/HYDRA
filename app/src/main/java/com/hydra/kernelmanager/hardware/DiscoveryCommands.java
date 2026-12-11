@@ -196,8 +196,12 @@ public final class DiscoveryCommands {
             "[ -f \"$dir/$k\" ] || continue; if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
             "emit SCHED \"$dir\" \"${k}_writable\" \"$v\"; done; " +
             "count=$((count+1)); [ \"$count\" -lt 65 ] || break; done; :";
+    // Global WALT remains diagnostic-only; schedutil and per-policy WALT
+    // are owned by the Governor page.
     private static final String ADVANCED_POLICIES=SCHED_POLICIES.replace(
-            "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt ","");
+            "for dir in /sys/devices/system/cpu/cpufreq/walt /sys/devices/system/cpu/cpufreq/schedutil "+
+            "/sys/devices/system/cpu/cpufreq/policy[0-9]*/walt /sys/devices/system/cpu/cpufreq/policy[0-9]*/schedutil;",
+            "for dir in /sys/devices/system/cpu/cpufreq/walt;");
 
     /** First visit reads only the active page and its required dependencies. */
     public static String[] pageBatches(HardwareSnapshot.Page page) {
@@ -226,7 +230,7 @@ public final class DiscoveryCommands {
                 return new String[]{CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
                         "for p in '"+path+"'; do ")};
             case "WALT": return new String[]{CPU,SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES};
-            case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES};
+            case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES};
             case "GPU": return new String[]{GPU_KGSL+":"};
             case "VM": return new String[]{VM_REFRESH};
             case "SYSTEM": return new String[]{SYSTEM};

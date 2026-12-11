@@ -64,7 +64,7 @@ public final class HardwareSnapshot {
         if (scope.equals("WALT"))
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu/cpufreq/",true);
         if (scope.equals("WALT_TUNABLE"))
-            sched=replacePage(sched,fresh.scheduling,Page.GOVERNOR);
+            sched=replaceMatching(sched,fresh.scheduling,HardwareSnapshot::waltGovernor);
         if (scope.equals("CPUSET")) {
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu",false);
             sched = replace(sched,fresh.scheduling,"/dev/cpuset",false);
@@ -100,7 +100,10 @@ public final class HardwareSnapshot {
                 path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)");
     }
     private static boolean governor(String path) {
-        return SchedutilCatalog.supported(path) || path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/walt");
+        return SchedutilCatalog.supported(path) || waltGovernor(path);
+    }
+    private static boolean waltGovernor(String path) {
+        return path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/walt");
     }
     private static boolean zram(String path) {
         return path.equals("/proc/swaps") || path.matches("/sys/block/zram[0-9]+");
@@ -118,11 +121,16 @@ public final class HardwareSnapshot {
         }
     }
     private static List<Device> replacePage(List<Device> before,List<Device> fresh,Page page) {
+        return replaceMatching(before,fresh,path->pageMatches(page,path));
+    }
+
+    private static List<Device> replaceMatching(List<Device> before,List<Device> fresh,
+            java.util.function.Predicate<String> matches) {
         Map<String,Device> replacements=new LinkedHashMap<>();
-        for (Device d:fresh) if (pageMatches(page,d.path)) replacements.put(d.path,d);
+        for (Device d:fresh) if (matches.test(d.path)) replacements.put(d.path,d);
         List<Device> out=new ArrayList<>();
         for (Device d:before) {
-            if (!pageMatches(page,d.path)) out.add(d);
+            if (!matches.test(d.path)) out.add(d);
             else {
                 Device next=replacements.remove(d.path);
                 if (next!=null) out.add(d.fields.equals(next.fields)?d:next);

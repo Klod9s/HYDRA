@@ -1424,13 +1424,19 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         for (HardwareSnapshot.Device d : devices) {
-            String title="CPU / "+basename(d.path);
+            String title="CPU / "+(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
+                    ? basename(d.path.substring(0,d.path.length()-"/cpufreq".length())) : basename(d.path));
             List<Object> signature=cardSignature(rootController.state().getValue().snapshot,java.util.Collections.singletonList(d));
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             metric(body, "Cores", SchedulingPresentation.policyCores(d.value("related_cpus")));
             metric(body, "Current frequency", freq(d, "scaling_cur_freq", 1000));
-            addCpuControls(body, d);
+            if (com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)) {
+                metric(body, "Minimum frequency", freq(d, "scaling_min_freq", 1000));
+                metric(body, "Maximum frequency", freq(d, "scaling_max_freq", 1000));
+                metric(body, "Governor", d.value("scaling_governor"));
+                body.addView(label("Legacy CPUFreq · Read-only",13,R.color.hydra_muted,false));
+            } else addCpuControls(body, d);
             details(body, java.util.Collections.singletonList(d));
         }
     }

@@ -35,7 +35,7 @@ public final class HardwareSnapshot {
     }
 
     private HardwareSnapshot(Map<String, Map<String, Map<String, String>>> groups,boolean full) {
-        cpu = devices(groups.get("CPU"));
+        cpu = LegacyCpuDiscovery.normalize(devices(groups.get("CPU")));
         gpu = devices(groups.get("GPU"));
         memory = devices(groups.get("MEM"));
         storage = devices(groups.get("IO"));

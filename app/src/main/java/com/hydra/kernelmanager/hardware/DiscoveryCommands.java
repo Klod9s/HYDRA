@@ -9,12 +9,28 @@ public final class DiscoveryCommands {
             "fields() { g=\"$1\"; p=\"$2\"; shift 2; for k in \"$@\"; do " +
             "if [ -r \"$p/$k\" ]; then v=; IFS= read -r v < \"$p/$k\" 2>/dev/null; " +
             "[ -n \"$v\" ] && emit \"$g\" \"$p\" \"$k\" \"$v\"; fi; done; }; ";
-    public static final String CPU = HELPERS +
+    private static final String MODERN_CPU = HELPERS +
             "for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do " +
             "[ -d \"$p\" ] || continue; emit CPU \"$p\" interface cpufreq; " +
             "fields CPU \"$p\" related_cpus affected_cpus scaling_driver scaling_governor " +
             "scaling_available_governors scaling_available_frequencies cpuinfo_min_freq cpuinfo_max_freq " +
             "scaling_min_freq scaling_max_freq scaling_cur_freq; done; :";
+    // Legacy discovery is read-only. Do not run it for targeted modern writes.
+    private static final String LEGACY_CPU = HELPERS +
+            "count=0; for p in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do " +
+            "[ -d \"$p\" ] || continue; n=${p%/cpufreq}; n=${n##*/cpu}; " +
+            "case \"$n\" in ''|*[!0-9]*) continue;; esac; " +
+            "[ \"$count\" -lt 128 ] || break; count=$((count+1)); " +
+            "emit CPU \"$p\" interface legacy_cpufreq; " +
+            "real=$(readlink -f \"$p\" 2>/dev/null) || real=; " +
+            "case \"$real\" in /sys/devices/system/cpu/*) emit CPU \"$p\" canonical_path \"$real\";; esac; " +
+            "fields CPU \"$p\" related_cpus affected_cpus scaling_driver scaling_governor " +
+            "scaling_available_governors scaling_available_frequencies cpuinfo_min_freq cpuinfo_max_freq " +
+            "scaling_min_freq scaling_max_freq scaling_cur_freq; done; :";
+    public static final String CPU = MODERN_CPU + "; found=no; " +
+            "for q in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do " +
+            "[ -d \"$q\" ] && { found=yes; break; }; done; " +
+            "if [ \"$found\" = no ]; then " + LEGACY_CPU + "; fi; :";
     private static final String GPU_KGSL = HELPERS +
             "p=/sys/class/kgsl/kgsl-3d0; if [ -d \"$p\" ]; then " +
             "emit GPU \"$p\" interface kgsl; fields GPU \"$p\" gpuclk min_gpuclk max_gpuclk gpu_available_frequencies thermal_pwrlevel max_pwrlevel min_pwrlevel freq_table_mhz throttling temp; " +
@@ -227,7 +243,7 @@ public final class DiscoveryCommands {
             case "CPU":
                 if (path==null || !path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})"))
                     throw new IllegalArgumentException("Unsupported CPU policy");
-                return new String[]{CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
+                return new String[]{MODERN_CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
                         "for p in '"+path+"'; do ")};
             case "WALT": return new String[]{CPU,SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES};
             case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES};

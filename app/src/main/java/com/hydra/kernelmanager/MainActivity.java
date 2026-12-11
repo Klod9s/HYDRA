@@ -2066,9 +2066,25 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         boolean eligible=candidate!=null&&candidate.eligible;
-        metric(body,"Access",eligible&&editingProfile==null?"Experimental · manual only":"Read-only");
-        if(!eligible||editingProfile!=null){
-            if(candidate!=null)body.addView(label(editingProfile!=null?"Schedutil profiles are not supported yet.":candidate.reason,13,R.color.hydra_muted,false));
+        boolean profileEligible=SchedutilCatalog.profileEligible(data,d.path);
+        metric(body,"Access",editingProfile!=null?(profileEligible?"Manual profile":"Read-only"):
+                eligible?"Experimental · manual only":"Read-only");
+        if(editingProfile!=null){
+            if(!profileEligible){
+                body.addView(label("Only eligible policy-local schedutil rates can be saved in manual profiles.",13,R.color.hydra_muted,false));
+                return;
+            }
+            String key=d.path+"/"+SchedutilCatalog.RATE;
+            String pending=pendingValue(key);
+            String shown=pending==null?candidate.rate:pending;
+            MaterialButton edit=choice(body,"Rate limit  •  "+shown+" µs",false,
+                    ()->selectSchedutilProfile(data,candidate));
+            splitControl(edit,"Rate limit",shown+" µs");
+            edit.setEnabled(currentSnapshot()==data&&!rootController.automaticMode());
+            return;
+        }
+        if(!eligible){
+            if(candidate!=null)body.addView(label(candidate.reason,13,R.color.hydra_muted,false));
             return;
         }
         body.addView(label("Changes apply individually after confirmation. Shared rate limits affect every listed active policy.",13,R.color.hydra_muted,false));
@@ -2083,6 +2099,28 @@ public final class MainActivity extends AppCompatActivity {
                     ()->confirmSchedutil(data,candidate,previous,true));
             undo.setEnabled(currentSnapshot()==data&&!rootController.automaticMode());
         }
+    }
+
+    private void selectSchedutilProfile(HardwareSnapshot snapshot,SchedutilCatalog.Candidate candidate){
+        if(editingProfile==null || currentSnapshot()!=snapshot || rootController.automaticMode()
+                || !SchedutilCatalog.profileEligible(snapshot,candidate.path))return;
+        String key=candidate.path+"/"+SchedutilCatalog.RATE;
+        List<String> values=new ArrayList<>(SchedutilCatalog.choices(candidate));
+        String pending=pendingValue(key);
+        if(SchedutilCatalog.validRate(pending)&&!values.contains(pending))values.add(pending);
+        values.sort(java.util.Comparator.comparingLong(Long::parseLong));
+        String[] options=new String[values.size()];
+        for(int i=0;i<options.length;i++)options[i]=values.get(i)+" µs";
+        int initial=values.indexOf(pending==null?candidate.rate:pending);
+        int[] chosen={Math.max(0,initial)};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Schedutil rate limit")
+                .setSingleChoiceItems(options,chosen[0],(d,which)->chosen[0]=which)
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Done",(d,w)->{
+                    if(editingProfile!=null)stageOrApply(snapshot,key,candidate.rate,values.get(chosen[0]),(c,f)->false);
+                }).create();
+        dialog.show();styleValuePicker(dialog,chosen[0]);
     }
 
     private boolean schedutilReady(HardwareSnapshot snapshot){

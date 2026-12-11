@@ -43,6 +43,8 @@ public final class TuningProfile {
             return HardwareSnapshot.Page.GPU;
         if (CpusetTransaction.supported(path) && "cpus".equals(node)) return HardwareSnapshot.Page.CPUSET;
         if (UclampTransaction.supported(path) && clamp(node)!=null) return HardwareSnapshot.Page.UCLAMP;
+        if (com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key))
+            return HardwareSnapshot.Page.GOVERNOR;
         if (GovernorTunableTransaction.supported(path) && GovernorTunableTransaction.fromNode(node)!=null)
             return HardwareSnapshot.Page.GOVERNOR;
         if (SystemTuningTransaction.VM.equals(path) && Arrays.asList("swappiness","dirty_ratio","dirty_background_ratio").contains(node))
@@ -73,7 +75,10 @@ public final class TuningProfile {
                 } catch(NumberFormatException e) { return false; }
             case CPUSET: return CpusetTransaction.validMask(value);
             case UCLAMP: return UclampTransaction.valid(clamp(node),value);
-            case GOVERNOR: return GovernorTunableTransaction.valid(GovernorTunableTransaction.fromNode(node),value);
+            case GOVERNOR:
+                return com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key)
+                        ?com.hydra.kernelmanager.hardware.SchedutilCatalog.validRate(value)
+                        :GovernorTunableTransaction.valid(GovernorTunableTransaction.fromNode(node),value);
             case MEMORY: case STORAGE: return SystemTuningTransaction.validValue(system(node),value);
             default: return false;
         }

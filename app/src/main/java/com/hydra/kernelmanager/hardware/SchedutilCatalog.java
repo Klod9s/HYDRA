@@ -13,6 +13,24 @@ public final class SchedutilCatalog {
     public static boolean supported(String path){
         return GLOBAL.equals(path)||path!=null&&path.matches(ROOT+"policy(0|[1-9][0-9]{0,5})/schedutil");
     }
+    /** Profile keys deliberately exclude shared scope until membership identity
+     * is persisted. Vendor split-rate controls are never accepted. */
+    public static boolean profilePath(String path){
+        return supported(path) && !GLOBAL.equals(path);
+    }
+    public static boolean profileKey(String key){
+        if(key==null || !key.endsWith("/"+RATE))return false;
+        return profilePath(key.substring(0,key.length()-RATE.length()-1));
+    }
+    public static boolean profileEligible(HardwareSnapshot snapshot,String path){
+        Candidate c=find(snapshot,path);
+        if(!profilePath(path) || c==null || !c.eligible || c.policies.size()!=1)return false;
+        for(HardwareSnapshot.Device d:snapshot.cpu)if(d.path.equals(c.policies.get(0))){
+            String driver=d.value("scaling_driver");
+            return driver.matches("[A-Za-z0-9_-]{1,63}") && !"Unavailable".equalsIgnoreCase(driver);
+        }
+        return false;
+    }
     public static final class Candidate {
         public final String path,rate,reason;
         public final List<String> policies;

@@ -503,6 +503,8 @@ public final class RootController extends ViewModel {
             }
             if (GovernorTunableTransaction.supported(base))
                 expected.put(GovernorTunableTransaction.policyPath(base)+"/scaling_governor","walt");
+            if(com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(item.key))
+                expected.put(base.substring(0,base.length()-"/schedutil".length())+"/scaling_governor","schedutil");
             if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq")) {
                 addBatchCompanion(expected,current.snapshot,base+"/scaling_min_freq");
                 addBatchCompanion(expected,current.snapshot,base+"/scaling_max_freq");
@@ -572,6 +574,8 @@ public final class RootController extends ViewModel {
                 int policy=Integer.parseInt(base.substring(base.lastIndexOf("policy")+6));
                 for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) restoreHistory.invalidate(policy,field);
             } catch (NumberFormatException ignored) {}
+        } else if (com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key)) {
+            schedutilUndo=null;
         } else if (GpuLimitTransaction.PATH.equals(base)) {
             for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) gpuRestoreHistory.invalidate(field);
         } else {
@@ -1089,16 +1093,28 @@ public final class RootController extends ViewModel {
                 com.hydra.kernelmanager.hardware.SchedutilCatalog.find(snapshot,path);
         return candidate!=null&&candidate.eligible&&!entry.previous.equals(candidate.rate)?entry.previous:null;
     }
+    boolean applyProfileSchedutil(HardwareSnapshot current,HardwareSnapshot reviewed,String path,String expected,String requested){
+        com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate c=
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.find(current,path);
+        if(!batchRunning || !dispatching || !com.hydra.kernelmanager.hardware.SchedutilCatalog.profileEligible(current,path)
+                || c==null || !expected.equals(c.rate)
+                || !SchedutilTransaction.sameProfileScope(reviewed,current,path))return false;
+        return applySchedutilRate(current,path,requested,true,true);
+    }
     public boolean applySchedutilRate(HardwareSnapshot expected,String path,String requested,boolean restore){
+        return applySchedutilRate(expected,path,requested,restore,false);
+    }
+    private boolean applySchedutilRate(HardwareSnapshot expected,String path,String requested,boolean restore,boolean profile){
         State current=currentState();
-        if(automaticMode||batchRunning||dispatching||current==null||!current.connected||current.busy
-                ||expected==null||current.snapshot!=expected||worker.isShutdown()||!stagedItems().isEmpty()
+        if((profile?(!batchRunning||!dispatching||automaticMode):(automaticMode||batchRunning||dispatching))
+                ||current==null||!current.connected||current.busy
+                ||expected==null||current.snapshot!=expected||worker.isShutdown()||(!profile&&!stagedItems().isEmpty())
                 ||!com.hydra.kernelmanager.hardware.SchedutilCatalog.validRate(requested))return false;
         com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate candidate=
                 com.hydra.kernelmanager.hardware.SchedutilCatalog.find(expected,path);
         if(candidate==null||!candidate.eligible||requested.equals(candidate.rate)
-                ||(restore?!requested.equals(previousSchedutilRate(expected,path)):
-                    !com.hydra.kernelmanager.hardware.SchedutilCatalog.choices(candidate).contains(requested)))return false;
+                ||(!profile&&(restore?!requested.equals(previousSchedutilRate(expected,path)):
+                    !com.hydra.kernelmanager.hardware.SchedutilCatalog.choices(candidate).contains(requested))))return false;
         schedutilUndo=null;
         String prefix="Schedutil / "+path+": ";
         beginStep(new State("Applying…",prefix+"Validating shared or policy-local scope…",true,true,expected));

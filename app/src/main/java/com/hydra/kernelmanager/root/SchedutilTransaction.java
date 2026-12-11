@@ -41,6 +41,11 @@ public final class SchedutilTransaction {
         }
         return out;
     }
+    static boolean sameProfileScope(HardwareSnapshot before,HardwareSnapshot after,String path){
+        if(!SchedutilCatalog.profileEligible(before,path)||!SchedutilCatalog.profileEligible(after,path))return false;
+        SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
+        return new TreeSet<>(a.policies).equals(new TreeSet<>(b.policies))&&topology(before).equals(topology(after));
+    }
     static boolean confirms(HardwareSnapshot before,HardwareSnapshot after,String path,String value){
         SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
         return a!=null&&a.eligible&&b!=null&&b.eligible&&value!=null&&value.equals(b.rate)

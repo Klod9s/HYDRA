@@ -111,6 +111,11 @@ public final class ProfilePlanner {
                 break;
             }
             case GOVERNOR: {
+                if(SchedutilCatalog.profileKey(key)){
+                    if(!SchedutilCatalog.profileEligible(s,path))return null;
+                    action=(c,f)->c.applyProfileSchedutil(f,s,path,current,desired);
+                    break;
+                }
                 GovernorTunableTransaction.Setting setting=GovernorTunableTransaction.fromNode(node);
                 if (!GovernorTunableTransaction.canRestore(s,d,setting,desired)) return null;
                 action=(c,f)->c.applyProfileTunable(f,path,setting,current,desired);
@@ -152,6 +157,7 @@ public final class ProfilePlanner {
                 for (UclampTransaction.Setting setting:UclampTransaction.Setting.values()) capture(s,out,d.path,setting.node);
             if (GovernorTunableTransaction.supported(d.path))
                 for (GovernorTunableTransaction.Setting setting:GovernorTunableTransaction.Setting.values()) capture(s,out,d.path,setting.node);
+            if(SchedutilCatalog.profileEligible(s,d.path))capture(s,out,d.path,SchedutilCatalog.RATE);
         }
         for (HardwareSnapshot.Device d:s.memory)
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) capture(s,out,d.path,setting.node);
@@ -190,6 +196,11 @@ public final class ProfilePlanner {
             String base=key.substring(0,split),node=key.substring(split+1);
             if (CpusetTransaction.supported(base) && "cpus".equals(node))
                 expected.put(base+"/effective_cpus",value);
+            if(SchedutilCatalog.profileKey(key)){
+                String governor=base.substring(0,base.length()-"/schedutil".length())+"/scaling_governor";
+                String explicit=expected.putIfAbsent(governor,"schedutil");
+                if(explicit!=null && !"schedutil".equals(explicit))return null;
+            }
             if (GovernorTunableTransaction.supported(base)) {
                 String governor=GovernorTunableTransaction.policyPath(base)+"/scaling_governor";
                 String explicit=expected.get(governor);
@@ -263,7 +274,13 @@ public final class ProfilePlanner {
     private static Review review(HardwareSnapshot snapshot,TuningProfile profile,boolean automatic) {
         Review result=new Review();
         Map<String,String> accepted=new HashMap<>();
+        boolean schedutil=profile.values.keySet().stream().anyMatch(SchedutilCatalog::profileKey);
+        boolean switchesGovernor=schedutil && profile.values.entrySet().stream().anyMatch(e->
+                e.getKey().endsWith("/scaling_governor") && !e.getValue().equals(RootController.batchValue(snapshot,e.getKey())));
         for (String key:orderedKeys(snapshot,profile)) {
+            if(switchesGovernor && (SchedutilCatalog.profileKey(key) || key.endsWith("/scaling_governor"))){
+                result.blocked.add(key);continue;
+            }
             String desired=profile.values.get(key);
             Long plannedOpposite=null;
             if(cpuLimitKey(key)) {
@@ -276,7 +293,7 @@ public final class ProfilePlanner {
             Target target=target(snapshot,key,desired,plannedOpposite,automatic);
             if (target==null) { result.blocked.add(key); continue; }
             if (target.current.equals(desired)) { result.unchanged.add(key); accepted.put(key,desired); continue; }
-            if (TuningProfile.page(key)==HardwareSnapshot.Page.GOVERNOR) {
+            if (TuningProfile.page(key)==HardwareSnapshot.Page.GOVERNOR && !SchedutilCatalog.profileKey(key)) {
                 String path=key.substring(0,key.lastIndexOf('/'));
                 String governor=profile.values.get(GovernorTunableTransaction.policyPath(path)+"/scaling_governor");
                 if (governor!=null && !"walt".equals(governor)) {

@@ -1045,6 +1045,17 @@ public final class RootSession implements AutoCloseable {
                 }
                 return new Result(Status.CONNECTED,mismatches+". Scan hardware before editing.",null,cpuOnly);
             }
+            // Schedutil rate verification also needs fresh topology and scope.
+            if(expected.keySet().stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)){
+                Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.GOVERNOR);
+                if(fresh.status!=Status.CONNECTED)return fresh;
+                for(String key:expected.keySet())if(com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key)){
+                    String path=key.substring(0,key.lastIndexOf('/'));
+                    if(fresh.snapshot==null || !SchedutilTransaction.confirms(snapshot,fresh.snapshot,path,expected.get(key)))
+                        return new Result(Status.CONNECTED,"Final schedutil scope or rate changed; rescan.");
+                }
+                snapshot=fresh.snapshot;
+            }
             return new Result(Status.CONNECTED,"Final batch read-back: "+keys.size()+" nodes, "
                     +TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",snapshot);
         } catch (IOException | RuntimeException e) {

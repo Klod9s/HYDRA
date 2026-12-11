@@ -170,6 +170,7 @@ public final class RootController extends ViewModel {
         automaticCpuStale=false;
         automaticCpuDrift=false;
         automaticCpusetDrift=false;
+        automaticWaltConflict=false;
         automaticCpuUnchanged=false;
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
@@ -203,6 +204,12 @@ public final class RootController extends ViewModel {
     public boolean hasAutomaticCpuDrift(){return automaticCpuDrift;}
     private volatile boolean automaticCpusetDrift;
     public boolean hasAutomaticCpusetDrift(){return automaticCpusetDrift;}
+    private volatile boolean automaticWaltConflict;
+    public boolean hasAutomaticWaltConflict(){return automaticWaltConflict;}
+    static boolean coherentWaltValue(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,String value){
+        return snapshot!=null && GovernorTunableTransaction.valid(setting,value)
+                && ProfileLiveNodes.governorWriteStillValid(snapshot,path,setting,value);
+    }
     // Recover only an already verified write followed by a coherent, permitted
     // replacement mask. Missing nodes, divergent effective masks and uncertain
     // writes must not enter the retry path.
@@ -1581,7 +1588,16 @@ public final class RootController extends ViewModel {
                 HardwareSnapshot next=refreshed.snapshot;
                 reconcileHistory(next);
                 if (next==null) detail+="\nRefresh failed: "+refreshed.detail;
+                if (automatic && connected && next!=null && result.status==CpuLimitTransaction.Status.REJECTED
+                        && requested.equals(result.original) && requested.equals(result.observed)
+                        && !result.companionChanged
+                        && result.detail.startsWith("Governor, current value, frequency table or access changed.")
+                        && coherentWaltValue(next,path,setting,requested)) {
+                    automaticWaltConflict=true;
+                    detail+="\nRequested WALT value already observed; fresh profile replan required.";
+                }
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
+                    boolean coherentPeers=true, changedPeer=false;
                     if (!ProfileLiveNodes.governorWriteStillValid(next,path,setting,requested)) {
                         schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                         detail+="\nTunable changed after verification.";
@@ -1591,10 +1607,17 @@ public final class RootController extends ViewModel {
                                 || !previous.fields.containsKey(setting.node)) continue;
                         HardwareSnapshot.Device after=CpusetTransaction.find(next,previous.path);
                         if (after==null || !previous.value(setting.node).equals(after.value(setting.node))) {
+                            changedPeer=true;
+                            coherentPeers &= after!=null && coherentWaltValue(next,previous.path,setting,after.value(setting.node));
                             schedulingRestoreHistory.invalidateWaltField(SchedulingRestoreHistory.Field.of(setting));
                             detail+="\nAnother policy changed or became unavailable: "+previous.path
                                     +" (restoration blocked for this field)";
                         }
+                    }
+                    if (automatic && connected && changedPeer && coherentPeers
+                            && coherentWaltValue(next,path,setting,requested)) {
+                        automaticWaltConflict=true;
+                        detail+="\nCoherent WALT peer change; fresh profile replan required.";
                     }
                 }
                 if (result.status==CpuLimitTransaction.Status.UNCERTAIN) {

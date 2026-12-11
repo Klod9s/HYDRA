@@ -124,7 +124,9 @@ final class DirectGovernorDiscovery {
         Kind kind=source.kind(node);
         if(kind==Kind.MISSING)return;
         if(kind!=Kind.REGULAR)throw new IOException("Unexpected kernel attribute");
-        String value=source.read(node);
+        String value;
+        try { value=source.read(node); }
+        catch(IOException ex) { throw new IOException(node+": "+ex.getMessage(),ex); }
         if(value==null || value.trim().isEmpty() || value.indexOf('\n')>=0 ||
                 value.indexOf('\r')>=0 || value.indexOf('\t')>=0)
             throw new IOException("Unsupported kernel attribute format");

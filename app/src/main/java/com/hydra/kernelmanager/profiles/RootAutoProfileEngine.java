@@ -341,7 +341,8 @@ final class RootAutoProfileEngine {
                     waitForPendingCpu(target,pendingCpu.nextDelay());return;
                 }
                 if(readable && (root.wasAutomaticSuperseded() || root.canRetryAutomaticCpuStale()
-                        || root.hasAutomaticCpuUnchangedConflict() || root.hasAutomaticCpuDrift() || root.hasAutomaticCpusetDrift())
+                        || root.hasAutomaticCpuUnchangedConflict() || root.hasAutomaticCpuDrift() || root.hasAutomaticCpusetDrift()
+                        || root.hasAutomaticWaltConflict())
                         && !AutoProfilePlan.sameValues(target,desired)){
                     Log.i("HydraRootProfiles","Obsolete profile stopped; reconcile latest foreground");
                     staleRetries=0;inFlight=false;pump();return;
@@ -358,6 +359,9 @@ final class RootAutoProfileEngine {
                 }
                 if(root.hasAutomaticCpuDrift()){
                     retryCpuDrift(target,"CPU limit overridden after verified write");return;
+                }
+                if(readable && root.hasAutomaticWaltConflict()){
+                    retryCpuDrift(target,"WALT values changed coherently; replan required");return;
                 }
                 if(readable && root.hasAutomaticCpusetDrift()){
                     retryCpuDrift(target,"Cpuset changed during or after transaction");return;

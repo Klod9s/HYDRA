@@ -118,3 +118,11 @@ References: [Linux CPUFreq documentation](https://docs.kernel.org/admin-guide/pm
 - No new kernel writes, new profile keys, or background loops. Existing WALT controls retain their transaction and restore behavior. Governor page refresh removes vanished schedutil nodes; Advanced no longer owns these entries.
 - Eight new unit tests cover shared/local scopes, topology and vendor rejection, stale page merges and direct discovery. Build and physical device checks pending.
 - Next: K10.3b.2 safe standard schedutil manual transaction and restoration; then legacy CPUFreq and cgroup v2 discovery/adapters. Vendor split-rate writes remain deferred until driver-specific validation.
+
+## K10.3b.2 standard schedutil manual tuning
+
+The standard single-rate interface (`rate_limit_us`, microseconds) now has an experimental, explicit manual selector for eligible global or per-policy scopes. The transaction reads the current complete Governor page, checks the same active policy topology/driver, governor and other schedutil scopes, checks writability, repeats discovery before writing, and verifies the result and companion scopes afterward. The shell write guards the exact node, every discovered policy governor and original rate immediately before the typed write. No arbitrary write paths or automatic retry/rollback. A failed or uncertain read-back requires rediscovery.
+
+The controller offers one-step restore of the exact previous rate, including non-preset originals, bound to the last verified snapshot and scope. Restore is deliberately invalidated by snapshot changes and reuses the guarded transaction. Generic schedutil writes apply individually after confirmation and are excluded from staged edits, profile editing, auto switching and Advisor for now. The shared interface changes all listed active policies. Split-rate/vendor controls remain read-only. No changes to WALT writes or ongoing sampling.
+
+Six new simulated transport tests cover shared/local writes, sibling drift, stale scope, off-grid restore, uncertainty and typed shell guard. Build and actual schedutil hardware validation remain pending (no discovery report received for this device yet). The next compatibility step is K10.3b.3 legacy CPUFreq discovery.

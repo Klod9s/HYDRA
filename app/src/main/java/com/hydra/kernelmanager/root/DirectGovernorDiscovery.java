@@ -68,6 +68,17 @@ final class DirectGovernorDiscovery {
         return out;
     }
     static HardwareSnapshot scan(Source source,boolean governor)throws IOException{
+        return scan(source,governor,false);
+    }
+
+    /** Governor changes can create or remove shared and per-policy directories.
+     * Rediscover all of them, including diagnostic-only global WALT, rather
+     * than trusting a previously loaded governor page. */
+    static HardwareSnapshot scanAfterSwitch(Source source)throws IOException{
+        return scan(source,true,true);
+    }
+
+    private static HardwareSnapshot scan(Source source,boolean governor,boolean afterSwitch)throws IOException{
         List<String> policies=policies(source),walt=new ArrayList<>();
         StringBuilder rows=new StringBuilder();
         for(String path:policies){
@@ -79,14 +90,20 @@ final class DirectGovernorDiscovery {
                 if(kind==Kind.DIRECTORY){
                     walt.add(dir);
                     if(walt.size()>12)throw new IOException("Unsupported WALT policy count");
-                    for(String field:WALT_FIELDS)readField(source,rows,"SCHED",dir,field);
-                    for(GovernorTunableTransaction.Setting setting:GovernorTunableTransaction.Setting.values()){
-                        String node=dir+"/"+setting.node;
-                        if(source.kind(node)==Kind.REGULAR)
-                            emit(rows,"SCHED",dir,setting.node+"_writable",source.writable(node)?"yes":"no");
-                    }
+                    for(String field:WALT_FIELDS)
+                        readField(source,rows,"SCHED",dir,field,
+                                GovernorTunableTransaction.fromNode(field)!=null);
                 }else if(kind!=Kind.MISSING)throw new IOException("Unexpected WALT interface");
             }
+        }
+        String globalWalt=ROOT+"/walt";
+        boolean globalWaltPresent=false;
+        if(afterSwitch){
+            Kind kind=source.kind(globalWalt);
+            globalWaltPresent=kind==Kind.DIRECTORY;
+            if(globalWaltPresent){
+                for(String field:WALT_FIELDS)readField(source,rows,"SCHED",globalWalt,field);
+            }else if(kind!=Kind.MISSING)throw new IOException("Unexpected global WALT interface");
         }
         if(governor){
             List<String> candidates=new ArrayList<>();
@@ -99,10 +116,14 @@ final class DirectGovernorDiscovery {
                 if(kind!=Kind.DIRECTORY)throw new IOException("Unexpected schedutil interface");
                 present.add(dir);
                 emit(rows,"SCHED",dir,"interface","schedutil");
-                for(String field:new String[]{"rate_limit_us","up_rate_limit_us","down_rate_limit_us"}){
-                    readField(source,rows,"SCHED",dir,field);
-                    if(source.kind(dir+"/"+field)==Kind.REGULAR)
-                        emit(rows,"SCHED",dir,field+"_writable",source.writable(dir+"/"+field)?"yes":"no");
+                for(String field:new String[]{"rate_limit_us","up_rate_limit_us","down_rate_limit_us"})
+                    readField(source,rows,"SCHED",dir,field,true);
+                // Match the older full post-switch diagnostic scope, without
+                // reading the rate nodes twice or turning these into controls.
+                if(afterSwitch)for(String field:WALT_FIELDS){
+                    if(!"rate_limit_us".equals(field) && !"up_rate_limit_us".equals(field)
+                            && !"down_rate_limit_us".equals(field))
+                        readField(source,rows,"SCHED",dir,field);
                 }
             }
             for(String dir:candidates)
@@ -117,9 +138,15 @@ final class DirectGovernorDiscovery {
                     throw new IOException("Governor topology changed");
             }
         }
+        if(afterSwitch && (source.kind(globalWalt)==Kind.DIRECTORY)!=globalWaltPresent)
+            throw new IOException("Global WALT topology changed");
         return HardwareSnapshot.parse(rows.toString());
     }
     private static void readField(Source source,StringBuilder rows,String group,String path,String field)throws IOException{
+        readField(source,rows,group,path,field,false);
+    }
+    private static void readField(Source source,StringBuilder rows,String group,String path,String field,
+            boolean checkWritable)throws IOException{
         String node=path+"/"+field;
         Kind kind=source.kind(node);
         if(kind==Kind.MISSING)return;
@@ -136,6 +163,9 @@ final class DirectGovernorDiscovery {
                 value.indexOf('\r')>=0 || value.indexOf('\t')>=0)
             throw new IOException("Unsupported kernel attribute format");
         emit(rows,group,path,field,value);
+        // The successful regular-file stat above is sufficient for this
+        // advisory flag. Typed transactions still perform fresh validation.
+        if(checkWritable)emit(rows,group,path,field+"_writable",source.writable(node)?"yes":"no");
     }
     private static void emit(StringBuilder rows,String group,String path,String field,String value)throws IOException{
         if(rows.length()+path.length()+field.length()+value.length()+16>65536)

@@ -15,7 +15,9 @@ public class DirectGovernorDiscoveryTest {
         final Map<String,String> nodes=new HashMap<>();
         final Set<String> writable=new HashSet<>();
         final Set<String> unreadable=new HashSet<>();
+        final Map<String,Integer> stats=new HashMap<>();
         public DirectGovernorDiscovery.Kind kind(String p){
+            stats.put(p,stats.getOrDefault(p,0)+1);
             if(dirs.containsKey(p))return DirectGovernorDiscovery.Kind.DIRECTORY;
             if(nodes.containsKey(p))return DirectGovernorDiscovery.Kind.REGULAR;
             return DirectGovernorDiscovery.Kind.MISSING;
@@ -78,6 +80,53 @@ public class DirectGovernorDiscoveryTest {
         f.dirs.remove(GROUP+"/.hidden");
         try{DirectGovernorDiscovery.leaf(f,GROUP);fail("ambiguous listing must fall back");}
         catch(IOException expected){}
+    }
+
+    @Test public void editableFieldsAreStattedOnceDuringDiscovery()throws IOException{
+        Fake f=device();
+        String dir=P+"/schedutil";
+        f.dirs.put(dir,new String[]{"rate_limit_us"});
+        f.nodes.put(dir+"/rate_limit_us","1000");
+        HardwareSnapshot s=DirectGovernorDiscovery.scan(f,true);
+        assertEquals(Integer.valueOf(1),f.stats.get(W+"/hispeed_load"));
+        assertEquals(Integer.valueOf(1),f.stats.get(W+"/hispeed_freq"));
+        assertEquals(Integer.valueOf(1),f.stats.get(dir+"/rate_limit_us"));
+        assertEquals("yes",CpusetTransaction.find(s,W).value("hispeed_load_writable"));
+    }
+
+    @Test public void switchRediscoveryRemovesOldGovernorAndLoadsNewScope()throws IOException{
+        Fake f=device();
+        String global=ROOT+"/walt",schedutil=P+"/schedutil";
+        f.dirs.put(global,new String[]{"boost"});
+        f.nodes.put(global+"/boost","0");
+        HardwareSnapshot before=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,
+                DirectGovernorDiscovery.scan(f,false));
+        before=before.loadedPage(HardwareSnapshot.Page.GOVERNOR,DirectGovernorDiscovery.scan(f,true));
+        before=before.loadedPage(HardwareSnapshot.Page.ADVANCED,HardwareSnapshot.parse(
+                "SCHED\t"+global+"\tboost\t0\nSCHED\t/proc/sys/kernel\tprintk\t4\n"));
+        f.dirs.remove(W);f.dirs.remove(global);
+        f.dirs.put(schedutil,new String[]{"rate_limit_us"});
+        f.nodes.put(schedutil+"/rate_limit_us","1000");
+        f.nodes.put(P+"/scaling_governor","schedutil");
+        HardwareSnapshot fresh=DirectGovernorDiscovery.scanAfterSwitch(f);
+        HardwareSnapshot after=before.refreshed(fresh,"WALT",null).loadedPage(HardwareSnapshot.Page.GOVERNOR,fresh);
+        assertEquals("schedutil",after.cpu.get(0).value("scaling_governor"));
+        assertNull(CpusetTransaction.find(after,W));
+        assertNull(CpusetTransaction.find(after,global));
+        assertEquals("1000",CpusetTransaction.find(after,schedutil).value("rate_limit_us"));
+        assertTrue(after.loaded(HardwareSnapshot.Page.GOVERNOR));
+        assertTrue(after.loaded(HardwareSnapshot.Page.ADVANCED));
+        assertNotNull(CpusetTransaction.find(after,"/proc/sys/kernel"));
+    }
+
+    @Test public void globalWaltIsReadOnlyAndOnlyScannedAfterSwitch()throws IOException{
+        Fake f=device();String global=ROOT+"/walt";
+        f.dirs.put(global,new String[]{"boost"});
+        f.nodes.put(global+"/boost","1");f.writable.add(global+"/boost");
+        assertNull(CpusetTransaction.find(DirectGovernorDiscovery.scan(f,true),global));
+        HardwareSnapshot.Device g=CpusetTransaction.find(DirectGovernorDiscovery.scanAfterSwitch(f),global);
+        assertNotNull(g);assertEquals("1",g.value("boost"));
+        assertFalse(g.fields.containsKey("boost_writable"));
     }
 
     @Test public void readsSchedutilScopesWithoutTouchingCpuOnlyDiscovery()throws IOException{

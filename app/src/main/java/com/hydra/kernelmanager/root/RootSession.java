@@ -273,6 +273,21 @@ public final class RootSession implements AutoCloseable {
         long start=System.nanoTime(), commands=commandCount;
         Result verified=verify(commandMs);
         if (verified.status!=Status.CONNECTED) return verified;
+        if("WALT".equals(scope) && directRoot() && !directReadDisabled){
+            try{
+                HardwareSnapshot fresh=DirectGovernorDiscovery.scanAfterSwitch(DirectGovernorDiscovery.FILES);
+                HardwareSnapshot merged=previous.refreshed(fresh,scope,path);
+                // Full governor discovery has already been performed, even
+                // when switching from the CPU page before visiting Governor.
+                merged=merged.loadedPage(HardwareSnapshot.Page.GOVERNOR,fresh);
+                return new Result(Status.CONNECTED,"Targeted WALT refresh: "+
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+
+                        (commandCount-commands)+" shell requests. Direct governor rediscovery",merged);
+            }catch(IOException | RuntimeException ex){
+                android.util.Log.i("HydraPerf","Direct governor switch refresh fallback: "+
+                        ex.getClass().getSimpleName()+" / "+shortOutput(ex.getMessage()));
+            }
+        }
         try {
             java.util.List<String> outputs=new java.util.ArrayList<>();
             for (String command:DiscoveryCommands.refreshBatches(scope,path)) {
@@ -282,6 +297,7 @@ public final class RootSession implements AutoCloseable {
             }
             HardwareSnapshot fresh=HardwareSnapshot.parse(outputs.toArray(new String[0]));
             HardwareSnapshot merged=previous.refreshed(fresh,scope,path);
+            if("WALT".equals(scope))merged=merged.loadedPage(HardwareSnapshot.Page.GOVERNOR,fresh);
             return new Result(Status.CONNECTED,"Targeted "+scope+" refresh: "+
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",merged);
         } catch (Failure e) {

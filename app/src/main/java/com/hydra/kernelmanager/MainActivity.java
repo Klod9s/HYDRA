@@ -159,6 +159,9 @@ public final class MainActivity extends AppCompatActivity {
             if (GovernorTunableTransaction.supported(d.path))
                 signature.add(fieldsAt(data.cpu,GovernorTunableTransaction.policyPath(d.path)));
             if(SchedutilCatalog.supported(d.path)){
+                signature.add(data);
+                signature.add(rootController.previousSchedutilRate(data,d.path));
+                signature.add(rootController.automaticMode());
                 for(HardwareSnapshot.Device policy:data.cpu){
                     signature.add(policy.path);signature.add(policy.value("scaling_governor"));
                     signature.add(policy.value("related_cpus"));
@@ -665,7 +668,7 @@ public final class MainActivity extends AppCompatActivity {
     private static boolean isWriteDetail(String detail) {
         if (detail==null) return false;
         for (String prefix:new String[]{"CPU policy","GPU KGSL / ","GPU Devfreq / ","Memory / ","Storage / ",
-                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Batch / "})
+                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Schedutil / ","Batch / "})
             if (detail.startsWith(prefix)) return true;
         return false;
     }
@@ -1979,8 +1982,69 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body,name,SchedutilCatalog.validRate(value)?value+" µs":value+" (raw)");
             }
         }
-        metric(body,"Access","Read-only · compatibility testing");
-        if(candidate!=null)body.addView(label(candidate.eligible?"Standard rate limit candidate; write integration pending.":candidate.reason,13,R.color.hydra_muted,false));
+        boolean eligible=candidate!=null&&candidate.eligible;
+        metric(body,"Access",eligible&&editingProfile==null?"Experimental · manual only":"Read-only");
+        if(!eligible||editingProfile!=null){
+            if(candidate!=null)body.addView(label(editingProfile!=null?"Schedutil profiles are not supported yet.":candidate.reason,13,R.color.hydra_muted,false));
+            return;
+        }
+        body.addView(label("Changes apply individually after confirmation. Shared rate limits affect every listed active policy.",13,R.color.hydra_muted,false));
+        List<String> values=SchedutilCatalog.choices(candidate);
+        MaterialButton edit=choice(body,"Rate limit  •  "+candidate.rate+" µs",false,
+                ()->selectSchedutil(data,candidate,values));
+        splitControl(edit,"Rate limit",candidate.rate+" µs");
+        edit.setEnabled(currentSnapshot()==data&&!rootController.automaticMode());
+        String previous=rootController.previousSchedutilRate(data,d.path);
+        if(previous!=null){
+            MaterialButton undo=choice(body,"Restore previous rate · "+previous+" µs",false,
+                    ()->confirmSchedutil(data,candidate,previous,true));
+            undo.setEnabled(currentSnapshot()==data&&!rootController.automaticMode());
+        }
+    }
+
+    private boolean schedutilReady(HardwareSnapshot snapshot){
+        if(snapshot==null||currentSnapshot()!=snapshot||editingProfile!=null||pendingAutomaticStart
+                ||AutoProfileService.isActive()||rootController.automaticMode()||!rootController.stagedItems().isEmpty()){
+            Toast.makeText(this,"Stop automatic profiles and finish pending edits, then refresh Governor.",Toast.LENGTH_LONG).show();
+            return false;
+        }
+        return true;
+    }
+
+    private void selectSchedutil(HardwareSnapshot snapshot,SchedutilCatalog.Candidate candidate,List<String> values){
+        if(!schedutilReady(snapshot))return;
+        String[] options=new String[values.size()];
+        for(int i=0;i<options.length;i++)options[i]=values.get(i)+" µs";
+        int initial=values.indexOf(candidate.rate);
+        if(initial<0||options.length<2)return;
+        int[] index={initial};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Schedutil rate limit")
+                .setSingleChoiceItems(options,initial,(d,which)->{
+                    index[0]=which;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                            .setEnabled(which!=initial);
+                })
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Review",(d,w)->confirmSchedutil(snapshot,candidate,values.get(index[0]),false)).create();
+        dialog.show();
+        styleValuePicker(dialog,initial);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+    }
+
+    private void confirmSchedutil(HardwareSnapshot snapshot,SchedutilCatalog.Candidate candidate,String value,boolean restore){
+        if(!schedutilReady(snapshot)||candidate.rate.equals(value))return;
+        if(restore&&!value.equals(rootController.previousSchedutilRate(snapshot,candidate.path)))return;
+        List<String> names=new ArrayList<>();
+        for(String policy:candidate.policies)names.add(basename(policy));
+        new MaterialAlertDialogBuilder(this).setTitle(restore?"Restore previous rate":"Experimental schedutil write")
+                .setMessage(candidate.rate+" µs → "+value+" µs\n\nActive policies: "+String.join(", ",names)
+                        +"\n\nHYDRA will verify the governor scope and rate again before writing. No automatic retry or rollback.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton(restore?"Restore":"Apply now",(d,w)->{
+                    if(schedutilReady(snapshot)&&!rootController.applySchedutilRate(snapshot,candidate.path,value,restore))
+                        Toast.makeText(this,"State changed. Refresh Governor and try again.",Toast.LENGTH_LONG).show();
+                }).show();
     }
 
     private void addSchedulingRestoreControls(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device d) {

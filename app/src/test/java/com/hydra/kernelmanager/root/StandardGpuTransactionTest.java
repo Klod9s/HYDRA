@@ -40,6 +40,18 @@ public class StandardGpuTransactionTest {
             return accepted;
         }
     }
+    @Test public void genericProfileReviewUsesExactEndpointAndRejectsIdentityDrift(){
+        HardwareSnapshot a=normal();
+        String key=PATH+"/max_freq";
+        com.hydra.kernelmanager.profiles.TuningProfile profile=com.hydra.kernelmanager.profiles.TuningProfile.create(
+                "Manual GPU","device",Collections.singletonMap(key,"600000000"));
+        assertEquals("800000000",ProfilePlanner.capture(a).get(key));
+        assertEquals(1,ProfilePlanner.review(a,profile).changes.size());
+        assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(a,profile).blocked);
+        assertFalse(StandardGpuTransaction.sameProfileScope(a,
+                snapshot("200000000","800000000","simple_ondemand","mali_kbase",REAL,TABLE,true),PATH));
+        assertFalse(StandardGpuTransaction.sameProfileScope(a,a,"/sys/class/devfreq/other"));
+    }
     @Test public void validatesAndWritesOnlyTheCanonicalTypedLimit(){
         HardwareSnapshot a=normal(),b=snapshot("200000000","600000000","simple_ondemand","mali",REAL,TABLE,true);
         Fake io=new Fake(a,a,b);

@@ -103,7 +103,16 @@ public final class SessionRecommendations {
     private static int policyOrder(Trial trial){
         if(TuningProfile.page(trial.key)!=HardwareSnapshot.Page.CPU)return Integer.MAX_VALUE;
         String path=trial.key.substring(0,trial.key.lastIndexOf('/'));
+        if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(path))
+            return Integer.parseInt(path.substring("/sys/devices/system/cpu/cpu".length(),path.length()-"/cpufreq".length()));
         return Integer.parseInt(path.substring(path.lastIndexOf("policy")+6));
+    }
+    static String cpuPolicyLabel(HardwareSnapshot.Device d){
+        if(d==null)return "";
+        String name=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
+                ?"Legacy CPU "+d.path.substring("/sys/devices/system/cpu/cpu".length(),d.path.length()-"/cpufreq".length())
+                :"CPU policy "+d.path.substring(d.path.lastIndexOf("policy")+6);
+        return name+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
     }
     private static SessionRecommendations result(Status status,String message){
         return new SessionRecommendations(status,message,Collections.emptyList());
@@ -214,7 +223,10 @@ public final class SessionRecommendations {
         Map<Integer,String> owners=new HashMap<>();
         Map<HardwareSnapshot.Device,List<Integer>> policies=new LinkedHashMap<>();
         for(HardwareSnapshot.Device d:hardware.cpu){
-            if(!d.path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})"))continue;
+            if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)){
+                if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(hardware,d.path)==null)
+                    return result(Status.NO_SUPPORTED_TRIAL,"Legacy CPU policy identity is ambiguous or incomplete.");
+            }else if(!d.path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})"))continue;
             String normalized=d.value("related_cpus").trim().replaceAll("\\s*,\\s*",",").replaceAll("\\s+",",");
             List<Integer> cores=SchedulingPresentation.cpuList(normalized);
             if(cores.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"CPU policy topology is incomplete.");
@@ -227,9 +239,9 @@ public final class SessionRecommendations {
         for(Map.Entry<HardwareSnapshot.Device,List<Integer>> entry:policies.entrySet()){
             HardwareSnapshot.Device d=entry.getKey();
             List<Integer> cores=entry.getValue();
-            CpuFrequencyChoices caps=CpuFrequencyChoices.from(d,CpuLimitTransaction.Limit.MAX);
-            String policyName="CPU policy "+d.path.substring(d.path.lastIndexOf("policy")+6)
-                    +" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
+            CpuFrequencyChoices caps=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
+                    ?CpuFrequencyChoices.legacy(d,CpuLimitTransaction.Limit.MAX):CpuFrequencyChoices.from(d,CpuLimitTransaction.Limit.MAX);
+            String policyName=cpuPolicyLabel(d);
             int index=caps.values.indexOf(caps.current),nextIndex=index+(raise?1:-1);
             if(index<0){
                 rejected.add(policyName+": current limits or supported frequency table unavailable");continue;
@@ -280,7 +292,7 @@ public final class SessionRecommendations {
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){
                 rejected.add(policyName+": no supported lower target with sufficient estimated capacity (current cap "+String.format(Locale.US,"%.0f",current/1000.0)+" MHz)");continue;
             }
-            String label="CPU policy "+caps.policy+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
+            String label=policyName;
             boolean unusedCap=!raise&&peakKhz<=next;
             // The utilization model is uncalibrated until a controlled retest.
             Confidence confidence=Confidence.MODERATE;

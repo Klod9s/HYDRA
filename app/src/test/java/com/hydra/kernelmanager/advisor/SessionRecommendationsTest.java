@@ -38,6 +38,28 @@ public class SessionRecommendationsTest {
     private HardwareSnapshot supported(){
         return hardware("400000000","600000000","400000000 550000000 600000000 650000000",true,"600000000");
     }
+    private HardwareSnapshot genericGpu(String name,String driver){
+        String path="/sys/class/devfreq/"+name;
+        String canonical="/sys/devices/platform/"+name+"/devfreq/"+name;
+        return HardwareSnapshot.parse("GPU\t"+path+"\tinterface\tdevfreq\n"+
+                "GPU\t"+path+"\tcanonical_path\t"+canonical+"\n"+
+                "GPU\t"+path+"\tdriver\t"+driver+"\n"+
+                "GPU\t"+path+"\tmin_freq\t400000000\n"+
+                "GPU\t"+path+"\tmax_freq\t600000000\n"+
+                "GPU\t"+path+"\tavailable_frequencies\t400000000 550000000 600000000 650000000\n"+
+                "GPU\t"+path+"\tmax_freq_writable\tyes\n"+
+                "GPU\t"+path+"\tgovernor\tsimple_ondemand\n"+
+                "GPU\t"+path+"\tavailable_governors\tsimple_ondemand performance\n");
+    }
+    @Test public void uniqueGenericGpuTrialUsesHzAndSavesManualProfile()throws Exception{
+        HardwareSnapshot s=genericGpu("13000000.mali","mali");
+        SessionRecommendations.Trial trial=SessionRecommendations.assess(read(META,this::stable),LOCAL,s).trial;
+        assertNotNull(trial);
+        assertEquals("/sys/class/devfreq/13000000.mali/max_freq",trial.key);
+        assertEquals(550000000L,trial.requested);
+        assertEquals("550000000",AdvisorTrialProfile.createSelected("Trial","test",java.util.Collections.singletonList(trial),s).values.get(trial.key));
+        assertNull(SessionRecommendations.assess(read(META,this::stable),LOCAL,genericGpu("13000000.mali","unknown")).trial);
+    }
     @Test public void offersSingleLowerSupportedStepOnlyAfterHardwareCheck()throws Exception{
         SessionStatistics stats=read(META,this::stable);
         assertEquals(SessionRecommendations.Status.CHECK_HARDWARE,SessionRecommendations.assess(stats,LOCAL,null).status);

@@ -29,8 +29,9 @@ final class AdvisorTrialProfile {
                 String path=item.key.substring(0,item.key.lastIndexOf('/'));
                 HardwareSnapshot.Device policy=null;
                 for(HardwareSnapshot.Device d:snapshot.cpu)if(d.path.equals(path)){policy=d;break;}
-                String label=policy==null?"":"CPU policy "+path.substring(path.lastIndexOf("policy")+6)
-                        +" (cores "+SchedulingPresentation.policyCores(policy.value("related_cpus"))+")";
+                if(TuningProfile.legacyCpuKey(item.key))
+                    policy=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,path);
+                String label=SessionRecommendations.cpuPolicyLabel(policy);
                 if(policy==null||!label.equals(item.targetLabel)||"no".equals(policy.value("scaling_max_freq_writable")))
                     throw new IllegalArgumentException(item.targetLabel+": policy topology or write support changed");
             }else if(page==HardwareSnapshot.Page.GPU&&item.key.equals(GpuLimitTransaction.PATH+"/max_freq")){

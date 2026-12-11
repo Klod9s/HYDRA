@@ -161,6 +161,9 @@ public final class RootController extends ViewModel {
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
+        java.util.Map<String,HardwareSnapshot.Device> legacy=legacyBatchIdentities(snapshot,items);
+        if(legacy==null || ((automatic || allowConstraintSkip) && !legacy.isEmpty()))return false;
+        batchLegacyIdentities=legacy;
         automaticBatchCurrent=stillCurrent;
         manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
         skippedManualTargets.clear();constrainedCpuTargets.clear();
@@ -182,6 +185,40 @@ public final class RootController extends ViewModel {
         return true;
     }
     private long batchStart;
+    private java.util.Map<String,HardwareSnapshot.Device> batchLegacyIdentities=java.util.Collections.emptyMap();
+    static java.util.Map<String,HardwareSnapshot.Device> legacyBatchIdentities(HardwareSnapshot snapshot,
+            java.util.List<BatchItem> items){
+        java.util.Map<String,HardwareSnapshot.Device> identities=new java.util.LinkedHashMap<>();
+        java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
+        for(BatchItem item:items){
+            int split=item.key.lastIndexOf('/');
+            if(split<=0)continue;
+            String path=item.key.substring(0,split),node=item.key.substring(split+1);
+            if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(path))continue;
+            HardwareSnapshot.Device device=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,path);
+            if(device==null || !java.util.Arrays.asList("scaling_min_freq","scaling_max_freq","scaling_governor").contains(node))return null;
+            if("scaling_governor".equals(node)){
+                if(!CpuGovernorTransaction.available(device.value("scaling_available_governors")).contains(item.requested))return null;
+            }else{
+                try{
+                    long requested=Long.parseLong(item.requested);
+                    com.hydra.kernelmanager.hardware.CpuFrequencyChoices choices=com.hydra.kernelmanager.hardware.CpuFrequencyChoices.legacy(device,
+                        "scaling_min_freq".equals(node)?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX);
+                    if(!choices.values.contains(requested))return null;
+                }catch(NumberFormatException e){return null;}
+            }
+            identities.put(path,device);values.put(item.key,item.requested);
+        }
+        for(String path:identities.keySet()){
+            if(!values.containsKey(path+"/scaling_min_freq") && !values.containsKey(path+"/scaling_max_freq"))continue;
+            try{
+                long min=Long.parseLong(values.getOrDefault(path+"/scaling_min_freq",identities.get(path).value("scaling_min_freq")));
+                long max=Long.parseLong(values.getOrDefault(path+"/scaling_max_freq",identities.get(path).value("scaling_max_freq")));
+                if(min>max)return null;
+            }catch(NumberFormatException e){return null;}
+        }
+        return identities;
+    }
     private volatile boolean manualProfileBatch;
     private volatile String manualCpuConstraintKey;
     private final java.util.Set<String> skippedManualTargets=new java.util.LinkedHashSet<>();
@@ -450,7 +487,10 @@ public final class RootController extends ViewModel {
         final boolean automatic=automaticMode;
         worker.execute(()->{
             RootSession.Result result;
-            try { result=session.verifyBatchValues(current.snapshot,expected,automatic); }
+            try {
+                result=batchLegacyIdentities.isEmpty()?session.verifyBatchValues(current.snapshot,expected,automatic):
+                        session.verifyLegacyBatch(current.snapshot,expected,batchLegacyIdentities);
+            }
             catch (RuntimeException e) {
                 session.close(); result=new RootSession.Result(RootSession.Status.ERROR,"Final verification error.");
             }
@@ -527,6 +567,7 @@ public final class RootController extends ViewModel {
         automaticBatchCurrent=()->true;
         if(partial)android.util.Log.w("HydraPerf",detail);
         batchRunning=false; batchItems=null; batchLog=null;
+        batchLegacyIdentities=java.util.Collections.emptyMap();
         manualProfileBatch=false;manualCpuConstraintKey=null;skippedManualTargets.clear();constrainedCpuTargets.clear();
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
         if (completion!=null) completion.accept(success && !partial && current.connected && current.snapshot!=null);
@@ -874,6 +915,58 @@ public final class RootController extends ViewModel {
                 && result.original!=result.requested && result.original==result.observed
                 && Long.toString(result.original).equals(target)
                 && Long.toString(result.pendingCompanion).equals(companion);
+    }
+
+    /** Manual staged legacy edits only. The reviewed identity is captured by the picker. */
+    public boolean applyLegacyCpu(HardwareSnapshot snapshot,HardwareSnapshot.Device reviewed,String node,String expected,String requested){
+        State current=currentState();
+        if(automaticMode || !batchRunning || !dispatching || current==null || !current.connected || current.busy
+                || current.snapshot!=snapshot || snapshot==null || worker.isShutdown() || reviewed==null)return false;
+        String path=reviewed.path;
+        HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,path);
+        if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(reviewed,live)
+                || !com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(batchLegacyIdentities.get(path),live)
+                || !expected.equals(live.value(node)))return false;
+        boolean governor="scaling_governor".equals(node);
+        if(!governor && !"scaling_min_freq".equals(node) && !"scaling_max_freq".equals(node))return false;
+        final long from,to;
+        try{from=governor?0:Long.parseLong(expected);to=governor?0:Long.parseLong(requested);}
+        catch(NumberFormatException e){return false;}
+        String prefix="Legacy CPU / "+path+" / "+node+": ";
+        beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
+        worker.execute(()->{
+            try{
+                CpuLimitTransaction.Status status;
+                String message;
+                if(governor){
+                    CpuGovernorTransaction.Result r=session.legacyCpuGovernor(snapshot,path,expected,requested);
+                    status=r.status;message=r.detail;
+                }else{
+                    CpuLimitTransaction.Result r=session.legacyCpuLimit(snapshot,path,"scaling_min_freq".equals(node)
+                            ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX,from,to);
+                    status=r.status;message=r.detail;
+                }
+                String detail=prefix+status+" — "+message;
+                RootSession.Result refreshed=session.discoverPage(snapshot,HardwareSnapshot.Page.CPU);
+                boolean connected=refreshed.status==RootSession.Status.CONNECTED;
+                HardwareSnapshot fresh=refreshed.snapshot;
+                HardwareSnapshot.Device after=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(fresh,path);
+                if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(reviewed,after)){
+                    fresh=null;detail+="\nRefresh failed: Legacy policy identity changed or became unavailable.";
+                }else if(status==CpuLimitTransaction.Status.APPLIED && !requested.equals(after.value(node))){
+                    detail+="\nLegacy value changed after verification.";
+                }
+                if(status==CpuLimitTransaction.Status.UNCERTAIN)fresh=null;
+                detail+="\n"+refreshed.detail;
+                android.util.Log.i("HydraLegacyCpu",detail);
+                reconcileHistory(fresh);
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,fresh));
+            }catch(RuntimeException e){
+                session.close();
+                publish(new State("Root error",prefix+"Outcome unknown; reconnect and scan.",false,false,null));
+            }
+        });
+        return true;
     }
 
     public boolean applyCpuGovernor(HardwareSnapshot expectedSnapshot, int policy, String expected, String requested) {

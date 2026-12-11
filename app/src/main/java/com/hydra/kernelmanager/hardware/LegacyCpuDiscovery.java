@@ -31,11 +31,11 @@ public final class LegacyCpuDiscovery {
             if(!isLegacy(device.path))return null;
             if(path.equals(device.path))selected=device;
         }
-        if(selected==null || related(selected).isEmpty() || !validCanonical(selected.value("canonical_path"))
+        if(selected==null || "yes".equals(selected.value("legacy_identity_conflict")) || related(selected).isEmpty() || !validCanonical(selected.value("canonical_path"))
                 || !selected.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}"))return null;
         for(HardwareSnapshot.Device peer:snapshot.cpu){
             if(peer==selected)continue;
-            if(related(peer).isEmpty() || !validCanonical(peer.value("canonical_path"))
+            if("yes".equals(peer.value("legacy_identity_conflict")) || related(peer).isEmpty() || !validCanonical(peer.value("canonical_path"))
                     || !Collections.disjoint(related(selected),related(peer)))return null;
         }
         return selected;
@@ -44,7 +44,8 @@ public final class LegacyCpuDiscovery {
         return isLegacy(path) || path.matches(ROOT+"cpufreq/policy(0|[1-9][0-9]{0,5})");
     }
     public static boolean sameIdentity(HardwareSnapshot.Device a,HardwareSnapshot.Device b){
-        return a!=null && b!=null && isLegacy(a.path) && a.path.equals(b.path)
+        return a!=null && b!=null && !"yes".equals(a.value("legacy_identity_conflict"))
+                && !"yes".equals(b.value("legacy_identity_conflict")) && isLegacy(a.path) && a.path.equals(b.path)
                 && validCanonical(a.value("canonical_path"))
                 && a.value("canonical_path").equals(b.value("canonical_path"))
                 && a.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}")
@@ -70,8 +71,19 @@ public final class LegacyCpuDiscovery {
         List<HardwareSnapshot.Device> result=new ArrayList<>();
         for(HardwareSnapshot.Device d:legacy) {
             boolean duplicate=false;
-            for(HardwareSnapshot.Device existing:result) if(aliases(existing,d)) {
-                duplicate=true; break;
+            for(int i=0;i<result.size();i++) {
+                HardwareSnapshot.Device existing=result.get(i);
+                if(!aliases(existing,d))continue;
+                // Conflicting aliases may be displayed once but are never writable.
+                if(!validCanonical(existing.value("canonical_path")) ||
+                        !existing.value("canonical_path").equals(d.value("canonical_path")) ||
+                        related(existing).isEmpty() || !related(existing).equals(related(d)) ||
+                        !existing.value("scaling_driver").equals(d.value("scaling_driver"))){
+                    java.util.Map<String,String> fields=new java.util.LinkedHashMap<>(existing.fields);
+                    fields.put("legacy_identity_conflict","yes");
+                    result.set(i,new HardwareSnapshot.Device(existing.path,fields));
+                }
+                duplicate=true;break;
             }
             if(!duplicate) result.add(d);
         }

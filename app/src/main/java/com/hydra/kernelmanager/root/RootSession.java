@@ -869,6 +869,33 @@ public final class RootSession implements AutoCloseable {
     }
 
     /** Final batch check: read only reviewed targets and their required companion nodes. */
+    synchronized Result verifyLegacyBatch(HardwareSnapshot snapshot,java.util.Map<String,String> expected,
+            java.util.Map<String,HardwareSnapshot.Device> identities){
+        Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.CPU);
+        if(fresh.status!=Status.CONNECTED || fresh.snapshot==null)return fresh;
+        if(!legacyIdentitiesMatch(fresh.snapshot,identities))
+            return new Result(Status.CONNECTED,"Legacy policy identity changed before final read-back.");
+        Result checked=verifyBatchValues(fresh.snapshot,expected,false);
+        if(checked.status!=Status.CONNECTED || checked.snapshot==null)return checked;
+        Result after=discoverPage(checked.snapshot,HardwareSnapshot.Page.CPU);
+        if(after.status!=Status.CONNECTED || after.snapshot==null)return after;
+        if(!legacyIdentitiesMatch(after.snapshot,identities))
+            return new Result(Status.CONNECTED,"Legacy policy identity changed after final read-back.");
+        for(java.util.Map.Entry<String,String> entry:expected.entrySet()){
+            int split=entry.getKey().lastIndexOf('/');
+            if(split>0 && identities.containsKey(entry.getKey().substring(0,split))
+                    && !entry.getValue().equals(RootController.batchValue(after.snapshot,entry.getKey())))
+                return new Result(Status.CONNECTED,"Legacy value changed after final read-back: "+entry.getKey());
+        }
+        return new Result(Status.CONNECTED,checked.detail+" Legacy policy identities verified.",after.snapshot);
+    }
+    static boolean legacyIdentitiesMatch(HardwareSnapshot snapshot,java.util.Map<String,HardwareSnapshot.Device> identities){
+        for(java.util.Map.Entry<String,HardwareSnapshot.Device> e:identities.entrySet())
+            if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(e.getValue(),
+                    com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,e.getKey())))return false;
+        return true;
+    }
+
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected) {
         return verifyBatchValues(snapshot,expected,false);
     }

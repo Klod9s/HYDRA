@@ -28,7 +28,17 @@ public final class CpuFrequencyChoices {
         String suffix = device.path.substring(PREFIX.length());
         if (!suffix.matches("0|[1-9][0-9]*")) return unavailable();
         try {
-            int policy = Integer.parseInt(suffix);
+            return choices(device,limit,plannedOpposite,Integer.parseInt(suffix));
+        } catch (NumberFormatException e) { return unavailable(); }
+    }
+
+    /** Legacy choices carry no modern policy ID; callers must retain the exact path. */
+    public static CpuFrequencyChoices legacy(HardwareSnapshot.Device device,Limit limit){
+        if(device==null || limit==null || !LegacyCpuDiscovery.isLegacy(device.path))return unavailable();
+        return choices(device,limit,null,-1);
+    }
+    private static CpuFrequencyChoices choices(HardwareSnapshot.Device device,Limit limit,Long plannedOpposite,int policy){
+        try {
             long hwMin = Long.parseLong(device.value("cpuinfo_min_freq"));
             long hwMax = Long.parseLong(device.value("cpuinfo_max_freq"));
             long min = Long.parseLong(device.value("scaling_min_freq"));

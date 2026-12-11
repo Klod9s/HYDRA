@@ -136,6 +136,11 @@ public final class MainActivity extends AppCompatActivity {
         signature.add(state!=null && state.connected && !state.busy);
         for (HardwareSnapshot.Device d:devices) {
             signature.add(d.path); signature.add(d.fields);
+            if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)){
+                signature.add(editingProfile!=null);
+                signature.add(rootController.automaticMode());
+                signature.add(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(data,d.path)!=null);
+            }
             if (d.path.matches("/sys/devices/system/cpu/cpufreq/policy[0-9]+")) {
                 try {
                     int policy=Integer.parseInt(basename(d.path).substring(6));
@@ -980,7 +985,9 @@ public final class MainActivity extends AppCompatActivity {
     private static String batchTitle(String key) {
         int split=key.lastIndexOf('/');
         String path=key.substring(0,split),node=key.substring(split+1),group;
-        if (path.startsWith(GovernorTunableTransaction.ROOT)) {
+        if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(path)){
+            group="CPU / "+path.substring("/sys/devices/system/cpu/".length(),path.length()-"/cpufreq".length());
+        } else if (path.startsWith(GovernorTunableTransaction.ROOT)) {
             group="CPU / "+path.substring(GovernorTunableTransaction.ROOT.length()).replace("/walt"," / WALT");
         } else if (path.equals(GpuLimitTransaction.PATH)) group="GPU";
         else if (path.startsWith("/dev/cpuset/")) group="Cpuset / "+path.substring("/dev/cpuset/".length());
@@ -1315,6 +1322,13 @@ public final class MainActivity extends AppCompatActivity {
             select.setText(count==checks.size()?"Clear all":"Select all");
             if (saveButton!=null) saveButton.setEnabled(profileEligible);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
+            for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()){
+                String key=items.get(i).key;
+                if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(key.substring(0,key.lastIndexOf('/')))){
+                    warning+=(warning.isEmpty()?"":"\n")+"Legacy CPU settings are manual only; no saved profile or restore history.";
+                    break;
+                }
+            }
             if (cpuset) warning+=(warning.isEmpty()?"":"\n")+"CPU masks affect the whole group.";
             if ((!restore && count<checks.size()) || (restore && !rootController.stagedItems().isEmpty()))
                 warning+=(warning.isEmpty()?"":"\n")+(restore?"Pending changes will be discarded.":"Unselected changes will be discarded.");
@@ -1432,13 +1446,63 @@ public final class MainActivity extends AppCompatActivity {
             metric(body, "Cores", SchedulingPresentation.policyCores(d.value("related_cpus")));
             metric(body, "Current frequency", freq(d, "scaling_cur_freq", 1000));
             if (com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)) {
-                metric(body, "Minimum frequency", freq(d, "scaling_min_freq", 1000));
-                metric(body, "Maximum frequency", freq(d, "scaling_max_freq", 1000));
-                metric(body, "Governor", d.value("scaling_governor"));
-                body.addView(label("Legacy CPUFreq · Read-only",13,R.color.hydra_muted,false));
+                addLegacyCpuControls(body,d);
             } else addCpuControls(body, d);
             details(body, java.util.Collections.singletonList(d));
         }
+    }
+
+    private void addLegacyCpuControls(LinearLayout body,HardwareSnapshot.Device d){
+        RootController.State state=rootController.state().getValue();
+        if(state==null || editingProfile!=null || com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(state.snapshot,d.path)==null){
+            metric(body,"Minimum frequency",freq(d,"scaling_min_freq",1000));
+            metric(body,"Maximum frequency",freq(d,"scaling_max_freq",1000));
+            metric(body,"Governor",d.value("scaling_governor"));
+            body.addView(label(editingProfile!=null?"Legacy CPUFreq · Manual tuning only":"Legacy CPUFreq · Identity unavailable; read-only",13,R.color.hydra_muted,false));
+            return;
+        }
+        body.addView(label("Legacy CPUFreq · Manual tuning only",13,R.color.hydra_muted,false));
+        for(CpuLimitTransaction.Limit limit:CpuLimitTransaction.Limit.values()){
+            CpuFrequencyChoices choices=CpuFrequencyChoices.legacy(d,limit);
+            List<String> values=new ArrayList<>();
+            for(long value:choices.values)values.add(Long.toString(value));
+            String node=limit==CpuLimitTransaction.Limit.MIN?"scaling_min_freq":"scaling_max_freq";
+            addLegacyCpuPicker(body,state,d,node,limit==CpuLimitTransaction.Limit.MIN?"Minimum frequency":"Maximum frequency",values);
+        }
+        addLegacyCpuPicker(body,state,d,"scaling_governor","Governor",CpuGovernorTransaction.available(d.value("scaling_available_governors")));
+    }
+
+    private void addLegacyCpuPicker(LinearLayout body,RootController.State state,HardwareSnapshot.Device d,
+            String node,String title,List<String> values){
+        String key=d.path+"/"+node,current=d.value(node);
+        MaterialButton button=choice(body,title+"  •  "+formatBatchValue(key,current),false,()->{
+            HardwareSnapshot snapshot=currentSnapshot();
+            HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,d.path);
+            if(editingProfile!=null || rootController.automaticMode() ||
+                    !com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(d,live) || !current.equals(live.value(node)))return;
+            String[] options=new String[values.size()];
+            for(int i=0;i<options.length;i++)options[i]=formatBatchValue(key,values.get(i));
+            int initial=pendingIndex(key,values,values.indexOf(current));
+            if(initial<0 || initial>=values.size())return;
+            final int[] selected={initial};
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                    .setTitle(basename(d.path.substring(0,d.path.length()-"/cpufreq".length()))+" — "+title)
+                    .setSingleChoiceItems(options,initial,(dlg,which)->{
+                        selected[0]=which;
+                        ((androidx.appcompat.app.AlertDialog)dlg).getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which!=initial);
+                    })
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton(applyLabel(),(dlg,which)->{
+                        if(editingProfile!=null)return;
+                        String requested=values.get(selected[0]);
+                        if(!stageOrApply(snapshot,key,current,requested,(controller,fresh)->controller.applyLegacyCpu(fresh,d,node,current,requested)))
+                            Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
+                    }).create();
+            dialog.show();styleValuePicker(dialog,initial);
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+        });
+        bindPending(button,key);
+        button.setEnabled(state.connected && !state.busy && !rootController.automaticMode() && values.contains(current) && values.size()>1);
     }
 
     private void addCpuControls(LinearLayout body, HardwareSnapshot.Device d) {

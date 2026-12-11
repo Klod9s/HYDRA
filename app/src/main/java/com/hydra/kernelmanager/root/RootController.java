@@ -464,9 +464,10 @@ public final class RootController extends ViewModel {
                 boolean connected=checked.status==RootSession.Status.CONNECTED;
                 automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
                 automaticCpusetDrift=automaticMode && connected && checked.cpusetDrift;
+                automaticWaltConflict=automaticMode && connected && checked.waltDrift;
                 // Discard stale discovery data, but permit a full fresh discovery
                 // when the user changes apps. The batch itself remains failed.
-                HardwareSnapshot next=(automaticCpuDrift || automaticCpusetDrift)?HardwareSnapshot.empty():checked.snapshot;
+                HardwareSnapshot next=(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)?HardwareSnapshot.empty():checked.snapshot;
                 finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,next),
                         checked.snapshot!=null && connected);
             });
@@ -733,7 +734,7 @@ public final class RootController extends ViewModel {
         State before=state.getValue();
         if (profile==null || completed==null || before==null || before.busy || !before.connected ||
                 before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
-        automaticCpuDrift=false;automaticCpusetDrift=false;
+        automaticCpuDrift=false;automaticCpusetDrift=false;automaticWaltConflict=false;
         final boolean automatic=automaticMode;
         java.util.Map<String,String> expected=ProfilePlanner.launchExpected(before.snapshot,profile,automaticMode);
         if (expected==null) return false;
@@ -752,10 +753,11 @@ public final class RootController extends ViewModel {
                 boolean success=connected && checked.snapshot!=null;
                 automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
                 automaticCpusetDrift=automaticMode && connected && checked.cpusetDrift;
+                automaticWaltConflict=automaticMode && connected && checked.waltDrift;
                 android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed")+" — "+checked.detail);
-                if(automaticCpuDrift || automaticCpusetDrift)for(String key:expected.keySet())invalidateBatchHistory(key);
+                if(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)for(String key:expected.keySet())invalidateBatchHistory(key);
                 state.setValue(new State(connected?"Connected":"Root disconnected",checked.detail,false,
-                        connected,(automaticCpuDrift || automaticCpusetDrift)?HardwareSnapshot.empty():checked.snapshot));
+                        connected,(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)?HardwareSnapshot.empty():checked.snapshot));
                 completed.accept(success);
             });
         });

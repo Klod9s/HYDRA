@@ -390,6 +390,9 @@ final class RootAutoProfileEngine {
                 if(root.hasAutomaticCpusetDrift()){
                     retryCpuDrift(target,"Cpuset changed during final verification");return;
                 }
+                if(root.hasAutomaticWaltConflict()){
+                    retryCpuDrift(target,"WALT changed during final verification");return;
+                }
                 fail("Profile verification failed; current values retained");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;

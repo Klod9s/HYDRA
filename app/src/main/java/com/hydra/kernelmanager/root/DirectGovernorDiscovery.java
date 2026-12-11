@@ -126,7 +126,12 @@ final class DirectGovernorDiscovery {
         if(kind!=Kind.REGULAR)throw new IOException("Unexpected kernel attribute");
         String value;
         try { value=source.read(node); }
-        catch(IOException ex) { throw new IOException(node+": "+ex.getMessage(),ex); }
+        catch(IOException ex) {
+            // Diagnostic-only list fields may be empty or multiline on vendor kernels.
+            // Do not relax validation of any editable attribute.
+            if("zone_max_util_pct".equals(field) && "Invalid kernel value".equals(ex.getMessage())) return;
+            throw new IOException(node+": "+ex.getMessage(),ex);
+        }
         if(value==null || value.trim().isEmpty() || value.indexOf('\n')>=0 ||
                 value.indexOf('\r')>=0 || value.indexOf('\t')>=0)
             throw new IOException("Unsupported kernel attribute format");

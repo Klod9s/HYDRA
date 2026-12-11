@@ -27,6 +27,7 @@ public final class RootSession implements AutoCloseable {
         // Read-back completed, with only valid CPU frequency limit mismatches.
         final boolean cpuLimitDrift;
         final boolean cpusetDrift;
+        final boolean waltDrift;
         Result(Status status, String detail) { this(status, detail, null); }
         Result(Status status, String detail, HardwareSnapshot snapshot) {
             this(status,detail,snapshot,false);
@@ -35,8 +36,11 @@ public final class RootSession implements AutoCloseable {
             this(status,detail,snapshot,cpuLimitDrift,false);
         }
         Result(Status status,String detail,HardwareSnapshot snapshot,boolean cpuLimitDrift,boolean cpusetDrift){
+            this(status,detail,snapshot,cpuLimitDrift,cpusetDrift,false);
+        }
+        Result(Status status,String detail,HardwareSnapshot snapshot,boolean cpuLimitDrift,boolean cpusetDrift,boolean waltDrift){
             this.status=status;this.detail=detail;this.snapshot=snapshot;
-            this.cpuLimitDrift=cpuLimitDrift;this.cpusetDrift=cpusetDrift;
+            this.cpuLimitDrift=cpuLimitDrift;this.cpusetDrift=cpusetDrift;this.waltDrift=waltDrift;
         }
     }
 
@@ -870,6 +874,8 @@ public final class RootSession implements AutoCloseable {
                 }
             }
             if(mismatches.length()>0){
+                if(automatic && coherentFinalWaltDrift(snapshot,expected,observed))
+                    return new Result(Status.CONNECTED,mismatches+"; coherent final WALT drift, fresh replan required.",null,false,false,true);
                 // Read-only recovery classification: require matching configured and
                 // effective masks and re-discover live leaf/access/topology before retry.
                 if(automatic && !cpuOnly && !finalCpusetConflictGroups(expected,observed).isEmpty()){
@@ -886,6 +892,30 @@ public final class RootSession implements AutoCloseable {
             boolean connected=process!=null && process.isAlive();
             return new Result(connected?Status.CONNECTED:Status.DISCONNECTED,"Final batch verification failed: "+e.getMessage());
         }
+    }
+
+    // All mismatches must be known WALT attributes, valid on the active policy.
+    // Never classify missing nodes, changed governors or unrelated failures as recoverable.
+    static boolean coherentFinalWaltDrift(HardwareSnapshot snapshot,java.util.Map<String,String> expected,
+            java.util.Map<String,String> observed){
+        if(snapshot==null || expected==null || observed==null || !observed.keySet().containsAll(expected.keySet()))return false;
+        boolean changed=false;
+        for(java.util.Map.Entry<String,String> entry:expected.entrySet()){
+            String key=entry.getKey(),actual=observed.get(key);
+            if(java.util.Objects.equals(entry.getValue(),actual))continue;
+            int split=key.lastIndexOf('/');
+            if(split<=0)return false;
+            String path=key.substring(0,split);
+            GovernorTunableTransaction.Setting setting=GovernorTunableTransaction.fromNode(key.substring(split+1));
+            if(!GovernorTunableTransaction.supported(path) || setting==null)return false;
+            String governor=GovernorTunableTransaction.policyPath(path)+"/scaling_governor";
+            if(!"walt".equals(expected.get(governor)) || !"walt".equals(observed.get(governor)))return false;
+            HardwareSnapshot.Device device=CpusetTransaction.find(snapshot,path);
+            if(!GovernorTunableTransaction.canRestore(snapshot,device,setting,entry.getValue())
+                    || !GovernorTunableTransaction.canRestore(snapshot,device,setting,actual))return false;
+            changed=true;
+        }
+        return changed;
     }
 
     // Only paired cpuset mismatches are eligible. A mixed CPU/GPU/etc. failure

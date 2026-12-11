@@ -25,6 +25,38 @@ public class LegacyCpuDiscoveryTest {
                 row(1,"affected_cpus","0 1"),row(2,"related_cpus","0 1"));
         assertEquals(3,s.cpu.size());
     }
+    private static String identity(int cpu,String canonical,String cores,String driver){
+        return row(cpu,"canonical_path",canonical)+row(cpu,"related_cpus",cores)
+                +row(cpu,"scaling_driver",driver);
+    }
+    @Test public void coherentAliasesRemainWritable(){
+        String path=ROOT+"cpu0/cpufreq";
+        HardwareSnapshot s=HardwareSnapshot.parse(identity(1,path,"1 0","test"),
+                identity(0,path,"0 1","test"),identity(4,ROOT+"cpu4/cpufreq","4 5","test"));
+        assertEquals(2,s.cpu.size());
+        assertNotNull(LegacyCpuDiscovery.writableRepresentative(s,path));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(s,ROOT+"cpu1/cpufreq"));
+    }
+    @Test public void contradictoryTransitiveAliasCannotHideConflict(){
+        String a=ROOT+"cpu0/cpufreq",b=ROOT+"cpu2/cpufreq";
+        HardwareSnapshot s=HardwareSnapshot.parse(identity(0,a,"0 1","test"),
+                identity(1,b,"0 1","test"),identity(2,b,"2 3","test"));
+        assertEquals(1,s.cpu.size());
+        assertEquals("yes",s.cpu.get(0).value("legacy_identity_conflict"));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(s,a));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(s,b));
+    }
+    @Test public void overlappingPoliciesAndUnknownPeerStayReadOnly(){
+        String a=ROOT+"cpu0/cpufreq",b=ROOT+"cpu2/cpufreq";
+        HardwareSnapshot overlapping=HardwareSnapshot.parse(identity(0,a,"0 1","test"),
+                identity(2,b,"1 2","test"));
+        assertEquals(2,overlapping.cpu.size());
+        assertNull(LegacyCpuDiscovery.writableRepresentative(overlapping,a));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(overlapping,b));
+        HardwareSnapshot unknown=HardwareSnapshot.parse(identity(0,a,"0 1","test"),
+                row(2,"canonical_path",b),row(2,"related_cpus","2 3"));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(unknown,a));
+    }
     @Test public void modernWinsAndTargetedRefreshNeverFallsBack() {
         HardwareSnapshot s=HardwareSnapshot.parse(row(0,"related_cpus","0"),
                 "CPU\t"+ROOT+"cpufreq/policy0\tinterface\tcpufreq");

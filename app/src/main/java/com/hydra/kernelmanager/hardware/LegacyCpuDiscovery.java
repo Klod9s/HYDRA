@@ -36,6 +36,8 @@ public final class LegacyCpuDiscovery {
         for(HardwareSnapshot.Device peer:snapshot.cpu){
             if(peer==selected)continue;
             if("yes".equals(peer.value("legacy_identity_conflict")) || related(peer).isEmpty() || !validCanonical(peer.value("canonical_path"))
+                    || !peer.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}")
+                    || selected.value("canonical_path").equals(peer.value("canonical_path"))
                     || !Collections.disjoint(related(selected),related(peer)))return null;
         }
         return selected;
@@ -69,23 +71,38 @@ public final class LegacyCpuDiscovery {
         if(!modern.isEmpty()) return Collections.unmodifiableList(modern);
         legacy.sort(Comparator.comparingInt(d->core(d.path)));
         List<HardwareSnapshot.Device> result=new ArrayList<>();
-        for(HardwareSnapshot.Device d:legacy) {
-            boolean duplicate=false;
-            for(int i=0;i<result.size();i++) {
-                HardwareSnapshot.Device existing=result.get(i);
-                if(!aliases(existing,d))continue;
-                // Conflicting aliases may be displayed once but are never writable.
-                if(!validCanonical(existing.value("canonical_path")) ||
-                        !existing.value("canonical_path").equals(d.value("canonical_path")) ||
-                        related(existing).isEmpty() || !related(existing).equals(related(d)) ||
-                        !existing.value("scaling_driver").equals(d.value("scaling_driver"))){
-                    java.util.Map<String,String> fields=new java.util.LinkedHashMap<>(existing.fields);
-                    fields.put("legacy_identity_conflict","yes");
-                    result.set(i,new HardwareSnapshot.Device(existing.path,fields));
+        // Resolve the whole alias component, not just the first representative.
+        // A contradictory intermediate alias can connect two otherwise distinct
+        // representatives; dropping it must never make either appear writable.
+        boolean[] visited=new boolean[legacy.size()];
+        for(int i=0;i<legacy.size();i++){
+            if(visited[i])continue;
+            HardwareSnapshot.Device representative=legacy.get(i);
+            List<Integer> component=new ArrayList<>();
+            component.add(i);visited[i]=true;
+            boolean conflict="yes".equals(representative.value("legacy_identity_conflict"));
+            for(int cursor=0;cursor<component.size();cursor++){
+                HardwareSnapshot.Device current=legacy.get(component.get(cursor));
+                if(!validCanonical(representative.value("canonical_path"))
+                        || !representative.value("canonical_path").equals(current.value("canonical_path"))
+                        || related(representative).isEmpty() || !related(representative).equals(related(current))
+                        || !representative.value("scaling_driver").equals(current.value("scaling_driver"))
+                        || "yes".equals(current.value("legacy_identity_conflict"))){
+                    if(current!=representative || "yes".equals(current.value("legacy_identity_conflict")))
+                        conflict=true;
                 }
-                duplicate=true;break;
+                for(int j=0;j<legacy.size();j++){
+                    if(!visited[j] && aliases(current,legacy.get(j))){
+                        visited[j]=true;component.add(j);
+                    }
+                }
             }
-            if(!duplicate) result.add(d);
+            if(conflict){
+                java.util.Map<String,String> fields=new java.util.LinkedHashMap<>(representative.fields);
+                fields.put("legacy_identity_conflict","yes");
+                representative=new HardwareSnapshot.Device(representative.path,fields);
+            }
+            result.add(representative);
         }
         return Collections.unmodifiableList(result);
     }

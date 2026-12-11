@@ -26,6 +26,16 @@ final class LegacyCpuTransaction {
             if(!LegacyCpuDiscovery.sameIdentity(identity,fresh))throw new IOException("Legacy CPUFreq identity changed.");
             return fresh;
         }
+        void verifyFinal(String target,String expected,String companion) throws IOException {
+            HardwareSnapshot.Device fresh=check();
+            if(!expected.equals(fresh.value(target).trim()))
+                throw new IOException("Legacy CPUFreq value changed after read-back.");
+            if(companion!=null){
+                String previous=seen.get(identity.path+"/"+companion);
+                if(previous==null || !previous.equals(fresh.value(companion).trim()))
+                    throw new IOException("Legacy CPUFreq companion changed after read-back.");
+            }
+        }
         @Override public String read(String path)throws IOException{return readMany(path)[0];}
         @Override public String[] readMany(String... paths)throws IOException{
             String[] values=access.readMany(paths);
@@ -53,7 +63,14 @@ final class LegacyCpuTransaction {
         Guard guard=new Guard(access,identity);
         try{guard.check();}catch(IOException e){return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,e.getMessage(),-1,requested,-1);}
         CpuLimitTransaction.Result result=CpuLimitTransaction.legacy(guard,path,limit,expected,requested);
-        try{guard.check();}catch(IOException e){return new CpuLimitTransaction.Result(
+        try{
+            if(result.status==CpuLimitTransaction.Status.APPLIED || result.status==CpuLimitTransaction.Status.UNCHANGED
+                    || result.status==CpuLimitTransaction.Status.ROLLED_BACK){
+                boolean min=limit==CpuLimitTransaction.Limit.MIN;
+                guard.verifyFinal(min?"scaling_min_freq":"scaling_max_freq",Long.toString(result.observed),
+                        min?"scaling_max_freq":"scaling_min_freq");
+            }else guard.check();
+        }catch(IOException e){return new CpuLimitTransaction.Result(
                 result.status==CpuLimitTransaction.Status.REJECTED?result.status:CpuLimitTransaction.Status.UNCERTAIN,
                 e.getMessage(),result.original,requested,result.observed);}
         return result;
@@ -64,7 +81,11 @@ final class LegacyCpuTransaction {
         Guard guard=new Guard(access,identity);
         try{guard.check();}catch(IOException e){return new CpuGovernorTransaction.Result(CpuLimitTransaction.Status.REJECTED,e.getMessage(),null,requested,null);}
         CpuGovernorTransaction.Result result=CpuGovernorTransaction.legacy(guard,path,expected,requested);
-        try{guard.check();}catch(IOException e){return new CpuGovernorTransaction.Result(
+        try{
+            if(result.status==CpuLimitTransaction.Status.APPLIED || result.status==CpuLimitTransaction.Status.UNCHANGED)
+                guard.verifyFinal("scaling_governor",result.observed,null);
+            else guard.check();
+        }catch(IOException e){return new CpuGovernorTransaction.Result(
                 result.status==CpuLimitTransaction.Status.REJECTED?result.status:CpuLimitTransaction.Status.UNCERTAIN,
                 e.getMessage(),result.original,requested,result.observed);}
         return result;

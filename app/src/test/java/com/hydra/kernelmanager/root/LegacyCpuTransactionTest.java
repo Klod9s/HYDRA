@@ -13,7 +13,7 @@ public class LegacyCpuTransactionTest {
     private static class Fake implements LegacyCpuTransaction.Access {
         final Map<String,String> fields=new LinkedHashMap<>();
         int writes,scans;
-        boolean changeIdentity,changeBounds;
+        boolean changeIdentity,changeBounds,finalGovernorDrift,finalCompanionDrift;
         Fake(){
             fields.put("interface","legacy_cpufreq");fields.put("canonical_path",P);
             fields.put("related_cpus","0 1");fields.put("scaling_driver","test");
@@ -31,6 +31,10 @@ public class LegacyCpuTransactionTest {
             if(++scans==2){
                 if(changeIdentity)fields.put("related_cpus","0 2");
                 if(changeBounds)fields.put("scaling_max_freq","600000");
+            }
+            if(scans==3 && writes==1){
+                if(finalGovernorDrift)fields.put("scaling_governor","schedutil");
+                if(finalCompanionDrift)fields.put("scaling_max_freq","900000");
             }
             return snapshot();
         }
@@ -57,6 +61,18 @@ public class LegacyCpuTransactionTest {
         Fake f=new Fake();f.changeBounds=true;
         assertNotEquals(CpuLimitTransaction.Status.APPLIED,LegacyCpuTransaction.limit(f,f.snapshot(),P,CpuLimitTransaction.Limit.MIN,300000,900000).status);
         assertEquals(0,f.writes);
+    }
+    @Test public void finalGovernorDriftIsUncertainWithoutRetry(){
+        Fake f=new Fake();f.finalGovernorDrift=true;
+        assertEquals(CpuLimitTransaction.Status.UNCERTAIN,LegacyCpuTransaction.governor(
+                f,f.snapshot(),P,"schedutil","performance").status);
+        assertEquals(1,f.writes);
+    }
+    @Test public void finalCompanionDriftIsUncertainWithoutRollback(){
+        Fake f=new Fake();f.finalCompanionDrift=true;
+        assertEquals(CpuLimitTransaction.Status.UNCERTAIN,LegacyCpuTransaction.limit(
+                f,f.snapshot(),P,CpuLimitTransaction.Limit.MIN,300000,600000).status);
+        assertEquals(1,f.writes);
     }
     @Test public void missingIdentityOrArbitraryPathRejected(){
         Fake f=new Fake();f.fields.remove("canonical_path");

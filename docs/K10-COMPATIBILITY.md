@@ -126,3 +126,9 @@ The standard single-rate interface (`rate_limit_us`, microseconds) now has an ex
 The controller offers one-step restore of the exact previous rate, including non-preset originals, bound to the last verified snapshot and scope. Restore is deliberately invalidated by snapshot changes and reuses the guarded transaction. Generic schedutil writes apply individually after confirmation and are excluded from staged edits, profile editing, auto switching and Advisor for now. The shared interface changes all listed active policies. Split-rate/vendor controls remain read-only. No changes to WALT writes or ongoing sampling.
 
 Six new simulated transport tests cover shared/local writes, sibling drift, stale scope, off-grid restore, uncertainty and typed shell guard. Build and actual schedutil hardware validation remain pending (no discovery report received for this device yet). The next compatibility step is K10.3b.3 legacy CPUFreq discovery.
+
+## K10.3c.3 legacy CPUFreq compatibility hardening
+
+Legacy CPUFreq remains manual-only and uses real discovered paths, not synthesized modern policy IDs. Alias normalization now considers transitive alias groups; contradictory identities remain read-only even if an intermediate alias would otherwise be discarded. Unknown peer drivers, overlapping core masks and canonical collisions block legacy writes. Final transaction discovery must still match the verified value and (for frequency writes) its companion bound; late drift is uncertain and is not retried or rolled back blindly. Five additional simulated regression cases cover coherent aliases, transitive conflicts, unknown/overlapping peers and late governor/companion drift. Modern CPUFreq, automatic profiles and Advisor are unchanged. Actual legacy-device write validation remains pending.
+
+Next: K10.3d governor loading and switching optimization.

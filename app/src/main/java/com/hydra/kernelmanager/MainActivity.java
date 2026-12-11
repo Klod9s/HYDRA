@@ -495,6 +495,7 @@ public final class MainActivity extends AppCompatActivity {
             case CPU: devices.addAll(data.cpu); break;
             case GPU: devices.addAll(data.gpu); break;
             case STORAGE: devices.addAll(data.storage); break;
+            case GOVERNOR: devices.addAll(SchedulingPresentation.governorCards(data)); break;
             case MEMORY: case ZRAM:
                 for (HardwareSnapshot.Device d:data.memory) {
                     boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
@@ -1991,7 +1992,9 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showScheduling(HardwareSnapshot data) {
         boolean found=false;
-        for (HardwareSnapshot.Device d : data.scheduling) {
+        List<HardwareSnapshot.Device> cards=cpuPage==3
+                ?SchedulingPresentation.governorCards(data):data.scheduling;
+        for (HardwareSnapshot.Device d : cards) {
             int category=CpusetTransaction.supported(d.path)?1:
                     UclampTransaction.supported(d.path)?2:
                     (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?3:4;

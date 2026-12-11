@@ -9,6 +9,27 @@ import java.util.TreeSet;
 /** Read-only CPU-list parsing. Empty masks are not treated as CPU 0. */
 public final class SchedulingPresentation {
     private SchedulingPresentation() {}
+    private static final java.util.regex.Pattern POLICY_GOVERNOR =
+            java.util.regex.Pattern.compile("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/(walt|schedutil)");
+
+    /** Stable UI order, independent of the order in which kernel paths reappear.
+     * Shared schedutil has no single policy ID and follows the per-policy cards.
+     * This is presentation only: discovery and transaction order are unchanged.
+     */
+    public static List<HardwareSnapshot.Device> governorCards(HardwareSnapshot snapshot) {
+        List<HardwareSnapshot.Device> cards=new ArrayList<>();
+        for(HardwareSnapshot.Device d:snapshot.scheduling)
+            if(POLICY_GOVERNOR.matcher(d.path).matches() || SchedutilCatalog.GLOBAL.equals(d.path))
+                cards.add(d);
+        cards.sort(java.util.Comparator.comparingInt((HardwareSnapshot.Device d)->governorPolicy(d.path))
+                .thenComparing(d->d.path));
+        return Collections.unmodifiableList(cards);
+    }
+
+    private static int governorPolicy(String path) {
+        java.util.regex.Matcher match=POLICY_GOVERNOR.matcher(path);
+        return match.matches()?Integer.parseInt(match.group(1)):Integer.MAX_VALUE;
+    }
     public static List<Integer> cpuList(String raw) {
         if (raw == null || raw.length() > 8192 || raw.trim().isEmpty()) return Collections.emptyList();
         TreeSet<Integer> cpus = new TreeSet<>();

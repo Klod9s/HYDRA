@@ -56,6 +56,39 @@ public class SchedulingPresentationTest {
         assertTrue(SchedulingPresentation.cpuList(list.toString()).isEmpty());
     }
 
+    private static final String GOV_ROOT="/sys/devices/system/cpu/cpufreq/";
+    private static String govRow(int policy,String governor){
+        return "SCHED\t"+GOV_ROOT+"policy"+policy+"/"+governor+"\trate_limit_us\t1000\n";
+    }
+    private static java.util.List<String> governorPaths(HardwareSnapshot snapshot){
+        java.util.List<String> paths=new java.util.ArrayList<>();
+        for(HardwareSnapshot.Device d:SchedulingPresentation.governorCards(snapshot))paths.add(d.path);
+        return paths;
+    }
+    @Test public void governorCardsKeepNumericPolicyOrderAcrossSwitches(){
+        HardwareSnapshot original=HardwareSnapshot.parse(govRow(0,"walt"),govRow(2,"walt"),
+                govRow(5,"walt"),govRow(7,"walt"),govRow(10,"walt"));
+        HardwareSnapshot changed=HardwareSnapshot.parse(govRow(2,"walt"),govRow(5,"walt"),
+                govRow(7,"walt"),govRow(10,"walt"),govRow(0,"schedutil"));
+        HardwareSnapshot after=original.refreshed(changed,"WALT",null)
+                .loadedPage(HardwareSnapshot.Page.GOVERNOR,changed);
+        assertEquals(Arrays.asList(GOV_ROOT+"policy0/schedutil",GOV_ROOT+"policy2/walt",
+                GOV_ROOT+"policy5/walt",GOV_ROOT+"policy7/walt",GOV_ROOT+"policy10/walt"),governorPaths(after));
+        HardwareSnapshot restored=after.refreshed(original,"WALT",null)
+                .loadedPage(HardwareSnapshot.Page.GOVERNOR,original);
+        assertEquals(governorPaths(original),governorPaths(restored));
+    }
+    @Test public void sharedGovernorFollowsLocalPoliciesAndAdvancedIsExcluded(){
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "SCHED\t"+GOV_ROOT+"schedutil\trate_limit_us\t1000\n",
+                govRow(10,"walt"),govRow(2,"schedutil"),govRow(0,"walt"),
+                "SCHED\t"+GOV_ROOT+"walt\tboost\t0\n",
+                "SCHED\t/dev/cpuset/top-app\tcpus\t0-7\n");
+        assertEquals(Arrays.asList(GOV_ROOT+"policy0/walt",GOV_ROOT+"policy2/schedutil",
+                GOV_ROOT+"policy10/walt",GOV_ROOT+"schedutil"),governorPaths(snapshot));
+        assertEquals(6,snapshot.scheduling.size());
+    }
+
     @Test public void absentSchedulingIsNotInvented() {
         HardwareSnapshot s = HardwareSnapshot.parse(
                 "SCHED\t/dev/cpuset/top-app\tcpus\t\n"+

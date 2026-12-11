@@ -240,6 +240,30 @@ public class GovernorTunableTransactionTest {
         assertEquals("0",verified.observed);
         assertEquals(0,f.writes);
     }
+    @Test public void obsoleteAutomaticWaltNeverWritesEvenAfterValidation(){
+        Fake f=new Fake();
+        java.util.concurrent.atomic.AtomicInteger checks=new java.util.concurrent.atomic.AtomicInteger();
+        SystemTuningTransaction.Result cancelled=GovernorTunableTransaction.run(f,PATH,HISPEED_LOAD,"90","95",
+                ()->checks.incrementAndGet()==1);
+        assertEquals(REJECTED,cancelled.status);
+        assertTrue(cancelled.detail.contains("obsolete target cancelled"));
+        assertEquals(0,f.writes);
+        assertEquals("90",f.nodes.get(PATH+"/hispeed_load"));
+    }
+    @Test public void obsoleteWaltConflictDoesNotAttemptWrite(){
+        Fake f=new Fake();f.nodes.put(PATH+"/hispeed_load","85");
+        SystemTuningTransaction.Result cancelled=GovernorTunableTransaction.run(f,PATH,HISPEED_LOAD,"90","95",()->false);
+        assertEquals(REJECTED,cancelled.status);
+        assertFalse(cancelled.retryableWaltConflict);
+        assertEquals(0,f.writes);
+    }
+    @Test public void obsoleteOutcomeClassificationPreservesUnknownWrites(){
+        assertTrue(RootController.knownAutomaticOutcome("WALT / x: REJECTED — WALT value changed before write"));
+        assertFalse(RootController.knownAutomaticOutcome("WALT / x: UNCERTAIN — lost reply"));
+        assertFalse(RootController.knownAutomaticOutcome("Root error: Outcome unknown."));
+        assertFalse(RootController.knownAutomaticOutcome("Refresh failed: read error"));
+        assertFalse(RootController.knownAutomaticOutcome("Transport failure"));
+    }
     @Test public void ineffectiveAndLostWritesNeverRetry() {
         Fake f=new Fake(); f.ineffective=true;
         SystemTuningTransaction.Result ineffective=f.run(HISPEED_LOAD,"90","95");

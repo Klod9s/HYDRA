@@ -973,6 +973,10 @@ public final class RootSession implements AutoCloseable {
 
     public synchronized SystemTuningTransaction.Result applyGovernorTunable(String path,GovernorTunableTransaction.Setting setting,
             String expected,String requested) {
+        return applyGovernorTunable(path,setting,expected,requested,()->true);
+    }
+    synchronized SystemTuningTransaction.Result applyGovernorTunable(String path,GovernorTunableTransaction.Setting setting,
+            String expected,String requested,java.util.function.BooleanSupplier stillCurrent) {
         if (!GovernorTunableTransaction.supported(path) || !GovernorTunableTransaction.valid(setting,expected)
                 || !GovernorTunableTransaction.valid(setting,requested))
             return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
@@ -1013,7 +1017,7 @@ public final class RootSession implements AutoCloseable {
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
             }
-        },path,setting,expected,requested);
+        },path,setting,expected,requested,stillCurrent);
         trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed);
         return new SystemTuningTransaction.Result(result.status,result.detail+trace,

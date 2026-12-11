@@ -354,6 +354,7 @@ public final class RootController extends ViewModel {
     private void dispatchBatch(State current) {
         if(automaticMode && !automaticBatchCurrent.getAsBoolean()){
             automaticSuperseded=true;
+            automaticPendingVerification=!pendingCpuTargets.isEmpty();
             batchLog.append("Foreground changed; cancel remaining batch steps.\n");
             finishBatch(current,false);return;
         }
@@ -438,6 +439,13 @@ public final class RootController extends ViewModel {
                 && item.key.equals(manualWaltVerifiedKey)
                 && item.requested.equals(batchValue(completed.snapshot,item.key));
         if(verifiedManualWalt)success=true;
+        if(automaticMode && !automaticBatchCurrent.getAsBoolean() && completed.connected
+                && completed.snapshot!=null && knownAutomaticOutcome(detail)){
+            automaticSuperseded=true;
+            automaticPendingVerification=!pendingCpuTargets.isEmpty();
+            batchLog.append("Obsolete batch step completed; reconcile latest target.\n");
+            finishBatch(completed,false);return;
+        }
         if (!success) {
             batchLog.append("Batch verification failed or refresh did not match the requested value.\n");
             // Only a previously verified CPU write followed by valid observed drift
@@ -466,6 +474,13 @@ public final class RootController extends ViewModel {
             finishBatch(completed,false);return;
         }
         dispatchBatch(completed);
+    }
+    /** A readable snapshot alone must not hide an uncertain write. */
+    public static boolean knownAutomaticOutcome(String detail){
+        if(detail==null)return false;
+        String normalized=detail.toLowerCase(java.util.Locale.ROOT);
+        return !normalized.contains(": uncertain") && !normalized.contains("outcome unknown")
+                && !normalized.contains("refresh failed") && !normalized.contains("transport failure");
     }
     static boolean isVerifiedBatchDetail(String detail) {
         if (detail==null) return false;
@@ -895,6 +910,10 @@ public final class RootController extends ViewModel {
     /** A manual app launch verifies the entire saved profile, including unchanged entries. */
     public boolean verifyProfileForLaunch(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.Consumer<Boolean> completed) {
+        return verifyProfileForLaunch(profile,()->true,completed);
+    }
+    public boolean verifyProfileForLaunch(com.hydra.kernelmanager.profiles.TuningProfile profile,
+            java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completed) {
         State before=state.getValue();
         if (profile==null || completed==null || before==null || before.busy || !before.connected ||
                 before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
@@ -920,9 +939,13 @@ public final class RootController extends ViewModel {
                 automaticWaltConflict=automaticMode && connected && checked.waltDrift;
                 android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed")+" — "+checked.detail);
                 if(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)for(String key:expected.keySet())invalidateBatchHistory(key);
+                // Final verification is read-only. An obsolete mismatch cannot
+                // be fatal; rediscover for the new target instead of using stale values.
+                boolean obsolete=automatic && !stillCurrent.getAsBoolean();
                 state.setValue(new State(connected?"Connected":"Root disconnected",checked.detail,false,
-                        connected,retrySnapshot(before.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict)));
-                completed.accept(success);
+                        connected,obsolete && connected?HardwareSnapshot.empty():
+                                retrySnapshot(before.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict)));
+                completed.accept(success && !obsolete);
             });
         });
         return true;
@@ -1811,6 +1834,7 @@ public final class RootController extends ViewModel {
                         || ((restoring || !GovernorTunableTransaction.frequency(setting))
                             && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
         final boolean automatic=automaticMode && batchRunning;
+        final java.util.function.BooleanSupplier stillCurrent=automatic?automaticBatchCurrent:()->true;
         final java.util.Set<String> priorWaltKeys=new java.util.LinkedHashSet<>();
         if(manual)for(int i=0;i<batchIndex;i++){
             String key=batchItems.get(i).key;
@@ -1821,7 +1845,7 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested);
+                SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested,stillCurrent);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraWaltWrite",detail);

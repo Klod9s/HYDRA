@@ -174,6 +174,10 @@ public final class GovernorTunableTransaction {
         }
     }
     static SystemTuningTransaction.Result run(Io io,String path,Setting s,String expected,String requested) {
+        return run(io,path,s,expected,requested,()->true);
+    }
+    static SystemTuningTransaction.Result run(Io io,String path,Setting s,String expected,String requested,
+            java.util.function.BooleanSupplier stillCurrent) {
         if (!supported(path) || !valid(s,expected) || !valid(s,requested))
             return result(CpuLimitTransaction.Status.REJECTED,"Invalid governor tunable request.",null,requested,null);
         boolean attempted=false;
@@ -181,6 +185,7 @@ public final class GovernorTunableTransaction {
         try {
             String node=path+"/"+s.node;
             Live first=new Live(io,path,s); original=first.current;
+            if(!stillCurrent.getAsBoolean())return cancelled(original,requested,first.current);
             // A valid but changed value is a pre-write conflict, not an
             // uncertain write. Confirm access and stable live dependencies.
             if (!expected.equals(first.current) && first.ready(s,first.current,requested)
@@ -202,6 +207,7 @@ public final class GovernorTunableTransaction {
                 return staleValue(original,requested,fresh.current);
             if (!first.stable(fresh) || !fresh.ready(s,expected,requested))
                 return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",original,requested,fresh.current,!first.stable(fresh));
+            if(!stillCurrent.getAsBoolean())return cancelled(original,requested,fresh.current);
             attempted=true;
             boolean written=io.write(node,requested);
             Live after=new Live(io,path,s);
@@ -214,6 +220,9 @@ public final class GovernorTunableTransaction {
             return result(attempted?CpuLimitTransaction.Status.UNCERTAIN:CpuLimitTransaction.Status.REJECTED,
                     attempted?"Tunable outcome unknown. Rescan.":"Unable to validate governor tunable.",original,requested,null);
         }
+    }
+    private static SystemTuningTransaction.Result cancelled(String original,String requested,String observed){
+        return result(CpuLimitTransaction.Status.REJECTED,"Foreground changed before write; obsolete target cancelled.",original,requested,observed);
     }
     private static SystemTuningTransaction.Result staleValue(String original,String requested,String observed){
         return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,

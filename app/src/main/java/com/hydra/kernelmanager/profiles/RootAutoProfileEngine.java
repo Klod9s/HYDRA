@@ -51,6 +51,13 @@ final class RootAutoProfileEngine {
     private AutoProfilePlan plan;
     private TuningProfile applied;
     private volatile TuningProfile desired;
+    private final ProfileTransitionEpoch transition=new ProfileTransitionEpoch();
+    private void setDesired(TuningProfile next){
+        if(!AutoProfilePlan.sameValues(desired,next)){
+            transition.invalidate();pausedTarget=null;staleRetries=0;
+        }
+        desired=next;
+    }
     private String foreground;
     private int restorationSeconds=RestorationGrace.DEFAULT_SECONDS;
     private ProfilePriority priority=new ProfilePriority(false,Collections.emptyList());
@@ -79,7 +86,7 @@ final class RootAutoProfileEngine {
         Log.i("HydraRootProfiles","Baseline ACK accepted id="+id+" sends="+baselineSends+" elapsedMs="+baselineElapsed());
         plan=awaitingPlan;loaded=awaitingConfig;applied=awaitingRecovered?null:plan.fallback;
         awaitingPlan=null;awaitingConfig=null;recoveryBaseline=null;inFlight=false;
-        desired=stopping || loaded!=requested?plan.fallback:plan.forPackage(foreground);
+        setDesired(stopping || loaded!=requested?plan.fallback:plan.forPackage(foreground));
         report("READY "+loaded.assignments.size()+" app assignments");
         pump();
     }
@@ -89,8 +96,9 @@ final class RootAutoProfileEngine {
         requested=config;
         cancelRestoration();
         pausedTarget=null;staleRetries=0;
-        if(plan!=null)desired=plan.fallback;
-        cancelPendingRetry();clearPendingCpu();
+        transition.invalidate();
+        if(plan!=null)setDesired(plan.fallback);
+        cancelPendingRetry();
         pump();
     }
     void setPriority(ProfilePriority next){
@@ -134,7 +142,7 @@ final class RootAutoProfileEngine {
         if(wasPending)Log.i("HydraRootProfiles","Profile downgrade delay ended or cancelled; next="+next.name);
         boolean targetChanged=!AutoProfilePlan.sameValues(desired,next);
         if((targetChanged || (assigned && changed)) && !inFlight){pausedTarget=null;staleRetries=0;}
-        desired=next;
+        setDesired(next);
         if(changed || targetChanged)Log.i("HydraRootProfiles","Resolved "+foreground+" → "+desired.name);
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
     }
@@ -143,7 +151,7 @@ final class RootAutoProfileEngine {
         cancelRestoration();
         if(foreground!=null && !inFlight){pausedTarget=null;staleRetries=0;}
         foreground=null;
-        if(plan!=null)desired=plan.fallback;
+        if(plan!=null)setDesired(plan.fallback);
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
@@ -155,8 +163,9 @@ final class RootAutoProfileEngine {
             awaitingPlan=null;awaitingConfig=null;inFlight=false;
             finish("STOPPED Normal");return;
         }
-        if(plan!=null)desired=plan.fallback;
-        cancelPendingRetry();clearPendingCpu();pump();
+        transition.invalidate();
+        if(plan!=null)setDesired(plan.fallback);
+        cancelPendingRetry();pump();
     }
     private void clearPendingCpu(){pendingProfile=null;pendingCpu.reset();}
     private void waitForPendingCpu(TuningProfile target,long delay){
@@ -167,7 +176,9 @@ final class RootAutoProfileEngine {
     }
     private void cancelPendingRetry(){
         if(retryTarget==null)return;
-        main.removeCallbacks(retryLater);retryTarget=null;inFlight=false;staleRetries=0;clearPendingCpu();
+        main.removeCallbacks(retryLater);retryTarget=null;inFlight=false;staleRetries=0;
+        // A cancelled plan may have accepted CPU writes still taking effect.
+        // Retain the settle barrier until the next target has read them back.
     }
     private void scheduleRetry(TuningProfile target,long delay,String reason){
         staleRetries++;retryTarget=target;inFlight=true;
@@ -217,15 +228,16 @@ final class RootAutoProfileEngine {
         if(desired==null)return;
         if(AutoProfilePlan.sameValues(pausedTarget,desired))return;
         if(pausedTarget!=null){pausedTarget=null;staleRetries=0;}
-        if(AutoProfilePlan.sameValues(applied,desired)){
+        if(!pendingCpu.waiting() && AutoProfilePlan.sameValues(applied,desired)){
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
             report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Lower-priority switch pending":""));
             return;
         }
         TuningProfile target=desired;
+        long epoch=transition.capture();
         inFlight=true;report("APPLYING "+target.name);
-        if(!root.prepareProfile(target,snapshot->preflight(target,snapshot))){
+        if(!root.prepareProfile(target,snapshot->preflight(target,epoch,snapshot))){
             inFlight=false;fail("Profile discovery rejected");
         }
     }
@@ -272,13 +284,18 @@ final class RootAutoProfileEngine {
             })){inFlight=false;fail("Baseline discovery rejected");}
         }catch(RuntimeException e){inFlight=false;fail("Invalid configuration: "+e.getMessage());}
     }
-    private void preflight(TuningProfile target,HardwareSnapshot snapshot){
-        if(failure!=null || !AutoProfilePlan.sameValues(target,desired)){inFlight=false;pump();return;}
+    private void reconcileObsolete(){
+        Log.i("HydraRootProfiles","Obsolete profile stopped; reconcile latest foreground");
+        applied=null;staleRetries=0;inFlight=false;pump();
+    }
+    private void preflight(TuningProfile target,long epoch,HardwareSnapshot snapshot){
+        if(failure!=null || !transition.current(epoch)){inFlight=false;pump();return;}
         if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
         if(!ProfilePlanner.sameAutomaticScope(adapterScopeBaseline,snapshot,target)){
             pause(target,"Schedutil scope identity changed; manual review required");return;
         }
-        if(!AutoProfilePlan.sameValues(pendingProfile,target))clearPendingCpu();
+        boolean inheritedPending=!AutoProfilePlan.sameValues(pendingProfile,target);
+        if(inheritedPending && !pendingCpu.waiting())clearPendingCpu();
         if(pendingCpu.waiting()){
             for(String key:new ArrayList<>(pendingCpu.keys())){
                 String actual=RootController.batchValue(snapshot,key);
@@ -290,11 +307,12 @@ final class RootAutoProfileEngine {
             if(pendingCpu.waiting()){
                 long delay=pendingCpu.nextDelay();
                 if(delay>=0){waitForPendingCpu(target,delay);return;}
-                if(!pendingCpu.allowRewrite()){
+                if(!pendingCpu.allowRewrite() && !inheritedPending){
                     pause(target,"CPU limit remains constrained after read-only verification");return;
                 }
                 Log.i("HydraRootProfiles","CPU settle budget exhausted; one fresh validated replan");
             }else Log.i("HydraRootProfiles","Pending CPU limits now verified by live preflight");
+            if(inheritedPending)clearPendingCpu();
         }
         for(Map.Entry<String,String> e:target.values.entrySet()){
             String key=e.getKey();
@@ -327,8 +345,8 @@ final class RootAutoProfileEngine {
             }
             pause(target,"Incompatible setting: "+review.blocked.get(0));return;
         }
-        if(review.changes.isEmpty()){verify(target);return;}
-        if(!root.runAutomaticBatch(snapshot,review.changes,()->AutoProfilePlan.sameValues(target,desired),success->{
+        if(review.changes.isEmpty()){verify(target,epoch);return;}
+        if(!root.runAutomaticBatch(snapshot,review.changes,()->transition.current(epoch),success->{
             if(!success){
                 RootController.State failed=root.state().getValue();
                 if(failed!=null)Log.w("HydraRootProfiles",failed.detail);
@@ -337,10 +355,19 @@ final class RootAutoProfileEngine {
                 applied=null;
                 boolean readable=failed!=null && failed.connected && failed.snapshot!=null;
                 Map<String,String> pending=root.automaticPendingCpuTargets();
-                if(readable && !pending.isEmpty()){
-                    if(!AutoProfilePlan.sameValues(target,desired)){
-                        clearPendingCpu();staleRetries=0;inFlight=false;pump();return;
+                // An obsolete, known-outcome batch is cancellation, not a fatal
+                // conflict. Never suppress a lost transport or unknown write.
+                if(!transition.current(epoch) && readable
+                        && RootController.knownAutomaticOutcome(failed.detail)){
+                    if(!pending.isEmpty()){
+                        if(!pendingCpu.waiting()){clearPendingCpu();pendingProfile=target;}
+                        if(!pendingCpu.accept(pending)){
+                            inFlight=false;fail("Pending CPU settle budget exhausted; current values retained");return;
+                        }
                     }
+                    reconcileObsolete();return;
+                }
+                if(readable && !pending.isEmpty()){
                     if(!AutoProfilePlan.sameValues(pendingProfile,target)){
                         clearPendingCpu();pendingProfile=target;
                     }
@@ -348,13 +375,6 @@ final class RootAutoProfileEngine {
                         pause(target,"CPU limits repeatedly changed; pending phase budget exhausted");return;
                     }
                     waitForPendingCpu(target,pendingCpu.nextDelay());return;
-                }
-                if(readable && (root.wasAutomaticSuperseded() || root.canRetryAutomaticCpuStale()
-                        || root.hasAutomaticCpuUnchangedConflict() || root.hasAutomaticCpuDrift() || root.hasAutomaticCpusetDrift()
-                        || root.hasAutomaticWaltConflict())
-                        && !AutoProfilePlan.sameValues(target,desired)){
-                    Log.i("HydraRootProfiles","Obsolete profile stopped; reconcile latest foreground");
-                    staleRetries=0;inFlight=false;pump();return;
                 }
                 if(readable && root.hasAutomaticCpuUnchangedConflict()){
                     long delay=ProfileRetryPolicy.unchangedDelay(staleRetries);
@@ -385,13 +405,18 @@ final class RootAutoProfileEngine {
                 }
                 inFlight=false;fail("Profile write failed; current values retained");return;
             }
-            if(!AutoProfilePlan.sameValues(target,desired)){applied=null;inFlight=false;pump();return;}
-            verify(target);
+            if(!transition.current(epoch)){reconcileObsolete();return;}
+            verify(target,epoch);
         })){inFlight=false;fail("Profile batch rejected");}
     }
-    private void verify(TuningProfile target){
-        if(!root.verifyProfileForLaunch(target,success->{
+    private void verify(TuningProfile target,long epoch){
+        if(!transition.current(epoch)){reconcileObsolete();return;}
+        if(!root.verifyProfileForLaunch(target,()->transition.current(epoch),success->{
             inFlight=false;
+            RootController.State checked=root.state().getValue();
+            if(!transition.current(epoch) && checked!=null && checked.connected){
+                reconcileObsolete();return;
+            }
             if(!success){
                 if(root.hasAutomaticCpuDrift()){
                     retryCpuDrift(target,"CPU limit overridden during final verification");return;
@@ -405,7 +430,7 @@ final class RootAutoProfileEngine {
                 fail("Profile verification failed; current values retained");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;
-            if(AutoProfilePlan.sameValues(target,desired))report("ACTIVE "+target.name);
+            if(transition.current(epoch))report("ACTIVE "+target.name);
             pump();
         })){inFlight=false;fail("Verification rejected");}
     }

@@ -266,6 +266,18 @@ public final class RootController extends ViewModel {
         return snapshot!=null && GovernorTunableTransaction.valid(setting,value)
                 && ProfileLiveNodes.governorWriteStillValid(snapshot,path,setting,value);
     }
+    // Retry only a typed, proven pre-write conflict confirmed by refresh.
+    static boolean recoverableWaltStale(HardwareSnapshot snapshot,String path,
+            GovernorTunableTransaction.Setting setting,String expected,String requested,
+            SystemTuningTransaction.Result result){
+        if(result==null || result.status!=CpuLimitTransaction.Status.REJECTED
+                || !result.retryableWaltConflict || result.companionChanged
+                || !java.util.Objects.equals(requested,result.requested)
+                || java.util.Objects.equals(expected,result.observed)
+                || !coherentWaltValue(snapshot,path,setting,result.observed))return false;
+        HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
+        return GovernorTunableTransaction.canRestore(snapshot,d,setting,requested);
+    }
     // Recover only an already verified write followed by a coherent, permitted
     // replacement mask. Missing nodes, divergent effective masks and uncertain
     // writes must not enter the retry path.
@@ -1715,13 +1727,12 @@ public final class RootController extends ViewModel {
                 HardwareSnapshot next=refreshed.snapshot;
                 reconcileHistory(next);
                 if (next==null) detail+="\nRefresh failed: "+refreshed.detail;
-                if (automatic && connected && next!=null && result.status==CpuLimitTransaction.Status.REJECTED
-                        && requested.equals(result.original) && requested.equals(result.observed)
-                        && !result.companionChanged
-                        && result.detail.startsWith("Governor, current value, frequency table or access changed.")
-                        && coherentWaltValue(next,path,setting,requested)) {
+                if (automatic && connected && recoverableWaltStale(next,path,setting,expected,requested,result)) {
                     automaticWaltConflict=true;
-                    detail+="\nRequested WALT value already observed; fresh profile replan required.";
+                    schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
+                    detail+="\nCoherent WALT pre-write conflict: expected="+expected+
+                            " live="+result.observed+" requested="+requested+
+                            "; fresh profile replan required.";
                 }
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
                     boolean coherentPeers=true, changedPeer=false;

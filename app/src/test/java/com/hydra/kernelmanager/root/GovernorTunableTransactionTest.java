@@ -156,12 +156,79 @@ public class GovernorTunableTransactionTest {
         assertTrue(conflict.companionChanged);
         assertEquals(0,f.writes);
     }
+    @Test public void threeDifferentAdaptiveValuesTriggerNoWriteReplan(){
+        Fake f=new Fake();
+        f.nodes.put(PATH+"/adaptive_high_freq","1785600");
+        SystemTuningTransaction.Result result=f.run(ADAPTIVE_HIGH_FREQ,"1632000","0");
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.retryableWaltConflict);
+        assertEquals("1785600",result.observed);
+        assertEquals(0,f.writes);
+        assertEquals(APPLIED,f.run(ADAPTIVE_HIGH_FREQ,"1785600","0").status);
+        assertEquals(1,f.writes);
+    }
+    @Test public void alreadyRequestedAndSecondReadDriftAreRetryableWithoutWrite(){
+        Fake f=new Fake();
+        f.nodes.put(PATH+"/hispeed_load","95");
+        assertTrue(f.run(HISPEED_LOAD,"90","95").retryableWaltConflict);
+        Fake second=new Fake(){
+            @Override public boolean writable(String node){
+                nodes.put(PATH+"/hispeed_load","85");return true;
+            }
+        };
+        SystemTuningTransaction.Result changed=second.run(HISPEED_LOAD,"90","95");
+        assertTrue(changed.retryableWaltConflict);
+        assertEquals("85",changed.observed);
+        assertEquals(0,f.writes+second.writes);
+    }
+    @Test public void invalidAccessOrDependencyChangesAreNotRetryable(){
+        Fake denied=new Fake();denied.denied=true;denied.nodes.put(PATH+"/hispeed_load","85");
+        assertFalse(denied.run(HISPEED_LOAD,"90","95").retryableWaltConflict);
+        Fake invalid=new Fake();invalid.nodes.put(PATH+"/hispeed_load","101");
+        assertFalse(invalid.run(HISPEED_LOAD,"90","95").retryableWaltConflict);
+        Fake governor=new Fake();governor.stale=true;governor.nodes.put(PATH+"/hispeed_load","85");
+        assertFalse(governor.run(HISPEED_LOAD,"90","95").retryableWaltConflict);
+        Fake bounds=new Fake(){
+            @Override public boolean writable(String node){
+                nodes.put(POLICY+"/cpuinfo_max_freq","3000000");return true;
+            }
+        };
+        bounds.nodes.put(PATH+"/adaptive_high_freq","1785600");
+        assertFalse(bounds.run(ADAPTIVE_HIGH_FREQ,"1632000","0").retryableWaltConflict);
+        assertEquals(0,denied.writes+invalid.writes+governor.writes+bounds.writes);
+    }
+    private static HardwareSnapshot adaptiveSnapshot(String current,String governor,String writable){
+        return HardwareSnapshot.parse("CPU\t"+POLICY+"\tscaling_governor\t"+governor+"\n"+
+                "CPU\t"+POLICY+"\tcpuinfo_min_freq\t364800\n"+
+                "CPU\t"+POLICY+"\tcpuinfo_max_freq\t2016000\n"+
+                "CPU\t"+POLICY+"\tscaling_available_frequencies\t364800 614400 1075200 2016000\n"+
+                "SCHED\t"+PATH+"\tadaptive_high_freq\t"+current+"\n"+
+                "SCHED\t"+PATH+"\tadaptive_high_freq_writable\t"+writable+"\n");
+    }
+    @Test public void controllerRequiresCoherentFreshEvidenceAndTypedConflict(){
+        Fake f=new Fake();f.nodes.put(PATH+"/adaptive_high_freq","1785600");
+        SystemTuningTransaction.Result result=f.run(ADAPTIVE_HIGH_FREQ,"1632000","0");
+        assertTrue(RootController.recoverableWaltStale(adaptiveSnapshot("1785600","walt","yes"),
+                PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",result));
+        assertFalse(RootController.recoverableWaltStale(adaptiveSnapshot("1401600","walt","yes"),
+                PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",result));
+        assertFalse(RootController.recoverableWaltStale(adaptiveSnapshot("1785600","schedutil","yes"),
+                PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",result));
+        assertFalse(RootController.recoverableWaltStale(adaptiveSnapshot("1785600","walt","no"),
+                PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",result));
+        assertFalse(RootController.recoverableWaltStale(null,PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",result));
+        SystemTuningTransaction.Result unknown=new SystemTuningTransaction.Result(UNCERTAIN,"Lost reply","1632000","0","1785600");
+        assertFalse(RootController.recoverableWaltStale(adaptiveSnapshot("1785600","walt","yes"),
+                PATH,ADAPTIVE_HIGH_FREQ,"1632000","0",unknown));
+    }
     @Test public void ineffectiveAndLostWritesNeverRetry() {
         Fake f=new Fake(); f.ineffective=true;
-        assertEquals(UNCERTAIN,f.run(HISPEED_LOAD,"90","95").status);
+        SystemTuningTransaction.Result ineffective=f.run(HISPEED_LOAD,"90","95");
+        assertEquals(UNCERTAIN,ineffective.status);assertFalse(ineffective.retryableWaltConflict);
         assertEquals(1,f.writes);
         Fake g=new Fake(); g.lost=true;
-        assertEquals(UNCERTAIN,g.run(HISPEED_LOAD,"90","95").status);
+        SystemTuningTransaction.Result lost=g.run(HISPEED_LOAD,"90","95");
+        assertEquals(UNCERTAIN,lost.status);assertFalse(lost.retryableWaltConflict);
         assertEquals(1,g.writes);
         Fake h=new Fake(); h.reject=true;
         assertEquals(REJECTED,h.run(HISPEED_LOAD,"90","95").status);

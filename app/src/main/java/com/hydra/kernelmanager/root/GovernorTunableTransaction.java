@@ -181,12 +181,25 @@ public final class GovernorTunableTransaction {
         try {
             String node=path+"/"+s.node;
             Live first=new Live(io,path,s); original=first.current;
+            // A valid but changed value is a pre-write conflict, not an
+            // uncertain write. Confirm access and stable live dependencies.
+            if (!expected.equals(first.current) && first.ready(s,first.current,requested)
+                    && permits(s,expected,first.steps,first.low,first.high) && io.writable(node)) {
+                Live confirmed=new Live(io,path,s);
+                if(first.stable(confirmed) && confirmed.ready(s,first.current,requested))
+                    return staleValue(original,requested,confirmed.current);
+                return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",
+                        original,requested,confirmed.current,!first.stable(confirmed));
+            }
             if (!first.ready(s,expected,requested) || !io.writable(node))
                 return result(CpuLimitTransaction.Status.REJECTED,"Governor, current value, frequency table or access changed. Rescan.",original,requested,original,
                         !"walt".equals(first.governor));
             if (expected.equals(requested))
                 return result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
             Live fresh=new Live(io,path,s);
+            if(first.stable(fresh) && !expected.equals(fresh.current)
+                    && fresh.ready(s,fresh.current,requested) && io.writable(node))
+                return staleValue(original,requested,fresh.current);
             if (!first.stable(fresh) || !fresh.ready(s,expected,requested))
                 return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",original,requested,fresh.current,!first.stable(fresh));
             attempted=true;
@@ -201,6 +214,11 @@ public final class GovernorTunableTransaction {
             return result(attempted?CpuLimitTransaction.Status.UNCERTAIN:CpuLimitTransaction.Status.REJECTED,
                     attempted?"Tunable outcome unknown. Rescan.":"Unable to validate governor tunable.",original,requested,null);
         }
+    }
+    private static SystemTuningTransaction.Result staleValue(String original,String requested,String observed){
+        return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
+                "WALT value changed before write; fresh profile replan required.",original,requested,observed,
+                false,false,true);
     }
     private static SystemTuningTransaction.Result result(CpuLimitTransaction.Status status,String detail,
             String original,String requested,String observed) {

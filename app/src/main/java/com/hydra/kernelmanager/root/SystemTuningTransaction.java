@@ -38,6 +38,8 @@ public final class SystemTuningTransaction {
         public final boolean companionChanged;
         /** Only an automatic cpuset transaction with coherent live evidence sets this. */
         public final boolean retryableCpusetConflict;
+        /** Proven pre-write WALT value drift with valid live dependencies and access. */
+        public final boolean retryableWaltConflict;
         Result(CpuLimitTransaction.Status status, String detail, String original, String requested, String observed) {
             this(status, detail, original, requested, observed, false);
         }
@@ -47,9 +49,14 @@ public final class SystemTuningTransaction {
         }
         Result(CpuLimitTransaction.Status status,String detail,String original,String requested,String observed,
                 boolean companionChanged,boolean retryableCpusetConflict){
+            this(status,detail,original,requested,observed,companionChanged,retryableCpusetConflict,false);
+        }
+        Result(CpuLimitTransaction.Status status,String detail,String original,String requested,String observed,
+                boolean companionChanged,boolean retryableCpusetConflict,boolean retryableWaltConflict){
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed; this.companionChanged = companionChanged;
             this.retryableCpusetConflict=retryableCpusetConflict;
+            this.retryableWaltConflict=retryableWaltConflict;
         }
     }
     interface Io extends KernelReadIo {

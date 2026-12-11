@@ -394,6 +394,34 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed);
     }
 
+    synchronized SchedutilTransaction.Result schedutil(HardwareSnapshot expected,String path,String requested,boolean restore){
+        return SchedutilTransaction.run(new SchedutilTransaction.Io(){
+            HardwareSnapshot fresh;
+            @Override public HardwareSnapshot discover()throws IOException{
+                Result result=discoverPage(expected,HardwareSnapshot.Page.GOVERNOR);
+                if(result.status!=Status.CONNECTED||result.snapshot==null)throw new IOException(result.detail);
+                fresh=result.snapshot;
+                return fresh;
+            }
+            @Override public boolean writable(String node)throws IOException{
+                if(!node.equals(path+"/rate_limit_us"))throw new IOException("Unexpected rate node");
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate candidate=
+                        com.hydra.kernelmanager.hardware.SchedutilCatalog.find(fresh,path);
+                if(candidate==null)throw new IOException("Missing scope");
+                SchedutilTransaction.guardedWriteCommand(fresh,path,candidate.rate,requested);
+                return transactionCommand("test -w '"+node+"'").code==0;
+            }
+            @Override public void write(String node,String value)throws IOException{
+                if(!node.equals(path+"/rate_limit_us")||!requested.equals(value))throw new IOException("Unexpected rate request");
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate candidate=
+                        com.hydra.kernelmanager.hardware.SchedutilCatalog.find(fresh,path);
+                if(candidate==null)throw new IOException("Missing scope");
+                if(transactionCommand(SchedutilTransaction.guardedWriteCommand(fresh,path,candidate.rate,value)).code!=0)
+                    throw new IOException("Guarded write not confirmed");
+            }
+        },expected,path,requested,restore);
+    }
+
     /** Experimental generic GPU manual transaction. No automatic or profile caller. */
     synchronized StandardGpuTransaction.Result standardGpu(HardwareSnapshot expected,
             StandardGpuTransaction.Field field,String requested,boolean dryRun){

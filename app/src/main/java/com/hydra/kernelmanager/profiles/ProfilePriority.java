@@ -36,6 +36,10 @@ public final class ProfilePriority {
         if(!enabled)return false;
         return ranks.getOrDefault(retained.id,Integer.MAX_VALUE)<ranks.getOrDefault(next.id,Integer.MAX_VALUE);
     }
+    /** Normal grace is independent of verification; rank delays are not. */
+    boolean retainsTarget(TuningProfile retained,TuningProfile next,TuningProfile normal,boolean verified){
+        return delays(retained,next,normal) && (verified || next.id.equals(normal.id));
+    }
     String command(){return "PRIORITY "+(enabled?"1":"0")+(order.isEmpty()?"":" "+String.join(" ",order))+"\n";}
     static ProfilePriority parse(String line)throws IOException{
         String[] parts=line.split(" ",-1);

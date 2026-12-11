@@ -128,9 +128,10 @@ final class RootAutoProfileEngine {
         if(finished || stopping || plan==null || loaded!=requested || foreground==null)return;
         boolean assigned=plan.isAssigned(foreground);
         TuningProfile next=plan.forPackage(foreground);
-        // Do not retain a partial or obsolete profile. Only a verified current target
-        // qualifies; a higher rank cannot delay entry into a higher-priority target.
-        boolean retain=AutoProfilePlan.sameValues(applied,desired) && priority.delays(desired,next,plan.fallback);
+        // Normal grace starts on departure even during an in-flight transition.
+        // Retaining a target is not proof of application. Assigned-to-assigned
+        // rank delays still require a verified profile.
+        boolean retain=priority.retainsTarget(desired,next,plan.fallback,AutoProfilePlan.sameValues(applied,desired));
         boolean wasPending=restorationGrace.pending();
         long remaining=restorationGrace.remaining(android.os.SystemClock.uptimeMillis(),restorationSeconds,retain);
         main.removeCallbacks(restoreLater);
@@ -346,6 +347,8 @@ final class RootAutoProfileEngine {
             pause(target,"Incompatible setting: "+review.blocked.get(0));return;
         }
         if(review.changes.isEmpty()){verify(target,epoch);return;}
+        // A partial batch can invalidate the last verified profile.
+        applied=null;
         if(!root.runAutomaticBatch(snapshot,review.changes,()->transition.current(epoch),success->{
             if(!success){
                 RootController.State failed=root.state().getValue();
@@ -430,7 +433,7 @@ final class RootAutoProfileEngine {
                 fail("Profile verification failed; current values retained");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;
-            if(transition.current(epoch))report("ACTIVE "+target.name);
+            // Publish the current logical identity and grace state only in pump.
             pump();
         })){inFlight=false;fail("Verification rejected");}
     }

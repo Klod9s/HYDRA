@@ -242,4 +242,37 @@ public class CpuLimitTransactionTest {
         Fake lost=new Fake();lost.loseReply=true;
         assertFalse(CpuLimitTransaction.run(lost,7,MIN,633600,787200,false,true).acceptedPending);
     }
+
+    @Test public void automaticVerifiedCompanionDriftRequiresFreshPlan(){
+        Fake io=new Fake();io.otherChanges=true;
+        CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MAX,2054400,2169600,false,true).withTrace(" trace");
+        assertEquals(REJECTED,result.status);assertTrue(result.verifiedCompanionDrift);
+        assertFalse(result.retryableBeforeWrite);assertFalse(result.acceptedPending);
+        assertEquals(2169600L,result.observed);assertEquals(1,io.writes);
+    }
+    @Test public void manualClampedAndLostReplyCompanionDriftRemainUncertain(){
+        Fake m=new Fake();m.otherChanges=true;
+        CpuLimitTransaction.Result manual=m.max(2054400,2169600,false);
+        assertEquals(UNCERTAIN,manual.status);assertFalse(manual.verifiedCompanionDrift);
+        Fake c=new Fake();c.otherChanges=true;c.clamp=true;
+        CpuLimitTransaction.Result clamped=CpuLimitTransaction.run(c,7,MAX,2054400,2169600,false,true);
+        assertEquals(UNCERTAIN,clamped.status);assertFalse(clamped.verifiedCompanionDrift);assertEquals(1,c.writes);
+        Fake l=new Fake();l.otherChanges=true;l.loseReply=true;
+        CpuLimitTransaction.Result lost=CpuLimitTransaction.run(l,7,MAX,2054400,2169600,false,true);
+        assertEquals(UNCERTAIN,lost.status);assertFalse(lost.verifiedCompanionDrift);
+    }
+    @Test public void invalidCompanionReadbackCannotBeRecovered(){
+        Fake io=new Fake(){
+            @Override public boolean write(String path,long value)throws IOException{
+                boolean ok=super.write(path,value);nodes.put("scaling_min_freq","700000");return ok;
+            }
+        };
+        CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MAX,2054400,2169600,false,true);
+        assertEquals(UNCERTAIN,result.status);assertFalse(result.verifiedCompanionDrift);assertEquals(1,io.writes);
+        assertTrue(CpuLimitTransaction.coherentBounds("480000","3206400","633600 787200 2169600","787200","2169600"));
+        assertFalse(CpuLimitTransaction.coherentBounds("480000","3206400","633600 787200 2169600","2169600","787200"));
+        assertFalse(CpuLimitTransaction.coherentBounds("480000","3206400","633600 787200 2169600","700000","2169600"));
+        assertFalse(CpuLimitTransaction.coherentBounds("480000","3206400",null,"787200","2169600"));
+    }
+
 }

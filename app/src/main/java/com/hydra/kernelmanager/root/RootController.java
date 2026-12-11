@@ -451,6 +451,10 @@ public final class RootController extends ViewModel {
             // Only a previously verified CPU write followed by valid observed drift
             // is recoverable. Unknown write outcomes and transport failures stay fatal.
             State next=completed;
+            if(automaticMode && automaticCpuDrift && completed.connected && completed.snapshot!=null){
+                automaticPendingVerification=!pendingCpuTargets.isEmpty();
+                batchLog.append("Verified CPU write with coherent companion drift; stop and replan.\n");
+            }
             if(automaticMode && completed.connected && completed.snapshot!=null
                     && detail.split("\\n",2)[0].contains(": APPLIED — ")
                     && detail.contains("Frequency limit changed again after verification:")
@@ -1024,6 +1028,18 @@ public final class RootController extends ViewModel {
                         detail+="\nPending CPU write could not be reconciled safely; scan required.";
                     }
                 }
+                if(automatic && result.verifiedCompanionDrift){
+                    String base=GovernorTunableTransaction.ROOT+"policy"+policy;
+                    if(connected && snapshot!=null && coherentCpuRefresh(snapshot,base)){
+                        automaticCpuDrift=true;
+                        restoreHistory.invalidate(policy,CpuRestoreHistory.Field.MIN);
+                        restoreHistory.invalidate(policy,CpuRestoreHistory.Field.MAX);
+                        detail+="\nCoherent CPU companion drift; fresh profile replan required.";
+                    }else{
+                        snapshot=null;
+                        detail+="\nRefresh failed: CPU companion drift could not be reconciled safely.";
+                    }
+                }
                 if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
                     // Require a separate explicit scan before another write.
                     snapshot = null;
@@ -1040,6 +1056,16 @@ public final class RootController extends ViewModel {
             }
         });
         return true;
+    }
+
+    static boolean coherentCpuRefresh(HardwareSnapshot snapshot,String base){
+        if(snapshot==null)return false;
+        for(HardwareSnapshot.Device d:snapshot.cpu){
+            if(base.equals(d.path))return CpuLimitTransaction.coherentBounds(
+                    d.value("cpuinfo_min_freq"),d.value("cpuinfo_max_freq"),
+                    d.value("scaling_available_frequencies"),d.value("scaling_min_freq"),d.value("scaling_max_freq"));
+        }
+        return false;
     }
 
     static boolean verifiedUnchangedCpuConstraint(CpuLimitTransaction.Result result,String target,String companion){

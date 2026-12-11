@@ -17,17 +17,18 @@ public final class CpuLimitTransaction {
         public final Status status;
         public final String detail;
         public final long original, requested, observed;
-        public final boolean retryableBeforeWrite,knownUnchangedAfterWrite,acceptedPending;
+        public final boolean retryableBeforeWrite,knownUnchangedAfterWrite,acceptedPending,verifiedCompanionDrift;
         public final long pendingCompanion;
         Result(Status status, String detail, long original, long requested, long observed) {
-            this(status,detail,original,requested,observed,false,false,false,-1);
+            this(status,detail,original,requested,observed,false,false,false,-1,false);
         }
-        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite,knownUnchangedAfterWrite,acceptedPending,pendingCompanion); }
-        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite,boolean knownUnchangedAfterWrite,boolean acceptedPending,long pendingCompanion) {
+        Result withTrace(String trace) { return new Result(status,detail+trace,original,requested,observed,retryableBeforeWrite,knownUnchangedAfterWrite,acceptedPending,pendingCompanion,verifiedCompanionDrift); }
+        private Result(Status status, String detail, long original, long requested, long observed, boolean retryableBeforeWrite,boolean knownUnchangedAfterWrite,boolean acceptedPending,long pendingCompanion,boolean verifiedCompanionDrift) {
             this.status = status; this.detail = detail; this.original = original;
             this.requested = requested; this.observed = observed;
             this.retryableBeforeWrite=retryableBeforeWrite;this.knownUnchangedAfterWrite=knownUnchangedAfterWrite;
             this.acceptedPending=acceptedPending;this.pendingCompanion=pendingCompanion;
+            this.verifiedCompanionDrift=verifiedCompanionDrift;
         }
     }
     interface Io extends KernelReadIo {
@@ -111,8 +112,18 @@ public final class CpuLimitTransaction {
             long otherOriginal = limit == Limit.MIN ? max : min;
             String[] readback=io.readMany(target,other);
             long actual=positive(readback[0]), otherActual=positive(readback[1]);
-            if (otherActual != otherOriginal)
+            if (otherActual != otherOriginal) {
+                long actualMin=limit==Limit.MIN?actual:otherActual;
+                long actualMax=limit==Limit.MAX?actual:otherActual;
+                // Only an accepted write with exact target read-back and valid
+                // paired bounds qualifies for an automatic, read-only replan.
+                if(automatic && written && actual==requested &&
+                        coherentBounds(hardwareMin,hardwareMax,steps,actualMin,actualMax))
+                    return new Result(Status.REJECTED,
+                            "CPU write verified but companion limit changed; fresh profile replan required.",
+                            original,requested,actual,false,false,false,-1,true);
                 return result(Status.UNCERTAIN, "Other limit changed; no blind rollback. Rescan.", original, requested, actual);
+            }
             if (written && actual == requested)
                 return result(Status.APPLIED, automatic && original!=expected?
                         "Write verified; live snapshot refreshed from "+expected+" to "+original+" kHz.":"Write verified.", original, requested, actual);
@@ -120,7 +131,7 @@ public final class CpuLimitTransaction {
                 return new Result(Status.REJECTED, written
                         ? "Kernel accepted the write, but effective read-back stayed at the original value."
                         : "Shell rejected the write; original value still verified.", original, requested, actual,false,true,
-                        automatic && written,written?otherOriginal:-1);
+                        automatic && written,written?otherOriginal:-1,false);
 
             // A rejected shell write followed by a different value may be an external
             // writer. We have no evidence that our command caused that change.
@@ -144,6 +155,15 @@ public final class CpuLimitTransaction {
         }
     }
 
+    private static boolean coherentBounds(long hardwareMin,long hardwareMax,Set<Long> steps,long min,long max){
+        return hardwareMin<=min && min<=max && max<=hardwareMax && steps.contains(min) && steps.contains(max);
+    }
+    static boolean coherentBounds(String hardwareMin,String hardwareMax,String frequencies,String min,String max){
+        try {
+            return coherentBounds(positive(hardwareMin),positive(hardwareMax),steps(frequencies),positive(min),positive(max));
+        } catch(IllegalArgumentException | NullPointerException e){return false;}
+    }
+
     private static long positive(String text) {
         long n = Long.parseLong(text.trim());
         if (n <= 0) throw new IllegalArgumentException("non-positive");
@@ -159,7 +179,7 @@ public final class CpuLimitTransaction {
     }
 
     private static Result stale(String detail,long original,long requested,long observed) {
-        return new Result(Status.REJECTED,detail,original,requested,observed,true,false,false,-1);
+        return new Result(Status.REJECTED,detail,original,requested,observed,true,false,false,-1,false);
     }
 
     private static Result result(Status status, String detail, long original, long requested, long observed) {

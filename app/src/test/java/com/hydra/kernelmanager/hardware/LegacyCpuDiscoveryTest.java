@@ -57,6 +57,18 @@ public class LegacyCpuDiscoveryTest {
                 row(2,"canonical_path",b),row(2,"related_cpus","2 3"));
         assertNull(LegacyCpuDiscovery.writableRepresentative(unknown,a));
     }
+    @Test public void missingDriverSentinelNeverCountsAsIdentity(){
+        String a=ROOT+"cpu0/cpufreq";
+        HardwareSnapshot missing=HardwareSnapshot.parse(row(0,"canonical_path",a),
+                row(0,"related_cpus","0 1"));
+        HardwareSnapshot unavailable=HardwareSnapshot.parse(identity(0,a,"0 1","Unavailable"));
+        HardwareSnapshot valid=HardwareSnapshot.parse(identity(0,a,"0 1","test"));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(missing,a));
+        assertNull(LegacyCpuDiscovery.writableRepresentative(unavailable,a));
+        assertFalse(LegacyCpuDiscovery.sameIdentity(missing.cpu.get(0),missing.cpu.get(0)));
+        assertFalse(LegacyCpuDiscovery.sameIdentity(unavailable.cpu.get(0),unavailable.cpu.get(0)));
+        assertTrue(LegacyCpuDiscovery.sameIdentity(valid.cpu.get(0),valid.cpu.get(0)));
+    }
     @Test public void modernWinsAndTargetedRefreshNeverFallsBack() {
         HardwareSnapshot s=HardwareSnapshot.parse(row(0,"related_cpus","0"),
                 "CPU\t"+ROOT+"cpufreq/policy0\tinterface\tcpufreq");

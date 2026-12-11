@@ -32,15 +32,22 @@ public final class LegacyCpuDiscovery {
             if(path.equals(device.path))selected=device;
         }
         if(selected==null || "yes".equals(selected.value("legacy_identity_conflict")) || related(selected).isEmpty() || !validCanonical(selected.value("canonical_path"))
-                || !selected.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}"))return null;
+                || !validDriver(selected))return null;
         for(HardwareSnapshot.Device peer:snapshot.cpu){
             if(peer==selected)continue;
             if("yes".equals(peer.value("legacy_identity_conflict")) || related(peer).isEmpty() || !validCanonical(peer.value("canonical_path"))
-                    || !peer.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}")
+                    || !validDriver(peer)
                     || selected.value("canonical_path").equals(peer.value("canonical_path"))
                     || !Collections.disjoint(related(selected),related(peer)))return null;
         }
         return selected;
+    }
+    private static boolean validDriver(HardwareSnapshot.Device device){
+        // Device.value() returns "Unavailable" for missing fields. That
+        // sentinel also matches the driver-name regex, so require raw evidence.
+        String driver=device.fields.get("scaling_driver");
+        return driver!=null && !"Unavailable".equalsIgnoreCase(driver)
+                && driver.matches("[A-Za-z0-9_-]{1,63}");
     }
     private static boolean validCanonical(String path){
         return isLegacy(path) || path.matches(ROOT+"cpufreq/policy(0|[1-9][0-9]{0,5})");
@@ -50,7 +57,7 @@ public final class LegacyCpuDiscovery {
                 && !"yes".equals(b.value("legacy_identity_conflict")) && isLegacy(a.path) && a.path.equals(b.path)
                 && validCanonical(a.value("canonical_path"))
                 && a.value("canonical_path").equals(b.value("canonical_path"))
-                && a.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}")
+                && validDriver(a) && validDriver(b)
                 && a.value("scaling_driver").equals(b.value("scaling_driver"))
                 && !related(a).isEmpty() && related(a).equals(related(b));
     }
@@ -86,6 +93,7 @@ public final class LegacyCpuDiscovery {
                 if(!validCanonical(representative.value("canonical_path"))
                         || !representative.value("canonical_path").equals(current.value("canonical_path"))
                         || related(representative).isEmpty() || !related(representative).equals(related(current))
+                        || !validDriver(representative) || !validDriver(current)
                         || !representative.value("scaling_driver").equals(current.value("scaling_driver"))
                         || "yes".equals(current.value("legacy_identity_conflict"))){
                     if(current!=representative || "yes".equals(current.value("legacy_identity_conflict")))

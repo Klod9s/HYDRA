@@ -17,6 +17,7 @@ final class RootAutoProfileEngine {
     private final Consumer<String> status;
     private final Consumer<TuningProfile> baselineSink;
     private TuningProfile recoveryBaseline;
+    private HardwareSnapshot adapterScopeBaseline;
     private AutoProfilePlan awaitingPlan;
     private AutoProfileConfig awaitingConfig;
     private boolean awaitingRecovered;
@@ -245,12 +246,17 @@ final class RootAutoProfileEngine {
                 try{
                     Map<String,String> baseline=new LinkedHashMap<>();
                     boolean recovered=recoveryBaseline!=null;
+                    boolean schedutil=keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey);
+                    if(schedutil && recovered)throw new IllegalArgumentException("Schedutil scope identity cannot be recovered; review current hardware manually.");
                     if(recovered){
                         if(!AutoProfileResume.compatible(recoveryBaseline,config))
                             throw new IllegalArgumentException("Recovery baseline does not match current settings");
                         baseline.putAll(recoveryBaseline.values);
                     }else for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
                     awaitingPlan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
+                    if(schedutil && !ProfilePlanner.sameAutomaticScope(snapshot,snapshot,awaitingPlan.fallback))
+                        throw new IllegalArgumentException("Schedutil scope unavailable at baseline.");
+                    adapterScopeBaseline=schedutil?snapshot:null;
                     awaitingConfig=config;awaitingRecovered=recovered;
                     inFlight=true;
                     baselineSends=0;
@@ -269,6 +275,9 @@ final class RootAutoProfileEngine {
     private void preflight(TuningProfile target,HardwareSnapshot snapshot){
         if(failure!=null || !AutoProfilePlan.sameValues(target,desired)){inFlight=false;pump();return;}
         if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
+        if(!ProfilePlanner.sameAutomaticScope(adapterScopeBaseline,snapshot,target)){
+            pause(target,"Schedutil scope identity changed; manual review required");return;
+        }
         if(!AutoProfilePlan.sameValues(pendingProfile,target))clearPendingCpu();
         if(pendingCpu.waiting()){
             for(String key:new ArrayList<>(pendingCpu.keys())){

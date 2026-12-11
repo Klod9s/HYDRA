@@ -30,7 +30,7 @@ public final class ProfileDraft {
         for(Map.Entry<String,String> e:selected.entrySet()){
             String key=e.getKey(),other=null;
             if(key.endsWith("/scaling_min_freq"))other=key.substring(0,key.lastIndexOf('/')+1)+"scaling_max_freq";
-            else if(key.equals("/sys/class/kgsl/kgsl-3d0/devfreq/min_freq"))other=key.substring(0,key.lastIndexOf('/')+1)+"max_freq";
+            else if(key.equals("/sys/class/kgsl/kgsl-3d0/devfreq/min_freq") || (TuningProfile.standardGpuKey(key)&&key.endsWith("/min_freq")))other=key.substring(0,key.lastIndexOf('/')+1)+"max_freq";
             if(other!=null && selected.containsKey(other) && Long.parseLong(e.getValue())>Long.parseLong(selected.get(other)))
                 throw new IllegalArgumentException("Minimum frequency exceeds maximum; adjust or exclude one bound.");
         }

@@ -181,7 +181,7 @@ public final class RootController extends ViewModel {
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
         java.util.Map<String,HardwareSnapshot.Device> legacy=legacyBatchIdentities(snapshot,items);
-        if(legacy==null || ((automatic || allowConstraintSkip) && !legacy.isEmpty()))return false;
+        if(legacy==null || (automatic && !legacy.isEmpty()))return false;
         batchLegacyIdentities=legacy;
         automaticBatchCurrent=stillCurrent;
         manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
@@ -509,7 +509,7 @@ public final class RootController extends ViewModel {
                 addBatchCompanion(expected,current.snapshot,base+"/scaling_min_freq");
                 addBatchCompanion(expected,current.snapshot,base+"/scaling_max_freq");
             }
-            if (GpuLimitTransaction.PATH.equals(base) && (node.equals("min_freq") || node.equals("max_freq"))) {
+            if ((GpuLimitTransaction.PATH.equals(base)||com.hydra.kernelmanager.profiles.TuningProfile.standardGpuKey(item.key)) && (node.equals("min_freq") || node.equals("max_freq"))) {
                 addBatchCompanion(expected,current.snapshot,base+"/min_freq");
                 addBatchCompanion(expected,current.snapshot,base+"/max_freq");
             }
@@ -1106,7 +1106,7 @@ public final class RootController extends ViewModel {
     }
     private boolean applySchedutilRate(HardwareSnapshot expected,String path,String requested,boolean restore,boolean profile){
         State current=currentState();
-        if((profile?(!batchRunning||!dispatching||automaticMode):(automaticMode||batchRunning||dispatching))
+        if((profile?(!batchRunning||!dispatching):(automaticMode||batchRunning||dispatching))
                 ||current==null||!current.connected||current.busy
                 ||expected==null||current.snapshot!=expected||worker.isShutdown()||(!profile&&!stagedItems().isEmpty())
                 ||!com.hydra.kernelmanager.hardware.SchedutilCatalog.validRate(requested))return false;
@@ -1157,12 +1157,23 @@ public final class RootController extends ViewModel {
                 ?entry.previous:null;
     }
 
-    /** Deliberately outside profiles and staged batches until the generic ABI is device-verified. */
+    /** Manual profile writes use the same typed transaction and fresh identity guard. */
+    boolean applyProfileStandardGpu(HardwareSnapshot current,HardwareSnapshot reviewed,String path,
+            StandardGpuTransaction.Field field,String expected,String requested){
+        if(!batchRunning||!dispatching||automaticMode
+                || !StandardGpuTransaction.sameProfileScope(reviewed,current,path)
+                || !expected.equals(StandardGpuTransaction.current(current,field)))return false;
+        return applyStandardGpu(current,field,requested,true);
+    }
     public boolean applyStandardGpu(HardwareSnapshot expectedSnapshot,StandardGpuTransaction.Field field,String requested){
+        return applyStandardGpu(expectedSnapshot,field,requested,false);
+    }
+    private boolean applyStandardGpu(HardwareSnapshot expectedSnapshot,StandardGpuTransaction.Field field,String requested,boolean profile){
         State current=currentState();
-        if(automaticMode||batchRunning||dispatching||current==null||!current.connected||current.busy
+        if(automaticMode||(profile?(!batchRunning||!dispatching):(batchRunning||dispatching))
+                ||current==null||!current.connected||current.busy
                 ||expectedSnapshot==null||current.snapshot!=expectedSnapshot||worker.isShutdown()
-                ||!stagedItems().isEmpty()||field==null||requested==null
+                ||(!profile&&!stagedItems().isEmpty())||field==null||requested==null
                 ||!StandardGpuTransaction.choices(expectedSnapshot,field).contains(requested)
                 ||requested.equals(StandardGpuTransaction.current(expectedSnapshot,field)))return false;
         standardGovernorUndo=null;

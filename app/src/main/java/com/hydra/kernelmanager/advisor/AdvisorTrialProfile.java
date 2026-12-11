@@ -44,6 +44,13 @@ final class AdvisorTrialProfile {
                 if(!caps.canEdit(GpuLimitTransaction.Limit.MAX)||!caps.choices(GpuLimitTransaction.Limit.MAX).contains(item.requested)
                         ||(ceiling>0&&item.requested>ceiling))
                     throw new IllegalArgumentException(item.targetLabel+": target no longer meets GPU bounds");
+            }else if(TuningProfile.standardGpuKey(item.key)&&item.key.endsWith("/max_freq")){
+                com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Candidate c=
+                        com.hydra.kernelmanager.hardware.GpuAdapterCatalog.inspect(snapshot).preferred;
+                if(c==null||!item.key.equals(c.path+"/max_freq")||!("GPU / "+c.driver).equals(item.targetLabel)
+                        ||!com.hydra.kernelmanager.root.StandardGpuTransaction.choices(snapshot,
+                            com.hydra.kernelmanager.root.StandardGpuTransaction.Field.MAX).contains(requested))
+                    throw new IllegalArgumentException("Generic GPU identity or target changed; review again.");
             }else throw new IllegalArgumentException("Unsupported Advisor target");
             if(direction!=null&&direction!=item.direction)
                 throw new IllegalArgumentException("Do not combine efficiency and performance trials");

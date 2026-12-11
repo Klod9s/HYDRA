@@ -90,6 +90,16 @@ public final class StandardGpuTransaction {
         for(HardwareSnapshot.Device d:snapshot.gpu)if(c.path.equals(d.path))return new Live(c,d);
         return null;
     }
+    public static boolean sameProfileScope(HardwareSnapshot before,HardwareSnapshot after,String path){
+        Live a=inspect(before),b=inspect(after);
+        return a!=null && a.candidate.path.equals(path) && a.sameIdentity(b)
+                && a.candidate.steps.equals(b.candidate.steps)
+                && new HashSet<>(a.governors).equals(new HashSet<>(b.governors));
+    }
+    public static Field fromNode(String node){
+        for(Field field:Field.values())if(field.node.equals(node))return field;
+        return null;
+    }
     /** Candidate controls only. This does not establish device-verified support. */
     public static List<String> choices(HardwareSnapshot snapshot,Field field){
         Live live=inspect(snapshot);

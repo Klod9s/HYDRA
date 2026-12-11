@@ -1045,6 +1045,31 @@ public final class RootSession implements AutoCloseable {
                 }
                 return new Result(Status.CONNECTED,mismatches+". Scan hardware before editing.",null,cpuOnly);
             }
+            // Adapter paths need fresh identity evidence as well as value read-back.
+            if(expected.keySet().stream().anyMatch(com.hydra.kernelmanager.profiles.TuningProfile::legacyCpuKey)){
+                Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.CPU);
+                if(fresh.status!=Status.CONNECTED)return fresh;
+                for(String key:expected.keySet())if(com.hydra.kernelmanager.profiles.TuningProfile.legacyCpuKey(key)){
+                    String path=key.substring(0,key.lastIndexOf('/'));
+                    if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(
+                            com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,path),
+                            com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(fresh.snapshot,path))
+                            || !expected.get(key).equals(RootController.batchValue(fresh.snapshot,key)))
+                        return new Result(Status.CONNECTED,"Final legacy CPU identity or value changed; rescan.");
+                }
+                snapshot=fresh.snapshot;
+            }
+            if(expected.keySet().stream().anyMatch(com.hydra.kernelmanager.profiles.TuningProfile::standardGpuKey)){
+                Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.GPU);
+                if(fresh.status!=Status.CONNECTED)return fresh;
+                for(String key:expected.keySet())if(com.hydra.kernelmanager.profiles.TuningProfile.standardGpuKey(key)){
+                    String path=key.substring(0,key.lastIndexOf('/'));
+                    if(!StandardGpuTransaction.sameProfileScope(snapshot,fresh.snapshot,path)
+                            || !expected.get(key).equals(RootController.batchValue(fresh.snapshot,key)))
+                        return new Result(Status.CONNECTED,"Final generic GPU identity or value changed; rescan.");
+                }
+                snapshot=fresh.snapshot;
+            }
             // Schedutil rate verification also needs fresh topology and scope.
             if(expected.keySet().stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)){
                 Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.GOVERNOR);

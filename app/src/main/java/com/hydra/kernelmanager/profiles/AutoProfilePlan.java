@@ -22,8 +22,7 @@ public final class AutoProfilePlan {
         TuningProfile fallback=byId.get(defaultId);
         if (fallback==null || !fallback.device.equals(device))
             throw new IllegalArgumentException("Choose a compatible default profile.");
-        if(fallback.values.keySet().stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey))
-            throw new IllegalArgumentException("Schedutil profiles currently require manual application.");
+        validateAutomaticKeys(fallback.values.keySet());
         Map<String,TuningProfile> result=new LinkedHashMap<>();
         for (Map.Entry<String,String> entry:assignments.entrySet()) {
             String pkg=entry.getKey();
@@ -50,14 +49,21 @@ public final class AutoProfilePlan {
             TuningProfile p=byId.get(id);
             if(p==null || !p.device.equals(device)) throw new IllegalArgumentException("Remove incompatible or missing assignments first.");
             for(String key:p.values.keySet()){
-                if(com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key))
-                    throw new IllegalArgumentException("Schedutil profiles currently require manual application; automatic scope identity is not supported yet.");
                 keys.add(key);
             }
         }
         if(keys.isEmpty() || keys.size()>TuningProfile.MAX_SETTINGS)
             throw new IllegalArgumentException("Assign apps with at most 64 distinct settings.");
+        validateAutomaticKeys(keys);
         return keys;
+    }
+
+    private static void validateAutomaticKeys(Set<String> keys){
+        if(keys.stream().anyMatch(TuningProfile::manualOnlyKey))
+            throw new IllegalArgumentException("Legacy CPU and generic GPU settings currently require manual profiles.");
+        if(keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)
+                && keys.stream().anyMatch(k->k.endsWith("/scaling_governor")))
+            throw new IllegalArgumentException("Schedutil automatic profiles cannot change CPU governors in the same session.");
     }
 
     public static AutoProfilePlan fromBaseline(List<TuningProfile> profiles,Map<String,String> assignments,

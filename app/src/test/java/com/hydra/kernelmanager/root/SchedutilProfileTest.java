@@ -48,8 +48,20 @@ public class SchedutilProfileTest {
                 TuningProfile.create("Mixed","device",values));
         assertEquals(2,review.blocked.size());assertTrue(review.changes.isEmpty());
     }
-    @Test public void automaticBaselineRejectsManualOnlyRate(){
+    @Test public void automaticBaselineRetainsLocalScope(){
         TuningProfile p=profile("500");
+        AutoProfilePlan plan=AutoProfilePlan.fromBaseline(Collections.singletonList(p),
+                Collections.singletonMap("com.test.app",p.id),"device","com.hydra.kernelmanager",
+                Collections.singletonMap(K,"1000"));
+        assertEquals("1000",plan.fallback.values.get(K));
+        assertEquals("500",plan.forPackage("com.test.app").values.get(K));
+        HardwareSnapshot s=snapshot("1000","test","schedutil",false);
+        assertTrue(ProfilePlanner.sameAutomaticScope(s,snapshot("500","test","schedutil",false),p));
+        assertFalse(ProfilePlanner.sameAutomaticScope(s,snapshot("500","other","schedutil",false),p));
+    }
+    @Test public void automaticScopeDisallowsGovernorSwitches(){
+        Map<String,String> values=new LinkedHashMap<>();values.put(K,"500");values.put(P+"/scaling_governor","walt");
+        TuningProfile p=TuningProfile.create("Mixed","device",values);
         try{AutoProfilePlan.assignedKeys(Collections.singletonList(p),Collections.singletonMap("com.test.app",p.id),"device");fail();}
         catch(IllegalArgumentException expected){}
     }

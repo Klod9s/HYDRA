@@ -333,9 +333,28 @@ public final class SessionRecommendations {
             if("/sys/class/kgsl/kgsl-3d0".equals(d.path))kgsl=d;
         }
         GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(devfreq);
-        if(!caps.canEdit(GpuLimitTransaction.Limit.MAX))
-            return result(Status.NO_SUPPORTED_TRIAL,"This device does not expose a supported writable GPU maximum frequency table.");
-        long current=caps.max;
+        String gpuKey=GpuLimitTransaction.PATH+"/max_freq",gpuLabel="GPU";
+        long current,vendorCeiling;
+        List<Long> steps;
+        if(caps.canEdit(GpuLimitTransaction.Limit.MAX)){
+            current=caps.max;
+            vendorCeiling=GpuLimitTransaction.warningCeiling(caps,GpuLimitTransaction.reportedCeiling(kgsl,caps));
+            steps=caps.choices(GpuLimitTransaction.Limit.MAX);
+        }else{
+            com.hydra.kernelmanager.hardware.GpuAdapterCatalog catalog=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.inspect(hardware);
+            com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Candidate candidate=catalog.preferred;
+            if(catalog.state!=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.State.CANDIDATE
+                    || candidate==null || candidate.adapter!=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ
+                    || candidate.unit!=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Unit.HZ
+                    || devfreq!=null || kgsl!=null || !TuningProfile.standardGpuKey(candidate.path+"/max_freq"))
+                return result(Status.NO_SUPPORTED_TRIAL,"No unambiguous GPU endpoint with supported units and writable limits.");
+            gpuKey=candidate.path+"/max_freq";gpuLabel="GPU / "+candidate.driver;
+            current=candidate.max;vendorCeiling=0;
+            steps=new ArrayList<>();
+            for(String value:com.hydra.kernelmanager.root.StandardGpuTransaction.choices(hardware,
+                    com.hydra.kernelmanager.root.StandardGpuTransaction.Field.MAX))steps.add(Long.parseLong(value));
+            if(!steps.contains(current))return result(Status.NO_SUPPORTED_TRIAL,"Generic GPU maximum is not eligible for manual trials.");
+        }
         double peakHz=frequency.max*1000000.0;
         // A light workload need not reach the configured ceiling. Only a raise
         // requires evidence of saturation near that ceiling; a peak above today's
@@ -344,24 +363,22 @@ public final class SessionRecommendations {
             return result(Status.NO_SUPPORTED_TRIAL,"Recorded peak GPU clock exceeds the current maximum. Re-record with your current settings before tuning.");
         if(raise&&peakHz<current*.95)
             return result(Status.NO_SUPPORTED_TRIAL,"GPU did not approach the current maximum during recording. Raising the limit is not supported.");
-        long vendorCeiling=GpuLimitTransaction.warningCeiling(caps,GpuLimitTransaction.reportedCeiling(kgsl,caps));
         if(vendorCeiling>0&&vendorCeiling<current)
             return result(Status.NO_SUPPORTED_TRIAL,"A separate reported GPU ceiling is below the configured maximum. Resolve the constraint before testing.");
-        List<Long> steps=caps.choices(GpuLimitTransaction.Limit.MAX);
         int index=steps.indexOf(current),nextIndex=index+(lower?-1:1);
         if(index<0||nextIndex<0||nextIndex>=steps.size())
             return result(Status.NO_SUPPORTED_TRIAL,"No adjacent supported GPU frequency step is available in the suggested direction.");
         long next=lower?demandTarget(steps,current,requiredGpu*1000000.0,objective):steps.get(nextIndex);
         if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)||(vendorCeiling>0&&next>vendorCeiling)
-                ||!TuningProfile.valid(GpuLimitTransaction.PATH+"/max_freq",Long.toString(next)))
+                ||!TuningProfile.valid(gpuKey,Long.toString(next)))
             return result(Status.NO_SUPPORTED_TRIAL,"No supported GPU target meets the clock reserve or safe trial bounds.");
         if(raise&&evidence.slowBusyGpuMeanMhz*1000000.0<current*.95)
             return result(Status.NO_SUPPORTED_TRIAL,"The GPU was not consistently close to the current cap during slower gameplay. Raising it is not supported by the evidence.");
-        Trial trial=new Trial(lower?Direction.LOWER:Direction.RAISE,current,next,
+        Trial trial=new Trial(lower?Direction.LOWER:Direction.RAISE,gpuKey,gpuLabel,current,next,
                 lower?"Paired GPU utilization and clocks suggest the recorded workload fits a lower maximum. High-load observations are protected; retest the candidate."+(peakHz<=next?" The recorded peak was already at or below the proposed limit; reducing unused headroom may not change power consumption in the same workload.":"")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
                 lower?"May reduce boost power but can lower FPS or worsen frame pacing. Compare the same workload and restore the original limit if performance falls."
-                     :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",lower&&peakHz<=next);
+                     :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",Confidence.MODERATE,lower&&peakHz<=next);
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                 "Experimental frequency trial. Hardware values are from this check; recorded configuration is not known. Metadata matching is not proof that the recording came from this physical device.",Collections.singletonList(trial));
     }

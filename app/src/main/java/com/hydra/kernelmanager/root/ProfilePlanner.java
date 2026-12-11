@@ -40,7 +40,7 @@ public final class ProfilePlanner {
         return target(s,key,desired,null,false);
     }
     private static Target target(HardwareSnapshot s,String key,String desired,Long plannedCpuOpposite,boolean automatic) {
-        if (s==null || !TuningProfile.valid(key,desired)) return null;
+        if (s==null || !TuningProfile.valid(key,desired) || (automatic&&TuningProfile.manualOnlyKey(key))) return null;
         HardwareSnapshot.Page page=TuningProfile.page(key);
         if (!s.loaded(page)) return null;
         int split=key.lastIndexOf('/');
@@ -51,6 +51,20 @@ public final class ProfilePlanner {
         RootController.BatchAction action;
         switch(page) {
             case CPU: {
+                if(TuningProfile.legacyCpuKey(key)){
+                    HardwareSnapshot.Device identity=LegacyCpuDiscovery.writableRepresentative(s,path);
+                    if(identity==null)return null;
+                    if("scaling_governor".equals(node)){
+                        List<String> choices=CpuGovernorTransaction.available(d.value("scaling_available_governors"));
+                        if(!choices.contains(current)||!choices.contains(desired))return null;
+                    }else{
+                        CpuFrequencyChoices choices=CpuFrequencyChoices.legacy(d,"scaling_min_freq".equals(node)
+                                ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX);
+                        if(!choices.values.contains(Long.parseLong(desired)))return null;
+                    }
+                    action=(c,f)->c.applyLegacyCpu(f,identity,node,current,desired);
+                    break;
+                }
                 int policy=Integer.parseInt(path.substring(path.lastIndexOf("policy")+6));
                 if ("scaling_governor".equals(node)) {
                     List<String> choices=CpuGovernorTransaction.available(d.value("scaling_available_governors"));
@@ -76,6 +90,13 @@ public final class ProfilePlanner {
                 break;
             }
             case GPU: {
+                if(TuningProfile.standardGpuKey(key)){
+                    StandardGpuTransaction.Field field=StandardGpuTransaction.fromNode(node);
+                    if(!StandardGpuTransaction.sameProfileScope(s,s,path)
+                            || !StandardGpuTransaction.choices(s,field).contains(desired))return null;
+                    action=(c,f)->c.applyProfileStandardGpu(f,s,path,field,current,desired);
+                    break;
+                }
                 if ("governor".equals(node)) {
                     if (!GpuGovernorTransaction.canEdit(d) || !GpuGovernorTransaction.choices(d).contains(desired)) return null;
                     action=(c,f)->c.applyGpuGovernor(f,current,desired);
@@ -215,7 +236,7 @@ public final class ProfilePlanner {
                 if (!cpuCompanion(expected,snapshot,base+"/scaling_min_freq",automatic) ||
                         !cpuCompanion(expected,snapshot,base+"/scaling_max_freq",automatic)) return null;
             }
-            if (GpuLimitTransaction.PATH.equals(base) && (node.equals("min_freq") || node.equals("max_freq"))) {
+            if ((GpuLimitTransaction.PATH.equals(base)||TuningProfile.standardGpuKey(key)) && (node.equals("min_freq") || node.equals("max_freq"))) {
                 if (!companion(expected,snapshot,base+"/min_freq") ||
                         !companion(expected,snapshot,base+"/max_freq")) return null;
             }
@@ -243,7 +264,7 @@ public final class ProfilePlanner {
     }
 
     private static boolean cpuLimitKey(String key) {
-        return TuningProfile.page(key)==HardwareSnapshot.Page.CPU &&
+        return !TuningProfile.legacyCpuKey(key) && TuningProfile.page(key)==HardwareSnapshot.Page.CPU &&
                 (key.endsWith("/scaling_min_freq") || key.endsWith("/scaling_max_freq"));
     }
     private static String cpuOpposite(String key) {
@@ -264,6 +285,15 @@ public final class ProfilePlanner {
         return keys;
     }
 
+    /** Session-only schedutil identity. No cached topology is trusted across transitions. */
+    public static boolean sameAutomaticScope(HardwareSnapshot baseline,HardwareSnapshot current,TuningProfile profile){
+        if(profile==null)return false;
+        for(String key:profile.values.keySet())if(SchedutilCatalog.profileKey(key)){
+            String path=key.substring(0,key.lastIndexOf('/'));
+            if(!SchedutilTransaction.sameProfileScope(baseline,current,path))return false;
+        }
+        return true;
+    }
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
     public static Review review(HardwareSnapshot snapshot,TuningProfile profile) {
         return review(snapshot,profile,false);
@@ -275,9 +305,13 @@ public final class ProfilePlanner {
         Review result=new Review();
         Map<String,String> accepted=new HashMap<>();
         boolean schedutil=profile.values.keySet().stream().anyMatch(SchedutilCatalog::profileKey);
+        boolean badPairs=false;
+        try{com.hydra.kernelmanager.profiles.ProfileDraft.validatePairs(profile.values);}
+        catch(IllegalArgumentException invalid){badPairs=true;}
         boolean switchesGovernor=schedutil && profile.values.entrySet().stream().anyMatch(e->
                 e.getKey().endsWith("/scaling_governor") && !e.getValue().equals(RootController.batchValue(snapshot,e.getKey())));
         for (String key:orderedKeys(snapshot,profile)) {
+            if(badPairs && TuningProfile.manualOnlyKey(key)){result.blocked.add(key);continue;}
             if(switchesGovernor && (SchedutilCatalog.profileKey(key) || key.endsWith("/scaling_governor"))){
                 result.blocked.add(key);continue;
             }

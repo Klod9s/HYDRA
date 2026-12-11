@@ -977,12 +977,13 @@ public final class MainActivity extends AppCompatActivity {
     private static String formatBatchValue(String key,String value) {
         if (value==null) return "Unavailable";
         String node=key.substring(key.lastIndexOf('/')+1);
+        if(SchedutilCatalog.profileKey(key))return value+" µs";
         GovernorTunableTransaction.Setting governorSetting=GovernorTunableTransaction.fromNode(node);
         if (key.contains("/walt/") && governorSetting!=null)
             return GovernorTunableTransaction.display(governorSetting,value);
         if (node.equals("scaling_min_freq") || node.equals("scaling_max_freq"))
             return HardwarePresentation.frequency(value,1000);
-        if (key.startsWith(GpuLimitTransaction.PATH+"/") && (node.equals("min_freq") || node.equals("max_freq")))
+        if ((key.startsWith(GpuLimitTransaction.PATH+"/")||TuningProfile.standardGpuKey(key)) && (node.equals("min_freq") || node.equals("max_freq")))
             return HardwarePresentation.frequency(value,1000000);
         if (node.equals("cpu.uclamp.min")) return UclampTransaction.display(UclampTransaction.Setting.MIN,value);
         if (node.equals("cpu.uclamp.max")) return UclampTransaction.display(UclampTransaction.Setting.MAX,value);
@@ -1001,6 +1002,7 @@ public final class MainActivity extends AppCompatActivity {
         } else if (path.startsWith(GovernorTunableTransaction.ROOT)) {
             group="CPU / "+path.substring(GovernorTunableTransaction.ROOT.length()).replace("/walt"," / WALT");
         } else if (path.equals(GpuLimitTransaction.PATH)) group="GPU";
+        else if (TuningProfile.standardGpuKey(key)) group="GPU / Devfreq";
         else if (path.startsWith("/dev/cpuset/")) group="Cpuset / "+path.substring("/dev/cpuset/".length());
         else if (path.startsWith("/dev/cpuctl/")) group="Uclamp / "+path.substring("/dev/cpuctl/".length());
         else if (path.equals("/proc/sys/vm")) group="Virtual memory";
@@ -1016,6 +1018,7 @@ public final class MainActivity extends AppCompatActivity {
             case "cpu.uclamp.max": name="Maximum utilization"; break;
             case "hispeed_freq": name="Hispeed frequency"; break;
             case "hispeed_load": name="Hispeed load"; break;
+            case "rate_limit_us": name="Rate limit"; break;
             case "up_rate_limit_us": name="Up rate limit"; break;
             case "down_rate_limit_us": name="Down rate limit"; break;
             case "rtg_boost_freq": name="RTG boost frequency"; break;
@@ -1465,14 +1468,14 @@ public final class MainActivity extends AppCompatActivity {
 
     private void addLegacyCpuControls(LinearLayout body,HardwareSnapshot.Device d){
         RootController.State state=rootController.state().getValue();
-        if(state==null || editingProfile!=null || com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(state.snapshot,d.path)==null){
+        if(state==null || com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(state.snapshot,d.path)==null){
             metric(body,"Minimum frequency",freq(d,"scaling_min_freq",1000));
             metric(body,"Maximum frequency",freq(d,"scaling_max_freq",1000));
             metric(body,"Governor",d.value("scaling_governor"));
-            body.addView(label(editingProfile!=null?"Legacy CPUFreq · Manual tuning only":"Legacy CPUFreq · Identity unavailable; read-only",13,R.color.hydra_muted,false));
+            body.addView(label("Legacy CPUFreq · Identity unavailable; read-only",13,R.color.hydra_muted,false));
             return;
         }
-        body.addView(label("Legacy CPUFreq · Manual tuning only",13,R.color.hydra_muted,false));
+        body.addView(label("Legacy CPUFreq · Manual profiles only",13,R.color.hydra_muted,false));
         for(CpuLimitTransaction.Limit limit:CpuLimitTransaction.Limit.values()){
             CpuFrequencyChoices choices=CpuFrequencyChoices.legacy(d,limit);
             List<String> values=new ArrayList<>();
@@ -1489,7 +1492,7 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton button=choice(body,title+"  •  "+formatBatchValue(key,current),false,()->{
             HardwareSnapshot snapshot=currentSnapshot();
             HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,d.path);
-            if(editingProfile!=null || rootController.automaticMode() ||
+            if(rootController.automaticMode() ||
                     !com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(d,live) || !current.equals(live.value(node)))return;
             String[] options=new String[values.size()];
             for(int i=0;i<options.length;i++)options[i]=formatBatchValue(key,values.get(i));
@@ -1504,7 +1507,6 @@ public final class MainActivity extends AppCompatActivity {
                     })
                     .setNegativeButton("Cancel",null)
                     .setPositiveButton(applyLabel(),(dlg,which)->{
-                        if(editingProfile!=null)return;
                         String requested=values.get(selected[0]);
                         if(!stageOrApply(snapshot,key,current,requested,(controller,fresh)->controller.applyLegacyCpu(fresh,d,node,current,requested)))
                             Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
@@ -1755,10 +1757,19 @@ public final class MainActivity extends AppCompatActivity {
         metric(body,"Driver",candidate.driver);
         metric(body,"Current (snapshot)",freq(device,"cur_freq",1000000));
         if(editingProfile!=null){
-            metric(body,"Minimum",freq(device,"min_freq",1000000));
-            metric(body,"Maximum",freq(device,"max_freq",1000000));
-            metric(body,"Governor",device.value("governor"));
-            body.addView(label("Generic GPU settings cannot be saved in profiles yet.",13,R.color.hydra_muted,false));
+            body.addView(label("Experimental manual profiles only. Effective GPU limits may not represent the original kernel request; automatic restoration is not supported.",13,R.color.hydra_muted,false));
+            for(StandardGpuTransaction.Field field:StandardGpuTransaction.Field.values()){
+                String key=candidate.path+"/"+field.node;
+                String current=StandardGpuTransaction.current(snapshot,field);
+                List<String> values=StandardGpuTransaction.choices(snapshot,field);
+                if(!TuningProfile.standardGpuKey(key)||!values.contains(current)||values.size()<2){
+                    metric(body,standardGpuFieldName(field),standardGpuDisplay(field,current));continue;
+                }
+                String saved=pendingValue(key);
+                MaterialButton edit=choice(body,standardGpuFieldName(field)+"  •  "+standardGpuDisplay(field,saved==null?current:saved),false,
+                        ()->selectStandardGpuProfile(snapshot,field,key,values,current));
+                edit.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
+            }
             return true;
         }
         body.addView(label("Unverified hardware support. Changes apply individually after confirmation, not through pending edits. Effective frequency limits cannot be restored exactly on all kernels.",13,R.color.hydra_muted,false));
@@ -1803,6 +1814,22 @@ public final class MainActivity extends AppCompatActivity {
         return field==StandardGpuTransaction.Field.GOVERNOR?value:HardwarePresentation.frequency(value,1000000);
     }
 
+    private void selectStandardGpuProfile(HardwareSnapshot snapshot,StandardGpuTransaction.Field field,String key,List<String> values,String current){
+        if(editingProfile==null||currentSnapshot()!=snapshot||rootController.automaticMode())return;
+        String[] options=new String[values.size()];
+        for(int i=0;i<options.length;i++)options[i]=standardGpuDisplay(field,values.get(i));
+        int initial=pendingIndex(key,values,values.indexOf(current));
+        if(initial<0)return;
+        int[] chosen={initial};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("GPU — "+standardGpuFieldName(field))
+                .setSingleChoiceItems(options,initial,(d,w)->chosen[0]=w)
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Done",(d,w)->{
+                    if(editingProfile!=null)stageOrApply(snapshot,key,current,values.get(chosen[0]),(c,f)->false);
+                }).create();
+        dialog.show();styleValuePicker(dialog,initial);
+    }
     private boolean standardGpuReady(HardwareSnapshot snapshot){
         if(snapshot==null||currentSnapshot()!=snapshot||editingProfile!=null||pendingAutomaticStart
                 ||AutoProfileService.isActive()||rootController.automaticMode()||!rootController.stagedItems().isEmpty()){
@@ -2067,7 +2094,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         boolean eligible=candidate!=null&&candidate.eligible;
         boolean profileEligible=SchedutilCatalog.profileEligible(data,d.path);
-        metric(body,"Access",editingProfile!=null?(profileEligible?"Manual profile":"Read-only"):
+        metric(body,"Access",editingProfile!=null?(profileEligible?"Profile compatible":"Read-only"):
                 eligible?"Experimental · manual only":"Read-only");
         if(editingProfile!=null){
             if(!profileEligible){

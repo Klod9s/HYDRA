@@ -31,6 +31,18 @@ public final class TuningProfile {
         for (int i=0;i<value.length();i++) if (Character.isISOControl(value.charAt(i))) return false;
         return true;
     }
+    public static boolean legacyCpuKey(String key){
+        if(key==null || key.lastIndexOf('/')<=0)return false;
+        int i=key.lastIndexOf('/');
+        return com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(key.substring(0,i))
+                && Arrays.asList("scaling_min_freq","scaling_max_freq","scaling_governor").contains(key.substring(i+1));
+    }
+    public static boolean standardGpuKey(String key){
+        // Keep within the existing bounded transaction read path grammar.
+        return key!=null && key.matches("/sys/class/devfreq/[A-Za-z0-9_.-]{1,128}/(min_freq|max_freq|governor)")
+                && !key.contains("/../") && !key.contains("/./");
+    }
+    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key);}
     public static HardwareSnapshot.Page page(String key) {
         if (key==null || key.length()>256) return null;
         int i=key.lastIndexOf('/');
@@ -39,6 +51,8 @@ public final class TuningProfile {
         if (path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})") &&
                 Arrays.asList("scaling_min_freq","scaling_max_freq","scaling_governor").contains(node))
             return HardwareSnapshot.Page.CPU;
+        if(legacyCpuKey(key))return HardwareSnapshot.Page.CPU;
+        if(standardGpuKey(key))return HardwareSnapshot.Page.GPU;
         if (GpuLimitTransaction.PATH.equals(path) && Arrays.asList("min_freq","max_freq","governor").contains(node))
             return HardwareSnapshot.Page.GPU;
         if (CpusetTransaction.supported(path) && "cpus".equals(node)) return HardwareSnapshot.Page.CPUSET;

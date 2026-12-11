@@ -43,6 +43,18 @@ public final class RootController extends ViewModel {
         session.configureManualDiscovery(installedApk);
     }
 
+    // Main-thread only. Manual discovery is scoped to the visible UI.
+    private boolean manualUiVisible=true;
+    public void manualUiVisible(boolean visible){
+        manualUiVisible=visible;
+        updateManualDiscoveryVisibility();
+    }
+    private void updateManualDiscoveryVisibility(){
+        boolean enabled=manualUiVisible && !automaticMode;
+        session.setManualDiscoveryVisible(enabled);
+        if(!enabled && !worker.isShutdown())worker.execute(session::closeManualDiscovery);
+    }
+
     // Main-thread only. Prevent manual staging/batches while the service owns tuning.
     private boolean automaticMode;
     public boolean automaticMode() { return automaticMode; }
@@ -51,6 +63,7 @@ public final class RootController extends ViewModel {
         if (automaticMode || current==null || !current.connected || current.busy ||
                 current.snapshot==null || !stagedItems().isEmpty() || worker.isShutdown()) return false;
         automaticMode=true;
+        updateManualDiscoveryVisibility();
         state.setValue(current);
         return true;
     }
@@ -60,7 +73,7 @@ public final class RootController extends ViewModel {
         State current=state.getValue();
         if(automaticMode || current==null || current.busy || batchRunning ||
                 !stagedItems().isEmpty() || worker.isShutdown())return false;
-        automaticMode=true;state.setValue(current);return true;
+        automaticMode=true;updateManualDiscoveryVisibility();state.setValue(current);return true;
     }
     public void refreshAfterAutomaticMode() {
         State current=state.getValue();
@@ -72,6 +85,7 @@ public final class RootController extends ViewModel {
     public void endAutomaticMode() {
         if (!automaticMode) return;
         automaticMode=false;
+        updateManualDiscoveryVisibility();
         State current=state.getValue();
         if (current!=null) state.setValue(current);
     }

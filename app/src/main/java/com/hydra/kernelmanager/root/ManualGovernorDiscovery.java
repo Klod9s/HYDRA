@@ -6,9 +6,8 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
-/** One-shot, read-only root entry point. No socket, service, polling or write API.
- * Its only input is one of three fixed discovery modes. The caller's existing
- * root shell owns execution and the bounded response.
+/** Read-only root entry point with a bounded private stdin/stdout protocol.
+ * No socket, service, polling or write API. Idle or orphaned helpers exit.
  */
 public final class ManualGovernorDiscovery {
     enum Mode { CPU, GOVERNOR, SWITCH }
@@ -28,17 +27,81 @@ public final class ManualGovernorDiscovery {
                 +ManualGovernorDiscovery.class.getName()+" "+mode.name();
     }
 
+    static final long IDLE_SECONDS=30;
+    static final String UNSUPPORTED="HYDRA_DISCOVERY_UNSUPPORTED";
+    static String sessionCommand(String apk){
+        if(!validApk(apk))throw new IllegalArgumentException("Invalid discovery launch");
+        return "CLASSPATH='"+apk+"' exec /system/bin/app_process /system/bin --nice-name=hydra_manual_scan "
+                +ManualGovernorDiscovery.class.getName()+" SESSION";
+    }
+
+    private static HardwareSnapshot scan(Mode mode)throws IOException{
+        return mode==Mode.SWITCH
+                ?DirectGovernorDiscovery.scanAfterSwitch(DirectGovernorDiscovery.FILES)
+                :DirectGovernorDiscovery.scan(DirectGovernorDiscovery.FILES,mode==Mode.GOVERNOR);
+    }
+
     public static void main(String[] args){
         if(android.os.Process.myUid()!=0 || args.length!=1){System.exit(2);return;}
+        if("SESSION".equals(args[0])){
+            // A single cancellable deadline, not a polling loop. It also
+            // bounds orphan lifetime if a root manager retains the input pipe.
+            java.util.concurrent.ScheduledThreadPoolExecutor timeout=
+                    new java.util.concurrent.ScheduledThreadPoolExecutor(1,r->{
+                        Thread t=new Thread(r,"HydraManualIdle");t.setDaemon(true);return t;
+                    });
+            timeout.setRemoveOnCancelPolicy(true);
+            try{
+                serve(new java.io.InputStreamReader(System.in,java.nio.charset.StandardCharsets.UTF_8),
+                        new java.io.OutputStreamWriter(System.out,java.nio.charset.StandardCharsets.UTF_8),
+                        ManualGovernorDiscovery::scan,timeout);
+            }catch(IOException | RuntimeException failure){System.exit(3);}
+            finally{timeout.shutdownNow();}
+            return;
+        }
+        // Retain the old one-shot entry point for protocol compatibility.
         try{
             Mode mode=Mode.valueOf(args[0]);
-            HardwareSnapshot result=mode==Mode.SWITCH
-                    ?DirectGovernorDiscovery.scanAfterSwitch(DirectGovernorDiscovery.FILES)
-                    :DirectGovernorDiscovery.scan(DirectGovernorDiscovery.FILES,mode==Mode.GOVERNOR);
-            System.out.print(encode(mode,result));
+            System.out.print(encode(mode,scan(mode)));
             System.out.flush();
             if(System.out.checkError())System.exit(3);
         }catch(IOException | RuntimeException failure){System.exit(3);}
+    }
+
+    interface Scanner { HardwareSnapshot scan(Mode mode)throws IOException; }
+
+    static void serve(java.io.Reader input,java.io.Writer output,Scanner scanner,
+            java.util.concurrent.ScheduledExecutorService timeout)throws IOException{
+        for(;;){
+            java.util.concurrent.ScheduledFuture<?> idle=timeout.schedule(()->System.exit(0),
+                    IDLE_SECONDS,java.util.concurrent.TimeUnit.SECONDS);
+            String request;
+            try{request=readRequest(input);}finally{idle.cancel(false);}
+            if(request==null || "QUIT".equals(request))return;
+            Mode mode;
+            try{mode=Mode.valueOf(request);}
+            catch(IllegalArgumentException invalid){throw new IOException("Invalid discovery request");}
+            java.util.concurrent.ScheduledFuture<?> deadline=timeout.schedule(()->System.exit(3),
+                    10,java.util.concurrent.TimeUnit.SECONDS);
+            try{
+                String response;
+                try{response=encode(mode,scanner.scan(mode));}
+                catch(IOException | RuntimeException unavailable){response=UNSUPPORTED+"\n";}
+                output.write(response);
+                output.flush();
+            }finally{deadline.cancel(false);}
+        }
+    }
+
+    static String readRequest(java.io.Reader input)throws IOException{
+        StringBuilder line=new StringBuilder();
+        for(int ch;(ch=input.read())!=-1;){
+            if(ch=='\n')return line.toString();
+            if(line.length()>=16 || ch<'A' || ch>'Z')throw new IOException("Invalid discovery request");
+            line.append((char)ch);
+        }
+        if(line.length()!=0)throw new IOException("Incomplete discovery request");
+        return null;
     }
 
     static String encode(Mode mode,HardwareSnapshot snapshot)throws IOException{

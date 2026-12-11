@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/** Separate, serialized read-only channel. Never desynchronizes the root shell. */
+final class ManualDiscoveryClient implements AutoCloseable {
+    private final Process process;
+    private final BufferedWriter input;
+    private final ArrayBlockingQueue<Reply> replies=new ArrayBlockingQueue<>(2);
+    private final Thread reader;
+    private static final int MAX_REPLY=12002;
+    private static final class Reply {
+        final String frame;
+        Reply(String frame){this.frame=frame;}
+    }
+    ManualDiscoveryClient(String apk)throws IOException{
+        this(new ProcessBuilder("su","-c",ManualGovernorDiscovery.sessionCommand(apk))
+                .redirectErrorStream(true).start());
+    }
+    ManualDiscoveryClient(Process process){
+        this.process=process;
+        input=new BufferedWriter(new OutputStreamWriter(process.getOutputStream(),StandardCharsets.UTF_8));
+        reader=new Thread(this::read,"HydraManualDiscoveryReader");
+        reader.setDaemon(true);reader.start();
+    }
+    boolean alive(){return process.isAlive() && reader.isAlive();}
+    HardwareSnapshot scan(ManualGovernorDiscovery.Mode mode)throws IOException{
+        if(!alive())throw new IOException("Discovery helper exited");
+        input.write(mode.name());input.newLine();input.flush();
+        Reply reply;
+        try{reply=replies.poll(5000,TimeUnit.MILLISECONDS);}
+        catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Discovery interrupted",e);}
+        if(reply==null || reply.frame==null)throw new IOException("Discovery helper timed out or exited");
+        if(ManualGovernorDiscovery.UNSUPPORTED.equals(reply.frame))return null;
+        return ManualGovernorDiscovery.decode(mode,reply.frame);
+    }
+    private void read(){
+        try(Reader stream=new BufferedReader(new InputStreamReader(process.getInputStream(),StandardCharsets.UTF_8))){
+            StringBuilder frame=new StringBuilder(),line=new StringBuilder();
+            for(int ch;(ch=stream.read())!=-1;){
+                if(ch=='\r')continue;
+                if(frame.length()+line.length()>=MAX_REPLY)throw new IOException("Discovery frame too large");
+                if(ch!='\n'){line.append((char)ch);continue;}
+                String value=line.toString();line.setLength(0);
+                if(frame.length()==0 && ManualGovernorDiscovery.UNSUPPORTED.equals(value)){
+                    replies.put(new Reply(value));continue;
+                }
+                if(frame.length()==0 && !value.startsWith("HYDRA_DISCOVERY_V1 "))
+                    throw new IOException("Unexpected discovery response");
+                frame.append(value).append('\n');
+                if(value.startsWith("END ")){
+                    replies.put(new Reply(frame.toString()));frame.setLength(0);
+                }
+            }
+        }catch(IOException ignored){}
+        catch(InterruptedException e){Thread.currentThread().interrupt();}
+        finally{replies.offer(new Reply(null));}
+    }
+    @Override public void close(){
+        // Closing stdin permits normal EOF shutdown. The child has its own
+        // independent idle deadline if su retains a forwarded pipe.
+        try{input.close();}catch(IOException ignored){}
+        process.destroy();
+        reader.interrupt();
+    }
+}

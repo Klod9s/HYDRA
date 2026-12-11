@@ -39,6 +39,44 @@ public class ManualGovernorDiscoveryTest {
         assertEquals(1,result.cpu.size());
         assertTrue(result.scheduling.isEmpty());
     }
+    @Test public void sessionUsesFixedLaunch(){
+        String command=ManualGovernorDiscovery.sessionCommand("/data/app/~~aB==/base.apk");
+        assertTrue(command.startsWith("CLASSPATH='/data/app/~~aB==/base.apk' exec "));
+        assertTrue(command.endsWith(" SESSION"));
+    }
+    @Test public void sessionServesMultipleRequestsAndStopsOnQuit()throws IOException{
+        java.util.concurrent.ScheduledThreadPoolExecutor timer=new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+        timer.setRemoveOnCancelPolicy(true);
+        java.io.StringWriter output=new java.io.StringWriter();
+        java.util.List<ManualGovernorDiscovery.Mode> seen=new java.util.ArrayList<>();
+        try{
+            ManualGovernorDiscovery.serve(new java.io.StringReader("CPU\nSWITCH\nQUIT\nCPU\n"),output,
+                    mode->{seen.add(mode);return fixture();},timer);
+            assertEquals(java.util.Arrays.asList(ManualGovernorDiscovery.Mode.CPU,ManualGovernorDiscovery.Mode.SWITCH),seen);
+            assertEquals(ManualGovernorDiscovery.encode(ManualGovernorDiscovery.Mode.CPU,fixture())
+                    +ManualGovernorDiscovery.encode(ManualGovernorDiscovery.Mode.SWITCH,fixture()),output.toString());
+            assertTrue(timer.getQueue().isEmpty());
+        }finally{timer.shutdownNow();}
+    }
+    @Test public void unsupportedModeDoesNotPoisonNextRequest()throws IOException{
+        java.util.concurrent.ScheduledThreadPoolExecutor timer=new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+        java.io.StringWriter output=new java.io.StringWriter();
+        try{
+            ManualGovernorDiscovery.serve(new java.io.StringReader("GOVERNOR\nCPU\n"),output,
+                    mode->{if(mode==ManualGovernorDiscovery.Mode.GOVERNOR)throw new IOException("unsupported");return fixture();},timer);
+            assertEquals(ManualGovernorDiscovery.UNSUPPORTED+"\n"+
+                    ManualGovernorDiscovery.encode(ManualGovernorDiscovery.Mode.CPU,fixture()),output.toString());
+        }finally{timer.shutdownNow();}
+    }
+    @Test public void requestParserRejectsArbitraryAndIncompleteCommands()throws IOException{
+        assertNull(ManualGovernorDiscovery.readRequest(new java.io.StringReader("")));
+        assertEquals("CPU",ManualGovernorDiscovery.readRequest(new java.io.StringReader("CPU\n")));
+        for(String invalid:new String[]{"CPU;ID\n","CPU","/sys/path\n","ABCDEFGHIJKLMNOPQ\n"}){
+            try{ManualGovernorDiscovery.readRequest(new java.io.StringReader(invalid));fail(invalid);}
+            catch(IOException expected){}
+        }
+    }
+
     @Test public void rejectsMalformedIncompleteAndWrongModeReplies()throws IOException{
         String encoded=ManualGovernorDiscovery.encode(ManualGovernorDiscovery.Mode.SWITCH,fixture());
         for(String invalid:new String[]{encoded.replace("END 5","END 4"),

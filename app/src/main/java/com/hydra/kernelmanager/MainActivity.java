@@ -424,6 +424,16 @@ public final class MainActivity extends AppCompatActivity {
         openPage();
     }
 
+    @Override protected void onStart(){
+        super.onStart();
+        if(rootController!=null)rootController.manualUiVisible(true);
+    }
+
+    @Override protected void onStop(){
+        if(rootController!=null)rootController.manualUiVisible(false);
+        super.onStop();
+    }
+
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
         out.putInt("cpuPage",cpuPage);

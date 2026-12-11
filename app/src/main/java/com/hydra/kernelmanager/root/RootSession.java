@@ -50,6 +50,14 @@ public final class RootSession implements AutoCloseable {
     private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
     private boolean directReadDisabled;
     private String discoveryApk;
+    private ManualDiscoveryClient manualClient;
+    private boolean manualTransportUnavailable;
+    private volatile boolean manualDiscoveryVisible=true;
+
+    void setManualDiscoveryVisible(boolean visible){manualDiscoveryVisible=visible;}
+    synchronized void closeManualDiscovery(){
+        if(manualClient!=null){manualClient.close();manualClient=null;}
+    }
     private final java.util.EnumSet<ManualGovernorDiscovery.Mode> unavailableDiscovery=
             java.util.EnumSet.noneOf(ManualGovernorDiscovery.Mode.class);
 
@@ -59,19 +67,36 @@ public final class RootSession implements AutoCloseable {
         unavailableDiscovery.clear();
     }
 
-    /** One request on the already verified root shell. A clean unsupported
-     * response falls back to normal shell discovery. A broken stream must
-     * still be closed; never reuse a desynchronized root connection. */
-    private HardwareSnapshot manualDiscovery(ManualGovernorDiscovery.Mode mode)throws Failure{
-        if(directRoot() || discoveryApk==null || unavailableDiscovery.contains(mode))return null;
-        Reply reply=execute(ManualGovernorDiscovery.command(discoveryApk,mode),5000);
-        if(reply.code==0){
-            try{return ManualGovernorDiscovery.decode(mode,reply.output);}
-            catch(IOException | RuntimeException invalid){/* Fall back on clean protocol rejection. */}
+    /** Called only on the serialized root worker, after shell UID verification.
+     * Cold CPU-only visits keep the faster shell path. Governor visits may
+     * establish a reusable channel; warm scans never spawn another JVM. */
+    private HardwareSnapshot manualDiscovery(ManualGovernorDiscovery.Mode mode){
+        if(directRoot() || discoveryApk==null || !manualDiscoveryVisible
+                || manualTransportUnavailable || unavailableDiscovery.contains(mode))return null;
+        if(manualClient!=null && !manualClient.alive())closeManualDiscovery();
+        boolean cold=manualClient==null;
+        if(cold && mode==ManualGovernorDiscovery.Mode.CPU)return null;
+        long start=System.nanoTime();
+        try{
+            if(cold)manualClient=new ManualDiscoveryClient(discoveryApk);
+            HardwareSnapshot result=manualClient.scan(mode);
+            if(result==null){
+                unavailableDiscovery.add(mode);
+                if(cold)closeManualDiscovery();
+                android.util.Log.i("HydraPerf","Manual "+mode+" unsupported; shell fallback");
+                return null;
+            }
+            android.util.Log.i("HydraPerf","Manual "+mode+" helper "+(cold?"cold":"warm")+": "+
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; 1 helper request");
+            if(!manualDiscoveryVisible)closeManualDiscovery();
+            return result;
+        }catch(IOException | RuntimeException failure){
+            closeManualDiscovery();
+            if(cold)manualTransportUnavailable=true;
+            android.util.Log.i("HydraPerf","Manual discovery transport unavailable; shell fallback: "+
+                    failure.getClass().getSimpleName());
+            return null;
         }
-        unavailableDiscovery.add(mode);
-        android.util.Log.i("HydraPerf","Manual "+mode+" direct discovery unavailable; shell fallback");
-        return null;
     }
     private final java.util.Set<String> shellWritePaths=new java.util.HashSet<>();
     private final long connectMs, commandMs;
@@ -1243,6 +1268,8 @@ public final class RootSession implements AutoCloseable {
         writer = null;
         reader = null;
         events = null;
+        closeManualDiscovery();
+        manualTransportUnavailable=false;
         unavailableDiscovery.clear();
         if (oldReader != null) oldReader.interrupt();
         if (old != null) {

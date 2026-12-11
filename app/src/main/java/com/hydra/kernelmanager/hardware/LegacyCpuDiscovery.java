@@ -21,6 +21,37 @@ public final class LegacyCpuDiscovery {
                 .replaceAll("\\s*,\\s*",",").replaceAll("\\s+",","));
         return ids.contains(core(d.path))?ids:Collections.emptyList();
     }
+    /** Require an identifiable representative and disjoint known policy masks.
+     * Unknown legacy identities remain read-only, rather than guessing a write target.
+     */
+    public static HardwareSnapshot.Device writableRepresentative(HardwareSnapshot snapshot,String path) {
+        if(snapshot==null || !isLegacy(path))return null;
+        HardwareSnapshot.Device selected=null;
+        for(HardwareSnapshot.Device device:snapshot.cpu){
+            if(!isLegacy(device.path))return null;
+            if(path.equals(device.path))selected=device;
+        }
+        if(selected==null || related(selected).isEmpty() || !validCanonical(selected.value("canonical_path"))
+                || !selected.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}"))return null;
+        for(HardwareSnapshot.Device peer:snapshot.cpu){
+            if(peer==selected)continue;
+            if(related(peer).isEmpty() || !validCanonical(peer.value("canonical_path"))
+                    || !Collections.disjoint(related(selected),related(peer)))return null;
+        }
+        return selected;
+    }
+    private static boolean validCanonical(String path){
+        return isLegacy(path) || path.matches(ROOT+"cpufreq/policy(0|[1-9][0-9]{0,5})");
+    }
+    public static boolean sameIdentity(HardwareSnapshot.Device a,HardwareSnapshot.Device b){
+        return a!=null && b!=null && isLegacy(a.path) && a.path.equals(b.path)
+                && validCanonical(a.value("canonical_path"))
+                && a.value("canonical_path").equals(b.value("canonical_path"))
+                && a.value("scaling_driver").matches("[A-Za-z0-9_-]{1,63}")
+                && a.value("scaling_driver").equals(b.value("scaling_driver"))
+                && !related(a).isEmpty() && related(a).equals(related(b));
+    }
+
     private static boolean aliases(HardwareSnapshot.Device a,HardwareSnapshot.Device b) {
         String ca=a.fields.get("canonical_path"), cb=b.fields.get("canonical_path");
         if(ca!=null && ca.equals(cb) && (isLegacy(ca)

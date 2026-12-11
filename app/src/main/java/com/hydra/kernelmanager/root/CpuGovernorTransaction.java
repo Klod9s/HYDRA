@@ -39,9 +39,20 @@ public final class CpuGovernorTransaction {
     }
 
     static Result run(Io io, int policy, String expected, String requested) {
-        if (policy < 0 || !validName(expected) || !validName(requested))
+        if(policy<0)return new Result(CpuLimitTransaction.Status.REJECTED,"Invalid governor request.",null,requested,null);
+        return runAt(io,"/sys/devices/system/cpu/cpufreq/policy"+policy,expected,requested);
+    }
+
+    static Result legacy(Io io,String path,String expected,String requested) {
+        if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(path))
+            return new Result(CpuLimitTransaction.Status.REJECTED,"Invalid legacy CPUFreq path.",null,requested,null);
+        return runAt(io,path,expected,requested);
+    }
+
+    private static Result runAt(Io io,String path,String expected,String requested) {
+        if (!validName(expected) || !validName(requested))
             return new Result(CpuLimitTransaction.Status.REJECTED, "Invalid governor request.", null, requested, null);
-        String base = "/sys/devices/system/cpu/cpufreq/policy" + policy + "/";
+        String base = path + "/";
         String target = base + "scaling_governor";
         String original = null;
         boolean attempted = false;

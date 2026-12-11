@@ -46,9 +46,21 @@ public final class CpuLimitTransaction {
     }
     static Result run(Io io, int policy, Limit limit, long expected, long requested, boolean dryRun, boolean automatic,
             java.util.function.BooleanSupplier stillCurrent) {
-        if (policy < 0 || limit == null || expected <= 0 || requested <= 0)
+        if (policy < 0) return result(Status.REJECTED, "Invalid request.", -1, requested, -1);
+        return runAt(io,"/sys/devices/system/cpu/cpufreq/policy"+policy,limit,expected,requested,dryRun,automatic,stillCurrent);
+    }
+
+    static Result legacy(Io io,String path,Limit limit,long expected,long requested) {
+        if (!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(path))
+            return result(Status.REJECTED,"Invalid legacy CPUFreq path.",-1,requested,-1);
+        return runAt(io,path,limit,expected,requested,false,false,()->true);
+    }
+
+    private static Result runAt(Io io,String path,Limit limit,long expected,long requested,boolean dryRun,
+            boolean automatic,java.util.function.BooleanSupplier stillCurrent) {
+        if (limit == null || expected <= 0 || requested <= 0)
             return result(Status.REJECTED, "Invalid request.", -1, requested, -1);
-        String base = "/sys/devices/system/cpu/cpufreq/policy" + policy + "/";
+        String base = path + "/";
         String target = base + limit.node;
         long original = -1;
         boolean attempted = false;

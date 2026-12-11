@@ -358,6 +358,33 @@ public final class RootSession implements AutoCloseable {
         return result.withTrace(trace.toString());
     }
 
+    // Separate manual legacy backend; no staged/automatic profile or restore-history
+    // keys are translated into legacy paths.
+    private LegacyCpuTransaction.Access legacyAccess(HardwareSnapshot snapshot){
+        return new LegacyCpuTransaction.Access(){
+            @Override public HardwareSnapshot discover()throws IOException{
+                Result result=discoverPage(snapshot,HardwareSnapshot.Page.CPU);
+                if(result.status!=Status.CONNECTED || result.snapshot==null)throw new IOException(result.detail);
+                return result.snapshot;
+            }
+            @Override public String read(String path)throws IOException{return readTransactionNodes(path)[0];}
+            @Override public String[] readMany(String... paths)throws IOException{return readTransactionNodes(paths);}
+            @Override public boolean write(String path,String value)throws IOException{
+                if(!validDirectWriteValue(path,value))throw new IOException("Invalid legacy value.");
+                // Shell path also works with older per-core sysfs implementations.
+                return transactionCommand("printf '%s\\n' '"+value+"' > '"+path+"'").code==0;
+            }
+        };
+    }
+    synchronized CpuLimitTransaction.Result legacyCpuLimit(HardwareSnapshot snapshot,String path,
+            CpuLimitTransaction.Limit limit,long expected,long requested){
+        return LegacyCpuTransaction.limit(legacyAccess(snapshot),snapshot,path,limit,expected,requested);
+    }
+    synchronized CpuGovernorTransaction.Result legacyCpuGovernor(HardwareSnapshot snapshot,String path,
+            String expected,String requested){
+        return LegacyCpuTransaction.governor(legacyAccess(snapshot),snapshot,path,expected,requested);
+    }
+
     public synchronized CpuGovernorTransaction.Result cpuGovernor(int policy, String expected, String requested) {
         if (process == null || !process.isAlive()) {
             close();

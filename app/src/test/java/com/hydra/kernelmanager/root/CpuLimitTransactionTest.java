@@ -161,6 +161,37 @@ public class CpuLimitTransactionTest {
         assertEquals(0,io.writes);
     }
 
+    @Test public void automaticMaximumBlockedByEffectiveMinimumIsRetryableWithoutWrite() {
+        Fake io=new Fake();
+        io.nodes.put("scaling_min_freq","787200");
+        CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MAX,2054400,633600,false,true);
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.retryableBeforeWrite);
+        assertFalse(result.acceptedPending);
+        assertEquals(0,io.writes);
+        io.nodes.put("scaling_min_freq","480000");
+        assertEquals(APPLIED,CpuLimitTransaction.run(io,7,MAX,2054400,633600,false,true).status);
+        assertEquals(1,io.writes);
+    }
+    @Test public void automaticMinimumBlockedByEffectiveMaximumIsRetryableWithoutWrite() {
+        Fake io=new Fake();
+        CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MIN,633600,2169600,false,true);
+        assertEquals(REJECTED,result.status);
+        assertTrue(result.retryableBeforeWrite);
+        assertEquals(0,io.writes);
+    }
+    @Test public void unsupportedTargetsCorruptBoundsAndManualConflictsRemainRejected() {
+        Fake io=new Fake();
+        assertFalse(CpuLimitTransaction.run(io,7,MAX,2054400,500000,false,true).retryableBeforeWrite);
+        assertFalse(CpuLimitTransaction.run(io,7,MAX,2054400,480000,false,false).retryableBeforeWrite);
+        assertFalse(CpuLimitTransaction.run(io,7,MAX,2054400,480000,true,true).retryableBeforeWrite);
+        io.nodes.put("scaling_min_freq","2956800");
+        assertFalse(CpuLimitTransaction.run(io,7,MAX,2054400,480000,false,true).retryableBeforeWrite);
+        io.nodes.put("scaling_min_freq","700000");
+        assertFalse(CpuLimitTransaction.run(io,7,MAX,2054400,480000,false,true).retryableBeforeWrite);
+        assertEquals(0,io.writes);
+    }
+
     @Test public void obsoleteAutomaticTargetCancelsBeforeWriting() {
         Fake io=new Fake();
         CpuLimitTransaction.Result result=CpuLimitTransaction.run(io,7,MIN,633600,787200,false,true,()->false);

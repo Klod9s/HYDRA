@@ -64,6 +64,11 @@ public final class ProfilePlanner {
                     // Validate again against the snapshot refreshed after earlier batch writes.
                     action=(c,f)->{
                         HardwareSnapshot.Device live=find(f.cpu,path);
+                        // Automatic targets were reviewed already. Let the typed
+                        // transaction classify a changed live bound before writing,
+                        // rather than turning stale snapshot choices into a fatal dispatch.
+                        if(automatic && c.automaticMode() && live!=null)
+                            return c.applyCpuLimit(f,policy,limit,before,after);
                         CpuFrequencyChoices fresh=CpuFrequencyChoices.from(live,limit);
                         return fresh.current==before && fresh.values.contains(after) && c.applyCpuLimit(f,policy,limit,before,after);
                     };

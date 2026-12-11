@@ -62,10 +62,19 @@ public final class CpuLimitTransaction {
             if (hardwareMin > hardwareMax || min > max ||
                     requested < hardwareMin || requested > hardwareMax ||
                     original < hardwareMin || original > hardwareMax ||
-                    !steps.contains(requested) || !steps.contains(original) ||
-                    (limit == Limit.MIN && requested > max) ||
-                    (limit == Limit.MAX && requested < min))
+                    !steps.contains(requested) || !steps.contains(original))
                 return result(Status.REJECTED, "Unsupported frequency step or invalid live bounds. Rescan.", original, requested, original);
+            if ((limit == Limit.MIN && requested > max) || (limit == Limit.MAX && requested < min)) {
+                // The target is supported, but the effective companion bound can
+                // be temporarily overridden by a launch boost or kernel constraint.
+                // No write has been attempted. Replan instead of violating min/max.
+                if (automatic && !dryRun && min >= hardwareMin && max <= hardwareMax
+                        && steps.contains(min) && steps.contains(max))
+                    return stale("CPU target blocked by live opposite limit; fresh replan required. "
+                            + "Live min/max=" + min + "/" + max + " kHz.",
+                            original, requested, original);
+                return result(Status.REJECTED, "Unsupported frequency step or invalid live bounds. Rescan.", original, requested, original);
+            }
             if (original != expected && !automatic)
                 return stale("Snapshot value changed before write: expected="+expected+", live="+original+" kHz.",original,requested,original);
             if (original == requested)

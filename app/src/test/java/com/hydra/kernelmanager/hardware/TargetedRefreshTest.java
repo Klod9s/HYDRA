@@ -150,4 +150,13 @@ public class TargetedRefreshTest {
         }
     }
 
+    @Test public void advancedVmDiscoveryAndTargetedRefreshIncludeOptionalNodes(){
+        for(String command:new String[]{DiscoveryCommands.pageBatches(HardwareSnapshot.Page.MEMORY)[0],
+                DiscoveryCommands.refreshBatches("VM",null)[0]}){
+            assertTrue(command.contains("vfs_cache_pressure dirty_expire_centisecs dirty_writeback_centisecs page-cluster compaction_proactiveness"));
+            assertTrue(command.contains("min_free_kbytes watermark_scale_factor watermark_boost_factor"));
+            assertTrue(command.contains("/sys/kernel/mm/swap/vma_ra_enabled"));
+        }
+    }
+
 }

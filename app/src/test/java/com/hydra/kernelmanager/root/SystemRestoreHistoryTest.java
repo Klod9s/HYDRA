@@ -162,4 +162,15 @@ public class SystemRestoreHistoryTest {
         h.observe(before);
         assertFalse(SystemRestoreHistory.eligible(before.storage.get(0),BFQ_LOW_LATENCY,h.get(A,BFQ_LOW_LATENCY)));
     }
+    @Test public void advancedVmHistoryRestoresExactNonPresetOriginal(){
+        SystemRestoreHistory h=new SystemRestoreHistory();
+        h.record(VM,DIRTY_EXPIRE,applied("3001","3200"));
+        HardwareSnapshot s=HardwareSnapshot.parse("MEM\t"+VM+"\tdirty_expire_centisecs\t3200\n"+
+                "MEM\t"+VM+"\tdirty_expire_centisecs_writable\tyes\n");
+        h.observe(s);
+        assertTrue(SystemRestoreHistory.eligible(SystemRestoreHistory.find(s,VM),DIRTY_EXPIRE,h.get(VM,DIRTY_EXPIRE)));
+        h.observe(s.withLiveFields(java.util.Collections.singletonMap(VM+"/dirty_expire_centisecs","3201")));
+        assertTrue(h.get(VM,DIRTY_EXPIRE).uncertain);
+    }
+
 }

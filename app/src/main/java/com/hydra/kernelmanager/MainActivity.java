@@ -153,7 +153,7 @@ public final class MainActivity extends AppCompatActivity {
             if (SystemTuningTransaction.VM.equals(d.path) || d.path.endsWith("/queue")){
                 for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values())
                     signature.add(rootController.originalSystemValue(d.path,setting));
-                if(d.path.endsWith("/queue"))signature.add(rootController.automaticMode());
+                signature.add(rootController.automaticMode());
             }
             for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values())
                 if (SchedulingRestoreHistory.supported(d.path,field))
@@ -949,6 +949,7 @@ public final class MainActivity extends AppCompatActivity {
         if (node.equals("hispeed_load") || node.equals("dirty_ratio") || node.equals("dirty_background_ratio")) return value+"%";
         if (node.endsWith("_rate_limit_us")) return value+" µs";
         if (node.equals("read_ahead_kb")) return value+" KiB";
+        if (node.equals("dirty_expire_centisecs")||node.equals("dirty_writeback_centisecs"))return value+" cs";
         if (node.equals("cpus")) return SchedulingPresentation.policyCores(value);
         return value;
     }
@@ -989,6 +990,11 @@ public final class MainActivity extends AppCompatActivity {
             case "pl": name="Predictive load"; break;
             case "boost": name="Governor boost"; break;
             case "swappiness": name="Swappiness"; break;
+            case "vfs_cache_pressure": name="VFS cache pressure"; break;
+            case "dirty_expire_centisecs": name="Dirty expiration"; break;
+            case "dirty_writeback_centisecs": name="Dirty writeback interval"; break;
+            case "page-cluster": name="Swap page cluster"; break;
+            case "compaction_proactiveness": name="Compaction proactiveness"; break;
             case "dirty_ratio": name="Dirty ratio"; break;
             case "dirty_background_ratio": name="Dirty background ratio"; break;
             case "scheduler": name="I/O scheduler"; break;
@@ -1289,7 +1295,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         Runnable update=()->{
             int count=0;
-            boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false;
+            boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false;
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;
                 RootController.BatchItem item=items.get(i);
@@ -1298,14 +1304,19 @@ public final class MainActivity extends AppCompatActivity {
                 sharedSchedutil|=item.key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
                 schedutil|=SchedutilCatalog.rateKey(item.key);
                 governorChange|=item.key.startsWith(SchedutilCatalog.ROOT)&&item.key.endsWith("/scaling_governor");
+                if(item.key.startsWith(SystemTuningTransaction.VM+"/")){
+                    SystemTuningTransaction.Setting setting=TuningProfile.system(item.key.substring(item.key.lastIndexOf('/')+1));
+                    advancedVm|=setting!=null&&setting.advancedVm();
+                }
             }
             confirm.setEnabled(count>0&&!(schedutil&&governorChange));
             for (int k=0;k<checks.size();k++) rows.get(k).setBackground(minimalSelection(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
-            if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil);
+            if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
             if(schedutil&&governorChange)warning+=(warning.isEmpty()?"":"\n")+"Apply governor changes separately from schedutil rates; the active scope must remain stable.";
             if(sharedSchedutil)warning+=(warning.isEmpty()?"":"\n")+"Shared schedutil affects all active policies and cannot be saved in a profile.";
+            if(advancedVm)warning+=(warning.isEmpty()?"":"\n")+"Advanced VM changes affect system-wide memory behavior and are manual only. Use small adjustments; review before applying.";
             for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()){
                 String key=items.get(i).key;
                 if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(key.substring(0,key.lastIndexOf('/')))){
@@ -2448,6 +2459,20 @@ public final class MainActivity extends AppCompatActivity {
                     addMemoryControl(body, data, d, "Swappiness", SystemTuningTransaction.Setting.SWAPPINESS, "");
                     addMemoryControl(body, data, d, "Dirty ratio", SystemTuningTransaction.Setting.DIRTY_RATIO, "%");
                     addMemoryControl(body, data, d, "Dirty background ratio", SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO, "%");
+                    if(editingProfile==null){
+                        addAdvancedMemoryControl(body,data,d,SystemTuningTransaction.Setting.VFS_CACHE_PRESSURE);
+                        addAdvancedMemoryControl(body,data,d,SystemTuningTransaction.Setting.DIRTY_EXPIRE);
+                        addAdvancedMemoryControl(body,data,d,SystemTuningTransaction.Setting.DIRTY_WRITEBACK);
+                        addAdvancedMemoryControl(body,data,d,SystemTuningTransaction.Setting.PAGE_CLUSTER);
+                        addAdvancedMemoryControl(body,data,d,SystemTuningTransaction.Setting.COMPACTION_PROACTIVENESS);
+                        addMemoryInfo(body,d,"Minimum free memory","min_free_kbytes"," KiB");
+                        addMemoryInfo(body,d,"Watermark scale factor","watermark_scale_factor","");
+                        addMemoryInfo(body,d,"Watermark boost factor","watermark_boost_factor","");
+                        addMemoryInfo(body,d,"VFS cache pressure denominator","vfs_cache_pressure_denom","");
+                        if(d.fields.containsKey("swap_vma_readahead_sysfs"))
+                            addMemoryInfo(body,d,"VMA swap readahead","swap_vma_readahead_sysfs","");
+                        else addMemoryInfo(body,d,"VMA swap readahead","swap_vma_readahead","");
+                    }
                     addSystemRestoreControls(body, data, d, false);
                     if (!SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_RATIO)
                             || !SystemTuningTransaction.canEdit(d,SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO))
@@ -2581,7 +2606,7 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State state = rootController.state().getValue();
         for (SystemTuningTransaction.Setting setting : SystemTuningTransaction.Setting.values()) {
             boolean isStorage = setting.storage();
-            if(setting.schedulerTunable() || editingProfile!=null && setting.experimentalQueue())continue;
+            if(setting.schedulerTunable() || editingProfile!=null && (setting.experimentalQueue()||setting.advancedVm()))continue;
             if (isStorage != storage) continue;
             CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
             if (entry == null) continue;
@@ -2597,7 +2622,7 @@ public final class MainActivity extends AppCompatActivity {
                 case ROTATIONAL: name="Rotational storage"; break;
                 case IOSTATS: name="I/O statistics"; break;
                 case ADD_RANDOM: name="Add random"; break;
-                default: name = "Read-ahead"; break;
+                default: name = setting.advancedVm()?setting.label:"Read-ahead"; break;
             }
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
 
@@ -2812,6 +2837,44 @@ public final class MainActivity extends AppCompatActivity {
         styleValuePicker(dialog,initial);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && initial>=0);
         if (dialog.getListView() != null) dialog.getListView().setSelection(initial);
+    }
+
+    private void addMemoryInfo(LinearLayout body,HardwareSnapshot.Device d,String name,String node,String suffix){
+        if(!d.fields.containsKey(node))return;
+        String value=d.value(node);
+        if(node.startsWith("swap_vma_readahead")){
+            if("true".equalsIgnoreCase(value)||"1".equals(value))value="Enabled";
+            else if("false".equalsIgnoreCase(value)||"0".equals(value))value="Disabled";
+        }
+        metric(body,name,value+suffix+" (read-only)");
+    }
+    private void addAdvancedMemoryControl(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device device,
+            SystemTuningTransaction.Setting setting){
+        if(!device.fields.containsKey(setting.node))return;
+        String current=device.value(setting.node),suffix=setting.unit.isEmpty()?"":" "+setting.unit;
+        int[] bounds=SystemTuningTransaction.memoryBounds(device,setting);
+        if(bounds==null){
+            metric(body,setting.label,current+suffix+" (read-only)");
+            return;
+        }
+        String key=device.path+"/"+setting.node;
+        MaterialButton edit=choice(body,setting.label+"  •  "+current+suffix,false,()->{
+            HardwareSnapshot live=currentSnapshot();
+            HardwareSnapshot.Device fresh=SystemRestoreHistory.find(live,device.path);
+            // Cached cards can outlive their original snapshot; re-resolve the live device.
+            int[] liveBounds=SystemTuningTransaction.memoryBounds(fresh,setting);
+            if(liveBounds==null||!current.equals(fresh.value(setting.node))||rootController.automaticMode()||editingProfile!=null)return;
+            String pending=pendingValue(key);
+            showLinearPicker(setting.label,liveBounds[0],liveBounds[1],Integer.parseInt(pending==null?current:pending),
+                    1,setting.unit,n->{
+                String requested=Integer.toString(n);
+                return SystemTuningTransaction.canSetMemory(fresh,setting,requested)
+                        && stageOrApply(live,key,current,requested,
+                        (c,f)->c.applyMemorySetting(f,setting,current,requested));
+            });
+        });
+        bindPending(edit,key);
+        edit.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
     }
 
     private void addMemoryControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,

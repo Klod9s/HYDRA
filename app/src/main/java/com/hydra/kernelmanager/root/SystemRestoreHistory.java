@@ -118,7 +118,7 @@ public final class SystemRestoreHistory {
         // A previously observed non-preset read-ahead is still a valid restoration target.
         if (setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS
                 || setting.schedulerTunable()) return true;
-        return (setting.storage ? SystemTuningTransaction.storageChoices(device, setting)
-                : SystemTuningTransaction.memoryChoices(device, setting)).contains(entry.original);
+        return setting.storage ? SystemTuningTransaction.storageChoices(device, setting).contains(entry.original)
+                : SystemTuningTransaction.canSetMemory(device, setting,entry.original);
     }
 }

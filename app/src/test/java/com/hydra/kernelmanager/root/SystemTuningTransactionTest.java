@@ -292,4 +292,42 @@ public class SystemTuningTransactionTest {
         assertEquals(0,f.writes);
     }
 
+    @Test public void advancedVmUsesBoundedNumericTargetsWithoutProfileLists(){
+        Fake f=new Fake();
+        f.nodes.put(VM+"/vfs_cache_pressure","100");
+        assertEquals(REJECTED,f.run(VM,VFS_CACHE_PRESSURE,"100","0",false).status);
+        assertEquals(APPLIED,f.run(VM,VFS_CACHE_PRESSURE,"100","120",false).status);
+        assertEquals(APPLIED,f.run(VM,VFS_CACHE_PRESSURE,"120","100",false).status);
+        f.nodes.put(VM+"/dirty_writeback_centisecs","500");
+        assertEquals(REJECTED,f.run(VM,DIRTY_WRITEBACK,"500","0",false).status);
+        assertEquals(APPLIED,f.run(VM,DIRTY_WRITEBACK,"500","600",false).status);
+        assertEquals(3,f.writes);
+        HardwareSnapshot.Device d=HardwareSnapshot.parse("MEM\t"+VM+"\tdirty_expire_centisecs\t3000\n"+
+                "MEM\t"+VM+"\tdirty_expire_centisecs_writable\tyes\n").memory.get(0);
+        assertArrayEquals(new int[]{100,6000},SystemTuningTransaction.memoryBounds(d,DIRTY_EXPIRE));
+        assertTrue(SystemTuningTransaction.canSetMemory(d,DIRTY_EXPIRE,"3001"));
+        assertFalse(SystemTuningTransaction.canSetMemory(d,DIRTY_EXPIRE,"6001"));
+        assertTrue(SystemTuningTransaction.memoryChoices(d,DIRTY_EXPIRE).isEmpty());
+        for(SystemTuningTransaction.Setting s:SystemTuningTransaction.Setting.values())
+            if(s.advancedVm())assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(VM+"/"+s.node,Integer.toString(s.min)));
+    }
+    @Test public void advancedVmOutOfRangeOriginalAndStaleSnapshotNeverWrite(){
+        Fake f=new Fake();
+        f.nodes.put(VM+"/page-cluster","6");
+        assertEquals(REJECTED,f.run(VM,PAGE_CLUSTER,"6","3",false).status);
+        f.nodes.put(VM+"/compaction_proactiveness","20");
+        assertEquals(REJECTED,f.run(VM,COMPACTION_PROACTIVENESS,"10","30",false).status);
+        assertEquals(0,f.writes);
+        HardwareSnapshot.Device d=HardwareSnapshot.parse("MEM\t"+VM+"\tpage-cluster\t6\n"+
+                "MEM\t"+VM+"\tpage-cluster_writable\tyes\n").memory.get(0);
+        assertNull(SystemTuningTransaction.memoryBounds(d,PAGE_CLUSTER));
+    }
+
+    @Test public void nonstandardVfsPressureDenominatorBlocksEditing(){
+        HardwareSnapshot.Device d=HardwareSnapshot.parse("MEM\t"+VM+"\tvfs_cache_pressure\t100\n"+
+                "MEM\t"+VM+"\tvfs_cache_pressure_writable\tyes\n"+
+                "MEM\t"+VM+"\tvfs_cache_pressure_denom\t1000\n").memory.get(0);
+        assertFalse(SystemTuningTransaction.canEdit(d,VFS_CACHE_PRESSURE));
+        assertFalse(SystemTuningTransaction.canSetMemory(d,VFS_CACHE_PRESSURE,"120"));
+    }
 }

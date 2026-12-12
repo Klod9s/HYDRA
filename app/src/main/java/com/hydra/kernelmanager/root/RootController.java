@@ -1500,10 +1500,11 @@ public final class RootController extends ViewModel {
                 || !SystemTuningTransaction.validValue(setting, expected)
                 || !SystemTuningTransaction.validValue(setting, requested)
                 || expected.equals(requested)) return false;
+        if(setting.advancedVm() && (automaticMode || manualProfileBatch))return false;
         boolean eligible = false;
         for (HardwareSnapshot.Device d : current.snapshot.memory) {
             if (SystemTuningTransaction.VM.equals(d.path) && expected.equals(d.value(setting.node))
-                    && SystemTuningTransaction.memoryChoices(d, setting).contains(requested)) {
+                    && SystemTuningTransaction.canSetMemory(d, setting,requested)) {
                 eligible = true;
                 break;
             }
@@ -1519,7 +1520,7 @@ public final class RootController extends ViewModel {
                 systemRestoreHistory.record(SystemTuningTransaction.VM, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraMemoryWrite", detail);
-                RootSession.Result refreshed = session.refresh(current.snapshot,"VM",null);
+                RootSession.Result refreshed = session.refresh(current.snapshot,setting.advancedVm()?"VM_ADVANCED":"VM",null);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));

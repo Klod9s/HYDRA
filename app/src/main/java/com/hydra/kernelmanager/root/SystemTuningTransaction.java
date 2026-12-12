@@ -15,6 +15,11 @@ public final class SystemTuningTransaction {
         SWAPPINESS("swappiness", false, 0, 200),
         DIRTY_RATIO("dirty_ratio", false, 1, 100),
         DIRTY_BACKGROUND_RATIO("dirty_background_ratio", false, 1, 100),
+        VFS_CACHE_PRESSURE("vfs_cache_pressure",false,50,500,null,"VFS cache pressure",""),
+        DIRTY_EXPIRE("dirty_expire_centisecs",false,100,6000,null,"Dirty expiration","cs"),
+        DIRTY_WRITEBACK("dirty_writeback_centisecs",false,100,3000,null,"Dirty writeback interval","cs"),
+        PAGE_CLUSTER("page-cluster",false,0,5,null,"Swap page cluster",""),
+        COMPACTION_PROACTIVENESS("compaction_proactiveness",false,0,80,null,"Compaction proactiveness",""),
         SCHEDULER("scheduler", true, 0, 0),
         READ_AHEAD("read_ahead_kb", true, 0, 4096),
         NR_REQUESTS("nr_requests", true, 4, 4096),
@@ -58,6 +63,9 @@ public final class SystemTuningTransaction {
         public boolean idleTunable(){return this==BFQ_SLICE_IDLE||this==BFQ_SLICE_IDLE_US;}
         boolean dirty() { return this == DIRTY_RATIO || this == DIRTY_BACKGROUND_RATIO; }
         public boolean storage() {return storage;}
+        /** New global VM settings are manual-only until cross-device testing. */
+        public boolean advancedVm(){return this==VFS_CACHE_PRESSURE||this==DIRTY_EXPIRE||
+                this==DIRTY_WRITEBACK||this==PAGE_CLUSTER||this==COMPACTION_PROACTIVENESS;}
         /** Explicit manual writes only until device compatibility is established. */
         public boolean experimentalQueue() {return this==NR_REQUESTS||this==NOMERGES||this==RQ_AFFINITY||
                 this==ROTATIONAL||this==IOSTATS||this==ADD_RANDOM||schedulerTunable();}
@@ -143,6 +151,9 @@ public final class SystemTuningTransaction {
             return false;
         if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices.size() > 1;
         if (!validValue(setting, d.value(setting.node))) return false;
+        // The app's pressure bounds assume the traditional denominator of 100.
+        if(setting==Setting.VFS_CACHE_PRESSURE && d.fields.containsKey("vfs_cache_pressure_denom")
+                && !"100".equals(d.value("vfs_cache_pressure_denom")))return false;
         String active=scheduler(d.value("scheduler")).current;
         if(setting.experimentalQueue() && active==null)return false;
         if(setting.schedulerTunable()&&!setting.supportsScheduler(active))return false;
@@ -157,15 +168,28 @@ public final class SystemTuningTransaction {
     }
 
     /** Snapshot-side choices; the transaction independently validates fresh kernel state. */
-    public static List<String> memoryChoices(HardwareSnapshot.Device d, Setting setting) {
-        if (setting == null || setting.storage || !canEdit(d, setting)) return Collections.emptyList();
+    public static int[] memoryBounds(HardwareSnapshot.Device d, Setting setting) {
+        if (setting == null || setting.storage || !canEdit(d, setting)) return null;
         int low = setting.min, high = setting.max;
         if (setting == Setting.DIRTY_RATIO)
             low = (int) number(d.value("dirty_background_ratio")) + 1;
         if (setting == Setting.DIRTY_BACKGROUND_RATIO)
             high = (int) number(d.value("dirty_ratio")) - 1;
+        return low<=high?new int[]{low,high}:null;
+    }
+    public static boolean canSetMemory(HardwareSnapshot.Device d,Setting setting,String requested){
+        int[] bounds=memoryBounds(d,setting);
+        if(bounds==null||!validValue(setting,requested))return false;
+        long n=number(requested);
+        return n>=bounds[0]&&n<=bounds[1];
+    }
+    public static List<String> memoryChoices(HardwareSnapshot.Device d, Setting setting) {
+        // Legacy profile paths use small discrete lists; advanced numeric controls do not.
+        if(setting==null||setting.advancedVm())return Collections.emptyList();
+        int[] bounds=memoryBounds(d,setting);
+        if(bounds==null)return Collections.emptyList();
         List<String> values = new ArrayList<>();
-        for (int n = low; n <= high; n++) values.add(Integer.toString(n));
+        for (int n = bounds[0]; n <= bounds[1]; n++) values.add(Integer.toString(n));
         return Collections.unmodifiableList(values);
     }
 

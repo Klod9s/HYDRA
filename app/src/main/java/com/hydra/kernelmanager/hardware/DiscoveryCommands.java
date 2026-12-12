@@ -75,13 +75,16 @@ public final class DiscoveryCommands {
             "if meminfo=$(/system/bin/cat /proc/meminfo 2>/dev/null); then printf '%s\\n' \"$meminfo\" | " +
             "while read -r k v unit rest; do case \"$k\" in " +
             "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:) emit MEM /proc/meminfo \"${k%:}\" \"$v $unit\";; esac; done; fi; " ;
+    private static final String SWAP_RA_INFO =
+            "if v=$(/system/bin/cat /sys/kernel/mm/swap/vma_ra_enabled 2>/dev/null); then " +
+            "[ -n \"$v\" ] && emit MEM /proc/sys/vm swap_vma_readahead_sysfs \"$v\"; fi; ";
     private static final String MEMORY = MEMINFO +
             // Integer proc sysctls can return EOF after the first short read.
-            "for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; do " +
+            "for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes vfs_cache_pressure dirty_expire_centisecs dirty_writeback_centisecs page-cluster compaction_proactiveness min_free_kbytes watermark_scale_factor watermark_boost_factor vfs_cache_pressure_denom swap_vma_readahead; do " +
             "if v=$(/system/bin/cat \"/proc/sys/vm/$k\" 2>/dev/null); then " +
             "[ -n \"$v\" ] && emit MEM /proc/sys/vm \"$k\" \"$v\"; fi; done; " +
-            "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"/proc/sys/vm/$k\" ]; then v=yes; else v=no; fi; " +
-            "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " ;
+            "for k in swappiness dirty_ratio dirty_background_ratio vfs_cache_pressure dirty_expire_centisecs dirty_writeback_centisecs page-cluster compaction_proactiveness; do if [ -w \"/proc/sys/vm/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit MEM /proc/sys/vm \"$k\"_writable \"$v\"; done; " + SWAP_RA_INFO;
     private static final String ZRAM_NODES = HELPERS +
             "if swaps=$(/system/bin/cat /proc/swaps 2>/dev/null); then " +
             "printf '%s\\n' \"$swaps\" | (i=0; while IFS= read -r row; do " +
@@ -188,10 +191,10 @@ public final class DiscoveryCommands {
             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
 
     private static final String VM_REFRESH = HELPERS +
-            "p=/proc/sys/vm; for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes; do " +
+            "p=/proc/sys/vm; for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes vfs_cache_pressure dirty_expire_centisecs dirty_writeback_centisecs page-cluster compaction_proactiveness min_free_kbytes watermark_scale_factor watermark_boost_factor vfs_cache_pressure_denom swap_vma_readahead; do " +
             "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then [ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
-            "for k in swappiness dirty_ratio dirty_background_ratio; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
-            "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; :";
+            "for k in swappiness dirty_ratio dirty_background_ratio vfs_cache_pressure dirty_expire_centisecs dirty_writeback_centisecs page-cluster compaction_proactiveness; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; " + SWAP_RA_INFO + ":";
     private static final String TOPOLOGY_REFRESH = SCHED_HELPERS +
             "sched_fields /sys/devices/system/cpu possible present online offline; :";
 

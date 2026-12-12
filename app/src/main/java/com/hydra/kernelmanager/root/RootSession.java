@@ -372,7 +372,9 @@ public final class RootSession implements AutoCloseable {
     }
     private Result refresh(HardwareSnapshot previous,String scope,String path,boolean allowManualHelper) {
         if (previous==null) return new Result(Status.CONNECTED,"No baseline snapshot; scan first.");
-        if(directRoot()){
+        boolean advancedVm="VM_ADVANCED".equals(scope);
+        if(advancedVm)scope="VM"; // Refresh optional VM fields only for explicit advanced writes.
+        if(directRoot()&&!advancedVm){
             Result fast=refreshLive(previous,ProfileLiveNodes.forScope(previous,scope,path),"Targeted "+scope+" live refresh");
             if(fast!=null)return fast;
         }
@@ -798,6 +800,16 @@ public final class RootSession implements AutoCloseable {
                     if(setting.idleTunable())guard+="test \"$(cat '"+base+"/iosched/strict_guarantees')\" = 0 || exit 1; ";
                     if(setting==SystemTuningTransaction.Setting.BFQ_SLICE_IDLE)
                         guard+="test ! -e '"+base+"/iosched/slice_idle_us' || exit 1; ";
+                    Reply reply=transactionCommand("("+guard+"test \"$(cat '"+path+"' 2>/dev/null)\" = '"+expected+
+                            "' && test -w '"+path+"' && printf '%s\\n' '"+value+"' > '"+path+"')");
+                    trace.append("\nGuarded shell exit=").append(reply.code);
+                    return reply.code==0;
+                }
+                if(setting.advancedVm()){
+                    // Explicit global VM edits must not overwrite a value changed since review.
+                    String guard=setting==SystemTuningTransaction.Setting.VFS_CACHE_PRESSURE
+                            ? "if [ -e /proc/sys/vm/vfs_cache_pressure_denom ]; then test \"$(cat /proc/sys/vm/vfs_cache_pressure_denom 2>/dev/null)\" = 100 || exit 1; fi; "
+                            : "";
                     Reply reply=transactionCommand("("+guard+"test \"$(cat '"+path+"' 2>/dev/null)\" = '"+expected+
                             "' && test -w '"+path+"' && printf '%s\\n' '"+value+"' > '"+path+"')");
                     trace.append("\nGuarded shell exit=").append(reply.code);

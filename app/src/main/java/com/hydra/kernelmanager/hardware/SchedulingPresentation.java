@@ -10,16 +10,38 @@ import java.util.TreeSet;
 public final class SchedulingPresentation {
     private SchedulingPresentation() {}
     private static final java.util.regex.Pattern POLICY_GOVERNOR =
-            java.util.regex.Pattern.compile("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/(walt|schedutil)");
+            java.util.regex.Pattern.compile("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/(walt|schedutil|conservative)");
 
     /** Stable UI order, independent of the order in which kernel paths reappear.
      * Shared schedutil has no single policy ID and follows the per-policy cards.
      * This is presentation only: discovery and transaction order are unchanged.
      */
+    public static boolean configurableGovernor(String name){
+        return "walt".equals(name)||"schedutil".equals(name)||"conservative".equals(name);
+    }
+    public static boolean sharedGovernorPath(String path){
+        return SchedutilCatalog.GLOBAL.equals(path)||(SchedutilCatalog.ROOT+"conservative").equals(path);
+    }
+    public static boolean governorSettingsPath(String path){
+        return path!=null && (POLICY_GOVERNOR.matcher(path).matches()||sharedGovernorPath(path));
+    }
+    public static List<HardwareSnapshot.Device> activeGovernorCards(HardwareSnapshot snapshot,String policy,String name){
+        if(snapshot==null||!snapshot.loaded(HardwareSnapshot.Page.GOVERNOR)||!configurableGovernor(name))return Collections.emptyList();
+        boolean active=false;
+        for(HardwareSnapshot.Device d:snapshot.cpu)
+            if(d.path.equals(policy)&&name.equals(d.value("scaling_governor"))){active=true;break;}
+        if(!active)return Collections.emptyList();
+        List<HardwareSnapshot.Device> result=new ArrayList<>();
+        for(HardwareSnapshot.Device d:governorCards(snapshot))
+            if((d.path.equals(policy+"/"+name)||sharedGovernorPath(d.path)&&d.path.equals(SchedutilCatalog.ROOT+name))
+                    && d.fields.keySet().stream().anyMatch(k->!k.equals("interface")&&!k.endsWith("_writable")))
+                result.add(d);
+        return Collections.unmodifiableList(result);
+    }
     public static List<HardwareSnapshot.Device> governorCards(HardwareSnapshot snapshot) {
         List<HardwareSnapshot.Device> cards=new ArrayList<>();
         for(HardwareSnapshot.Device d:snapshot.scheduling)
-            if(POLICY_GOVERNOR.matcher(d.path).matches() || SchedutilCatalog.GLOBAL.equals(d.path))
+            if(governorSettingsPath(d.path))
                 cards.add(d);
         cards.sort(java.util.Comparator.comparingInt((HardwareSnapshot.Device d)->governorPolicy(d.path))
                 .thenComparing(d->d.path));
@@ -29,13 +51,13 @@ public final class SchedulingPresentation {
     public static List<HardwareSnapshot.Device> policyGovernorCards(HardwareSnapshot snapshot,String policy){
         List<HardwareSnapshot.Device> result=new ArrayList<>();
         for(HardwareSnapshot.Device d:governorCards(snapshot))
-            if(d.path.equals(policy+"/walt")||d.path.equals(policy+"/schedutil"))result.add(d);
+            if(d.path.equals(policy+"/walt")||d.path.equals(policy+"/schedutil")||d.path.equals(policy+"/conservative"))result.add(d);
         return Collections.unmodifiableList(result);
     }
     public static List<HardwareSnapshot.Device> sharedGovernorCards(HardwareSnapshot snapshot){
         List<HardwareSnapshot.Device> result=new ArrayList<>();
         for(HardwareSnapshot.Device d:governorCards(snapshot))
-            if(SchedutilCatalog.GLOBAL.equals(d.path))result.add(d);
+            if(sharedGovernorPath(d.path))result.add(d);
         return Collections.unmodifiableList(result);
     }
     private static int governorPolicy(String path) {

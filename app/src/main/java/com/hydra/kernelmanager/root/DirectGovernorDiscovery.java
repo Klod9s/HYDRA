@@ -143,6 +143,21 @@ final class DirectGovernorDiscovery {
                 if((source.kind(dir)==Kind.DIRECTORY)!=present.contains(dir))
                     throw new IOException("Schedutil topology changed");
         }
+        if(governor){
+            List<String> conservative=new ArrayList<>();
+            conservative.add(ROOT+"/conservative");
+            for(String path:policies)conservative.add(path+"/conservative");
+            for(String dir:conservative){
+                try{
+                    if(source.kind(dir)!=Kind.DIRECTORY)continue;
+                    for(String field:new String[]{"sampling_rate","sampling_rate_min","sampling_down_factor",
+                            "up_threshold","down_threshold","freq_step","ignore_nice_load"}){
+                        try{readField(source,rows,"SCHED",dir,field);}
+                        catch(IOException | RuntimeException ignored){} // optional diagnostic-only node
+                    }
+                }catch(IOException | RuntimeException ignored){}
+            }
+        }
         if(!policies.equals(policies(source)))throw new IOException("CPU topology changed");
         if(governor){
             for(String path:policies){

@@ -100,7 +100,7 @@ public final class HardwareSnapshot {
                 path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)");
     }
     private static boolean governor(String path) {
-        return SchedutilCatalog.supported(path) || waltGovernor(path);
+        return SchedulingPresentation.governorSettingsPath(path);
     }
     private static boolean waltGovernor(String path) {
         return path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/walt");

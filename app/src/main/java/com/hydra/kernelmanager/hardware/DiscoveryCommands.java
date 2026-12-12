@@ -221,6 +221,12 @@ public final class DiscoveryCommands {
             "[ -f \"$dir/$k\" ] || continue; if [ -w \"$dir/$k\" ]; then v=yes; else v=no; fi; " +
             "emit SCHED \"$dir\" \"${k}_writable\" \"$v\"; done; " +
             "count=$((count+1)); [ \"$count\" -lt 65 ] || break; done; :";
+    // Conservative discovery is read-only and limited to known scalar attributes.
+    private static final String CONSERVATIVE_POLICIES=SCHED_HELPERS+"count=0; " +
+            "for dir in /sys/devices/system/cpu/cpufreq/conservative /sys/devices/system/cpu/cpufreq/policy[0-9]*/conservative; do " +
+            "[ -d \"$dir\" ] || continue; " +
+            "sched_fields \"$dir\" sampling_rate sampling_rate_min sampling_down_factor up_threshold down_threshold freq_step ignore_nice_load; " +
+            "count=$((count+1)); [ \"$count\" -lt 65 ] || break; done; :";
     // Global WALT remains diagnostic-only; schedutil and per-policy WALT
     // are owned by the Governor page.
     private static final String ADVANCED_POLICIES=SCHED_POLICIES.replace(
@@ -235,7 +241,7 @@ public final class DiscoveryCommands {
             case GPU: return new String[]{GPU};
             case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
             case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS};
-            case GOVERNOR: return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES};
+            case GOVERNOR: return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES};
             case ADVANCED: return new String[]{SCHED_GLOBAL,advancedGroupBatch("/dev/cpuset"),advancedGroupBatch("/dev/cpuctl"),
                     groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
                     groupBatch("/sys/fs/cgroup/cpu"),ADVANCED_POLICIES};
@@ -254,7 +260,7 @@ public final class DiscoveryCommands {
                     throw new IllegalArgumentException("Unsupported CPU policy");
                 return new String[]{MODERN_CPU.replace("for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do ",
                         "for p in '"+path+"'; do ")};
-            case "WALT": return new String[]{CPU,SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES};
+            case "WALT": return new String[]{CPU,SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES};
             case "WALT_TUNABLE": return new String[]{CPU,WALT_POLICIES};
             case "GPU": return new String[]{GPU_KGSL+":"};
             case "VM": return new String[]{VM_REFRESH};
@@ -291,6 +297,6 @@ public final class DiscoveryCommands {
         return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
                 groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
                 groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
-                SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };
+                SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };
     }
 }

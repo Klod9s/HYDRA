@@ -71,6 +71,7 @@ public final class MainActivity extends AppCompatActivity {
     private static final String[] CPU_PAGES={"Policies","Cpuset","Uclamp","Advanced"};
     private static final String[] SYSTEM_PAGES={"Memory","ZRAM","Storage"};
     private int cpuPage,systemPage;
+    private String governorPolicyPath,governorName;
     private int renderedPage=-1, categoryStripPage=-1;
     private com.google.android.material.tabs.TabLayout categoryTabs;
     private boolean updatingCategories;
@@ -226,6 +227,13 @@ public final class MainActivity extends AppCompatActivity {
             }
             cpuPage=Math.max(0,Math.min(CPU_PAGES.length-1,savedCpuPage));
             systemPage=Math.max(0,Math.min(SYSTEM_PAGES.length-1,state.getInt("systemPage",0)));
+            if(selected==CPU && cpuPage==0){
+                String path=state.getString("governorPolicyPath"),name=state.getString("governorName");
+                if(path!=null && path.matches(SchedutilCatalog.ROOT+"policy(0|[1-9][0-9]{0,5})")
+                        && SchedulingPresentation.configurableGovernor(name)){
+                    governorPolicyPath=path;governorName=name;
+                }
+            }
             pendingDiagnostic = state.getString("pendingDiagnostic");
             pendingProfileExport=state.getString("pendingProfileExport");
             try{
@@ -388,6 +396,7 @@ public final class MainActivity extends AppCompatActivity {
         render();
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){
+                if(governorPolicyPath!=null){closeGovernorSettings();return;}
                 if(editingProfile!=null){confirmExitProfileEditor(()->selectNavigation(HOME));return;}
                 setEnabled(false);getOnBackPressedDispatcher().onBackPressed();setEnabled(true);
             }
@@ -422,8 +431,12 @@ public final class MainActivity extends AppCompatActivity {
         if(editingProfile!=null && (target==HOME || target==SETTINGS)){
             confirmExitProfileEditor(()->selectNavigation(target));return;
         }
-        if(target==selected && renderedPage==pageKey())return;
-        rememberPage();
+        if(governorPolicyPath!=null){
+            rememberPage();governorPolicyPath=null;governorName=null;
+        }else{
+            if(target==selected && renderedPage==pageKey())return;
+            rememberPage();
+        }
         selected=target;
         refreshNavigationAppearance();
         openPage();
@@ -443,6 +456,8 @@ public final class MainActivity extends AppCompatActivity {
         out.putInt("section", selected);
         out.putInt("cpuPage",cpuPage);
         out.putBoolean("combinedPolicies",true);
+        out.putString("governorPolicyPath",governorPolicyPath);
+        out.putString("governorName",governorName);
         out.putInt("systemPage",systemPage);
         out.putString("pendingDiagnostic", pendingDiagnostic);
         out.putString("pendingProfileExport",pendingProfileExport);
@@ -455,11 +470,12 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private int pageKey() {
+        if(governorPolicyPath!=null)return 25;
         return selected*10+(selected==CPU?cpuPage:selected==SYSTEM?systemPage:0);
     }
 
     private void updateCategoryTabs() {
-        String[] names=selected==CPU?CPU_PAGES:selected==SYSTEM?SYSTEM_PAGES:null;
+        String[] names=governorPolicyPath!=null?null:selected==CPU?CPU_PAGES:selected==SYSTEM?SYSTEM_PAGES:null;
         if (names==null) {
             categoryTabs.setVisibility(View.GONE);
             categoryStripPage=-1;
@@ -521,7 +537,7 @@ public final class MainActivity extends AppCompatActivity {
                 for (HardwareSnapshot.Device d:data.scheduling) {
                     int category=CpusetTransaction.supported(d.path)?21:
                             UclampTransaction.supported(d.path)?22:
-                            (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?-1:23;
+                            SchedulingPresentation.governorSettingsPath(d.path)?-1:23;
                     if (category==key) devices.add(d);
                 }
         }
@@ -627,7 +643,8 @@ public final class MainActivity extends AppCompatActivity {
         }
         switch (selected) {
             case CPU:
-                renderDiscovery(CPU);
+                if(governorPolicyPath!=null)renderGovernorSettings();
+                else renderDiscovery(CPU);
                 break;
             case GPU:
                 heading("GPU", "");
@@ -698,7 +715,7 @@ public final class MainActivity extends AppCompatActivity {
     private void updateHeader(RootController.State state) {
         updateCategoryTabs();
         boolean hardware=selected==CPU || selected==GPU || selected==SYSTEM;
-        boolean canJump=hardware && !groupAnchors.isEmpty() && state!=null && state.snapshot!=null;
+        boolean canJump=hardware && governorPolicyPath==null && !groupAnchors.isEmpty() && state!=null && state.snapshot!=null;
         groupsButton.setVisibility(canJump?View.VISIBLE:View.GONE);
         groupsButton.setEnabled(canJump);
         boolean ready=state!=null && state.connected && !state.busy && state.snapshot!=null && !rootController.automaticMode();
@@ -950,7 +967,16 @@ public final class MainActivity extends AppCompatActivity {
         return right;
     }
 
+    private static final class GovernorGear{
+        final String key,active;
+        GovernorGear(String key,String active){this.key=key;this.active=active;}
+    }
     private void updatePendingLabels(View view,Map<String,String> values) {
+        if(view.getTag() instanceof GovernorGear){
+            GovernorGear gear=(GovernorGear)view.getTag();
+            String pending=values.get(gear.key);
+            view.setVisibility(pending==null||pending.equals(gear.active)?View.VISIBLE:View.GONE);
+        }
         if (view instanceof MaterialButton && view.getTag() instanceof PendingLabel) {
             MaterialButton button=(MaterialButton)view;
             PendingLabel binding=(PendingLabel)view.getTag();
@@ -1480,61 +1506,62 @@ public final class MainActivity extends AppCompatActivity {
             dependencies.add(d);dependencies.addAll(governors);
             List<Object> signature=cardSignature(data,dependencies);
             signature.add(rootController.automaticMode());
-            signature.add(fieldsAt(data.scheduling,SchedutilCatalog.GLOBAL));
+            for(HardwareSnapshot.Device shared:SchedulingPresentation.sharedGovernorCards(data)){
+                signature.add(shared.path);signature.add(shared.fields);
+            }
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             metric(body, "Cores", SchedulingPresentation.policyCores(d.value("related_cpus")));
             metric(body, "Current frequency", freq(d, "scaling_cur_freq", 1000));
             if (com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)) {
                 addLegacyCpuControls(body,d);
-            } else addCpuControls(body, d, data, governors);
+            } else addCpuControls(body, d, data);
             details(body, java.util.Collections.singletonList(d));
         }
-        if(!data.loaded(HardwareSnapshot.Page.GOVERNOR))return;
-        for(HardwareSnapshot.Device shared:SchedulingPresentation.sharedGovernorCards(data)){
-            String title="Governor / Shared schedutil";
-            List<Object> signature=cardSignature(data,java.util.Collections.singletonList(shared));
-            if(reuseCard(title,signature))continue;
-            LinearLayout body=boundPanel(title,signature);
-            showSchedutil(body,data,shared);
-            details(body,java.util.Collections.singletonList(shared));
-        }
     }
-    private void addPolicyGovernorSettings(LinearLayout body,HardwareSnapshot data,HardwareSnapshot.Device policy,
-            List<HardwareSnapshot.Device> governors){
-        if(governors.isEmpty()){
-            if(data.loaded(HardwareSnapshot.Page.GOVERNOR) && "schedutil".equals(policy.value("scaling_governor")) && !SchedulingPresentation.sharedGovernorCards(data).isEmpty())
-                body.addView(label("Shared governor settings are below the CPU policies.",13,R.color.hydra_muted,false));
+
+    private void openGovernorSettings(String policy,String name){
+        HardwareSnapshot data=currentSnapshot();
+        if(data==null || SchedulingPresentation.activeGovernorCards(data,policy,name).isEmpty())return;
+        String pending=pendingValue(policy+"/scaling_governor");
+        if(pending!=null && !name.equals(pending))return;
+        rememberPage();governorPolicyPath=policy;governorName=name;
+        pageScrollPositions.remove(25);openPage();
+    }
+    private void closeGovernorSettings(){
+        if(governorPolicyPath==null)return;
+        governorPolicyPath=null;governorName=null;openPage();
+    }
+    private void renderGovernorSettings(){
+        choice(content,"‹  Back to policies",false,this::closeGovernorSettings);
+        heading(basename(governorPolicyPath)+" / "+governorName,"Governor settings");
+        RootController.State state=rootController.state().getValue();
+        HardwareSnapshot data=state==null?null:state.snapshot;
+        if(data==null || !state.connected || !data.loaded(HardwareSnapshot.Page.GOVERNOR)){
+            card("Governor settings",state!=null&&state.busy?"Loading…":"Unavailable","");
             return;
         }
-        String key="policyGovernor:"+policy.path;
-        LinearLayout controls=vertical();
-        boolean expanded=expandedDetails.contains(key);
-        MaterialButton toggle=choice(body,"Governor settings",false,()->{});
-        toggle.setIconResource(expanded?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
-        toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-        toggle.setIconSize(dp(20));
-        toggle.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
-        toggle.setContentDescription(expanded?"Governor settings, expanded":"Governor settings, collapsed");
-        controls.setVisibility(expanded?View.VISIBLE:View.GONE);
-        for(HardwareSnapshot.Device governor:governors){
-            LinearLayout group=vertical();
-            group.setTag(governor.path);
-            group.addView(label(basename(governor.path),14,R.color.hydra_on_surface,true));
-            if(GovernorTunableTransaction.supported(governor.path))addGovernorTunableControls(group,data,governor);
-            else if(SchedutilCatalog.supported(governor.path))showSchedutil(group,data,governor);
-            addSchedulingRestoreControls(group,data,governor);
-            details(group,java.util.Collections.singletonList(governor));
-            controls.addView(group);
+        List<HardwareSnapshot.Device> cards=SchedulingPresentation.activeGovernorCards(data,governorPolicyPath,governorName);
+        if(cards.isEmpty()){
+            card("Governor settings","No longer available","Return to Policies to select the active governor.");
+            return;
         }
-        toggle.setOnClickListener(v->{
-            boolean open=controls.getVisibility()==View.VISIBLE;
-            controls.setVisibility(open?View.GONE:View.VISIBLE);
-            if(open)expandedDetails.remove(key);else expandedDetails.add(key);
-            toggle.setIconResource(open?R.drawable.ic_dropdown:R.drawable.ic_dropdown_up);
-            toggle.setContentDescription(open?"Governor settings, collapsed":"Governor settings, expanded");
-        });
-        body.addView(controls);
+        for(HardwareSnapshot.Device d:cards){
+            boolean shared=SchedulingPresentation.sharedGovernorPath(d.path);
+            LinearLayout body=panel(shared?"Shared "+governorName:governorName);
+            if(GovernorTunableTransaction.supported(d.path)){
+                addGovernorTunableControls(body,data,d);
+                addSchedulingRestoreControls(body,data,d);
+            }else if(SchedutilCatalog.supported(d.path)){
+                showSchedutil(body,data,d);
+            }else{
+                metric(body,"Access","Read-only");
+                body.addView(label("Discovered kernel settings. Editing this governor is not supported yet.",13,R.color.hydra_muted,false));
+                for(Map.Entry<String,String> field:d.fields.entrySet())
+                    if(!"interface".equals(field.getKey()))metric(body,field.getKey().replace('_',' '),field.getValue());
+            }
+            details(body,java.util.Collections.singletonList(d));
+        }
     }
 
     private void addLegacyCpuControls(LinearLayout body,HardwareSnapshot.Device d){
@@ -1589,16 +1616,14 @@ public final class MainActivity extends AppCompatActivity {
         button.setEnabled(state.connected && !state.busy && !rootController.automaticMode() && values.contains(current) && values.size()>1);
     }
 
-    private void addCpuControls(LinearLayout body, HardwareSnapshot.Device d,HardwareSnapshot data,
-            List<HardwareSnapshot.Device> governors) {
+    private void addCpuControls(LinearLayout body, HardwareSnapshot.Device d,HardwareSnapshot data) {
         RootController.State state = rootController.state().getValue();
         if (state == null || state.snapshot == null) return;
         CpuFrequencyChoices min = CpuFrequencyChoices.from(d, CpuLimitTransaction.Limit.MIN,draftFrequency(d.path+"/scaling_max_freq"));
         CpuFrequencyChoices max = CpuFrequencyChoices.from(d, CpuLimitTransaction.Limit.MAX,draftFrequency(d.path+"/scaling_min_freq"));
         addFrequencyButton(body, state, min, CpuLimitTransaction.Limit.MIN);
         addFrequencyButton(body, state, max, CpuLimitTransaction.Limit.MAX);
-        addGovernorButton(body, state, d);
-        addPolicyGovernorSettings(body,data,d,governors);
+        addGovernorButton(body, state, d,data);
         addRestoreControls(body, state, d);
         if (min.values.isEmpty() || max.values.isEmpty())
             body.addView(label("Frequency controls unavailable.",
@@ -1651,7 +1676,7 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void addGovernorButton(LinearLayout body, RootController.State state, HardwareSnapshot.Device d) {
+    private void addGovernorButton(LinearLayout body, RootController.State state, HardwareSnapshot.Device d,HardwareSnapshot data) {
         String current = d.value("scaling_governor");
         List<String> choices = CpuGovernorTransaction.available(d.value("scaling_available_governors"));
         String prefix = "/sys/devices/system/cpu/cpufreq/policy";
@@ -1663,11 +1688,23 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         final int policyId = policy;
-        MaterialButton button = choice(body, "Governor  •  " + current, false,
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        body.addView(row,new LinearLayout.LayoutParams(-1,-2));
+        MaterialButton button = choice(row, "Governor  •  " + current, false,
                 () -> selectGovernor(currentSnapshot(), policyId, current, choices));
         bindPending(button,d.path+"/scaling_governor");
+        View frame=row.getChildAt(0);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1f);
+        params.topMargin=dp(5);frame.setLayoutParams(params);
         button.setEnabled(state.connected && !state.busy && policyId >= 0 &&
                 choices.contains(current) && choices.size() > 1);
+        if(!SchedulingPresentation.activeGovernorCards(data,d.path,current).isEmpty()){
+            MaterialButton gear=compactIcon(row,R.drawable.ic_settings,"Open "+current+" settings for policy "+policyId,
+                    ()->openGovernorSettings(d.path,current));
+            gear.setTag(new GovernorGear(d.path+"/scaling_governor",current));
+            gear.setEnabled(state.connected&&!state.busy);
+        }
     }
 
     private void selectGovernor(HardwareSnapshot snapshot, int policy, String current, List<String> choices) {
@@ -2117,7 +2154,7 @@ public final class MainActivity extends AppCompatActivity {
         for (HardwareSnapshot.Device d : cards) {
             int category=CpusetTransaction.supported(d.path)?1:
                     UclampTransaction.supported(d.path)?2:
-                    (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?-1:3;
+                    SchedulingPresentation.governorSettingsPath(d.path)?-1:3;
             if (category!=cpuPage) continue;
             found=true;
             String title;
@@ -3391,10 +3428,6 @@ public final class MainActivity extends AppCompatActivity {
                 if(enabled) startAutomaticProfiles();
                 else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}
             });
-            ProfilePriority priority=AutoProfileSettings.priority(this,saved);
-            choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
-                holder[0].dismiss();showPrioritySettings();
-            });
             LinearLayout toastRow=new LinearLayout(this);
             toastRow.setGravity(Gravity.CENTER_VERTICAL);
             toastRow.addView(label("Profile applied toast",15,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
@@ -3413,6 +3446,10 @@ public final class MainActivity extends AppCompatActivity {
                     toastToggle.setEnabled(false);
                     Toast.makeText(this,"Could not save toast preference. Reopen App profiles.",Toast.LENGTH_LONG).show();
                 }
+            });
+            ProfilePriority priority=AutoProfileSettings.priority(this,saved);
+            choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
+                holder[0].dismiss();showPrioritySettings();
             });
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
@@ -3806,6 +3843,7 @@ public final class MainActivity extends AppCompatActivity {
         if(selected==CPU && renderedPage!=pageKey())openPage();
     }
     private void endProfileEditor(){
+        governorPolicyPath=null;governorName=null;
         editingProfile=null;profileDraft=null;cachedTabs.clear();previousCards=java.util.Collections.emptyMap();
         cardBindings.clear();renderedPage=-1;render();
     }

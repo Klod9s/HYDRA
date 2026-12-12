@@ -158,7 +158,8 @@ public final class ManualGovernorDiscovery {
     private static boolean allowed(String group,String path,Mode mode){
         if("CPU".equals(group))return path.matches(ROOT+"policy(0|[1-9][0-9]{0,5})");
         if(!"SCHED".equals(group) || mode==Mode.CPU)return false;
-        return path.matches(ROOT+"policy(0|[1-9][0-9]{0,5})/(walt|schedutil)")
+        return path.matches(ROOT+"policy(0|[1-9][0-9]{0,5})/(walt|schedutil|conservative)")
+                || (ROOT+"conservative").equals(path)
                 || (ROOT+"schedutil").equals(path)
                 || (mode==Mode.SWITCH && (ROOT+"walt").equals(path));
     }

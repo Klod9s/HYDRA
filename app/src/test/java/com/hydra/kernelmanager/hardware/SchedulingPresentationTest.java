@@ -107,4 +107,29 @@ public class SchedulingPresentationTest {
         assertEquals(GOV_ROOT+"schedutil",SchedulingPresentation.sharedGovernorCards(snapshot).get(0).path);
     }
 
+    @Test public void gearUsesOnlyActiveGovernorWithDiscoveredSettings(){
+        String policy=GOV_ROOT+"policy7";
+        for(String active:new String[]{"walt","schedutil","conservative","performance","powersave"}){
+            HardwareSnapshot snapshot=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.GOVERNOR,
+                    HardwareSnapshot.parse("CPU\t"+policy+"\tscaling_governor\t"+active+"\n",
+                            govRow(7,"walt"),govRow(7,"schedutil"),
+                            "SCHED\t"+GOV_ROOT+"conservative\tup_threshold\t80\n",
+                            "SCHED\t"+GOV_ROOT+"policy0/walt\thispeed_load\t90\n"));
+            java.util.List<HardwareSnapshot.Device> cards=SchedulingPresentation.activeGovernorCards(snapshot,policy,active);
+            boolean supported=SchedulingPresentation.configurableGovernor(active);
+            assertEquals(supported?1:0,cards.size());
+            if(supported)assertEquals("conservative".equals(active)?GOV_ROOT+active:policy+"/"+active,cards.get(0).path);
+            assertTrue(SchedulingPresentation.activeGovernorCards(snapshot,policy,"performance").isEmpty());
+            if(!"walt".equals(active))assertTrue(SchedulingPresentation.activeGovernorCards(snapshot,policy,"walt").isEmpty());
+        }
+    }
+    @Test public void emptyOrUnloadedGovernorDoesNotOfferGear(){
+        String policy=GOV_ROOT+"policy7";
+        HardwareSnapshot raw=HardwareSnapshot.parse("CPU\t"+policy+"\tscaling_governor\tschedutil\n",
+                "SCHED\t"+policy+"/schedutil\tinterface\tschedutil\n");
+        HardwareSnapshot loaded=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.GOVERNOR,raw);
+        assertTrue(SchedulingPresentation.activeGovernorCards(loaded,policy,"schedutil").isEmpty());
+        HardwareSnapshot cpuOnly=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,raw);
+        assertTrue(SchedulingPresentation.activeGovernorCards(cpuOnly,policy,"schedutil").isEmpty());
+    }
 }

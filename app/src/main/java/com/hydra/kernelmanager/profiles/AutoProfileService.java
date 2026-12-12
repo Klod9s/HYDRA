@@ -39,7 +39,10 @@ public final class AutoProfileService extends Service {
     private SharedPreferences profiles,assignments,delaySettings;
     private android.widget.Toast appliedToast;
     private void cancelAppliedToast(){
-        if(appliedToast!=null){appliedToast.cancel();appliedToast=null;}
+        if(appliedToast!=null){
+            try{appliedToast.cancel();}catch(RuntimeException ignored){}
+            appliedToast=null;
+        }
     }
     private final Runnable reloadDelay=()->sendDelay();
     private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{

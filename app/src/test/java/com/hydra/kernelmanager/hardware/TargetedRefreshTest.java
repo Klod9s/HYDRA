@@ -139,4 +139,13 @@ public class TargetedRefreshTest {
         }
     }
 
+    @Test public void experimentalQueueNodesAreDiscoveredAndRefreshed(){
+        String full=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.STORAGE)[0];
+        String narrow=DiscoveryCommands.refreshBatches("IO","/sys/block/sda/queue")[0];
+        for(String command:new String[]{full,narrow}){
+            assertTrue(command.contains("nr_requests nomerges"));
+            assertTrue(command.contains("scheduler read_ahead_kb nr_requests nomerges;"));
+        }
+    }
+
 }

@@ -1040,6 +1040,8 @@ public final class MainActivity extends AppCompatActivity {
             case "dirty_background_ratio": name="Dirty background ratio"; break;
             case "scheduler": name="I/O scheduler"; break;
             case "read_ahead_kb": name="Read-ahead"; break;
+            case "nr_requests": name="Request queue depth"; break;
+            case "nomerges": name="Request merging"; break;
             default: name=node;
         }
         return group+" / "+name;
@@ -1383,6 +1385,15 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         HardwareSnapshot.Page page=activeDiscoveryPage();
+        if(section==CPU && cpuPage==0 && !data.loaded(HardwareSnapshot.Page.GOVERNOR)
+                && data.loaded(HardwareSnapshot.Page.CPU)){
+            // A missing governor interface must not make basic CPU controls unavailable.
+            LinearLayout actions=panel("Governor settings");
+            if(state.busy)actions.addView(label("Discovering governor controls…",13,R.color.hydra_muted,false));
+            else choice(actions,"Retry governor discovery",false,()->rootController.ensurePage(HardwareSnapshot.Page.GOVERNOR,true));
+            showCpu(data);
+            return;
+        }
         if (page!=null && !data.loaded(page)) {
             LinearLayout actions=panel(state.busy?"Loading…":"Hardware");
             if (state.busy) {
@@ -1393,6 +1404,8 @@ public final class MainActivity extends AppCompatActivity {
                 actions.addView(progress,lp);
             } else {
                 choice(actions,"Retry",false,()->rootController.ensurePage(page,true));
+                if(section==CPU && cpuPage==0)
+                    choice(actions,"Load CPU policies only",false,()->rootController.ensurePage(HardwareSnapshot.Page.CPU,true));
             }
             return;
         }
@@ -1461,7 +1474,8 @@ public final class MainActivity extends AppCompatActivity {
         for (HardwareSnapshot.Device d : devices) {
             String title="CPU / "+(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
                     ? basename(d.path.substring(0,d.path.length()-"/cpufreq".length())) : basename(d.path));
-            List<HardwareSnapshot.Device> governors=SchedulingPresentation.policyGovernorCards(data,d.path);
+            List<HardwareSnapshot.Device> governors=data.loaded(HardwareSnapshot.Page.GOVERNOR)
+                    ?SchedulingPresentation.policyGovernorCards(data,d.path):java.util.Collections.emptyList();
             List<HardwareSnapshot.Device> dependencies=new ArrayList<>();
             dependencies.add(d);dependencies.addAll(governors);
             List<Object> signature=cardSignature(data,dependencies);
@@ -1476,6 +1490,7 @@ public final class MainActivity extends AppCompatActivity {
             } else addCpuControls(body, d, data, governors);
             details(body, java.util.Collections.singletonList(d));
         }
+        if(!data.loaded(HardwareSnapshot.Page.GOVERNOR))return;
         for(HardwareSnapshot.Device shared:SchedulingPresentation.sharedGovernorCards(data)){
             String title="Governor / Shared schedutil";
             List<Object> signature=cardSignature(data,java.util.Collections.singletonList(shared));
@@ -1488,7 +1503,7 @@ public final class MainActivity extends AppCompatActivity {
     private void addPolicyGovernorSettings(LinearLayout body,HardwareSnapshot data,HardwareSnapshot.Device policy,
             List<HardwareSnapshot.Device> governors){
         if(governors.isEmpty()){
-            if("schedutil".equals(policy.value("scaling_governor")) && !SchedulingPresentation.sharedGovernorCards(data).isEmpty())
+            if(data.loaded(HardwareSnapshot.Page.GOVERNOR) && "schedutil".equals(policy.value("scaling_governor")) && !SchedulingPresentation.sharedGovernorCards(data).isEmpty())
                 body.addView(label("Shared governor settings are below the CPU policies.",13,R.color.hydra_muted,false));
             return;
         }
@@ -2515,6 +2530,10 @@ public final class MainActivity extends AppCompatActivity {
                 else {
                     addStorageControl(body, data, d, "I/O scheduler", SystemTuningTransaction.Setting.SCHEDULER, "");
                     addStorageControl(body, data, d, "Read-ahead", SystemTuningTransaction.Setting.READ_AHEAD, " KiB");
+                    if(editingProfile==null){
+                        addExperimentalQueueControl(body,data,d,"Request queue depth",SystemTuningTransaction.Setting.NR_REQUESTS);
+                        addExperimentalQueueControl(body,data,d,"Request merging",SystemTuningTransaction.Setting.NOMERGES);
+                    }
                     addSystemRestoreControls(body, data, d, true);
                 }
             }
@@ -2608,8 +2627,8 @@ public final class MainActivity extends AppCompatActivity {
             HardwareSnapshot.Device device, boolean storage) {
         RootController.State state = rootController.state().getValue();
         for (SystemTuningTransaction.Setting setting : SystemTuningTransaction.Setting.values()) {
-            boolean isStorage = setting == SystemTuningTransaction.Setting.SCHEDULER
-                    || setting == SystemTuningTransaction.Setting.READ_AHEAD;
+            boolean isStorage = setting.storage();
+            if(editingProfile!=null && setting.experimentalQueue())continue;
             if (isStorage != storage) continue;
             CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
             if (entry == null) continue;
@@ -2619,6 +2638,8 @@ public final class MainActivity extends AppCompatActivity {
                 case DIRTY_RATIO: name = "Dirty ratio"; break;
                 case DIRTY_BACKGROUND_RATIO: name = "Dirty background ratio"; break;
                 case SCHEDULER: name = "I/O scheduler"; break;
+                case NR_REQUESTS: name = "Request queue depth"; break;
+                case NOMERGES: name = "Request merging"; break;
                 default: name = "Read-ahead"; break;
             }
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
@@ -2636,6 +2657,63 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private static String queueSettingDisplay(SystemTuningTransaction.Setting setting,String value){
+        if(setting!=SystemTuningTransaction.Setting.NOMERGES)return value;
+        switch(value){
+            case "0": return "All merges (0)";
+            case "1": return "Simple merges only (1)";
+            case "2": return "No merges (2)";
+            default: return value;
+        }
+    }
+    private boolean experimentalQueueReady(HardwareSnapshot snapshot){
+        if(snapshot==null || currentSnapshot()!=snapshot || editingProfile!=null || pendingAutomaticStart
+                || AutoProfileService.isActive() || rootController.automaticMode() || !rootController.stagedItems().isEmpty()){
+            Toast.makeText(this,"Stop automatic profiles, finish pending edits and refresh Storage.",Toast.LENGTH_LONG).show();
+            return false;
+        }
+        return true;
+    }
+    private void addExperimentalQueueControl(LinearLayout body,HardwareSnapshot snapshot,HardwareSnapshot.Device device,
+            String name,SystemTuningTransaction.Setting setting){
+        if(!device.fields.containsKey(setting.node))return;
+        String current=device.value(setting.node);
+        List<String> choices=SystemTuningTransaction.storageChoices(device,setting);
+        if(choices.size()<2){
+            metric(body,name,queueSettingDisplay(setting,current)+" (read-only)");
+            return;
+        }
+        MaterialButton edit=choice(body,name+"  •  "+queueSettingDisplay(setting,current),false,
+                ()->selectExperimentalQueue(currentSnapshot(),device.path,name,setting,current,choices));
+        splitControl(edit,name,queueSettingDisplay(setting,current));
+        edit.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
+    }
+    private void selectExperimentalQueue(HardwareSnapshot snapshot,String path,String name,
+            SystemTuningTransaction.Setting setting,String current,List<String> choices){
+        if(!experimentalQueueReady(snapshot))return;
+        int initial=choices.indexOf(current);
+        if(initial<0)return;
+        String[] options=new String[choices.size()];
+        for(int i=0;i<options.length;i++)options[i]=queueSettingDisplay(setting,choices.get(i));
+        int[] index={initial};
+        androidx.appcompat.app.AlertDialog picker=new MaterialAlertDialogBuilder(this)
+                .setTitle(name).setSingleChoiceItems(options,initial,(d,which)->{
+                    index[0]=which;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(which!=initial);
+                }).setNegativeButton("Cancel",null).setPositiveButton("Review",(d,w)->{
+                    if(!experimentalQueueReady(snapshot))return;
+                    String requested=choices.get(index[0]);
+                    new MaterialAlertDialogBuilder(this).setTitle("Experimental storage write")
+                            .setMessage(path+"\n"+name+": "+queueSettingDisplay(setting,current)+" → "+queueSettingDisplay(setting,requested)
+                                    +"\n\nManual only. This can affect I/O latency and throughput. HYDRA verifies the current scheduler, access and effective read-back. No automatic retry or rollback.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Apply now",(confirm,which)->{
+                                if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,path,setting,current,requested))
+                                    Toast.makeText(this,"State changed. Refresh Storage and try again.",Toast.LENGTH_LONG).show();
+                            }).show();
+                }).create();
+        picker.show();styleValuePicker(picker,initial);
+        picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+    }
     private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
             String name, SystemTuningTransaction.Setting setting, String suffix) {
         RootController.State state = rootController.state().getValue();

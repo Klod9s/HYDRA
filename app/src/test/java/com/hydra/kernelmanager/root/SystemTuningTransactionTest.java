@@ -227,4 +227,42 @@ public class SystemTuningTransactionTest {
         assertTrue(SystemTuningTransaction.canEdit(s.storage.get(0),SCHEDULER));
         assertFalse(SystemTuningTransaction.canEdit(s.storage.get(1),READ_AHEAD));
     }
+    @Test public void experimentalQueueControlsValidateAndRestoreExactValues(){
+        Fake f=new Fake();
+        f.nodes.put(QUEUE+"/nr_requests","96");f.nodes.put(QUEUE+"/nomerges","0");
+        assertEquals(REJECTED,f.run(QUEUE,NR_REQUESTS,"96","4097",false).status);
+        assertEquals(REJECTED,f.run(QUEUE,NOMERGES,"0","3",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,NR_REQUESTS,"96","128",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,NR_REQUESTS,"128","96",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,NOMERGES,"0","1",false).status);
+        assertEquals(APPLIED,f.run(QUEUE,NOMERGES,"1","0",false).status);
+        assertEquals(4,f.writes);
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(QUEUE+"/nr_requests","128"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(QUEUE+"/nomerges","1"));
+    }
+    @Test public void experimentalQueueRejectsSchedulerDriftAndUnknownResults(){
+        Fake f=new Fake(){
+            @Override public boolean writable(String path){
+                nodes.put(QUEUE+"/scheduler","[none] mq-deadline");
+                return true;
+            }
+        };
+        f.nodes.put(QUEUE+"/nr_requests","128");
+        assertEquals(REJECTED,f.run(QUEUE,NR_REQUESTS,"128","64",false).status);
+        assertEquals(0,f.writes);
+        Fake g=new Fake();g.nodes.put(QUEUE+"/nomerges","0");g.ineffective=true;
+        assertEquals(UNCERTAIN,g.run(QUEUE,NOMERGES,"0","2",false).status);
+        assertEquals(1,g.writes);
+    }
+    @Test public void experimentalQueueRequiresAccessAndPreservesNonpresetOriginal(){
+        HardwareSnapshot.Device d=HardwareSnapshot.parse(
+                "IO\t"+QUEUE+"\tscheduler\t[none] mq-deadline\n"+
+                "IO\t"+QUEUE+"\tnr_requests\t96\n"+
+                "IO\t"+QUEUE+"\tnr_requests_writable\tyes\n"+
+                "IO\t"+QUEUE+"\tnomerges\t0\n"+
+                "IO\t"+QUEUE+"\tnomerges_writable\tno\n").storage.get(0);
+        assertTrue(SystemTuningTransaction.storageChoices(d,NR_REQUESTS).contains("96"));
+        assertTrue(SystemTuningTransaction.storageChoices(d,NOMERGES).isEmpty());
+    }
+
 }

@@ -130,4 +130,21 @@ public class SystemRestoreHistoryTest {
         h.record("/sys/block/mtdblock0/queue",READ_AHEAD,applied("128","256"));
         assertNull(h.get("/sys/block/mtdblock0/queue",READ_AHEAD));
     }
+    @Test public void experimentalQueueHistoryRestoresNonPresetAndInvalidatesOnSchedulerChange(){
+        SystemRestoreHistory h=new SystemRestoreHistory();
+        h.record(A,NR_REQUESTS,applied("96","128"));
+        h.record(A,NOMERGES,applied("0","1"));
+        h.record(B,READ_AHEAD,applied("256","512"));
+        HardwareSnapshot first=HardwareSnapshot.parse("IO\t"+A+"\tscheduler\t[none] bfq\n"+
+                "IO\t"+A+"\tnr_requests\t128\nIO\t"+A+"\tnr_requests_writable\tyes\n"+
+                "IO\t"+A+"\tnomerges\t1\nIO\t"+A+"\tnomerges_writable\tyes\n"+
+                "IO\t"+B+"\tread_ahead_kb\t512\n");
+        h.observe(first);
+        assertTrue(SystemRestoreHistory.eligible(first.storage.get(0),NR_REQUESTS,h.get(A,NR_REQUESTS)));
+        HardwareSnapshot second=first.withLiveFields(java.util.Collections.singletonMap(A+"/scheduler","none [bfq]"));
+        h.observe(second);
+        assertTrue(h.get(A,NR_REQUESTS).uncertain);
+        assertTrue(h.get(A,NOMERGES).uncertain);
+        assertFalse(h.get(B,READ_AHEAD).uncertain);
+    }
 }

@@ -16,7 +16,9 @@ public final class SystemTuningTransaction {
         DIRTY_RATIO("dirty_ratio", false, 1, 100),
         DIRTY_BACKGROUND_RATIO("dirty_background_ratio", false, 1, 100),
         SCHEDULER("scheduler", true, 0, 0),
-        READ_AHEAD("read_ahead_kb", true, 0, 4096);
+        READ_AHEAD("read_ahead_kb", true, 0, 4096),
+        NR_REQUESTS("nr_requests", true, 4, 4096),
+        NOMERGES("nomerges", true, 0, 2);
         public final String node;
         final boolean storage;
         final int min, max;
@@ -24,6 +26,9 @@ public final class SystemTuningTransaction {
             this.node = node; this.storage = storage; this.min = min; this.max = max;
         }
         boolean dirty() { return this == DIRTY_RATIO || this == DIRTY_BACKGROUND_RATIO; }
+        public boolean storage() {return storage;}
+        /** Explicit manual writes only until device compatibility is established. */
+        public boolean experimentalQueue() {return this==NR_REQUESTS||this==NOMERGES;}
     }
     public static final class Scheduler {
         public final String current;
@@ -106,6 +111,7 @@ public final class SystemTuningTransaction {
             return false;
         if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices.size() > 1;
         if (!validValue(setting, d.value(setting.node))) return false;
+        if(setting.experimentalQueue() && scheduler(d.value("scheduler")).current==null)return false;
         if (setting.dirty())
             return ratiosValid(d.value("dirty_ratio"), d.value("dirty_background_ratio"),
                     d.value("dirty_bytes"), d.value("dirty_background_bytes"));
@@ -130,8 +136,10 @@ public final class SystemTuningTransaction {
         if (setting == null || !setting.storage || !canEdit(d, setting)) return Collections.emptyList();
         if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices;
         java.util.TreeSet<Integer> values = new java.util.TreeSet<>();
-        for (int n : new int[]{0, 32, 64, 128, 256, 512, 768, 1024, 1536, 2048, 3072, 4096})
-            values.add(n);
+        int[] presets=setting==Setting.NR_REQUESTS?new int[]{4,8,16,32,64,128,256,512,1024,2048,4096}:
+                setting==Setting.NOMERGES?new int[]{0,1,2}:
+                new int[]{0,32,64,128,256,512,768,1024,1536,2048,3072,4096};
+        for(int n:presets)values.add(n);
         values.add(Integer.parseInt(d.value(setting.node)));
         List<String> result = new ArrayList<>();
         for (int n : values) result.add(Integer.toString(n));
@@ -144,13 +152,15 @@ public final class SystemTuningTransaction {
     }
 
     private static final class Live {
-        String current, ratio, background, bytes, backgroundBytes;
+        String current, ratio, background, bytes, backgroundBytes, queueScheduler;
         Scheduler scheduler;
         Live(Io io, String base, Setting setting) throws IOException {
             String[] values=setting.dirty()
                     ?io.readMany(base+"/"+setting.node,VM+"/"+(setting==Setting.DIRTY_RATIO?"dirty_background_ratio":"dirty_ratio"),
                             VM+"/dirty_bytes",VM+"/dirty_background_bytes")
-                    :new String[]{io.read(base+"/"+setting.node)};
+                    :setting.experimentalQueue()?io.readMany(base+"/"+setting.node,base+"/scheduler"):
+                    new String[]{io.read(base+"/"+setting.node)};
+            if(setting.experimentalQueue())queueScheduler=scheduler(values[1]).current;
             String raw=values[0].trim();
             if (setting == Setting.SCHEDULER) {
                 scheduler = scheduler(raw); current = scheduler.current;
@@ -166,12 +176,14 @@ public final class SystemTuningTransaction {
         boolean permits(Setting s, String expected, String requested) {
             if (!validValue(s,current) || !expected.equals(current) || !validValue(s,requested)) return false;
             if (s == Setting.SCHEDULER) return scheduler.choices.contains(requested);
+            if(s.experimentalQueue() && queueScheduler==null)return false;
             if (s.dirty()) return ratiosValid(ratio, background, bytes, backgroundBytes)
                     && ratiosValid(s == Setting.DIRTY_RATIO ? requested : ratio,
                             s == Setting.DIRTY_BACKGROUND_RATIO ? requested : background, bytes, backgroundBytes);
             return true;
         }
         boolean sameCompanions(Live other, Setting s) {
+            if(s.experimentalQueue())return queueScheduler!=null && queueScheduler.equals(other.queueScheduler);
             if (!s.dirty()) return true;
             return (s == Setting.DIRTY_RATIO ? java.util.Objects.equals(background, other.background)
                     : java.util.Objects.equals(ratio, other.ratio))

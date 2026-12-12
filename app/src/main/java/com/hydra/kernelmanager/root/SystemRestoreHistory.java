@@ -8,6 +8,7 @@ import java.util.Map;
 /** In-memory ownership history, independent for every supported system node. */
 public final class SystemRestoreHistory {
     private final Map<String, Map<SystemTuningTransaction.Setting, CpuRestoreHistory.Entry>> entries = new HashMap<>();
+    private final Map<String,String> queueSchedulers=new HashMap<>();
 
     public synchronized CpuRestoreHistory.Entry get(String base, SystemTuningTransaction.Setting setting) {
         Map<SystemTuningTransaction.Setting, CpuRestoreHistory.Entry> fields = entries.get(base);
@@ -23,6 +24,10 @@ public final class SystemRestoreHistory {
     /** Dirty-ratio writes can interact with both ratio settings and byte-mode state. */
     public synchronized void invalidateAffected(String base, SystemTuningTransaction.Setting setting) {
         invalidate(base, setting);
+        if(setting==SystemTuningTransaction.Setting.SCHEDULER){
+            invalidate(base,SystemTuningTransaction.Setting.NR_REQUESTS);
+            invalidate(base,SystemTuningTransaction.Setting.NOMERGES);
+        }
         if (setting != null && setting.dirty()) {
             invalidate(base, SystemTuningTransaction.Setting.DIRTY_RATIO);
             invalidate(base, SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO);
@@ -54,6 +59,10 @@ public final class SystemRestoreHistory {
             return;
         }
         if (result.original.equals(result.observed)) return;
+        if(setting==SystemTuningTransaction.Setting.SCHEDULER){
+            invalidate(base,SystemTuningTransaction.Setting.NR_REQUESTS);
+            invalidate(base,SystemTuningTransaction.Setting.NOMERGES);
+        }
         CpuRestoreHistory.Entry previous = get(base, setting);
         String original = previous != null && !previous.uncertain && previous.lastApplied.equals(result.original)
                 ? previous.original : result.original;
@@ -61,6 +70,8 @@ public final class SystemRestoreHistory {
             Map<SystemTuningTransaction.Setting, CpuRestoreHistory.Entry> fields = entries.get(base);
             if (fields != null) {
                 fields.remove(setting);
+                if(!fields.containsKey(SystemTuningTransaction.Setting.NR_REQUESTS)
+                        && !fields.containsKey(SystemTuningTransaction.Setting.NOMERGES))queueSchedulers.remove(base);
                 if (fields.isEmpty()) entries.remove(base);
             }
         } else {
@@ -74,6 +85,15 @@ public final class SystemRestoreHistory {
         for (Map.Entry<String, Map<SystemTuningTransaction.Setting, CpuRestoreHistory.Entry>> item : entries.entrySet()) {
             String base = item.getKey();
             HardwareSnapshot.Device device = find(snapshot, base);
+            if(item.getValue().containsKey(SystemTuningTransaction.Setting.NR_REQUESTS)
+                    || item.getValue().containsKey(SystemTuningTransaction.Setting.NOMERGES)){
+                String scheduler=device==null?null:SystemTuningTransaction.scheduler(device.value("scheduler")).current;
+                String previous=queueSchedulers.put(base,scheduler);
+                if(scheduler==null || previous!=null && !previous.equals(scheduler)){
+                    invalidate(base,SystemTuningTransaction.Setting.NR_REQUESTS);
+                    invalidate(base,SystemTuningTransaction.Setting.NOMERGES);
+                }
+            }
             for (SystemTuningTransaction.Setting setting : item.getValue().keySet()) {
                 if (device == null || (setting.dirty() &&
                         (!"0".equals(device.value("dirty_bytes")) ||
@@ -98,7 +118,7 @@ public final class SystemRestoreHistory {
                 || !entry.canRestore(SystemTuningTransaction.currentValue(device, setting))
                 || !SystemTuningTransaction.validValue(setting, entry.original)) return false;
         // A previously observed non-preset read-ahead is still a valid restoration target.
-        if (setting == SystemTuningTransaction.Setting.READ_AHEAD) return true;
+        if (setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS) return true;
         return (setting.storage ? SystemTuningTransaction.storageChoices(device, setting)
                 : SystemTuningTransaction.memoryChoices(device, setting)).contains(entry.original);
     }

@@ -1567,11 +1567,12 @@ public final class RootController extends ViewModel {
                 || !SystemTuningTransaction.validValue(setting, expected)
                 || !SystemTuningTransaction.validValue(setting, requested)
                 || expected.equals(requested)) return false;
+        if(setting.experimentalQueue() && (automaticMode || manualProfileBatch || !stagedItems().isEmpty()))return false;
         boolean eligible = false;
         for (HardwareSnapshot.Device d : current.snapshot.storage) {
             if (queue.equals(d.path) && expected.equals(SystemTuningTransaction.currentValue(d, setting))
                     && (SystemTuningTransaction.storageChoices(d, setting).contains(requested)
-                    || (setting == SystemTuningTransaction.Setting.READ_AHEAD
+                    || ((setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS)
                         && SystemTuningTransaction.canEdit(d, setting)))) {
                 eligible = true;
                 break;

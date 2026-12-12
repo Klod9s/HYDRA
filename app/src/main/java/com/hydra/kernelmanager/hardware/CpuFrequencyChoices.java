@@ -45,8 +45,10 @@ public final class CpuFrequencyChoices {
             long max = Long.parseLong(device.value("scaling_max_freq"));
             long current = limit == Limit.MIN ? min : max;
             List<Long> steps = HardwarePresentation.availableCpuSteps(device);
-            if (hwMin <= 0 || hwMax < hwMin || min <= 0 || max < min ||
-                    current < hwMin || current > hwMax || !steps.contains(current))
+            // Effective bounds may be vendor values absent from the step table.
+            // They are observations, not additional selectable targets.
+            if (hwMin <= 0 || hwMax < hwMin || min < hwMin || max < min || max > hwMax ||
+                    (policy<0 && !steps.contains(current)))
                 return unavailable();
             long opposite=plannedOpposite==null?(limit==Limit.MIN?max:min):plannedOpposite;
             if(plannedOpposite!=null && (opposite<hwMin || opposite>hwMax || !steps.contains(opposite))) return unavailable();

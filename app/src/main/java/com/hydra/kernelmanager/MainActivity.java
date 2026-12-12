@@ -1631,7 +1631,9 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton button = choice(body, name + "  •  " + current, false,
                 () -> selectFrequency(currentSnapshot(), choices, limit, name));
         bindPending(button,GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"));
-        button.setEnabled(state.connected && !state.busy && (editingProfile!=null?!choices.values.isEmpty():choices.values.size()>1));
+        boolean alternative=choices.values.stream().anyMatch(v->v!=choices.current);
+        button.setEnabled(state.connected && !state.busy && !rootController.automaticMode()
+                && (editingProfile!=null?!choices.values.isEmpty():alternative));
     }
 
     private void selectFrequency(HardwareSnapshot snapshot, CpuFrequencyChoices choices,
@@ -1640,7 +1642,9 @@ public final class MainActivity extends AppCompatActivity {
         for (int i = 0; i < options.length; i++)
             options[i] = HardwarePresentation.frequency(Long.toString(choices.values.get(i)), 1000);
         int currentIndex = choices.values.indexOf(choices.current);
-        if (currentIndex < 0 && editingProfile==null) return;
+        if(options.length==0)return;
+        if(currentIndex<0 && editingProfile==null)
+            Toast.makeText(this,"Current limit is not a listed step. It may not be restorable after changing it.",Toast.LENGTH_LONG).show();
         final int initial=pendingIndex(GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"),choices.values,currentIndex);
         final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)

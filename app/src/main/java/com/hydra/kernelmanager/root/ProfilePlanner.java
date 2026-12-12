@@ -285,6 +285,35 @@ public final class ProfilePlanner {
         return keys;
     }
 
+    /** Refuse to take automatic ownership of a CPU bound that Normal cannot
+     * explicitly write back. Check the saved pair, not a temporary live target. */
+    public static String unrestorableCpuBaseline(HardwareSnapshot snapshot,TuningProfile normal){
+        // Identify the actual unsupported saved endpoint before a paired
+        // validation could attribute the error to its otherwise valid companion.
+        for(Map.Entry<String,String> entry:normal.values.entrySet()){
+            String key=entry.getKey();
+            if(!cpuLimitKey(key))continue;
+            HardwareSnapshot.Device d=find(snapshot.cpu,key.substring(0,key.lastIndexOf('/')));
+            long value=number(entry.getValue());
+            if(d==null || value<=0 || value<number(d.value("cpuinfo_min_freq"))
+                    || value>number(d.value("cpuinfo_max_freq"))
+                    || !HardwarePresentation.availableCpuSteps(d).contains(value))return key;
+        }
+        for(Map.Entry<String,String> entry:normal.values.entrySet()){
+            String key=entry.getKey();
+            if(!cpuLimitKey(key))continue;
+            String path=key.substring(0,key.lastIndexOf('/'));
+            HardwareSnapshot.Device d=find(snapshot.cpu,path);
+            CpuLimitTransaction.Limit limit=key.endsWith("/scaling_min_freq")
+                    ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX;
+            String other=normal.values.get(cpuOpposite(key));
+            Long planned=other==null?null:number(other);
+            CpuFrequencyChoices choices=CpuFrequencyChoices.from(d,limit,planned);
+            if(!choices.values.contains(number(entry.getValue())))return key;
+        }
+        return null;
+    }
+
     /** Session-only schedutil identity. No cached topology is trusted across transitions. */
     public static boolean sameAutomaticScope(HardwareSnapshot baseline,HardwareSnapshot current,TuningProfile profile){
         if(profile==null)return false;

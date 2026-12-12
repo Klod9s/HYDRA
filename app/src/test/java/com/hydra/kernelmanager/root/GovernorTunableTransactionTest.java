@@ -167,10 +167,12 @@ public class GovernorTunableTransactionTest {
         assertEquals(APPLIED,f.run(ADAPTIVE_HIGH_FREQ,"1785600","0").status);
         assertEquals(1,f.writes);
     }
-    @Test public void alreadyRequestedAndSecondReadDriftAreRetryableWithoutWrite(){
+    @Test public void alreadyRequestedIsUnchangedAndOtherSecondReadDriftIsRetryable(){
         Fake f=new Fake();
         f.nodes.put(PATH+"/hispeed_load","95");
-        assertTrue(f.run(HISPEED_LOAD,"90","95").retryableWaltConflict);
+        SystemTuningTransaction.Result matched=f.run(HISPEED_LOAD,"90","95");
+        assertEquals(UNCHANGED,matched.status);
+        assertFalse(matched.retryableWaltConflict);
         Fake second=new Fake(){
             @Override public boolean writable(String node){
                 nodes.put(PATH+"/hispeed_load","85");return true;
@@ -223,14 +225,15 @@ public class GovernorTunableTransactionTest {
     }
     @Test public void manualAdaptiveConflictCanVerifyAlreadySatisfiedWithoutWriting(){
         Fake f=new Fake();f.nodes.put(PATH+"/adaptive_level_1","0");
-        SystemTuningTransaction.Result rejected=f.run(ADAPTIVE_LEVEL_1,"748800","0");
-        assertTrue(rejected.retryableWaltConflict);
+        SystemTuningTransaction.Result matched=f.run(ADAPTIVE_LEVEL_1,"748800","0");
+        assertEquals(UNCHANGED,matched.status);
+        assertFalse(matched.retryableWaltConflict);
         HardwareSnapshot fresh=HardwareSnapshot.parse("CPU\t"+POLICY+"\tscaling_governor\twalt\n"+
                 "CPU\t"+POLICY+"\tcpuinfo_min_freq\t364800\nCPU\t"+POLICY+"\tcpuinfo_max_freq\t2016000\n"+
                 "CPU\t"+POLICY+"\tscaling_available_frequencies\t364800 748800 2016000\n"+
                 "SCHED\t"+PATH+"\tadaptive_level_1\t0\nSCHED\t"+PATH+"\tadaptive_level_1_writable\tyes\n");
         String key=PATH+"/adaptive_level_1";
-        assertTrue(RootController.recoverableWaltStale(fresh,PATH,ADAPTIVE_LEVEL_1,"748800","0",rejected));
+        assertFalse(RootController.recoverableWaltStale(fresh,PATH,ADAPTIVE_LEVEL_1,"748800","0",matched));
         assertTrue(RootController.manualWaltTargetAllowed(fresh,key,"0"));
         assertFalse(RootController.manualWaltTargetAllowed(adaptiveSnapshot("0","schedutil","yes"),key,"0"));
         assertFalse(RootController.manualWaltTargetAllowed(fresh,key,"3000000"));

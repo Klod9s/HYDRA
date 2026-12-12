@@ -191,4 +191,16 @@ public class ProfilePlannerTest {
         assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(incomplete,same).blocked);
         assertNull(ProfilePlanner.launchExpected(incomplete,same,true));
     }
+    @Test public void automaticAndManualPlannerAcceptListedTargetFromUnlistedLiveLimit(){
+        HardwareSnapshot s=cpu(633600,3168000);
+        TuningProfile p=pair(633600,2054400,false);
+        assertTrue(ProfilePlanner.reviewAutomatic(s,p).blocked.isEmpty());
+        assertEquals(1,ProfilePlanner.review(s,p).changes.size());
+        assertNotNull(ProfilePlanner.launchExpected(s,p,true));
+        assertEquals(CPU+"/scaling_max_freq",ProfilePlanner.unrestorableCpuBaseline(s,pair(633600,3168000,false)));
+        assertNull(ProfilePlanner.unrestorableCpuBaseline(s,p));
+        assertNull(ProfilePlanner.unrestorableCpuBaseline(cpu(2054400,2956800),pair(480000,633600,false)));
+        assertFalse(ProfilePlanner.capture(s).containsKey(CPU+"/scaling_max_freq"));
+    }
+
 }

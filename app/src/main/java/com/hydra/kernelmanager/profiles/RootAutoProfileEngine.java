@@ -267,6 +267,10 @@ final class RootAutoProfileEngine {
                         baseline.putAll(recoveryBaseline.values);
                     }else for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
                     awaitingPlan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
+                    String unrestorable=ProfilePlanner.unrestorableCpuBaseline(snapshot,awaitingPlan.fallback);
+                    if(unrestorable!=null)
+                        throw new IllegalArgumentException("Normal CPU limit is not a restorable listed step: "+unrestorable+
+                                ". Choose a supported limit manually before starting automatic profiles.");
                     if(schedutil && !ProfilePlanner.sameAutomaticScope(snapshot,snapshot,awaitingPlan.fallback))
                         throw new IllegalArgumentException("Schedutil scope unavailable at baseline.");
                     adapterScopeBaseline=schedutil?snapshot:null;
@@ -314,6 +318,12 @@ final class RootAutoProfileEngine {
                 Log.i("HydraRootProfiles","CPU settle budget exhausted; one fresh validated replan");
             }else Log.i("HydraRootProfiles","Pending CPU limits now verified by live preflight");
             if(inheritedPending)clearPendingCpu();
+        }
+        // Recheck the baseline after discovery in case the vendor table changed
+        // during this session. Never begin a new mutation with an invalid restore target.
+        String unrestorable=ProfilePlanner.unrestorableCpuBaseline(snapshot,plan.fallback);
+        if(unrestorable!=null){
+            pause(target,"Normal CPU limit is not restorable: "+unrestorable);return;
         }
         for(Map.Entry<String,String> e:target.values.entrySet()){
             String key=e.getKey();

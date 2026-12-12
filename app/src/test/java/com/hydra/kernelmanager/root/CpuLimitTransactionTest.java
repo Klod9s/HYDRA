@@ -275,4 +275,25 @@ public class CpuLimitTransactionTest {
         assertFalse(CpuLimitTransaction.coherentBounds("480000","3206400",null,"787200","2169600"));
     }
 
+    @Test public void vendorMaximumMayBeReplacedButNotRequested(){
+        Fake manual=new Fake();manual.nodes.put("scaling_max_freq","3168000");
+        assertEquals(APPLIED,manual.max(3168000,2054400,false).status);
+        assertEquals(REJECTED,manual.max(2054400,3168000,false).status);
+        assertEquals(1,manual.writes);
+        Fake auto=new Fake();auto.nodes.put("scaling_max_freq","3168000");
+        assertEquals(APPLIED,CpuLimitTransaction.run(auto,7,MAX,2054400,2169600,false,true).status);
+        assertEquals(1,auto.writes);
+    }
+    @Test public void unlistedOriginalCannotBeUsedForRollback(){
+        Fake io=new Fake();io.nodes.put("scaling_max_freq","3168000");io.clamp=true;
+        assertEquals(UNCERTAIN,io.max(3168000,2169600,false).status);
+        assertEquals(1,io.writes);
+        assertEquals("1920000",io.nodes.get("scaling_max_freq"));
+    }
+    @Test public void observedBoundsMustStillFitHardware(){
+        Fake io=new Fake();io.nodes.put("scaling_max_freq","3300000");
+        assertEquals(REJECTED,io.max(3300000,2054400,false).status);
+        assertEquals(0,io.writes);
+    }
+
 }

@@ -191,8 +191,11 @@ public final class GovernorTunableTransaction {
             if (!expected.equals(first.current) && first.ready(s,first.current,requested)
                     && permits(s,expected,first.steps,first.low,first.high) && io.writable(node)) {
                 Live confirmed=new Live(io,path,s);
-                if(first.stable(confirmed) && confirmed.ready(s,first.current,requested))
+                if(first.stable(confirmed) && confirmed.ready(s,first.current,requested)){
+                    if(requested.equals(confirmed.current))
+                        return result(CpuLimitTransaction.Status.UNCHANGED,"Already at requested value; no write performed.",original,requested,confirmed.current);
                     return staleValue(original,requested,confirmed.current);
+                }
                 return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",
                         original,requested,confirmed.current,!first.stable(confirmed));
             }
@@ -203,8 +206,15 @@ public final class GovernorTunableTransaction {
                 return result(CpuLimitTransaction.Status.UNCHANGED,"Already selected.",original,requested,original);
             Live fresh=new Live(io,path,s);
             if(first.stable(fresh) && !expected.equals(fresh.current)
-                    && fresh.ready(s,fresh.current,requested) && io.writable(node))
+                    && fresh.ready(s,fresh.current,requested) && io.writable(node)){
+                if(requested.equals(fresh.current)){
+                    Live confirmed=new Live(io,path,s);
+                    if(fresh.stable(confirmed) && confirmed.ready(s,requested,requested))
+                        return result(CpuLimitTransaction.Status.UNCHANGED,"Already at requested value; no write performed.",original,requested,confirmed.current);
+                    return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",original,requested,confirmed.current,!fresh.stable(confirmed));
+                }
                 return staleValue(original,requested,fresh.current);
+            }
             if (!first.stable(fresh) || !fresh.ready(s,expected,requested))
                 return result(CpuLimitTransaction.Status.REJECTED,"Governor state changed during validation.",original,requested,fresh.current,!first.stable(fresh));
             if(!stillCurrent.getAsBoolean())return cancelled(original,requested,fresh.current);

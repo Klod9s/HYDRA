@@ -240,7 +240,7 @@ public final class RootController extends ViewModel {
         return identities;
     }
     private volatile boolean manualProfileBatch;
-    private volatile String manualWaltRetryKey,manualWaltVerifiedKey;
+    private volatile String manualWaltRetryKey,manualWaltVerifiedKey,verifiedWaltUnchangedKey;
     private int manualWaltRetries;
     private static final int MAX_MANUAL_WALT_REPLANS=3;
 
@@ -386,7 +386,7 @@ public final class RootController extends ViewModel {
         }
         BatchItem item=batchItems.get(batchIndex);
         manualCpuConstraintKey=null;
-        manualWaltRetryKey=null;manualWaltVerifiedKey=null;
+        manualWaltRetryKey=null;manualWaltVerifiedKey=null;verifiedWaltUnchangedKey=null;
         automaticCpuUnchanged=false;automaticCpuPendingStep=false;
         automaticCpuUnchangedConflict=false;automaticCpuStale=false;
         boolean accepted=false;
@@ -407,7 +407,7 @@ public final class RootController extends ViewModel {
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
         String detail=completed.detail;
         // Each item verifies its live target and refreshes only the affected scope.
-        boolean success=completed.connected && completed.snapshot!=null && (isVerifiedBatchDetail(detail) || (automaticMode && automaticCpuUnchanged && detail.split("\\n",2)[0].contains(": UNCHANGED — ")))
+        boolean success=completed.connected && completed.snapshot!=null && (isVerifiedBatchDetail(detail) || ((automaticMode && automaticCpuUnchanged || item.key.equals(verifiedWaltUnchangedKey)) && detail.split("\\n",2)[0].contains(": UNCHANGED — ")))
                 && item.requested.equals(batchValue(completed.snapshot,item.key))
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
                 && !detail.contains("Another policy changed") && !detail.contains("no longer present")
@@ -777,9 +777,11 @@ public final class RootController extends ViewModel {
             if (field == CpuRestoreHistory.Field.GOVERNOR)
                 return applyCpuGovernor(snapshot, policy, entry.lastApplied, entry.original);
             try {
-                return applyCpuLimit(snapshot, policy, field == CpuRestoreHistory.Field.MIN ?
-                        CpuLimitTransaction.Limit.MIN : CpuLimitTransaction.Limit.MAX,
-                        Long.parseLong(entry.lastApplied), Long.parseLong(entry.original));
+                CpuLimitTransaction.Limit limit=field==CpuRestoreHistory.Field.MIN
+                        ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX;
+                long original=Long.parseLong(entry.original);
+                if(!com.hydra.kernelmanager.hardware.CpuFrequencyChoices.from(d,limit).values.contains(original))return false;
+                return applyCpuLimit(snapshot,policy,limit,Long.parseLong(entry.lastApplied),original);
             } catch (NumberFormatException e) { return false; }
         }
         return false;
@@ -1893,11 +1895,21 @@ public final class RootController extends ViewModel {
                             " live="+result.observed+" requested="+requested+
                             "; fresh profile replan required.";
                 }
-                if(manual && connected && result.status==CpuLimitTransaction.Status.UNCHANGED
-                        && expected.equals(requested) && requested.equals(result.observed)
-                        && coherentWaltValue(next,path,setting,requested)){
-                    manualWaltVerifiedKey=path+"/"+setting.node;
-                    detail+="\nManual profile target already satisfied; verified without writing.";
+                if(connected && result.status==CpuLimitTransaction.Status.UNCHANGED
+                        && requested.equals(result.observed) && coherentWaltValue(next,path,setting,requested)){
+                    verifiedWaltUnchangedKey=path+"/"+setting.node;
+                    if(manual)manualWaltVerifiedKey=verifiedWaltUnchangedKey;
+                    detail+="\nWALT target already satisfied; verified without writing.";
+                }else if((automatic||manual) && connected && result.status==CpuLimitTransaction.Status.UNCHANGED
+                        && requested.equals(result.observed) && next!=null){
+                    String live=batchValue(next,path+"/"+setting.node);
+                    HardwareSnapshot.Device refreshedDevice=CpusetTransaction.find(next,path);
+                    if(!requested.equals(live) && coherentWaltValue(next,path,setting,live)
+                            && GovernorTunableTransaction.canRestore(next,refreshedDevice,setting,requested)){
+                        if(automatic)automaticWaltConflict=true;
+                        else manualWaltRetryKey=path+"/"+setting.node;
+                        detail+="\nWALT value changed after no-write verification; fresh replan required.";
+                    }
                 }
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
                     boolean coherentPeers=true, changedPeer=false;

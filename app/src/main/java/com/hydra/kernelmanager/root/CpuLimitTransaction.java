@@ -72,10 +72,12 @@ public final class CpuLimitTransaction {
             Set<Long> steps=steps(initial[2]);
             long min=positive(initial[3]), max=positive(initial[4]);
             original = limit == Limit.MIN ? min : max;
-            if (hardwareMin > hardwareMax || min > max ||
+            // Modern policies can report an effective bound absent from the
+            // selectable OPP table. Never authorize such a value as a target.
+            boolean originalListed=steps.contains(original);
+            if (hardwareMin > hardwareMax || min < hardwareMin || min > max || max > hardwareMax ||
                     requested < hardwareMin || requested > hardwareMax ||
-                    original < hardwareMin || original > hardwareMax ||
-                    !steps.contains(requested) || !steps.contains(original))
+                    !steps.contains(requested) || (!originalListed && !path.startsWith("/sys/devices/system/cpu/cpufreq/policy")))
                 return result(Status.REJECTED, "Unsupported frequency step or invalid live bounds. Rescan.", original, requested, original);
             if ((limit == Limit.MIN && requested > max) || (limit == Limit.MAX && requested < min)) {
                 // The target is supported, but the effective companion bound can
@@ -138,9 +140,14 @@ public final class CpuLimitTransaction {
             if (!written)
                 return result(Status.UNCERTAIN, "Shell rejected the write, but the value changed. No blind rollback.", original, requested, actual);
 
-            // Restore only if both values still match our last observations.
-            String[] rollbackCheck=io.readMany(target,other);
-            if (positive(rollbackCheck[0]) != actual || positive(rollbackCheck[1]) != otherOriginal)
+            // An observed vendor limit is not proof of a writable step.
+            if(!originalListed)
+                return result(Status.UNCERTAIN,"Original limit is not a listed step; no automatic rollback. Rescan.",original,requested,actual);
+            // Restore only if both values still match and the original is still listed.
+            String[] rollbackCheck=io.readMany(target,other,base+"cpuinfo_min_freq",base+"cpuinfo_max_freq",base+"scaling_available_frequencies");
+            if (positive(rollbackCheck[0]) != actual || positive(rollbackCheck[1]) != otherOriginal
+                    || positive(rollbackCheck[2])!=hardwareMin || positive(rollbackCheck[3])!=hardwareMax
+                    || !steps(rollbackCheck[4]).contains(original))
                 return result(Status.UNCERTAIN, "Concurrent change detected. Rescan.", original, requested, actual);
             boolean restored = io.write(target, original);
             String[] restoredValues=io.readMany(target,other);

@@ -30,13 +30,13 @@ public class CpuFrequencyChoicesTest {
         assertFalse(max.values.contains(3206400L));
     }
 
-    @Test public void rejectsUnsupportedPathsAndMissingOrUnlistedCurrent() {
+    @Test public void rejectsUnsupportedPathsAndMissingTable() {
         assertTrue(CpuFrequencyChoices.from(policy("/sys/other/policy7",
                 "480000 633600 2054400", "633600", "2054400"), Limit.MAX).values.isEmpty());
         assertTrue(CpuFrequencyChoices.from(policy("/sys/devices/system/cpu/cpufreq/policy7",
                 "", "633600", "2054400"), Limit.MAX).values.isEmpty());
         assertTrue(CpuFrequencyChoices.from(policy("/sys/devices/system/cpu/cpufreq/policy7",
-                "480000 633600 2956800", "633600", "2054400"), Limit.MAX).values.isEmpty());
+                "480000 633600 2956800", "633600", "3300000"), Limit.MAX).values.isEmpty());
     }
 
     @Test public void ignoresOutOfHardwareRangeAndMalformedSteps() {
@@ -46,4 +46,15 @@ public class CpuFrequencyChoicesTest {
         assertEquals(Arrays.asList(633600L, 2054400L, 2956800L),
                 CpuFrequencyChoices.from(d, Limit.MAX).values);
     }
+    @Test public void unlistedEffectiveMaximumIsObservationNotChoice(){
+        HardwareSnapshot.Device d=policy("/sys/devices/system/cpu/cpufreq/policy7",
+                "480000 633600 2054400 2956800","633600","3168000");
+        CpuFrequencyChoices max=CpuFrequencyChoices.from(d,Limit.MAX);
+        assertEquals(3168000L,max.current);
+        assertTrue(max.values.contains(2054400L));
+        assertFalse(max.values.contains(3168000L));
+        assertTrue(CpuFrequencyChoices.from(d,Limit.MIN).values.contains(2054400L));
+        assertFalse(CpuFrequencyChoices.from(d,Limit.MIN,3168000L).values.contains(2054400L));
+    }
+
 }

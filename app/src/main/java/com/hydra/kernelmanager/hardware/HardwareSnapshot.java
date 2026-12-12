@@ -113,7 +113,8 @@ public final class HardwareSnapshot {
             case CPUSET: return cpuset(path);
             case UCLAMP: return uclamp(path);
             case GOVERNOR: return governor(path);
-            case ADVANCED: return (!cpuset(path) && !uclamp(path) && !governor(path))
+            case ADVANCED: return (!cpuset(path) && !uclamp(path) && !governor(path)
+                    && !path.equals("/sys/devices/system/cpu/hydra_core_control"))
                     || path.equals("/sys/devices/system/cpu") || path.equals("/dev/cpuset") || path.equals("/dev/cpuctl");
             case MEMORY: return !zram(path);
             case ZRAM: return zram(path) || path.equals("/proc/meminfo");

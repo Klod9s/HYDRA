@@ -40,6 +40,11 @@ public final class SchedulingRestoreHistory {
         }
     }
     private final Map<String,Map<Field,CpuRestoreHistory.Entry>> entries=new HashMap<>();
+    public synchronized void invalidateTopology(){
+        for(Map.Entry<String,Map<Field,CpuRestoreHistory.Entry>> group:entries.entrySet())
+            for(Field field:group.getValue().keySet())
+                if(field==Field.CPUSET||field.walt!=null)invalidate(group.getKey(),field);
+    }
     public static boolean supported(String path,Field f) {
         return f!=null && (f==Field.CPUSET ? CpusetTransaction.supported(path)
                 : f.clamp!=null ? UclampTransaction.supported(path) : GovernorTunableTransaction.supported(path));

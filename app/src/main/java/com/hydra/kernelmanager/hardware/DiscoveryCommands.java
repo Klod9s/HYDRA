@@ -148,6 +148,16 @@ public final class DiscoveryCommands {
                 "[ \"$count\" -lt 12 ] || break; fi; done; fi; :";
     }
 
+    /** Separate manual discovery, not part of foreground profile sampling. */
+    public static final String CORE_CONTROL = HELPERS +
+            "base=/sys/devices/system/cpu; info=\"$base/hydra_core_control\"; " +
+            "for k in possible present online; do v=$(/system/bin/cat \"$base/$k\" 2>/dev/null) || continue; " +
+            "[ -n \"$v\" ] && emit SCHED \"$info\" \"$k\" \"$v\"; done; " +
+            "count=0; for p in \"$base\"/cpu[0-9]*/online; do [ -f \"$p\" ] || continue; " +
+            "d=${p%/online}; k=${d##*/}; v=$(/system/bin/cat \"$p\" 2>/dev/null) || continue; " +
+            "[ \"$v\" = 0 ] || [ \"$v\" = 1 ] || continue; emit SCHED \"$info\" \"$k\" \"$v\"; " +
+            "if [ -w \"$p\" ]; then v=yes; else v=no; fi; emit SCHED \"$info\" \"${k}_writable\" \"$v\"; " +
+            "count=$((count+1)); [ \"$count\" -lt 128 ] || break; done; :";
     private static final String SCHED_GLOBAL = SCHED_HELPERS +
             "sched_fields /sys/devices/system/cpu possible present online offline; " +
             "sched_fields /proc/sys/kernel sched_util_clamp_min sched_util_clamp_max " +
@@ -303,7 +313,7 @@ public final class DiscoveryCommands {
 
     /** Bounded, read-only batches; no PID walks, cgroup moves or arbitrary user paths. */
     public static String[] schedulingBatches() {
-        return new String[] { SCHED_GLOBAL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
+        return new String[] { SCHED_GLOBAL+"; "+CORE_CONTROL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
                 groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
                 groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
                 SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };

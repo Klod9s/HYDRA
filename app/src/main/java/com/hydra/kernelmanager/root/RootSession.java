@@ -202,6 +202,115 @@ public final class RootSession implements AutoCloseable {
         }
     }
 
+    private HardwareSnapshot readCoreInfo() throws Failure,IOException {
+        Reply reply=execute(DiscoveryCommands.CORE_CONTROL,5000);
+        if(reply.code!=0)throw new IOException("Core discovery failed");
+        HardwareSnapshot result=HardwareSnapshot.parse(reply.output);
+        if(CpuHotplugTransaction.inspect(result)==null)throw new IOException("Inconsistent CPU topology");
+        return result;
+    }
+    // Validate the entire visible Android v1 Cpuset hierarchy, not only the
+    // editable groups. Unknown layouts and enabled v2 cpusets fail closed.
+    private boolean safeOffline(CpuHotplugTransaction.Topology topology,int cpu) throws Failure {
+        // Filter the potentially large mount table before returning it through the bounded shell.
+        Reply mount=execute("(test -r /proc/self/mountinfo || exit 1; "+
+                "while IFS= read -r line; do case \"$line\" in *' - cgroup '*|*' - cgroup2 '*) "+
+                "printf '%s\\n' \"$line\";; esac; done < /proc/self/mountinfo)",commandMs);
+        int flags=mount.code==0?CpuHotplugTransaction.cpusetMounts(mount.output):-1;
+        if(flags<0)return false;
+        String v2=(flags&2)!=0
+                ? "test -r /sys/fs/cgroup/cgroup.subtree_control || exit 1; "+
+                  "v=$(/system/bin/cat /sys/fs/cgroup/cgroup.subtree_control) || exit 1; "+
+                  "case \" $v \" in *' cpuset '*) exit 1;; esac; "
+                : "";
+        String command="("+v2+
+                "dirs=$(/system/bin/find /dev/cpuset -xdev -type d 2>/dev/null) || exit 1; "+
+                "printf '%s\\n' \"$dirs\" | (count=0; while IFS= read -r d; do "+
+                "[ -n \"$d\" ] || exit 1; count=$((count+1)); [ \"$count\" -le 512 ] || exit 1; "+
+                "if [ -f \"$d/cpus\" ]; then p=\"$d/cpus\"; elif [ -f \"$d/cpuset.cpus\" ]; then p=\"$d/cpuset.cpus\"; else exit 1; fi; "+
+                "printf 'G\\n'; v=$(/system/bin/cat \"$p\") || exit 1; "+
+                "if [ -n \"$v\" ]; then printf 'M\\t%s\\n' \"$v\"; else "+
+                "tasks=$(/system/bin/cat \"$d/tasks\") || exit 1; [ -z \"$tasks\" ] || exit 1; fi; "+
+                "for f in effective_cpus cpuset.effective_cpus cpuset.cpus.effective; do "+
+                "[ -f \"$d/$f\" ] || continue; v=$(/system/bin/cat \"$d/$f\") || exit 1; "+
+                "if [ -n \"$v\" ]; then printf 'M\\t%s\\n' \"$v\"; else "+
+                "tasks=$(/system/bin/cat \"$d/tasks\") || exit 1; [ -z \"$tasks\" ] || exit 1; fi; done; "+
+                "done))";
+        Reply masks=execute(command,5000);
+        return masks.code==0&&CpuHotplugTransaction.safeMasks(masks.output,
+                CpuHotplugTransaction.expectedAfter(topology,cpu,false));
+    }
+
+    /** One serialized manual operation. Never retry an uncertain write. */
+    public synchronized Result changeCores(HardwareSnapshot reviewed,java.util.List<Integer> cpus,boolean enable){
+        CpuHotplugTransaction.Topology expected=CpuHotplugTransaction.inspect(reviewed);
+        if(!CpuHotplugTransaction.validRequest(expected,cpus,enable))
+            return new Result(Status.CONNECTED,"CPU hotplug / cores: REJECTED — Unsupported request.",reviewed);
+        if(process==null||!process.isAlive()){
+            close();return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
+        int applied=0;
+        boolean attempted=false;
+        String reason="";
+        CpuHotplugTransaction.Topology last=null;
+        try{
+            for(int cpu:cpus){
+                CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(readCoreInfo());
+                if(!expected.sameTopology(live)||!CpuHotplugTransaction.validRequest(live,
+                        java.util.Collections.singletonList(cpu),enable)){
+                    reason="Topology changed or core is not writable.";break;
+                }
+                if(!enable&&!safeOffline(live,cpu)){
+                    reason="Cpuset dependency or unsupported cgroup layout blocks offlining.";break;
+                }
+                // Check topology again after the dependency probe.
+                CpuHotplugTransaction.Topology fresh=CpuHotplugTransaction.inspect(readCoreInfo());
+                if(!live.sameTopology(fresh)||!fresh.canToggle(cpu)){
+                    reason="Topology changed during validation.";break;
+                }
+                if(!enable&&!safeOffline(fresh,cpu)){
+                    reason="Cpuset dependencies changed during validation.";break;
+                }
+                String path=CpuHotplugTransaction.ROOT+"/cpu"+cpu+"/online";
+                String before=enable?"0":"1",target=enable?"1":"0";
+                // Linux emits canonical cpulists; compare against the exact reviewed set.
+                String online=CpusetTransaction.canonical(fresh.online),present=CpusetTransaction.canonical(fresh.present);
+                String guard="(test \"$(/system/bin/cat '"+CpuHotplugTransaction.ROOT+"/online')\" = '"+online+
+                        "' && test \"$(/system/bin/cat '"+CpuHotplugTransaction.ROOT+"/present')\" = '"+present+
+                        "' && test \"$(/system/bin/cat '"+path+"')\" = '"+before+
+                        "' && test -w '"+path+"' && printf '%s\\n' '"+target+"' > '"+path+"')";
+                attempted=true;
+                Reply write=execute(guard,5000);
+                last=CpuHotplugTransaction.inspect(readCoreInfo());
+                if(write.code!=0||last==null||!last.canToggle(cpu)||!fresh.present.equals(last.present)
+                        ||!CpuHotplugTransaction.expectedAfter(fresh,cpu,enable).equals(last.online)){
+                    reason="Write rejected or effective topology differs; no retry.";break;
+                }
+                applied++;expected=last;
+                android.util.Log.i("HydraCpuHotplug","Verified CPU"+cpu+" online="+target+" mask="+CpusetTransaction.canonical(last.online));
+            }
+        }catch(Failure e){
+            Result failed=fail(e);
+            String detail="CPU hotplug / cores: "+(attempted?"UNCERTAIN":"REJECTED")+" — "+applied+"/"+cpus.size()+" verified. "+failed.detail;
+            android.util.Log.w("HydraCpuHotplug",detail);
+            return new Result(failed.status,detail);
+        }
+        catch(IOException e){reason=e.getMessage();}
+        // A core can change CPUFreq policies, cgroups and vendor settings.
+        // Never retain the pre-operation snapshot or issue compensating writes.
+        Result scan=scan();
+        String outcome=applied==cpus.size()?"APPLIED":attempted?"UNCERTAIN":"REJECTED";
+        CpuHotplugTransaction.Topology scanned=CpuHotplugTransaction.inspect(scan.snapshot);
+        if("APPLIED".equals(outcome)&&(last==null||!last.sameTopology(scanned))){
+            outcome="UNCERTAIN";reason="Topology changed after verification or refresh failed.";
+        }
+        String detail="CPU hotplug / cores: "+outcome+" — "+applied+"/"+cpus.size()+" verified. "+reason+"\n"+scan.detail;
+        android.util.Log.i("HydraCpuHotplug",detail);
+        return new Result(scan.status,detail,scanned==null?null:scan.snapshot);
+    }
+
     /** First visit discovery. Successful empty results still count as loaded. */
     public synchronized Result discoverPage(HardwareSnapshot previous,HardwareSnapshot.Page page) {
         if (previous==null || page==null) return new Result(Status.CONNECTED,"Discovery page unavailable.");

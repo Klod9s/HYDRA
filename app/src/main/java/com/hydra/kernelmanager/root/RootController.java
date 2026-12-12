@@ -960,6 +960,41 @@ public final class RootController extends ViewModel {
 
     public void test() { submit("Testing…", session::test); }
     public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
+
+    private boolean coreControlReady(HardwareSnapshot snapshot){
+        State current=state.getValue();
+        return current!=null&&current.connected&&!current.busy&&snapshot!=null&&current.snapshot==snapshot
+                &&!automaticMode&&!batchRunning&&!worker.isShutdown()&&stagedItems().isEmpty();
+    }
+    public boolean loadCoreControl(HardwareSnapshot snapshot){
+        if(!coreControlReady(snapshot))return false;
+        failedPages.clear();
+        submit("Loading cores…",()->{
+            RootSession.Result result=session.scan();
+            CpuHotplugTransaction.Topology old=CpuHotplugTransaction.inspect(snapshot);
+            if(old!=null&&!old.sameTopology(CpuHotplugTransaction.inspect(result.snapshot))){
+                restoreHistory.invalidateTopology();schedulingRestoreHistory.invalidateTopology();schedutilUndo=null;
+            }
+            return result;
+        },false);
+        return true;
+    }
+    public boolean changeCores(HardwareSnapshot snapshot,java.util.List<Integer> cpus,boolean enable){
+        if(!coreControlReady(snapshot)||!CpuHotplugTransaction.validRequest(CpuHotplugTransaction.inspect(snapshot),cpus,enable))return false;
+        final java.util.List<Integer> requested=new java.util.ArrayList<>(cpus);
+        failedPages.clear();
+        submit("Changing CPU cores…",()->{
+            try{
+                return session.changeCores(snapshot,requested,enable);
+            }finally{
+                // A hotplug attempt may destroy/recreate policy and cpuset ownership.
+                restoreHistory.invalidateTopology();
+                schedulingRestoreHistory.invalidateTopology();
+                schedutilUndo=null;
+            }
+        },false);
+        return true;
+    }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {

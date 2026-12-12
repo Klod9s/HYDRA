@@ -14,6 +14,7 @@ import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.hardware.SchedutilCatalog;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
+import com.hydra.kernelmanager.root.CpuHotplugTransaction;
 import com.hydra.kernelmanager.root.CpuGovernorTransaction;
 import com.hydra.kernelmanager.root.CpuRestoreHistory;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
@@ -494,7 +495,11 @@ public final class MainActivity extends AppCompatActivity {
             case CPU: devices.addAll(data.cpu); break;
             case GPU: devices.addAll(data.gpu); break;
             case STORAGE: devices.addAll(data.storage); break;
-            case GOVERNOR: devices.addAll(data.cpu); devices.addAll(SchedulingPresentation.governorCards(data)); break;
+            case GOVERNOR:
+                devices.addAll(data.cpu); devices.addAll(SchedulingPresentation.governorCards(data));
+                HardwareSnapshot.Device cores=CpusetTransaction.find(data,CpuHotplugTransaction.INFO);
+                if(cores!=null)devices.add(cores);
+                break;
             case MEMORY: case ZRAM:
                 for (HardwareSnapshot.Device d:data.memory) {
                     boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
@@ -675,7 +680,7 @@ public final class MainActivity extends AppCompatActivity {
     private static boolean isWriteDetail(String detail) {
         if (detail==null) return false;
         for (String prefix:new String[]{"CPU policy","GPU KGSL / ","GPU Devfreq / ","Memory / ","Storage / ",
-                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Schedutil / ","Batch / "})
+                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Schedutil / ","CPU hotplug / ","Batch / "})
             if (detail.startsWith(prefix)) return true;
         return false;
     }
@@ -728,7 +733,10 @@ public final class MainActivity extends AppCompatActivity {
                         || state.detail.contains("became unavailable");
                 String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
-                Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+                if(state.detail.startsWith("CPU hotplug / ")&&!applied&&!isFinishing()&&!isDestroyed()){
+                    new MaterialAlertDialogBuilder(this).setTitle("CPU core control")
+                            .setMessage(state.detail.split("\n",2)[0]).setPositiveButton("OK",null).show();
+                }else Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
         }
         if (renderedState!=state) {
@@ -1445,6 +1453,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showCpu(HardwareSnapshot data) {
+        if(editingProfile==null)showCoreControl(data);
         List<HardwareSnapshot.Device> devices=data.cpu;
         if (devices.isEmpty()) {
             card("CPU", "Unavailable", "");
@@ -1471,6 +1480,74 @@ public final class MainActivity extends AppCompatActivity {
             } else addCpuControls(body, d, data);
             details(body, java.util.Collections.singletonList(d));
         }
+    }
+
+    private boolean coreUiReady(HardwareSnapshot snapshot){
+        return snapshot!=null&&currentSnapshot()==snapshot&&editingProfile==null&&!pendingAutomaticStart
+                &&!AutoProfileService.isActive()&&!rootController.automaticMode()&&rootController.stagedItems().isEmpty();
+    }
+    private void showCoreControl(HardwareSnapshot data){
+        LinearLayout body=panel("CPU core control");
+        CpuHotplugTransaction.Topology topology=CpuHotplugTransaction.inspect(data);
+        if(topology==null){
+            body.addView(label("Load online cores and kernel hotplug support.",13,R.color.hydra_muted,false));
+            choice(body,"Load core controls",false,()->{
+                HardwareSnapshot live=currentSnapshot();
+                if(!coreUiReady(live)||!rootController.loadCoreControl(live))
+                    Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+            }).setEnabled(currentSnapshot()!=null&&!rootController.automaticMode());
+            return;
+        }
+        metric(body,"Online cores",topology.online.size()+" / "+topology.present.size());
+        boolean ready=currentSnapshot()!=null&&!rootController.automaticMode();
+        for(int start=0;start<topology.present.size();start+=4){
+            LinearLayout row=new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            body.addView(row,new LinearLayout.LayoutParams(-1,-2));
+            for(int col=0;col<4;col++){
+                int index=start+col;
+                if(index>=topology.present.size()){
+                    row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1f));continue;
+                }
+                int cpu=topology.present.get(index);
+                boolean online=topology.online.contains(cpu);
+                String status=cpu==0?"Protected":online?"Online":"Offline";
+                MaterialButton tile=choice(row,"CPU "+cpu+"\n"+status,online,
+                        ()->confirmCoreChange(topology,java.util.Collections.singletonList(cpu),!online));
+                tile.setGravity(Gravity.CENTER);
+                tile.setTextSize(12);
+                tile.setPadding(dp(2),dp(4),dp(2),dp(4));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(62),1f);
+                lp.setMargins(dp(2),dp(2),dp(2),dp(2));tile.setLayoutParams(lp);
+                tile.setEnabled(ready&&(online?topology.canOffline(cpu):topology.canToggle(cpu)));
+                if(cpu!=0&&!topology.canToggle(cpu))tile.setContentDescription("CPU "+cpu+", "+status+", read-only");
+            }
+        }
+        List<Integer> offline=topology.offlineWritable();
+        choice(body,"Enable all cores",false,()->confirmCoreChange(topology,offline,true))
+                .setEnabled(ready&&!offline.isEmpty());
+        choice(body,"Refresh core status",false,()->{
+            HardwareSnapshot live=currentSnapshot();
+            if(!coreUiReady(live)||!rootController.loadCoreControl(live))
+                Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+        }).setEnabled(ready);
+        body.addView(label("Manual only. Offlining requires a supported Cpuset layout. Core changes refresh hardware and invalidate CPU restore history.",12,R.color.hydra_muted,false));
+        details(body,java.util.Collections.singletonList(CpusetTransaction.find(data,CpuHotplugTransaction.INFO)));
+    }
+    private void confirmCoreChange(CpuHotplugTransaction.Topology reviewed,List<Integer> cpus,boolean enable){
+        HardwareSnapshot snapshot=currentSnapshot();
+        CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);
+        if(!coreUiReady(snapshot)||!reviewed.sameTopology(live)||!CpuHotplugTransaction.validRequest(live,cpus,enable)){
+            Toast.makeText(this,"Core state changed or manual tuning is unavailable. Refresh hardware.",Toast.LENGTH_LONG).show();return;
+        }
+        String target=cpus.size()==1?"CPU "+cpus.get(0):cpus.size()+" offline cores";
+        new MaterialAlertDialogBuilder(this).setTitle((enable?"Enable ":"Disable ")+target+"?")
+                .setMessage(enable?"HYDRA will enable supported cores and verify the online mask. CPU policy settings may change."
+                        :"HYDRA checks every visible Cpuset group before offlining. CPU policy settings and CPU masks may change; performance can decrease. Re-enable the core if needed.")
+                .setNegativeButton("Cancel",null).setPositiveButton(enable?"Enable":"Disable",(dialog,which)->{
+                    if(!coreUiReady(snapshot)||!rootController.changeCores(snapshot,cpus,enable))
+                        Toast.makeText(this,"State changed. Refresh hardware.",Toast.LENGTH_SHORT).show();
+                }).show();
     }
 
     private void openGovernorSettings(String policy,String name){
@@ -2126,6 +2203,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean found=false;
         List<HardwareSnapshot.Device> cards=data.scheduling;
         for (HardwareSnapshot.Device d : cards) {
+            if(CpuHotplugTransaction.INFO.equals(d.path))continue;
             int category=CpusetTransaction.supported(d.path)?1:
                     UclampTransaction.supported(d.path)?2:
                     SchedulingPresentation.governorSettingsPath(d.path)?-1:3;

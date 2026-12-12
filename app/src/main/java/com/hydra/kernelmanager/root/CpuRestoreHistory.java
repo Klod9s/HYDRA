@@ -22,6 +22,10 @@ public final class CpuRestoreHistory {
 
     private final Map<String, Entry> entries = new HashMap<>();
 
+    public synchronized void invalidateTopology(){
+        entries.replaceAll((key,entry)->new Entry(entry.original,entry.lastApplied,true));
+    }
+
     private String key(int policy, Field field) { return policy + ":" + field.name(); }
 
     public synchronized Entry get(int policy, Field field) {

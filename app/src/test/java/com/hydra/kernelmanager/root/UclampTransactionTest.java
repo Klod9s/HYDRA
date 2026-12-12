@@ -45,6 +45,9 @@ public class UclampTransactionTest {
     @Test public void decimalParsingAndMaxNormalization() {
         assertEquals("12.50",UclampTransaction.normalize(MIN,"12.5"));
         assertEquals("max",UclampTransaction.normalize(MAX,"100.00"));
+        assertEquals("100%",UclampTransaction.display(MAX,"max"));
+        assertEquals("100%",UclampTransaction.display(MAX,"100.00"));
+        assertEquals("42.25%",UclampTransaction.display(MAX,"42.25"));
         assertEquals("100.00",UclampTransaction.normalize(MIN,"100"));
         for (String v:new String[]{"1024","100.01","-1","NaN","1.001","1;id","Unavailable"})
             assertNull(v,UclampTransaction.normalize(MAX,v));

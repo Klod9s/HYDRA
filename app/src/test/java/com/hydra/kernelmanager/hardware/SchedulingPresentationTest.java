@@ -10,7 +10,9 @@ public class SchedulingPresentationTest {
         assertEquals(Arrays.asList(0,1,2,4,7),
                 SchedulingPresentation.cpuList("0-2,4,7,2"));
         assertEquals(Arrays.asList(0,7),SchedulingPresentation.cpuList("7,0"));
-        assertEquals("0-3 (4 CPUs)",SchedulingPresentation.cpuSummary("0-3"));
+        assertEquals("0-3",SchedulingPresentation.cpuSummary("0-3"));
+        assertEquals("7",SchedulingPresentation.cpuSummary("7"));
+        assertEquals("0,4,7",SchedulingPresentation.cpuSummary("0,4,7"));
     }
 
     @Test public void policyCoresAreReadableWithoutInventingTopology() {

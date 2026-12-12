@@ -93,7 +93,6 @@ public final class MainActivity extends AppCompatActivity {
     private boolean pendingAutomaticStart;
     private static final int NOTIFICATION_PERMISSION=7410;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
-    private MaterialButton groupsButton;
     private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab,exitProfileFab;
     private LinearLayout floatingActions;
     private RootController.State previousState;
@@ -290,39 +289,6 @@ public final class MainActivity extends AppCompatActivity {
         scroll.addView(content);
         android.widget.FrameLayout workspace=new android.widget.FrameLayout(this);
         workspace.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        // Fixed in the workspace, below the category strip, not part of the scroll content.
-        groupsButton=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        groupsButton.setText("");groupsButton.setContentDescription("Jump to group");
-        groupsButton.setTooltipText("Jump to group");
-        groupsButton.setIconResource(R.drawable.ic_groups);
-        groupsButton.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-        groupsButton.setIconSize(dp(20));groupsButton.setIconPadding(0);
-        groupsButton.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-        groupsButton.setGravity(Gravity.CENTER);
-        groupsButton.setMinWidth(0);groupsButton.setMinimumWidth(0);
-        groupsButton.setMinHeight(0);groupsButton.setMinimumHeight(0);
-        groupsButton.setInsetTop(0);groupsButton.setInsetBottom(0);groupsButton.setPadding(0,0,0,0);
-        outlineButton(groupsButton,false);
-        // Left corners only; the inner layer reaches the right edge with no right stroke.
-        float radius=dp(6);
-        android.graphics.drawable.GradientDrawable outer=new android.graphics.drawable.GradientDrawable();
-        outer.setColor(color(R.color.hydra_outline));
-        outer.setCornerRadii(new float[]{radius,radius,0,0,0,0,radius,radius});
-        android.graphics.drawable.GradientDrawable inner=new android.graphics.drawable.GradientDrawable();
-        inner.setColor(color(R.color.hydra_card));
-        float insetRadius=Math.max(0,radius-dp(1));
-        inner.setCornerRadii(new float[]{insetRadius,insetRadius,0,0,0,0,insetRadius,insetRadius});
-        android.graphics.drawable.LayerDrawable edge=new android.graphics.drawable.LayerDrawable(
-                new android.graphics.drawable.Drawable[]{outer,inner});
-        edge.setLayerInset(1,dp(1),dp(1),0,dp(1));
-        groupsButton.setBackgroundTintList(null);
-        groupsButton.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)),edge,null));
-        groupsButton.setOnClickListener(v->showGroupNavigation());
-        groupsButton.setVisibility(View.GONE);
-        android.widget.FrameLayout.LayoutParams groupParams=new android.widget.FrameLayout.LayoutParams(dp(42),dp(38),Gravity.TOP|Gravity.RIGHT);
-        groupParams.topMargin=dp(2);
-        workspace.addView(groupsButton,groupParams);
         floatingActions=new LinearLayout(this);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
         restoreFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
@@ -708,9 +674,6 @@ public final class MainActivity extends AppCompatActivity {
     private void updateHeader(RootController.State state) {
         updateCategoryTabs();
         boolean hardware=selected==CPU || selected==GPU || selected==SYSTEM;
-        boolean canJump=hardware && governorPolicyPath==null && !groupAnchors.isEmpty() && state!=null && state.snapshot!=null;
-        groupsButton.setVisibility(canJump?View.VISIBLE:View.GONE);
-        groupsButton.setEnabled(canJump);
         boolean ready=state!=null && state.connected && !state.busy && state.snapshot!=null && !rootController.automaticMode();
         List<RootController.BatchItem> pending=rootController.stagedItems();
         boolean editing=editingProfile!=null;
@@ -820,44 +783,6 @@ public final class MainActivity extends AppCompatActivity {
                 return true;
             }
         });
-    }
-
-    private void showGroupNavigation() {
-        if (groupAnchors.isEmpty()) return;
-        android.app.Dialog dialog=new android.app.Dialog(this);
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        LinearLayout sidebar=vertical();
-        sidebar.setBackgroundColor(color(R.color.hydra_card));
-        sidebar.setPadding(dp(16),dp(20),dp(16),dp(16));
-        sidebar.addView(label("Jump to group",22,R.color.hydra_on_surface,true));
-        ScrollView listScroll=new ScrollView(this);
-        LinearLayout list=vertical();
-        listScroll.addView(list);
-        sidebar.addView(listScroll,new LinearLayout.LayoutParams(-1,0,1f));
-        String category=null;
-        for (String key:groupAnchors.keySet()) {
-            String group=key.contains(" / ")?key.substring(0,key.indexOf(" / ")):key;
-            if (!group.equals(category)) {
-                TextView title=label(group,13,R.color.hydra_primary,true);
-                title.setPadding(0,dp(14),0,dp(4));
-                list.addView(title);
-                category=group;
-            }
-            choice(list,key,false,()->{
-                dialog.dismiss();
-                View target=groupAnchors.get(key);
-                if (target!=null) scroll.smoothScrollTo(0,target.getTop());
-            });
-        }
-        choice(sidebar,"Close",false,dialog::dismiss);
-        dialog.setContentView(sidebar);
-        dialog.show();
-        android.view.Window window=dialog.getWindow();
-        if (window!=null) {
-            window.setBackgroundDrawable(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
-            window.setGravity(Gravity.END|Gravity.TOP);
-            window.setLayout(Math.min(dp(340),getResources().getDisplayMetrics().widthPixels-dp(32)),-1);
-        }
     }
 
     private boolean stageOrApply(HardwareSnapshot snapshot,String key,String from,String to,RootController.BatchAction action) {
@@ -1722,7 +1647,9 @@ public final class MainActivity extends AppCompatActivity {
                     ()->openGovernorSettings(d.path,current));
             // Normal picker height: 48dp touch target + 2dp padding each side.
             visual.setPadding(dp(12),dp(2),dp(12),dp(2));
-            gear.setIconSize(dp(18));
+            gear.setIconSize(dp(22));
+            gear.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(48)));
+            gear.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
             gear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             gear.setTag(new GovernorGear(d.path+"/scaling_governor",current));
             gear.setEnabled(state.connected&&!state.busy);

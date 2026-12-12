@@ -50,7 +50,7 @@ public final class UclampTransaction {
     public static String display(Setting setting,String value) {
         String normalized = normalize(setting,value);
         if (normalized == null) return "Unavailable";
-        return "max".equals(normalized) ? "max (100%)" : normalized+"%";
+        return "max".equals(normalized) ? "100%" : normalized+"%";
     }
     public static boolean compatible(String min,String max) {
         int lo=hundredths(Setting.MIN,min), hi=hundredths(Setting.MAX,max);

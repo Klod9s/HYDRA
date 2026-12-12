@@ -99,6 +99,6 @@ public final class SchedulingPresentation {
         if ("<empty>".equals(raw)) return "Empty / inherited where applicable";
         List<Integer> cpus = cpuList(raw);
         if (cpus.isEmpty()) return "Unavailable".equals(raw) ? raw : "Unrecognized: " + raw;
-        return raw + " (" + cpus.size() + (cpus.size() == 1 ? " CPU)" : " CPUs)");
+        return raw;
     }
 }

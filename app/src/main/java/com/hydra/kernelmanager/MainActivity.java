@@ -2124,7 +2124,6 @@ public final class MainActivity extends AppCompatActivity {
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             if (CpusetTransaction.supported(d.path)) {
-                metric(body,"Allowed CPUs",SchedulingPresentation.cpuSummary(d.value("cpus")));
                 if (!CpusetTransaction.normalize(d.value("cpus")).equals(CpusetTransaction.normalize(d.value("effective_cpus"))))
                     metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value("effective_cpus")));
                 addCpusetControl(body,data,d);

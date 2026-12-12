@@ -752,6 +752,10 @@ public final class RootSession implements AutoCloseable {
     /** Typed backend only; K4.1 does not expose system writes in the UI. */
     public synchronized SystemTuningTransaction.Result systemTuning(String base, SystemTuningTransaction.Setting setting,
             String expected, String requested, boolean dryRun) {
+        return systemTuning(base,setting,expected,requested,dryRun,null);
+    }
+    public synchronized SystemTuningTransaction.Result systemTuning(String base, SystemTuningTransaction.Setting setting,
+            String expected, String requested, boolean dryRun,String reviewedScheduler) {
         if (!SystemTuningTransaction.validBase(setting, base)
                 || !SystemTuningTransaction.validValue(setting, expected)
                 || !SystemTuningTransaction.validValue(setting, requested))
@@ -787,12 +791,24 @@ public final class RootSession implements AutoCloseable {
                 if (!path.equals(base + "/" + setting.node) || !SystemTuningTransaction.validValue(setting, value))
                     throw new IOException("Invalid system request.");
                 trace.append("\nWrite ").append(path).append(" = ").append(value);
+                if(setting.experimentalQueue()){
+                    if(!CpuGovernorTransaction.validName(reviewedScheduler)||"Unavailable".equals(reviewedScheduler))
+                        throw new IOException("Missing reviewed scheduler");
+                    String guard="case \" $(cat '"+base+"/scheduler' 2>/dev/null) \" in *' ["+reviewedScheduler+"] '*) ;; *) exit 1;; esac; ";
+                    if(setting.idleTunable())guard+="test \"$(cat '"+base+"/iosched/strict_guarantees')\" = 0 || exit 1; ";
+                    if(setting==SystemTuningTransaction.Setting.BFQ_SLICE_IDLE)
+                        guard+="test ! -e '"+base+"/iosched/slice_idle_us' || exit 1; ";
+                    Reply reply=transactionCommand("("+guard+"test \"$(cat '"+path+"' 2>/dev/null)\" = '"+expected+
+                            "' && test -w '"+path+"' && printf '%s\\n' '"+value+"' > '"+path+"')");
+                    trace.append("\nGuarded shell exit=").append(reply.code);
+                    return reply.code==0;
+                }
                 if(tryDirectWrite(path,value,trace))return true;
                 Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + path + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
             }
-        }, base, setting, expected, requested, dryRun);
+        }, base, setting, expected, requested, dryRun,reviewedScheduler);
         trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed);
         return new SystemTuningTransaction.Result(result.status, result.detail + trace,

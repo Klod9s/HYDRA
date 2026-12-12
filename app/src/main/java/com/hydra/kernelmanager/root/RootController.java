@@ -736,7 +736,7 @@ public final class RootController extends ViewModel {
         for (HardwareSnapshot.Device d:SystemRestoreHistoryDevices(snapshot))
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) {
                 CpuRestoreHistory.Entry entry=systemRestoreHistory.get(d.path,setting);
-                if (SystemRestoreHistory.eligible(d,setting,entry))
+                if (!setting.schedulerTunable() && SystemRestoreHistory.eligible(d,setting,entry))
                     addRestore(out,d.path+"/"+setting.node,entry,(c,f)->c.restoreSystemValue(f,d.path,setting,entry));
             }
         for (HardwareSnapshot.Device d:snapshot.scheduling)
@@ -1576,24 +1576,28 @@ public final class RootController extends ViewModel {
                 || !SystemTuningTransaction.validValue(setting, expected)
                 || !SystemTuningTransaction.validValue(setting, requested)
                 || expected.equals(requested)) return false;
-        if(setting.experimentalQueue() && (automaticMode || manualProfileBatch || !stagedItems().isEmpty()))return false;
+        if(setting.experimentalQueue() && (automaticMode || manualProfileBatch || !stagedItems().isEmpty()
+                || setting.schedulerTunable() && batchRunning))return false;
         boolean eligible = false;
         for (HardwareSnapshot.Device d : current.snapshot.storage) {
             if (queue.equals(d.path) && expected.equals(SystemTuningTransaction.currentValue(d, setting))
                     && (SystemTuningTransaction.storageChoices(d, setting).contains(requested)
-                    || ((setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS)
-                        && SystemTuningTransaction.canEdit(d, setting)))) {
+                    || ((setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS
+                        || setting.schedulerTunable()) && SystemTuningTransaction.canEdit(d, setting)))) {
                 eligible = true;
                 break;
             }
         }
         if (!eligible) return false;
+        HardwareSnapshot.Device reviewedDevice=SystemRestoreHistory.find(current.snapshot,queue);
+        String reviewedScheduler=SystemTuningTransaction.scheduler(reviewedDevice.value("scheduler")).current;
+        if(setting.experimentalQueue() && reviewedScheduler==null)return false;
         String prefix = "Storage / " + queue + " / " + setting.node + ": ";
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                SystemTuningTransaction.Result result = session.systemTuning(queue, setting, expected, requested, false);
+                SystemTuningTransaction.Result result = session.systemTuning(queue, setting, expected, requested, false,reviewedScheduler);
                 systemRestoreHistory.record(queue, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraStorageWrite", detail);

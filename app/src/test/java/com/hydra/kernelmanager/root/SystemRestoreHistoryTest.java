@@ -147,4 +147,19 @@ public class SystemRestoreHistoryTest {
         assertTrue(h.get(A,NOMERGES).uncertain);
         assertFalse(h.get(B,READ_AHEAD).uncertain);
     }
+    @Test public void schedulerSpecificHistoryCannotSurviveAnObservedSchedulerSwitch(){
+        SystemRestoreHistory h=new SystemRestoreHistory();
+        h.record(A,BFQ_LOW_LATENCY,applied("1","0"));
+        h.record(A,IOSTATS,applied("1","0"));
+        HardwareSnapshot before=HardwareSnapshot.parse("IO\t"+A+"\tscheduler\tnone [bfq]\n"+
+                "IO\t"+A+"\tiosched/low_latency\t0\nIO\t"+A+"\tiosched/low_latency_writable\tyes\n"+
+                "IO\t"+A+"\tiostats\t0\nIO\t"+A+"\tiostats_writable\tyes\n");
+        h.observe(before);
+        assertTrue(SystemRestoreHistory.eligible(before.storage.get(0),BFQ_LOW_LATENCY,h.get(A,BFQ_LOW_LATENCY)));
+        h.record(A,SCHEDULER,applied("bfq","none"));
+        assertTrue(h.get(A,BFQ_LOW_LATENCY).uncertain);
+        assertTrue(h.get(A,IOSTATS).uncertain);
+        h.observe(before);
+        assertFalse(SystemRestoreHistory.eligible(before.storage.get(0),BFQ_LOW_LATENCY,h.get(A,BFQ_LOW_LATENCY)));
+    }
 }

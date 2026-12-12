@@ -94,15 +94,21 @@ public final class DiscoveryCommands {
             "[ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
             "for k in disksize comp_algorithm; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit MEM \"$p\" \"$k\"_writable \"$v\"; done; done; " ;
+    private static final String IOSCHED_FIELDS =
+            "for k in back_seek_max back_seek_penalty fifo_expire_async fifo_expire_sync low_latency max_budget slice_idle slice_idle_us timeout_sync read_lat_nsec write_lat_nsec fifo_batch front_merges prio_aging_expire read_expire write_expire writes_starved strict_guarantees async_depth; do " +
+            "[ -r \"$p/iosched/$k\" ] || continue; v=; " +
+            "if IFS= read -r v < \"$p/iosched/$k\" 2>/dev/null || v=$(/system/bin/cat \"$p/iosched/$k\" 2>/dev/null); then " +
+            "[ -n \"$v\" ] || continue; emit IO \"$p\" \"iosched/$k\" \"$v\"; " +
+            "if [ -w \"$p/iosched/$k\" ]; then v=yes; else v=no; fi; emit IO \"$p\" \"iosched/${k}_writable\" \"$v\"; fi; done; ";
     private static final String STORAGE = HELPERS +
             "for p in /sys/block/*; do [ -d \"$p/queue\" ] || continue; case \"$p\" in " +
             "*/loop*|*/ram*|*/dm-*|*/zram*) continue;; esac; " +
             "emit IO \"$p\" interface block; p=\"$p/queue\"; " +
-            "for k in scheduler read_ahead_kb nr_requests nomerges rotational; do " +
+            "for k in scheduler read_ahead_kb nr_requests nomerges rotational rq_affinity iostats add_random; do " +
             "[ -r \"$p/$k\" ] || continue; v=; if IFS= read -r v < \"$p/$k\" 2>/dev/null || v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then " +
             "[ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
-            "for k in scheduler read_ahead_kb nr_requests nomerges; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
-            "emit IO \"$p\" \"$k\"_writable \"$v\"; done; done; :";
+            "for k in scheduler read_ahead_kb nr_requests nomerges rotational rq_affinity iostats add_random; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+            "emit IO \"$p\" \"$k\"_writable \"$v\"; done; " + IOSCHED_FIELDS + "done; :";
     private static final String ZRAM = MEMINFO + ZRAM_NODES;
     public static final String SYSTEM = MEMORY + ZRAM_NODES + STORAGE;
 
@@ -284,10 +290,10 @@ public final class DiscoveryCommands {
                 if (path==null || !path.matches("/sys/block/(sd[a-z]+|mmcblk[0-9]+|nvme[0-9]+n[0-9]+|vd[a-z]+)/queue"))
                     throw new IllegalArgumentException("Unsupported queue");
                 return new String[]{HELPERS+"p='"+path+"'; if [ -d \"$p\" ]; then " +
-                        "for k in scheduler read_ahead_kb nr_requests nomerges rotational; do " +
+                        "for k in scheduler read_ahead_kb nr_requests nomerges rotational rq_affinity iostats add_random; do " +
                         "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then [ -n \"$v\" ] && emit IO \"$p\" \"$k\" \"$v\"; fi; done; " +
-                        "for k in scheduler read_ahead_kb nr_requests nomerges; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
-                        "emit IO \"$p\" \"$k\"_writable \"$v\"; done; fi; :"};
+                        "for k in scheduler read_ahead_kb nr_requests nomerges rotational rq_affinity iostats add_random; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
+                        "emit IO \"$p\" \"$k\"_writable \"$v\"; done; " + IOSCHED_FIELDS + "fi; :"};
             default: throw new IllegalArgumentException("Unsupported refresh scope");
         }
     }

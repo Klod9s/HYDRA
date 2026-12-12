@@ -25,8 +25,8 @@ public final class SystemRestoreHistory {
     public synchronized void invalidateAffected(String base, SystemTuningTransaction.Setting setting) {
         invalidate(base, setting);
         if(setting==SystemTuningTransaction.Setting.SCHEDULER){
-            invalidate(base,SystemTuningTransaction.Setting.NR_REQUESTS);
-            invalidate(base,SystemTuningTransaction.Setting.NOMERGES);
+            for(SystemTuningTransaction.Setting field:SystemTuningTransaction.Setting.values())
+                if(field.experimentalQueue())invalidate(base,field);
         }
         if (setting != null && setting.dirty()) {
             invalidate(base, SystemTuningTransaction.Setting.DIRTY_RATIO);
@@ -60,8 +60,8 @@ public final class SystemRestoreHistory {
         }
         if (result.original.equals(result.observed)) return;
         if(setting==SystemTuningTransaction.Setting.SCHEDULER){
-            invalidate(base,SystemTuningTransaction.Setting.NR_REQUESTS);
-            invalidate(base,SystemTuningTransaction.Setting.NOMERGES);
+            for(SystemTuningTransaction.Setting field:SystemTuningTransaction.Setting.values())
+                if(field.experimentalQueue())invalidate(base,field);
         }
         CpuRestoreHistory.Entry previous = get(base, setting);
         String original = previous != null && !previous.uncertain && previous.lastApplied.equals(result.original)
@@ -70,8 +70,7 @@ public final class SystemRestoreHistory {
             Map<SystemTuningTransaction.Setting, CpuRestoreHistory.Entry> fields = entries.get(base);
             if (fields != null) {
                 fields.remove(setting);
-                if(!fields.containsKey(SystemTuningTransaction.Setting.NR_REQUESTS)
-                        && !fields.containsKey(SystemTuningTransaction.Setting.NOMERGES))queueSchedulers.remove(base);
+                if(fields.keySet().stream().noneMatch(SystemTuningTransaction.Setting::experimentalQueue))queueSchedulers.remove(base);
                 if (fields.isEmpty()) entries.remove(base);
             }
         } else {
@@ -85,13 +84,12 @@ public final class SystemRestoreHistory {
         for (Map.Entry<String, Map<SystemTuningTransaction.Setting, CpuRestoreHistory.Entry>> item : entries.entrySet()) {
             String base = item.getKey();
             HardwareSnapshot.Device device = find(snapshot, base);
-            if(item.getValue().containsKey(SystemTuningTransaction.Setting.NR_REQUESTS)
-                    || item.getValue().containsKey(SystemTuningTransaction.Setting.NOMERGES)){
+            if(item.getValue().keySet().stream().anyMatch(SystemTuningTransaction.Setting::experimentalQueue)){
                 String scheduler=device==null?null:SystemTuningTransaction.scheduler(device.value("scheduler")).current;
                 String previous=queueSchedulers.put(base,scheduler);
                 if(scheduler==null || previous!=null && !previous.equals(scheduler)){
-                    invalidate(base,SystemTuningTransaction.Setting.NR_REQUESTS);
-                    invalidate(base,SystemTuningTransaction.Setting.NOMERGES);
+                    for(SystemTuningTransaction.Setting field:SystemTuningTransaction.Setting.values())
+                        if(field.experimentalQueue())invalidate(base,field);
                 }
             }
             for (SystemTuningTransaction.Setting setting : item.getValue().keySet()) {
@@ -118,7 +116,8 @@ public final class SystemRestoreHistory {
                 || !entry.canRestore(SystemTuningTransaction.currentValue(device, setting))
                 || !SystemTuningTransaction.validValue(setting, entry.original)) return false;
         // A previously observed non-preset read-ahead is still a valid restoration target.
-        if (setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS) return true;
+        if (setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS
+                || setting.schedulerTunable()) return true;
         return (setting.storage ? SystemTuningTransaction.storageChoices(device, setting)
                 : SystemTuningTransaction.memoryChoices(device, setting)).contains(entry.original);
     }

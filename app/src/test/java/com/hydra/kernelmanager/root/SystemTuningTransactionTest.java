@@ -265,4 +265,31 @@ public class SystemTuningTransactionTest {
         assertTrue(SystemTuningTransaction.storageChoices(d,NOMERGES).isEmpty());
     }
 
+    @Test public void newQueueAndSchedulerTunablesAreBoundedAndScopeChecked(){
+        Fake f=new Fake();
+        f.nodes.put(QUEUE+"/rq_affinity","0");
+        assertEquals(APPLIED,f.run(QUEUE,RQ_AFFINITY,"0","2",false).status);
+        assertEquals(REJECTED,f.run(QUEUE,RQ_AFFINITY,"2","3",false).status);
+        f.nodes.put(QUEUE+"/scheduler","none [bfq]");f.nodes.put(QUEUE+"/iosched/low_latency","1");
+        assertEquals(APPLIED,SystemTuningTransaction.run(f,QUEUE,BFQ_LOW_LATENCY,"1","0",false,"bfq").status);
+        assertEquals(REJECTED,SystemTuningTransaction.run(f,QUEUE,BFQ_LOW_LATENCY,"0","1",false,"kyber").status);
+        f.nodes.put(QUEUE+"/scheduler","[none] bfq");
+        assertEquals(REJECTED,f.run(QUEUE,BFQ_LOW_LATENCY,"0","1",false).status);
+        assertEquals(2,f.writes);
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(QUEUE+"/iosched/low_latency","1"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(QUEUE+"/rq_affinity","1"));
+    }
+    @Test public void bfqIdleAliasAndStrictModeAreNotIndependentlyWritable(){
+        HardwareSnapshot.Device d=HardwareSnapshot.parse("IO\t"+QUEUE+"\tscheduler\t[bfq]\n"+
+                "IO\t"+QUEUE+"\tiosched/slice_idle\t8\nIO\t"+QUEUE+"\tiosched/slice_idle_writable\tyes\n"+
+                "IO\t"+QUEUE+"\tiosched/slice_idle_us\t8000\nIO\t"+QUEUE+"\tiosched/slice_idle_us_writable\tyes\n"+
+                "IO\t"+QUEUE+"\tiosched/strict_guarantees\t0\n").storage.get(0);
+        assertFalse(SystemTuningTransaction.canEdit(d,BFQ_SLICE_IDLE));
+        assertTrue(SystemTuningTransaction.canEdit(d,BFQ_SLICE_IDLE_US));
+        Fake f=new Fake();f.nodes.put(QUEUE+"/scheduler","[bfq]");
+        f.nodes.put(QUEUE+"/iosched/slice_idle_us","8000");f.nodes.put(QUEUE+"/iosched/strict_guarantees","1");
+        assertEquals(REJECTED,f.run(QUEUE,BFQ_SLICE_IDLE_US,"8000","4000",false).status);
+        assertEquals(0,f.writes);
+    }
+
 }

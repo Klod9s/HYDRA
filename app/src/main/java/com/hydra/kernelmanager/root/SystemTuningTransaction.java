@@ -18,17 +18,49 @@ public final class SystemTuningTransaction {
         SCHEDULER("scheduler", true, 0, 0),
         READ_AHEAD("read_ahead_kb", true, 0, 4096),
         NR_REQUESTS("nr_requests", true, 4, 4096),
-        NOMERGES("nomerges", true, 0, 2);
+        NOMERGES("nomerges", true, 0, 2),
+        RQ_AFFINITY("rq_affinity",true,0,2),
+        ROTATIONAL("rotational",true,0,1),
+        IOSTATS("iostats",true,0,1),
+        ADD_RANDOM("add_random",true,0,1),
+        BFQ_BACK_SEEK_MAX("iosched/back_seek_max",true,0,1048576,"bfq","Back seek maximum","KiB"),
+        BFQ_BACK_SEEK_PENALTY("iosched/back_seek_penalty",true,1,100,"bfq","Back seek penalty",""),
+        BFQ_FIFO_ASYNC("iosched/fifo_expire_async",true,1,60000,"bfq","Async FIFO expiration","ms"),
+        BFQ_FIFO_SYNC("iosched/fifo_expire_sync",true,1,60000,"bfq","Sync FIFO expiration","ms"),
+        BFQ_LOW_LATENCY("iosched/low_latency",true,0,1,"bfq","Low latency",""),
+        BFQ_MAX_BUDGET("iosched/max_budget",true,0,1048576,"bfq","Maximum budget","sectors"),
+        BFQ_SLICE_IDLE("iosched/slice_idle",true,0,1000,"bfq","Slice idle","ms"),
+        BFQ_SLICE_IDLE_US("iosched/slice_idle_us",true,0,1000000,"bfq","Slice idle","µs"),
+        BFQ_TIMEOUT("iosched/timeout_sync",true,1,60000,"bfq","Sync timeout","ms"),
+        KYBER_READ("iosched/read_lat_nsec",true,1,1000000000,"kyber","Read latency target","ns"),
+        KYBER_WRITE("iosched/write_lat_nsec",true,1,1000000000,"kyber","Write latency target","ns"),
+        DEADLINE_FIFO("iosched/fifo_batch",true,1,1024,"mq-deadline","FIFO batch",""),
+        DEADLINE_FRONT("iosched/front_merges",true,0,1,"mq-deadline","Front merges",""),
+        DEADLINE_AGING("iosched/prio_aging_expire",true,0,60000,"mq-deadline","Priority aging expiration","ms"),
+        DEADLINE_READ("iosched/read_expire",true,1,60000,"mq-deadline","Read expiration","ms"),
+        DEADLINE_WRITE("iosched/write_expire",true,1,60000,"mq-deadline","Write expiration","ms"),
+        DEADLINE_STARVED("iosched/writes_starved",true,0,100,"mq-deadline","Writes starved","");
         public final String node;
         final boolean storage;
-        final int min, max;
+        public final int min, max;
+        public final String requiredScheduler,label,unit;
         Setting(String node, boolean storage, int min, int max) {
-            this.node = node; this.storage = storage; this.min = min; this.max = max;
+            this(node,storage,min,max,null,node,"");
         }
+        Setting(String node,boolean storage,int min,int max,String scheduler,String label,String unit){
+            this.node=node;this.storage=storage;this.min=min;this.max=max;
+            this.requiredScheduler=scheduler;this.label=label;this.unit=unit;
+        }
+        public boolean schedulerTunable(){return requiredScheduler!=null;}
+        public boolean supportsScheduler(String active){
+            return schedulerTunable() && requiredScheduler.equals(active);
+        }
+        public boolean idleTunable(){return this==BFQ_SLICE_IDLE||this==BFQ_SLICE_IDLE_US;}
         boolean dirty() { return this == DIRTY_RATIO || this == DIRTY_BACKGROUND_RATIO; }
         public boolean storage() {return storage;}
         /** Explicit manual writes only until device compatibility is established. */
-        public boolean experimentalQueue() {return this==NR_REQUESTS||this==NOMERGES;}
+        public boolean experimentalQueue() {return this==NR_REQUESTS||this==NOMERGES||this==RQ_AFFINITY||
+                this==ROTATIONAL||this==IOSTATS||this==ADD_RANDOM||schedulerTunable();}
     }
     public static final class Scheduler {
         public final String current;
@@ -111,7 +143,13 @@ public final class SystemTuningTransaction {
             return false;
         if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices.size() > 1;
         if (!validValue(setting, d.value(setting.node))) return false;
-        if(setting.experimentalQueue() && scheduler(d.value("scheduler")).current==null)return false;
+        String active=scheduler(d.value("scheduler")).current;
+        if(setting.experimentalQueue() && active==null)return false;
+        if(setting.schedulerTunable()&&!setting.supportsScheduler(active))return false;
+        if(setting.idleTunable()){
+            if(!"0".equals(d.value("iosched/strict_guarantees")))return false;
+            if(setting==Setting.BFQ_SLICE_IDLE && d.fields.containsKey("iosched/slice_idle_us"))return false;
+        }
         if (setting.dirty())
             return ratiosValid(d.value("dirty_ratio"), d.value("dirty_background_ratio"),
                     d.value("dirty_bytes"), d.value("dirty_background_bytes"));
@@ -135,6 +173,10 @@ public final class SystemTuningTransaction {
     public static List<String> storageChoices(HardwareSnapshot.Device d, Setting setting) {
         if (setting == null || !setting.storage || !canEdit(d, setting)) return Collections.emptyList();
         if (setting == Setting.SCHEDULER) return scheduler(d.value(setting.node)).choices;
+        if(setting.schedulerTunable())return Collections.singletonList(d.value(setting.node));
+        if(setting==Setting.RQ_AFFINITY)return java.util.Arrays.asList("0","1","2");
+        if(setting==Setting.ROTATIONAL||setting==Setting.IOSTATS||setting==Setting.ADD_RANDOM)
+            return java.util.Arrays.asList("0","1");
         java.util.TreeSet<Integer> values = new java.util.TreeSet<>();
         int[] presets=setting==Setting.NR_REQUESTS?new int[]{4,8,16,32,64,128,256,512,1024,2048,4096}:
                 setting==Setting.NOMERGES?new int[]{0,1,2}:
@@ -152,15 +194,17 @@ public final class SystemTuningTransaction {
     }
 
     private static final class Live {
-        String current, ratio, background, bytes, backgroundBytes, queueScheduler;
+        String current, ratio, background, bytes, backgroundBytes, queueScheduler, strictGuarantees;
         Scheduler scheduler;
         Live(Io io, String base, Setting setting) throws IOException {
             String[] values=setting.dirty()
                     ?io.readMany(base+"/"+setting.node,VM+"/"+(setting==Setting.DIRTY_RATIO?"dirty_background_ratio":"dirty_ratio"),
                             VM+"/dirty_bytes",VM+"/dirty_background_bytes")
-                    :setting.experimentalQueue()?io.readMany(base+"/"+setting.node,base+"/scheduler"):
+                    :setting.idleTunable()?io.readMany(base+"/"+setting.node,base+"/scheduler",base+"/iosched/strict_guarantees"):
+                    setting.experimentalQueue()?io.readMany(base+"/"+setting.node,base+"/scheduler"):
                     new String[]{io.read(base+"/"+setting.node)};
             if(setting.experimentalQueue())queueScheduler=scheduler(values[1]).current;
+            if(setting.idleTunable())strictGuarantees=values[2].trim();
             String raw=values[0].trim();
             if (setting == Setting.SCHEDULER) {
                 scheduler = scheduler(raw); current = scheduler.current;
@@ -177,13 +221,16 @@ public final class SystemTuningTransaction {
             if (!validValue(s,current) || !expected.equals(current) || !validValue(s,requested)) return false;
             if (s == Setting.SCHEDULER) return scheduler.choices.contains(requested);
             if(s.experimentalQueue() && queueScheduler==null)return false;
+            if(s.schedulerTunable()&&!s.supportsScheduler(queueScheduler))return false;
+            if(s.idleTunable()&&!"0".equals(strictGuarantees))return false;
             if (s.dirty()) return ratiosValid(ratio, background, bytes, backgroundBytes)
                     && ratiosValid(s == Setting.DIRTY_RATIO ? requested : ratio,
                             s == Setting.DIRTY_BACKGROUND_RATIO ? requested : background, bytes, backgroundBytes);
             return true;
         }
         boolean sameCompanions(Live other, Setting s) {
-            if(s.experimentalQueue())return queueScheduler!=null && queueScheduler.equals(other.queueScheduler);
+            if(s.experimentalQueue())return queueScheduler!=null && queueScheduler.equals(other.queueScheduler)
+                    && (!s.idleTunable()||java.util.Objects.equals(strictGuarantees,other.strictGuarantees));
             if (!s.dirty()) return true;
             return (s == Setting.DIRTY_RATIO ? java.util.Objects.equals(background, other.background)
                     : java.util.Objects.equals(ratio, other.ratio))
@@ -191,12 +238,17 @@ public final class SystemTuningTransaction {
         }
     }
     static Result run(Io io, String base, Setting setting, String expected, String requested, boolean dryRun) {
+        return run(io,base,setting,expected,requested,dryRun,null);
+    }
+    static Result run(Io io, String base, Setting setting, String expected, String requested, boolean dryRun,String reviewedScheduler) {
         if (!validBase(setting,base) || !validValue(setting,expected) || !validValue(setting,requested))
             return new Result(CpuLimitTransaction.Status.REJECTED,"Unsupported path or value.",null,requested,null);
         String path = base + "/" + setting.node, original = null;
         boolean attempted = false;
         try {
             Live first = new Live(io,base,setting); original = first.current;
+            if(setting.experimentalQueue() && reviewedScheduler!=null && !reviewedScheduler.equals(first.queueScheduler))
+                return new Result(CpuLimitTransaction.Status.REJECTED,"Active scheduler changed since review.",original,requested,original,true);
             if (setting.dirty() && !ratiosValid(first.ratio, first.background, first.bytes, first.backgroundBytes))
                 return new Result(CpuLimitTransaction.Status.REJECTED,
                         "Current dirty-ratio mode or companion state is incompatible. Rescan.",

@@ -71,7 +71,7 @@ public final class MainActivity extends AppCompatActivity {
     private static final String[] CPU_PAGES={"Policies","Cpuset","Uclamp","Advanced"};
     private static final String[] SYSTEM_PAGES={"Memory","ZRAM","Storage"};
     private int cpuPage,systemPage;
-    private String governorPolicyPath,governorName;
+    private String governorPolicyPath,governorName,ioQueuePath,ioSchedulerName;
     private int renderedPage=-1, categoryStripPage=-1;
     private com.google.android.material.tabs.TabLayout categoryTabs;
     private boolean updatingCategories;
@@ -150,9 +150,11 @@ public final class MainActivity extends AppCompatActivity {
             if (GpuLimitTransaction.PATH.equals(d.path))
                 for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values())
                     signature.add(rootController.originalGpuValue(field));
-            if (SystemTuningTransaction.VM.equals(d.path) || d.path.endsWith("/queue"))
+            if (SystemTuningTransaction.VM.equals(d.path) || d.path.endsWith("/queue")){
                 for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values())
                     signature.add(rootController.originalSystemValue(d.path,setting));
+                if(d.path.endsWith("/queue"))signature.add(rootController.automaticMode());
+            }
             for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values())
                 if (SchedulingRestoreHistory.supported(d.path,field))
                     signature.add(rootController.originalSchedulingValue(d.path,field));
@@ -231,6 +233,10 @@ public final class MainActivity extends AppCompatActivity {
                         && SchedulingPresentation.configurableGovernor(name)){
                     governorPolicyPath=path;governorName=name;
                 }
+            }
+            if(selected==SYSTEM && systemPage==2){
+                String path=state.getString("ioQueuePath"),name=state.getString("ioSchedulerName");
+                if(SystemTuningTransaction.supportedQueue(path)&&ioSupported(name)){ioQueuePath=path;ioSchedulerName=name;}
             }
             pendingDiagnostic = state.getString("pendingDiagnostic");
             pendingProfileExport=state.getString("pendingProfileExport");
@@ -360,6 +366,7 @@ public final class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){
                 if(governorPolicyPath!=null){closeGovernorSettings();return;}
+                if(ioQueuePath!=null){closeIoSettings();return;}
                 if(editingProfile!=null){confirmExitProfileEditor(()->selectNavigation(HOME));return;}
                 setEnabled(false);getOnBackPressedDispatcher().onBackPressed();setEnabled(true);
             }
@@ -394,8 +401,8 @@ public final class MainActivity extends AppCompatActivity {
         if(editingProfile!=null && (target==HOME || target==SETTINGS)){
             confirmExitProfileEditor(()->selectNavigation(target));return;
         }
-        if(governorPolicyPath!=null){
-            rememberPage();governorPolicyPath=null;governorName=null;
+        if(governorPolicyPath!=null||ioQueuePath!=null){
+            rememberPage();governorPolicyPath=null;governorName=null;ioQueuePath=null;ioSchedulerName=null;
         }else{
             if(target==selected && renderedPage==pageKey())return;
             rememberPage();
@@ -421,6 +428,7 @@ public final class MainActivity extends AppCompatActivity {
         out.putBoolean("combinedPolicies",true);
         out.putString("governorPolicyPath",governorPolicyPath);
         out.putString("governorName",governorName);
+        out.putString("ioQueuePath",ioQueuePath);out.putString("ioSchedulerName",ioSchedulerName);
         out.putInt("systemPage",systemPage);
         out.putString("pendingDiagnostic", pendingDiagnostic);
         out.putString("pendingProfileExport",pendingProfileExport);
@@ -433,11 +441,12 @@ public final class MainActivity extends AppCompatActivity {
 
     private int pageKey() {
         if(governorPolicyPath!=null)return 25;
+        if(ioQueuePath!=null)return 43;
         return selected*10+(selected==CPU?cpuPage:selected==SYSTEM?systemPage:0);
     }
 
     private void updateCategoryTabs() {
-        String[] names=governorPolicyPath!=null?null:selected==CPU?CPU_PAGES:selected==SYSTEM?SYSTEM_PAGES:null;
+        String[] names=governorPolicyPath!=null||ioQueuePath!=null?null:selected==CPU?CPU_PAGES:selected==SYSTEM?SYSTEM_PAGES:null;
         if (names==null) {
             categoryTabs.setVisibility(View.GONE);
             categoryStripPage=-1;
@@ -501,7 +510,7 @@ public final class MainActivity extends AppCompatActivity {
                 }
         }
         List<Object> signature=cardSignature(data,devices);
-        if(page==HardwareSnapshot.Page.GOVERNOR)signature.add(rootController.automaticMode());
+        if(page==HardwareSnapshot.Page.GOVERNOR||page==HardwareSnapshot.Page.STORAGE)signature.add(rootController.automaticMode());
         if(page==HardwareSnapshot.Page.GPU){
             GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(data).preferred;
             if(candidate!=null&&candidate.adapter==GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ){
@@ -610,7 +619,7 @@ public final class MainActivity extends AppCompatActivity {
                 renderDiscovery(GPU);
                 break;
             case SYSTEM:
-                renderDiscovery(SYSTEM);
+                if(ioQueuePath!=null)renderIoSettings();else renderDiscovery(SYSTEM);
                 break;
             case SETTINGS:
                 renderSettings();
@@ -986,6 +995,10 @@ public final class MainActivity extends AppCompatActivity {
             case "read_ahead_kb": name="Read-ahead"; break;
             case "nr_requests": name="Request queue depth"; break;
             case "nomerges": name="Request merging"; break;
+            case "rq_affinity": name="Request affinity"; break;
+            case "rotational": name="Rotational storage"; break;
+            case "iostats": name="I/O statistics"; break;
+            case "add_random": name="Add random"; break;
             default: name=node;
         }
         return group+" / "+name;
@@ -2469,6 +2482,10 @@ public final class MainActivity extends AppCompatActivity {
                     if(editingProfile==null){
                         addExperimentalQueueControl(body,data,d,"Request queue depth",SystemTuningTransaction.Setting.NR_REQUESTS);
                         addExperimentalQueueControl(body,data,d,"Request merging",SystemTuningTransaction.Setting.NOMERGES);
+                        addExperimentalQueueControl(body,data,d,"Request affinity",SystemTuningTransaction.Setting.RQ_AFFINITY);
+                        addExperimentalQueueControl(body,data,d,"Rotational storage",SystemTuningTransaction.Setting.ROTATIONAL);
+                        addExperimentalQueueControl(body,data,d,"I/O statistics",SystemTuningTransaction.Setting.IOSTATS);
+                        addExperimentalQueueControl(body,data,d,"Add random",SystemTuningTransaction.Setting.ADD_RANDOM);
                     }
                     addSystemRestoreControls(body, data, d, true);
                 }
@@ -2564,7 +2581,7 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State state = rootController.state().getValue();
         for (SystemTuningTransaction.Setting setting : SystemTuningTransaction.Setting.values()) {
             boolean isStorage = setting.storage();
-            if(editingProfile!=null && setting.experimentalQueue())continue;
+            if(setting.schedulerTunable() || editingProfile!=null && setting.experimentalQueue())continue;
             if (isStorage != storage) continue;
             CpuRestoreHistory.Entry entry = rootController.originalSystemValue(device.path, setting);
             if (entry == null) continue;
@@ -2576,6 +2593,10 @@ public final class MainActivity extends AppCompatActivity {
                 case SCHEDULER: name = "I/O scheduler"; break;
                 case NR_REQUESTS: name = "Request queue depth"; break;
                 case NOMERGES: name = "Request merging"; break;
+                case RQ_AFFINITY: name="Request affinity"; break;
+                case ROTATIONAL: name="Rotational storage"; break;
+                case IOSTATS: name="I/O statistics"; break;
+                case ADD_RANDOM: name="Add random"; break;
                 default: name = "Read-ahead"; break;
             }
             boolean eligible = SystemRestoreHistory.eligible(device, setting, entry);
@@ -2594,6 +2615,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private static String queueSettingDisplay(SystemTuningTransaction.Setting setting,String value){
+        if(setting==SystemTuningTransaction.Setting.ROTATIONAL||setting==SystemTuningTransaction.Setting.IOSTATS||
+                setting==SystemTuningTransaction.Setting.ADD_RANDOM)
+            return "1".equals(value)?"Enabled":"0".equals(value)?"Disabled":value;
         if(setting!=SystemTuningTransaction.Setting.NOMERGES)return value;
         switch(value){
             case "0": return "All merges (0)";
@@ -2661,6 +2685,94 @@ public final class MainActivity extends AppCompatActivity {
         bindPending(button,device.path+"/"+setting.node);
         button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && choices.size() > 1 && choices.contains(current));
+        if(setting==SystemTuningTransaction.Setting.SCHEDULER && editingProfile==null && ioHasSettings(device,current)){
+            LinearLayout visual=(LinearLayout)((ControlButton)button).visual;
+            visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            for(int i=0;i<visual.getChildCount();i++)visual.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            View nameView=visual.getChildAt(0);visual.removeViewAt(0);
+            LinearLayout group=new LinearLayout(this);group.setGravity(Gravity.CENTER_VERTICAL);
+            group.addView(nameView,new LinearLayout.LayoutParams(-2,-2));
+            MaterialButton gear=compactIcon(group,R.drawable.ic_settings,"Open "+current+" scheduler settings",
+                    ()->openIoSettings(device.path,current));
+            visual.setPadding(dp(12),dp(2),dp(12),dp(2));gear.setIconSize(dp(22));
+            gear.setTag(new GovernorGear(device.path+"/scheduler",current));
+            gear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            gear.setEnabled(state!=null&&state.connected&&!state.busy);
+            visual.addView(group,0,new LinearLayout.LayoutParams(0,-2,1f));
+        }
+    }
+
+    private static boolean ioSupported(String name){return "bfq".equals(name)||"kyber".equals(name)||"mq-deadline".equals(name);}
+    private static boolean ioHasSettings(HardwareSnapshot.Device d,String name){
+        if(d==null||!ioSupported(name))return false;
+        for(SystemTuningTransaction.Setting s:SystemTuningTransaction.Setting.values())
+            if(s.supportsScheduler(name)&&d.fields.containsKey(s.node))return true;
+        return ("bfq".equals(name)&&d.fields.containsKey("iosched/strict_guarantees"))
+                ||("mq-deadline".equals(name)&&d.fields.containsKey("iosched/async_depth"));
+    }
+    private void openIoSettings(String path,String name){
+        HardwareSnapshot data=currentSnapshot();
+        HardwareSnapshot.Device d=SystemRestoreHistory.find(data,path);
+        if(d==null||!name.equals(SystemTuningTransaction.scheduler(d.value("scheduler")).current)||!ioHasSettings(d,name))return;
+        String pending=pendingValue(path+"/scheduler");
+        if(pending!=null&&!name.equals(pending))return;
+        rememberPage();ioQueuePath=path;ioSchedulerName=name;pageScrollPositions.remove(43);openPage();
+    }
+    private void closeIoSettings(){ioQueuePath=null;ioSchedulerName=null;openPage();}
+    private void renderIoSettings(){
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        compactIcon(header,R.drawable.ic_back,"Back to storage",this::closeIoSettings);
+        LinearLayout titles=vertical();
+        titles.addView(label(basename(ioQueuePath.substring(0,ioQueuePath.length()-6))+" / "+ioSchedulerName,23,R.color.hydra_on_surface,true));
+        titles.addView(label("Scheduler settings",14,R.color.hydra_muted,false));
+        header.addView(titles,new LinearLayout.LayoutParams(0,-2,1f));content.addView(header);
+        RootController.State state=rootController.state().getValue();
+        HardwareSnapshot data=state==null?null:state.snapshot;
+        HardwareSnapshot.Device d=SystemRestoreHistory.find(data,ioQueuePath);
+        if(state==null||!state.connected||d==null||!ioSchedulerName.equals(SystemTuningTransaction.scheduler(d.value("scheduler")).current)||!ioHasSettings(d,ioSchedulerName)){
+            card("Scheduler settings",state!=null&&state.busy?"Loading…":"Unavailable","Return to Storage and select the active scheduler.");return;
+        }
+        LinearLayout body=panel(ioSchedulerName);
+        body.addView(label("Manual only. Apply individual changes after review. Supported values depend on your kernel.",13,R.color.hydra_muted,false));
+        for(SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()){
+            if(!setting.supportsScheduler(ioSchedulerName)||!d.fields.containsKey(setting.node))continue;
+            if(setting==SystemTuningTransaction.Setting.BFQ_SLICE_IDLE&&d.fields.containsKey("iosched/slice_idle_us"))continue;
+            String current=d.value(setting.node),suffix=setting.unit.isEmpty()?"":" "+setting.unit;
+            if(!SystemTuningTransaction.canEdit(d,setting)){
+                metric(body,setting.label,current+suffix+" (read-only)");continue;
+            }
+            MaterialButton edit=choice(body,setting.label+"  •  "+current+suffix,false,()->{
+                HardwareSnapshot live=currentSnapshot();
+                if(!experimentalQueueReady(live)||live!=data)return;
+                showLinearPicker(setting.label,setting.min,setting.max,Integer.parseInt(current),1,setting.unit,n->{
+                    String value=Integer.toString(n);
+                    if(value.equals(current)||!experimentalQueueReady(data))return false;
+                    confirmIoTunable(data,d,setting,current,value);return true;
+                });
+            });
+            splitControl(edit,setting.label,current+suffix,false);
+            edit.setEnabled(state.connected&&!state.busy&&!rootController.automaticMode());
+            CpuRestoreHistory.Entry entry=rootController.originalSystemValue(d.path,setting);
+            if(SystemRestoreHistory.eligible(d,setting,entry)){
+                MaterialButton restore=choice(body,"Restore "+setting.label+" · "+entry.original+suffix,false,
+                        ()->{if(experimentalQueueReady(data))confirmIoTunable(data,d,setting,current,entry.original);});
+                restore.setEnabled(state.connected&&!state.busy&&!rootController.automaticMode());
+            }
+        }
+        if("bfq".equals(ioSchedulerName)&&d.fields.containsKey("iosched/strict_guarantees"))
+            metric(body,"Strict guarantees",d.value("iosched/strict_guarantees")+" (read-only)");
+        if("mq-deadline".equals(ioSchedulerName)&&d.fields.containsKey("iosched/async_depth"))
+            metric(body,"Async depth",d.value("iosched/async_depth")+" (read-only)");
+        details(body,java.util.Collections.singletonList(d));
+    }
+    private void confirmIoTunable(HardwareSnapshot snapshot,HardwareSnapshot.Device d,SystemTuningTransaction.Setting setting,String current,String requested){
+        new MaterialAlertDialogBuilder(this).setTitle(setting.label)
+                .setMessage(d.path+"\n"+ioSchedulerName+" · "+current+" → "+requested+
+                        "\n\nManual change. HYDRA checks the active scheduler and verifies effective read-back.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Apply",(dialog,which)->{
+                    if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,d.path,setting,current,requested))
+                        Toast.makeText(this,"State changed. Refresh Storage.",Toast.LENGTH_SHORT).show();
+                }).show();
     }
 
     private void selectStorageValue(HardwareSnapshot snapshot, String queue, String name,
@@ -3731,7 +3843,7 @@ public final class MainActivity extends AppCompatActivity {
         if(selected==CPU && renderedPage!=pageKey())openPage();
     }
     private void endProfileEditor(){
-        governorPolicyPath=null;governorName=null;
+        governorPolicyPath=null;governorName=null;ioQueuePath=null;ioSchedulerName=null;
         editingProfile=null;profileDraft=null;cachedTabs.clear();previousCards=java.util.Collections.emptyMap();
         cardBindings.clear();renderedPage=-1;render();
     }

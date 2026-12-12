@@ -144,7 +144,9 @@ public class TargetedRefreshTest {
         String narrow=DiscoveryCommands.refreshBatches("IO","/sys/block/sda/queue")[0];
         for(String command:new String[]{full,narrow}){
             assertTrue(command.contains("nr_requests nomerges"));
-            assertTrue(command.contains("scheduler read_ahead_kb nr_requests nomerges;"));
+            assertTrue(command.contains("scheduler read_ahead_kb nr_requests nomerges rotational rq_affinity iostats add_random;"));
+            assertTrue(command.contains("read_lat_nsec write_lat_nsec"));
+            assertTrue(command.contains("iosched/"));
         }
     }
 

@@ -93,7 +93,6 @@ public final class MainActivity extends AppCompatActivity {
     private boolean pendingAutomaticStart;
     private static final int NOTIFICATION_PERMISSION=7410;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
-    private final java.util.HashSet<String> expandedDetails = new java.util.HashSet<>();
     private MaterialButton groupsButton;
     private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab,exitProfileFab;
     private LinearLayout floatingActions;
@@ -243,8 +242,6 @@ public final class MainActivity extends AppCompatActivity {
                     profileDraft=new ProfileDraft(TuningProfile.decodeStored(draft).values);
                 }
             }catch(RuntimeException ignored){editingProfile=null;profileDraft=null;}
-            java.util.ArrayList<String> expanded = state.getStringArrayList("expandedDetails");
-            if (expanded != null) expandedDetails.addAll(expanded);
         }
         device = DeviceInfo.read();
         rootController = ((HydraApplication)getApplication()).rootController();
@@ -465,7 +462,6 @@ public final class MainActivity extends AppCompatActivity {
             out.putString("editingProfile",editingProfile.encodeStored());
             out.putString("profileDraft",new TuningProfile(editingProfile.id,editingProfile.name,editingProfile.device,profileDraft.values()).encodeStored());
         }
-        out.putStringArrayList("expandedDetails", new java.util.ArrayList<>(expandedDetails));
         super.onSaveInstanceState(out);
     }
 
@@ -488,12 +484,9 @@ public final class MainActivity extends AppCompatActivity {
         try {
             if (categoryStripPage/10!=selected || categoryTabs.getTabCount()!=names.length) {
                 categoryTabs.removeAllTabs();
-                categoryTabs.setTabMode(selected==CPU
-                        ?com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
-                        :com.google.android.material.tabs.TabLayout.MODE_FIXED);
-                categoryTabs.setTabGravity(selected==CPU
-                        ?com.google.android.material.tabs.TabLayout.GRAVITY_START
-                        :com.google.android.material.tabs.TabLayout.GRAVITY_FILL);
+                // Four CPU categories share the full available width, just like System.
+                categoryTabs.setTabMode(com.google.android.material.tabs.TabLayout.MODE_FIXED);
+                categoryTabs.setTabGravity(com.google.android.material.tabs.TabLayout.GRAVITY_FILL);
                 for (String name:names) categoryTabs.addTab(categoryTabs.newTab().setText(name),false);
             }
             com.google.android.material.tabs.TabLayout.Tab active=categoryTabs.getTabAt(index);
@@ -1460,40 +1453,46 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(row);
     }
 
+    /** Match ONYX's compact information affordance: same baseline as the
+     * card heading, at its trailing edge. Details stay read-only and lazy. */
     private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
-        LinearLayout raw=vertical();
-        String key=pageKey()+":"+String.valueOf(body.getTag());
-        boolean expanded=expandedDetails.contains(key);
-        raw.setVisibility(expanded?View.VISIBLE:View.GONE);
-        if (expanded) populateRawDetails(raw,devices);
-        MaterialButton toggle=choice(body,"Details",false,()->{});
-        toggle.setIconResource(expanded?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
-        toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-        toggle.setIconSize(dp(20));
-        toggle.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
-        toggle.setContentDescription(expanded?"Details, expanded":"Details, collapsed");
-        toggle.setOnClickListener(v->{
-            boolean open=raw.getVisibility()==View.VISIBLE;
-            if (!open && raw.getChildCount()==0) populateRawDetails(raw,devices);
-            raw.setVisibility(open?View.GONE:View.VISIBLE);
-            if (open) expandedDetails.remove(key); else expandedDetails.add(key);
-            toggle.setIconResource(open?R.drawable.ic_dropdown:R.drawable.ic_dropdown_up);
-            toggle.setContentDescription(open?"Details, collapsed":"Details, expanded");
-        });
-        body.addView(raw);
+        if(devices.isEmpty() || body.getChildCount()==0 || !(body.getChildAt(0) instanceof TextView))return;
+        TextView title=(TextView)body.getChildAt(0);
+        String name=title.getText().toString();
+        body.removeViewAt(0);
+        LinearLayout header=new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView info=new TextView(this);
+        info.setText("ⓘ");
+        info.setTextSize(20);
+        info.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        info.setTextColor(color(R.color.hydra_muted));
+        info.setGravity(Gravity.CENTER);
+        info.setIncludeFontPadding(false);
+        info.setPadding(0,0,0,0);
+        info.setContentDescription(name+" information");
+        info.setTooltipText("Details");
+        info.setFocusable(true);
+        info.setOnClickListener(v->showHardwareDetails(name,devices));
+        header.addView(info,new LinearLayout.LayoutParams(dp(32),dp(24)));
+        body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
     }
 
-    private void populateRawDetails(LinearLayout raw,List<HardwareSnapshot.Device> devices) {
-        for (HardwareSnapshot.Device device:devices) {
-            TextView path=label(device.path,13,R.color.hydra_primary,true);
-            path.setPadding(0,dp(8),0,dp(4));
-            raw.addView(path);
-            for (Map.Entry<String,String> field:device.fields.entrySet()) {
-                TextView line=label(field.getKey()+": "+field.getValue(),13,R.color.hydra_muted,false);
-                line.setPadding(0,dp(3),0,dp(3));
-                raw.addView(line);
-            }
+    private void showHardwareDetails(String title,List<HardwareSnapshot.Device> devices){
+        StringBuilder message=new StringBuilder();
+        for(HardwareSnapshot.Device device:devices){
+            if(message.length()>0)message.append("\n\n");
+            message.append(device.path);
+            for(Map.Entry<String,String> field:device.fields.entrySet())
+                message.append('\n').append(field.getKey()).append(": ").append(field.getValue());
         }
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(title).setMessage(message.toString()).setPositiveButton("OK",null).create();
+        dialog.show();
+        minimalDialogSurface(dialog);styleDialogActions(dialog);
+        TextView text=dialog.findViewById(android.R.id.message);
+        if(text!=null)text.setTextIsSelectable(true);
     }
 
     private void showCpu(HardwareSnapshot data) {
@@ -2991,7 +2990,6 @@ public final class MainActivity extends AppCompatActivity {
         body.setPadding(dp(20),dp(8),dp(20),dp(12));
         RootController.State state=rootController.state().getValue();
         HardwareSnapshot snapshot=currentSnapshot();
-        boolean pending=snapshot!=null && !rootController.stagedItems().isEmpty();
         ScrollView listScroll=new ScrollView(this);
         LinearLayout list=vertical();
         listScroll.addView(list);
@@ -3011,11 +3009,6 @@ public final class MainActivity extends AppCompatActivity {
             createFromCurrent(null);
         });
         current.setEnabled(snapshot!=null);
-        MaterialButton staged=choice(body,"New from pending edits",false,()->{
-            holder[0].dismiss();
-            createFromPending(null);
-        });
-        staged.setEnabled(pending);
         choice(body,"Import profile",false,()->{
             holder[0].dismiss();
             importProfile();
@@ -3698,11 +3691,6 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();
             showSavedProfileReview(active[0]);
         });
-        MaterialButton update=choice(body,"Update from pending edits",false,()->{
-            holder[0].dismiss();
-            createFromPending(active[0]);
-        });
-        update.setEnabled(compatible && currentSnapshot()!=null && !rootController.stagedItems().isEmpty());
         choice(body,"Compare profiles",false,()->{
             holder[0].dismiss();
             chooseComparison(active[0]);

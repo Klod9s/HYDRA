@@ -41,6 +41,7 @@ final class ProfileLiveNodes {
                 if(path==null || !path.matches(CPU+"(0|[1-9][0-9]{0,5})"))return null;
                 if(!add(out,snapshot.cpu,path,"scaling_min_freq","scaling_max_freq","cpuinfo_min_freq","cpuinfo_max_freq","scaling_available_frequencies"))return null;
                 optional(out,snapshot.cpu,path,"scaling_governor","scaling_available_governors");
+                boost(out,snapshot,path);
                 break;
             case "GPU":
                 if(!add(out,snapshot.gpu,GPU,"min_freq","max_freq","available_frequencies") ||
@@ -74,6 +75,7 @@ final class ProfileLiveNodes {
         if(!add(out,snapshot.cpu,GovernorTunableTransaction.policyPath(path),
                 "scaling_governor","cpuinfo_min_freq","cpuinfo_max_freq","scaling_available_frequencies") ||
                 !add(out,snapshot.scheduling,path,node))return null;
+        boost(out,snapshot,GovernorTunableTransaction.policyPath(path));
         return out;
     }
     // Match the transaction's read transport and dependencies for manual review.
@@ -87,6 +89,7 @@ final class ProfileLiveNodes {
                 || !add(out,snapshot.scheduling,path,setting.node))return null;
         if(GovernorTunableTransaction.frequency(setting)
                 && !add(out,snapshot.cpu,policy,"cpuinfo_min_freq","cpuinfo_max_freq","scaling_available_frequencies"))return null;
+        if(GovernorTunableTransaction.frequency(setting))boost(out,snapshot,policy);
         return out;
     }
     static Set<String> forManualWaltProfile(HardwareSnapshot snapshot,TuningProfile profile){
@@ -166,6 +169,13 @@ final class ProfileLiveNodes {
                 !("scheduler".equals(node)||"read_ahead_kb".equals(node)))return null;
         Set<String> out=new LinkedHashSet<>();
         return add(out,snapshot.storage,path,node)?out:null;
+    }
+    private static void boost(Set<String> out,HardwareSnapshot snapshot,String path){
+        // Discovery records even absent/unknown optional attributes. Refresh
+        // them on demand so a disabled boost cannot remain cached as enabled.
+        for(HardwareSnapshot.Device d:snapshot.cpu)if(path.equals(d.path))
+            for(String field:new String[]{"scaling_boost_frequencies","boost","global_boost"})
+                if(d.fields.containsKey(field))out.add(path+"/"+field);
     }
     private static boolean readable(HardwareSnapshot.Device d,String node){
         String value=d.fields.get(node);

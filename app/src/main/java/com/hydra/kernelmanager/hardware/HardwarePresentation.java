@@ -72,7 +72,7 @@ public final class HardwarePresentation {
     /** Only the kernel's actual listed steps are candidates, never an invented hardware max. */
     public static List<Long> availableCpuSteps(HardwareSnapshot.Device device) {
         java.util.TreeSet<Long> steps = new java.util.TreeSet<>();
-        for (String token : device.value("scaling_available_frequencies").split("\\s+")) {
+        for (String token : CpuBoost.eligibleTable(device).split("\\s+")) {
             try {
                 long value = Long.parseLong(token);
                 if (value > 0) steps.add(value);

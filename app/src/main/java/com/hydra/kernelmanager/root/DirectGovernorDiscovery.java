@@ -5,6 +5,7 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.CpuBoost;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
@@ -84,6 +85,18 @@ final class DirectGovernorDiscovery {
         for(String path:policies){
             emit(rows,"CPU",path,"interface","cpufreq");
             for(String field:CPU_FIELDS)readField(source,rows,"CPU",path,field);
+            for(String field:new String[]{CpuBoost.TABLE,CpuBoost.POLICY,CpuBoost.GLOBAL}){
+                String node=CpuBoost.actualPath(path+"/"+field),value=CpuBoost.UNKNOWN;
+                try{
+                    Kind kind=source.kind(node);
+                    if(kind==Kind.MISSING)value=CpuBoost.ABSENT;
+                    else if(kind==Kind.REGULAR){
+                        String read=source.read(node);
+                        if(read!=null && !read.trim().isEmpty() && !read.matches("(?s).*[\\n\\r\\t].*"))value=read.trim();
+                    }
+                }catch(IOException | RuntimeException ignored){} // Optional capability; fail closed.
+                emit(rows,"CPU",path,field,value);
+            }
             if(governor){
                 String dir=path+"/walt";
                 Kind kind=source.kind(dir);

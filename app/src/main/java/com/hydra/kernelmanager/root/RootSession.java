@@ -454,6 +454,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, -1, requested, -1);
         StringBuilder trace = new StringBuilder();
         CpuLimitTransaction.Result result = CpuLimitTransaction.run(new CpuLimitTransaction.Io() {
+            @Override public String[] readCpuFrequencyPhase(String policy,String... required)throws IOException{
+                return readTransactionNodes(com.hydra.kernelmanager.hardware.CpuBoost.appendPaths(policy,required));
+            }
             @Override public String[] readMany(String... paths) throws IOException {
                 return readTransactionNodes(paths);
             }
@@ -992,6 +995,9 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, null, requested, null);
         StringBuilder trace = new StringBuilder();
         SystemTuningTransaction.Result result = GovernorTunableTransaction.run(new GovernorTunableTransaction.Io() {
+            @Override public String[] readCpuFrequencyPhase(String policy,String... required)throws IOException{
+                return readTransactionNodes(com.hydra.kernelmanager.hardware.CpuBoost.appendPaths(policy,required));
+            }
             @Override public String[] readMany(String... paths) throws IOException {
                 return readTransactionNodes(paths);
             }
@@ -1240,7 +1246,17 @@ public final class RootSession implements AutoCloseable {
         if(directRoot() && !directReadDisabled){
             try{
                 String[] values=new String[paths.length];
-                for(int i=0;i<paths.length;i++)values[i]=DirectKernelIo.read(paths[i]);
+                for(int i=0;i<paths.length;i++){
+                    String path=paths[i];
+                    if(com.hydra.kernelmanager.hardware.CpuBoost.optionalPath(path)){
+                        String node=com.hydra.kernelmanager.hardware.CpuBoost.actualPath(path);
+                        try{
+                            DirectGovernorDiscovery.Kind kind=DirectGovernorDiscovery.FILES.kind(node);
+                            values[i]=kind==DirectGovernorDiscovery.Kind.MISSING?"Absent":
+                                    kind==DirectGovernorDiscovery.Kind.REGULAR?DirectKernelIo.read(node):"Unavailable";
+                        }catch(IOException | RuntimeException unavailable){values[i]="Unavailable";}
+                    }else values[i]=DirectKernelIo.read(path);
+                }
                 return values;
             }catch(IOException | SecurityException ex){
                 // A read has no side effects; retry the entire batch using the verified shell.
@@ -1251,8 +1267,12 @@ public final class RootSession implements AutoCloseable {
         StringBuilder command=new StringBuilder("(");
         for (int i=0;i<paths.length;i++) {
             String path=paths[i];
-            command.append("v=$(/system/bin/cat '").append(path).append("' 2>/dev/null) || exit 1; ")
-                    .append("printf '%s\\t%s\\n' '").append(i).append("' \"$v\"; ");
+            if(com.hydra.kernelmanager.hardware.CpuBoost.optionalPath(path)){
+                String node=com.hydra.kernelmanager.hardware.CpuBoost.actualPath(path);
+                command.append("if [ ! -e '").append(node).append("' ]; then v=Absent; else v=$(/system/bin/cat '")
+                        .append(node).append("' 2>/dev/null) || v=Unavailable; fi; [ -n \"$v\" ] || v=Unavailable; ");
+            }else command.append("v=$(/system/bin/cat '").append(path).append("' 2>/dev/null) || exit 1; ");
+            command.append("printf '%s\\t%s\\n' '").append(i).append("' \"$v\"; ");
         }
         command.append(")");
         Reply reply=transactionCommand(command.toString());

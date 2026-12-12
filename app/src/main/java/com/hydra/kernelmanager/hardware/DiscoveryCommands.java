@@ -9,12 +9,21 @@ public final class DiscoveryCommands {
             "fields() { g=\"$1\"; p=\"$2\"; shift 2; for k in \"$@\"; do " +
             "if [ -r \"$p/$k\" ]; then v=; IFS= read -r v < \"$p/$k\" 2>/dev/null; " +
             "[ -n \"$v\" ] && emit \"$g\" \"$p\" \"$k\" \"$v\"; fi; done; }; ";
-    private static final String MODERN_CPU = HELPERS +
+    private static final String BOOST_FIELDS =
+            "boost_field() { bf_node=\"$1\"; bf_key=\"$2\"; bf_value=Unavailable; " +
+            "if [ ! -e \"$bf_node\" ]; then bf_value=Absent; " +
+            "elif [ -r \"$bf_node\" ]; then bf_read=; " +
+            "if IFS= read -r bf_read < \"$bf_node\" 2>/dev/null && [ -n \"$bf_read\" ]; then bf_value=\"$bf_read\"; fi; fi; " +
+            "emit CPU \"$p\" \"$bf_key\" \"$bf_value\"; }; ";
+    private static final String MODERN_CPU = HELPERS + BOOST_FIELDS +
             "for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do " +
             "[ -d \"$p\" ] || continue; emit CPU \"$p\" interface cpufreq; " +
             "fields CPU \"$p\" related_cpus affected_cpus scaling_driver scaling_governor " +
             "scaling_available_governors scaling_available_frequencies cpuinfo_min_freq cpuinfo_max_freq " +
-            "scaling_min_freq scaling_max_freq scaling_cur_freq; done; :";
+            "scaling_min_freq scaling_max_freq scaling_cur_freq; " +
+            "boost_field \"$p/scaling_boost_frequencies\" scaling_boost_frequencies; " +
+            "boost_field \"$p/boost\" boost; " +
+            "boost_field /sys/devices/system/cpu/cpufreq/boost global_boost; done; :";
     // Legacy discovery is read-only. Do not run it for targeted modern writes.
     private static final String LEGACY_CPU = HELPERS +
             "count=0; for p in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do " +

@@ -151,4 +151,17 @@ public class DirectGovernorDiscoveryTest {
         c=com.hydra.kernelmanager.hardware.SchedutilCatalog.find(s,shared);
         assertNotNull(c);assertTrue(c.eligible);assertEquals("2500",c.rate);
     }
+    @Test public void discoversBoostMetadataWithoutLosingRegularCpuOnReadFailure()throws IOException{
+        Fake f=device();
+        f.nodes.put(P+"/scaling_boost_frequencies","3014400 3168000 3206400");
+        f.nodes.put(P+"/boost","1");f.nodes.put(ROOT+"/boost","1");
+        HardwareSnapshot.Device d=DirectGovernorDiscovery.scan(f,false).cpu.get(0);
+        assertEquals("3014400 3168000 3206400",d.value("scaling_boost_frequencies"));
+        assertEquals("1",d.value("boost"));assertEquals("1",d.value("global_boost"));
+        f.unreadable.add(ROOT+"/boost");
+        d=DirectGovernorDiscovery.scan(f,false).cpu.get(0);
+        assertEquals("Unavailable",d.value("global_boost"));
+        assertEquals("441600 614400 1286400",d.value("scaling_available_frequencies"));
+    }
+
 }

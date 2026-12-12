@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.root;
 
 import java.io.IOException;
+import com.hydra.kernelmanager.hardware.CpuBoost;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -66,10 +67,10 @@ public final class CpuLimitTransaction {
         long original = -1;
         boolean attempted = false;
         try {
-            String[] initial=io.readMany(base+"cpuinfo_min_freq",base+"cpuinfo_max_freq",
+            String[] initial=io.readCpuFrequencyPhase(path,base+"cpuinfo_min_freq",base+"cpuinfo_max_freq",
                     base+"scaling_available_frequencies",base+Limit.MIN.node,base+Limit.MAX.node);
             long hardwareMin=positive(initial[0]), hardwareMax=positive(initial[1]);
-            Set<Long> steps=steps(initial[2]);
+            Set<Long> steps=steps(CpuBoost.mergedPhase(initial,2,5,0,1));
             long min=positive(initial[3]), max=positive(initial[4]);
             original = limit == Limit.MIN ? min : max;
             // Modern policies can report an effective bound absent from the
@@ -98,10 +99,13 @@ public final class CpuLimitTransaction {
                 return result(Status.READY, "Validated; no write performed.", original, requested, original);
 
             // Check both limits again immediately before attempting a write.
-            String[] checked=io.readMany(base+Limit.MIN.node,base+Limit.MAX.node);
+            String[] checked=io.readCpuFrequencyPhase(path,base+Limit.MIN.node,base+Limit.MAX.node,
+                    base+"scaling_available_frequencies",base+"cpuinfo_min_freq",base+"cpuinfo_max_freq");
             long checkedMin=positive(checked[0]), checkedMax=positive(checked[1]);
-            if (checkedMin != min || checkedMax != max)
-                return stale("Limits changed during validation. Rescan. "
+            if (checkedMin != min || checkedMax != max
+                    || positive(checked[3])!=hardwareMin || positive(checked[4])!=hardwareMax
+                    || !steps(CpuBoost.mergedPhase(checked,2,5,3,4)).contains(requested))
+                return stale("Limits or eligible frequency steps changed during validation. Rescan. "
                         + "Initial min/max=" + min + "/" + max
                         + ", rechecked min/max=" + checkedMin + "/" + checkedMax + " kHz.",
                         original, requested, limit == Limit.MIN ? checkedMin : checkedMax);
@@ -144,10 +148,10 @@ public final class CpuLimitTransaction {
             if(!originalListed)
                 return result(Status.UNCERTAIN,"Original limit is not a listed step; no automatic rollback. Rescan.",original,requested,actual);
             // Restore only if both values still match and the original is still listed.
-            String[] rollbackCheck=io.readMany(target,other,base+"cpuinfo_min_freq",base+"cpuinfo_max_freq",base+"scaling_available_frequencies");
+            String[] rollbackCheck=io.readCpuFrequencyPhase(path,target,other,base+"cpuinfo_min_freq",base+"cpuinfo_max_freq",base+"scaling_available_frequencies");
             if (positive(rollbackCheck[0]) != actual || positive(rollbackCheck[1]) != otherOriginal
                     || positive(rollbackCheck[2])!=hardwareMin || positive(rollbackCheck[3])!=hardwareMax
-                    || !steps(rollbackCheck[4]).contains(original))
+                    || !steps(CpuBoost.mergedPhase(rollbackCheck,4,5,2,3)).contains(original))
                 return result(Status.UNCERTAIN, "Concurrent change detected. Rescan.", original, requested, actual);
             boolean restored = io.write(target, original);
             String[] restoredValues=io.readMany(target,other);

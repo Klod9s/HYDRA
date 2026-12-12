@@ -1639,8 +1639,15 @@ public final class MainActivity extends AppCompatActivity {
     private void selectFrequency(HardwareSnapshot snapshot, CpuFrequencyChoices choices,
             CpuLimitTransaction.Limit limit, String name) {
         String[] options = new String[choices.values.size()];
-        for (int i = 0; i < options.length; i++)
-            options[i] = HardwarePresentation.frequency(Long.toString(choices.values.get(i)), 1000);
+        HardwareSnapshot.Device policy=null;
+        if(snapshot!=null)for(HardwareSnapshot.Device d:snapshot.cpu)
+            if(d.path.equals(GovernorTunableTransaction.ROOT+"policy"+choices.policy)){policy=d;break;}
+        for (int i = 0; i < options.length; i++){
+            long value=choices.values.get(i);
+            options[i] = HardwarePresentation.frequency(Long.toString(value), 1000);
+            if(policy!=null && com.hydra.kernelmanager.hardware.CpuBoost.boostOnlyStep(policy,value))
+                options[i]+=" (Boost)";
+        }
         int currentIndex = choices.values.indexOf(choices.current);
         if(options.length==0)return;
         if(currentIndex<0 && editingProfile==null)

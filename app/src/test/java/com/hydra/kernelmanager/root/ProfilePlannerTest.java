@@ -203,4 +203,24 @@ public class ProfilePlannerTest {
         assertFalse(ProfilePlanner.capture(s).containsKey(CPU+"/scaling_max_freq"));
     }
 
+    @Test public void normalBoostBaselineRemainsRestorableOnlyWhileEnabled(){
+        HardwareSnapshot base=cpu(633600,3168000);
+        HardwareSnapshot fresh=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,HardwareSnapshot.parse(
+                "CPU\t"+CPU+"\tcpuinfo_min_freq\t480000\n"+
+                "CPU\t"+CPU+"\tcpuinfo_max_freq\t3206400\n"+
+                "CPU\t"+CPU+"\tscaling_min_freq\t633600\n"+
+                "CPU\t"+CPU+"\tscaling_max_freq\t3168000\n"+
+                "CPU\t"+CPU+"\tscaling_available_frequencies\t480000 633600 2054400 2956800\n"+
+                "CPU\t"+CPU+"\tscaling_boost_frequencies\t3014400 3168000 3206400\n"+
+                "CPU\t"+CPU+"\tboost\t1\nCPU\t"+CPU+"\tglobal_boost\t1\n"));
+        TuningProfile normal=pair(633600,3168000,false);
+        assertNull(ProfilePlanner.unrestorableCpuBaseline(fresh,normal));
+        assertTrue(ProfilePlanner.reviewAutomatic(fresh,normal).blocked.isEmpty());
+        assertEquals("3168000",ProfilePlanner.capture(fresh).get(CPU+"/scaling_max_freq"));
+        HardwareSnapshot disabled=fresh.withLiveFields(Collections.singletonMap(CPU+"/boost","0"));
+        assertEquals(CPU+"/scaling_max_freq",ProfilePlanner.unrestorableCpuBaseline(disabled,normal));
+        assertTrue(ProfilePlanner.reviewAutomatic(disabled,pair(633600,2054400,false)).blocked.isEmpty());
+        assertNotNull(ProfilePlanner.unrestorableCpuBaseline(base,normal));
+    }
+
 }

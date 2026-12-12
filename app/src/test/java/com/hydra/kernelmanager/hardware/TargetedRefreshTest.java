@@ -129,4 +129,14 @@ public class TargetedRefreshTest {
         try { DiscoveryCommands.refreshBatches("CPU",P4+"; id"); fail(); }
         catch (IllegalArgumentException expected) {}
     }
+    @Test public void modernCpuDiscoveryAndTargetedRefreshIncludeBoostMetadata(){
+        String cpu=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.CPU)[0];
+        String refresh=DiscoveryCommands.refreshBatches("CPU",P0)[0];
+        for(String command:new String[]{cpu,refresh}){
+            assertTrue(command.contains("scaling_boost_frequencies"));
+            assertTrue(command.contains("/sys/devices/system/cpu/cpufreq/boost global_boost"));
+            assertTrue(command.contains("boost_field"));
+        }
+    }
+
 }

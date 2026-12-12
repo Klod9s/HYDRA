@@ -57,4 +57,29 @@ public class CpuFrequencyChoicesTest {
         assertFalse(CpuFrequencyChoices.from(d,Limit.MIN,3168000L).values.contains(2054400L));
     }
 
+    @Test public void boostFrequenciesFollowBothLiveStates(){
+        String path="/sys/devices/system/cpu/cpufreq/policy7";
+        String raw="CPU\t"+path+"\tcpuinfo_min_freq\t480000\n"+
+                "CPU\t"+path+"\tcpuinfo_max_freq\t3206400\n"+
+                "CPU\t"+path+"\tscaling_min_freq\t633600\n"+
+                "CPU\t"+path+"\tscaling_max_freq\t3168000\n"+
+                "CPU\t"+path+"\tscaling_available_frequencies\t480000 633600 2054400 2956800\n"+
+                "CPU\t"+path+"\tscaling_boost_frequencies\t3014400 3168000 3206400 3168000\n";
+        int index=0;
+        for(String[] states:new String[][]{{"1","1"},{"1","Absent"},{"Absent","1"},{"1","0"},{"0","1"},{"Unavailable","1"},{"1","Unavailable"},{"Absent","Absent"}}){
+            HardwareSnapshot.Device d=HardwareSnapshot.parse(raw+"CPU\t"+path+"\tboost\t"+states[0]+"\n"+
+                    "CPU\t"+path+"\tglobal_boost\t"+states[1]+"\n").cpu.get(0);
+            CpuFrequencyChoices c=CpuFrequencyChoices.from(d,Limit.MAX);
+            boolean enabled=index++<3;
+            assertEquals(enabled,CpuBoost.enabled(states[0],states[1]));
+            assertEquals(3168000L,c.current);
+            assertEquals(enabled,c.values.contains(3168000L));
+            assertEquals(enabled,c.values.contains(3206400L));
+            assertEquals(enabled?6:3,c.values.size());
+            assertTrue(c.values.contains(2956800L));
+            assertTrue(CpuBoost.boostOnlyStep(d,3168000L));
+            assertFalse(CpuBoost.boostOnlyStep(d,2956800L));
+        }
+    }
+
 }

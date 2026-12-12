@@ -279,4 +279,18 @@ public class GovernorTunableTransactionTest {
         Fake h=new Fake(); h.reject=true;
         assertEquals(REJECTED,h.run(HISPEED_LOAD,"90","95").status);
     }
+    @Test public void boostAwareWaltHispeedUsesLiveEligibleSteps(){
+        Fake f=new Fake();
+        f.nodes.put(POLICY+"/cpuinfo_max_freq","3206400");
+        f.nodes.put(POLICY+"/scaling_boost_frequencies","3014400 3168000 3206400");
+        f.nodes.put(POLICY+"/boost","1");f.nodes.put(POLICY+"/global_boost","1");
+        assertEquals(APPLIED,f.run(HISPEED_FREQ,"1075200","3168000").status);
+        assertEquals(APPLIED,f.run(HISPEED_FREQ,"3168000","1075200").status);
+        f.nodes.put(POLICY+"/global_boost","0");
+        assertEquals(REJECTED,f.run(HISPEED_FREQ,"1075200","3168000").status);
+        f.nodes.put(PATH+"/adaptive_high_freq","1075200");
+        assertEquals(REJECTED,f.run(ADAPTIVE_HIGH_FREQ,"1075200","3168000").status);
+        assertEquals(2,f.writes);
+    }
+
 }

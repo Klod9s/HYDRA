@@ -1065,7 +1065,7 @@ public final class RootController extends ViewModel {
         for(HardwareSnapshot.Device d:snapshot.cpu){
             if(base.equals(d.path))return CpuLimitTransaction.coherentBounds(
                     d.value("cpuinfo_min_freq"),d.value("cpuinfo_max_freq"),
-                    d.value("scaling_available_frequencies"),d.value("scaling_min_freq"),d.value("scaling_max_freq"));
+                    com.hydra.kernelmanager.hardware.CpuBoost.eligibleTable(d),d.value("scaling_min_freq"),d.value("scaling_max_freq"));
         }
         return false;
     }

@@ -3,6 +3,7 @@ package com.hydra.kernelmanager.root;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.io.IOException;
+import com.hydra.kernelmanager.hardware.CpuBoost;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -92,12 +93,13 @@ public final class GovernorTunableTransaction {
         }
         return Collections.unmodifiableList(new ArrayList<>(values));
     }
-    private static boolean permits(Setting s,String value,List<Long> steps,String low,String high) {
+    private static boolean permits(Setting s,String value,List<Long> steps,String low,String high,String boostTable) {
         if (!valid(s,value)) return false;
         if (!frequency(s)) return true;
         if (steps.isEmpty()) return false;
         long n=number(value);
         if (n==0) return true;
+        if(CpuBoost.disabledBoostStep(boostTable,n,steps))return false;
         // Legacy hispeed keeps its existing step-only contract. Other WALT
         // thresholds may legitimately be off-table, including vendor originals.
         if (s==Setting.HISPEED_FREQ) return steps.contains(n);
@@ -108,7 +110,7 @@ public final class GovernorTunableTransaction {
         if (choices(snapshot,d,s).isEmpty()) return false;
         HardwareSnapshot.Device p=policy(snapshot,d.path);
         String low=p.value("cpuinfo_min_freq"),high=p.value("cpuinfo_max_freq");
-        return permits(s,original,steps(p.value("scaling_available_frequencies"),low,high),low,high);
+        return permits(s,original,steps(CpuBoost.eligibleTable(p),low,high),low,high,p.value(CpuBoost.TABLE));
     }
     public static HardwareSnapshot.Device policy(HardwareSnapshot snapshot,String path) {
         String base=policyPath(path);
@@ -122,9 +124,9 @@ public final class GovernorTunableTransaction {
         HardwareSnapshot.Device policy=policy(snapshot,d.path);
         if (policy==null || !"walt".equals(policy.value("scaling_governor"))) return Collections.emptyList();
         String low=policy.value("cpuinfo_min_freq"),high=policy.value("cpuinfo_max_freq");
-        List<Long> steps=steps(policy.value("scaling_available_frequencies"),low,high);
+        List<Long> steps=steps(CpuBoost.eligibleTable(policy),low,high);
         String current=d.value(s.node);
-        if (!permits(s,current,steps,low,high)) return Collections.emptyList();
+        if (!permits(s,current,steps,low,high,policy.value(CpuBoost.TABLE))) return Collections.emptyList();
         TreeSet<Long> values=new TreeSet<>();
         if (frequency(s)) { values.add(0L); values.addAll(steps); }
         else switch(s) {
@@ -151,26 +153,28 @@ public final class GovernorTunableTransaction {
         return com.hydra.kernelmanager.hardware.HardwarePresentation.frequency(raw,1000);
     }
     private static final class Live {
-        final String governor,current,low,high;
+        final String governor,current,low,high,boostTable;
         final List<Long> steps;
         Live(Io io,String path,Setting s) throws IOException {
             String policy=policyPath(path);
             String[] values=frequency(s)
-                    ? io.readMany(policy+"/scaling_governor",path+"/"+s.node,policy+"/cpuinfo_min_freq",
+                    ? io.readCpuFrequencyPhase(policy,policy+"/scaling_governor",path+"/"+s.node,policy+"/cpuinfo_min_freq",
                             policy+"/cpuinfo_max_freq",policy+"/scaling_available_frequencies")
                     : io.readMany(policy+"/scaling_governor",path+"/"+s.node);
             governor=values[0].trim(); current=values[1].trim();
             if (frequency(s)) {
-                low=values[2].trim(); high=values[3].trim(); steps=steps(values[4],low,high);
-            } else { low=""; high=""; steps=Collections.emptyList(); }
+                low=values[2].trim(); high=values[3].trim();
+                boostTable=values.length==8?values[5]:CpuBoost.UNKNOWN;
+                steps=steps(CpuBoost.mergedPhase(values,4,5,2,3),low,high);
+            } else { low=""; high=""; boostTable=CpuBoost.UNKNOWN; steps=Collections.emptyList(); }
         }
         boolean stable(Live other) {
             return governor.equals(other.governor) && low.equals(other.low)
-                    && high.equals(other.high) && steps.equals(other.steps);
+                    && high.equals(other.high) && steps.equals(other.steps) && boostTable.equals(other.boostTable);
         }
         boolean ready(Setting s,String expected,String requested) {
             return "walt".equals(governor) && expected.equals(current)
-                    && permits(s,current,steps,low,high) && permits(s,requested,steps,low,high);
+                    && permits(s,current,steps,low,high,boostTable) && permits(s,requested,steps,low,high,boostTable);
         }
     }
     static SystemTuningTransaction.Result run(Io io,String path,Setting s,String expected,String requested) {
@@ -189,7 +193,7 @@ public final class GovernorTunableTransaction {
             // A valid but changed value is a pre-write conflict, not an
             // uncertain write. Confirm access and stable live dependencies.
             if (!expected.equals(first.current) && first.ready(s,first.current,requested)
-                    && permits(s,expected,first.steps,first.low,first.high) && io.writable(node)) {
+                    && permits(s,expected,first.steps,first.low,first.high,first.boostTable) && io.writable(node)) {
                 Live confirmed=new Live(io,path,s);
                 if(first.stable(confirmed) && confirmed.ready(s,first.current,requested)){
                     if(requested.equals(confirmed.current))

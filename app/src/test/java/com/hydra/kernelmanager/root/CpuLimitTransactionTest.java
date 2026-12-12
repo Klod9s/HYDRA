@@ -296,4 +296,52 @@ public class CpuLimitTransactionTest {
         assertEquals(0,io.writes);
     }
 
+    private Fake boostDevice(){
+        Fake io=new Fake();
+        io.nodes.put("scaling_boost_frequencies","3014400 3168000 3206400");
+        io.nodes.put("boost","1");io.nodes.put("global_boost","1");
+        return io;
+    }
+    @Test public void enabledBoostCanApplyAndRestoreExactStockLimit(){
+        Fake io=boostDevice();io.nodes.put("scaling_max_freq","3168000");
+        assertEquals(APPLIED,io.max(3168000,2054400,false).status);
+        assertEquals(APPLIED,CpuLimitTransaction.run(io,7,MAX,2054400,3168000,false,true).status);
+        assertEquals("3168000",io.nodes.get("scaling_max_freq"));
+        assertEquals(APPLIED,io.max(3168000,3206400,false).status);
+        assertEquals(3,io.writes);
+    }
+    @Test public void boostDisabledOrUnknownRejectsBoostButRegularStillWorks(){
+        for(String state:new String[]{"0","Unavailable"}){
+            Fake io=boostDevice();io.nodes.put("global_boost",state);
+            assertEquals(REJECTED,io.max(2054400,3168000,false).status);
+            assertEquals(0,io.writes);
+            assertEquals(APPLIED,io.max(2054400,2169600,false).status);
+        }
+    }
+    @Test public void boostStateIsRevalidatedBeforeWriting(){
+        Fake io=new Fake(){
+            int states;
+            @Override public String read(String path)throws IOException{
+                if(path.endsWith("/global_boost") && ++states==2)nodes.put("global_boost","0");
+                return super.read(path);
+            }
+        };
+        io.nodes.put("scaling_boost_frequencies","3014400 3168000 3206400");
+        io.nodes.put("boost","1");io.nodes.put("global_boost","1");
+        assertEquals(REJECTED,io.max(2054400,3168000,false).status);
+        assertEquals(0,io.writes);
+    }
+    @Test public void rollbackCannotRestoreBoostThatBecameDisabled(){
+        Fake io=new Fake(){
+            @Override public boolean write(String path,long value)throws IOException{
+                boolean result=super.write(path,value);nodes.put("boost","0");return result;
+            }
+        };
+        io.nodes.put("scaling_boost_frequencies","3014400 3168000 3206400");
+        io.nodes.put("boost","1");io.nodes.put("global_boost","1");
+        io.nodes.put("scaling_max_freq","3168000");io.clamp=true;
+        assertEquals(UNCERTAIN,io.max(3168000,2169600,false).status);
+        assertEquals(1,io.writes);
+    }
+
 }

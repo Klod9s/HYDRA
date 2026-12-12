@@ -177,4 +177,21 @@ public class ProfileLiveNodesTest {
         assertEquals("0-3",CpusetTransaction.find(h,SET).value("cpus"));
         assertEquals(h.pageReadMillis,next.pageReadMillis);
     }
+    @Test public void boostMetadataIsIncludedInTargetedCpuRefresh(){
+        HardwareSnapshot h=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,HardwareSnapshot.parse(
+                "CPU\t"+P+"\tscaling_min_freq\t441600\n"+
+                "CPU\t"+P+"\tscaling_max_freq\t1286400\n"+
+                "CPU\t"+P+"\tcpuinfo_min_freq\t441600\n"+
+                "CPU\t"+P+"\tcpuinfo_max_freq\t1286400\n"+
+                "CPU\t"+P+"\tscaling_available_frequencies\t441600 614400 1286400\n"+
+                "CPU\t"+P+"\tscaling_boost_frequencies\tAbsent\n"+
+                "CPU\t"+P+"\tboost\tAbsent\nCPU\t"+P+"\tglobal_boost\tUnavailable\n"));
+        Set<String> nodes=ProfileLiveNodes.forScope(h,"CPU",P);
+        assertEquals(8,nodes.size());
+        assertTrue(nodes.contains(P+"/scaling_boost_frequencies"));
+        assertTrue(nodes.contains(P+"/boost"));
+        assertTrue(nodes.contains(P+"/global_boost"));
+        assertEquals("0",h.withLiveFields(Collections.singletonMap(P+"/global_boost","0")).cpu.get(0).value("global_boost"));
+    }
+
 }

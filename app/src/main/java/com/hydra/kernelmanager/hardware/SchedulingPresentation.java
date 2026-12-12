@@ -26,6 +26,18 @@ public final class SchedulingPresentation {
         return Collections.unmodifiableList(cards);
     }
 
+    public static List<HardwareSnapshot.Device> policyGovernorCards(HardwareSnapshot snapshot,String policy){
+        List<HardwareSnapshot.Device> result=new ArrayList<>();
+        for(HardwareSnapshot.Device d:governorCards(snapshot))
+            if(d.path.equals(policy+"/walt")||d.path.equals(policy+"/schedutil"))result.add(d);
+        return Collections.unmodifiableList(result);
+    }
+    public static List<HardwareSnapshot.Device> sharedGovernorCards(HardwareSnapshot snapshot){
+        List<HardwareSnapshot.Device> result=new ArrayList<>();
+        for(HardwareSnapshot.Device d:governorCards(snapshot))
+            if(SchedutilCatalog.GLOBAL.equals(d.path))result.add(d);
+        return Collections.unmodifiableList(result);
+    }
     private static int governorPolicy(String path) {
         java.util.regex.Matcher match=POLICY_GOVERNOR.matcher(path);
         return match.matches()?Integer.parseInt(match.group(1)):Integer.MAX_VALUE;

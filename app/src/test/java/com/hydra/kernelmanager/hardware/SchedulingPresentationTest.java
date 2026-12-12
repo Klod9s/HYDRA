@@ -95,4 +95,16 @@ public class SchedulingPresentationTest {
                 "UNKNOWN\t/dev/cpuset/top-app\tcpus\t0-7\n");
         assertTrue(s.scheduling.isEmpty());
     }
+    @Test public void combinedPoliciesKeepLocalAndSharedGovernorScopesSeparate(){
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(govRow(0,"walt"),govRow(10,"schedutil"),
+                "SCHED\t"+GOV_ROOT+"schedutil\trate_limit_us\t1000\n",
+                "SCHED\t"+GOV_ROOT+"walt\tboost\t0\n");
+        assertEquals(1,SchedulingPresentation.policyGovernorCards(snapshot,GOV_ROOT+"policy0").size());
+        assertEquals(GOV_ROOT+"policy0/walt",SchedulingPresentation.policyGovernorCards(snapshot,GOV_ROOT+"policy0").get(0).path);
+        assertEquals(GOV_ROOT+"policy10/schedutil",SchedulingPresentation.policyGovernorCards(snapshot,GOV_ROOT+"policy10").get(0).path);
+        assertTrue(SchedulingPresentation.policyGovernorCards(snapshot,GOV_ROOT+"policy1").isEmpty());
+        assertEquals(1,SchedulingPresentation.sharedGovernorCards(snapshot).size());
+        assertEquals(GOV_ROOT+"schedutil",SchedulingPresentation.sharedGovernorCards(snapshot).get(0).path);
+    }
+
 }

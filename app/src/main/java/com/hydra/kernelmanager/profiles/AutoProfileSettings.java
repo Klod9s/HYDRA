@@ -7,7 +7,15 @@ import android.content.SharedPreferences;
 /** App-private restoration preferences; separate from profile and assignment records. */
 public final class AutoProfileSettings {
     public static final int MAX_SECONDS=RestorationGrace.MAX_SECONDS;
+    static final String APPLIED_TOAST="applied_toast";
     private AutoProfileSettings(){}
+    public static boolean appliedToast(Context context){
+        try{return preferences(context).getBoolean(APPLIED_TOAST,false);}
+        catch(ClassCastException e){return false;}
+    }
+    public static boolean saveAppliedToast(Context context,boolean enabled){
+        return preferences(context).edit().putBoolean(APPLIED_TOAST,enabled).commit();
+    }
     static SharedPreferences preferences(Context context){
         return context.getApplicationContext().getSharedPreferences("automatic_profile_settings_v1",Context.MODE_PRIVATE);
     }

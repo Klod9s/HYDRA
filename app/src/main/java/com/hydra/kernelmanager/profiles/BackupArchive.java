@@ -10,17 +10,21 @@ import java.util.*;
 
 /** Versioned, bounded full-app interchange. Contains no live kernel state or commands. */
 public final class BackupArchive {
-    private static final String MAGIC="HYDRA-BACKUP-1";
+    private static final String MAGIC_V1="HYDRA-BACKUP-1", MAGIC="HYDRA-BACKUP-2";
     public static final int MAX_BYTES=3*1024*1024;
     public final List<TuningProfile> profiles;
     public final Map<String,String> assignments;
     public final ProfilePriority priority;
-    public final boolean delayEnabled;
+    public final boolean delayEnabled,appliedToast;
     public final int delaySeconds,nightMode;
     public final String style;
 
     public BackupArchive(List<TuningProfile> profiles,Map<String,String> assignments,
             ProfilePriority priority,boolean delayEnabled,int delaySeconds,int nightMode,String style){
+        this(profiles,assignments,priority,delayEnabled,delaySeconds,nightMode,style,false);
+    }
+    public BackupArchive(List<TuningProfile> profiles,Map<String,String> assignments,
+            ProfilePriority priority,boolean delayEnabled,int delaySeconds,int nightMode,String style,boolean appliedToast){
         if(profiles==null || profiles.size()>TuningProfile.MAX_PROFILES ||
                 assignments==null || assignments.size()>AppAssignments.MAX_ASSIGNMENTS ||
                 priority==null || delaySeconds<1 || delaySeconds>60 ||
@@ -44,6 +48,7 @@ public final class BackupArchive {
         this.profiles=Collections.unmodifiableList(copy);this.assignments=Collections.unmodifiableMap(links);
         this.priority=new ProfilePriority(priority.enabled,ProfilePriority.normalize(priority.order,copy));
         this.delayEnabled=delayEnabled;this.delaySeconds=delaySeconds;this.nightMode=nightMode;this.style=style;
+        this.appliedToast=appliedToast;
     }
     private static byte[] digest(byte[] data){
         try{return MessageDigest.getInstance("SHA-256").digest(data);}
@@ -63,6 +68,7 @@ public final class BackupArchive {
         out.writeBoolean(priority.enabled);out.writeInt(priority.order.size());
         for(String id:priority.order)out.writeUTF(id);
         out.writeBoolean(delayEnabled);out.writeInt(delaySeconds);out.writeInt(nightMode);out.writeUTF(style);
+        out.writeBoolean(appliedToast);
         out.flush();
         byte[] payload=bytes.toByteArray();
         if(payload.length+32>MAX_BYTES)throw new IOException("Backup too large");
@@ -88,7 +94,8 @@ public final class BackupArchive {
         if(!MessageDigest.isEqual(digest(payload),Arrays.copyOfRange(all,all.length-32,all.length)))
             throw new IOException("Backup checksum mismatch");
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload))){
-            if(!MAGIC.equals(in.readUTF()))throw new IOException("Unsupported backup version");
+            String version=in.readUTF();
+            if(!MAGIC.equals(version)&&!MAGIC_V1.equals(version))throw new IOException("Unsupported backup version");
             List<TuningProfile> profiles=new ArrayList<>();
             int profileCount=count(in,TuningProfile.MAX_PROFILES);
             for(int i=0;i<profileCount;i++){
@@ -104,7 +111,7 @@ public final class BackupArchive {
             int rankCount=count(in,TuningProfile.MAX_PROFILES);
             for(int i=0;i<rankCount;i++)order.add(in.readUTF());
             BackupArchive result=new BackupArchive(profiles,links,new ProfilePriority(enabled,order),
-                    flag(in),in.readInt(),in.readInt(),in.readUTF());
+                    flag(in),in.readInt(),in.readInt(),in.readUTF(),MAGIC.equals(version)&&flag(in));
             if(in.read()!=-1)throw new IOException("Unexpected backup data");
             return result;
         }catch(IllegalArgumentException e){throw new IOException("Invalid backup records",e);}
@@ -165,7 +172,7 @@ public final class BackupArchive {
         List<String> order=new ArrayList<>(replace?Collections.emptyList():local.priority.order);
         for(String id:incoming.priority.order){String mapped=mapping.get(id);if(mapped!=null&&!order.contains(mapped))order.add(mapped);}
         BackupArchive result=new BackupArchive(profiles,links,new ProfilePriority(incoming.priority.enabled,order),
-                incoming.delayEnabled,incoming.delaySeconds,incoming.nightMode,incoming.style);
+                incoming.delayEnabled,incoming.delaySeconds,incoming.nightMode,incoming.style,incoming.appliedToast);
         return new Review(result,added,reused,renamed,skipped,incompatible);
     }
 }

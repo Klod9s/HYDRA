@@ -50,6 +50,7 @@ final class RootAutoProfileEngine {
     private AutoProfileConfig requested,loaded;
     private AutoProfilePlan plan;
     private TuningProfile applied;
+    private final ProfileActivationNotice activationNotice=new ProfileActivationNotice();
     private volatile TuningProfile desired;
     private final ProfileTransitionEpoch transition=new ProfileTransitionEpoch();
     private void setDesired(TuningProfile next){
@@ -233,6 +234,8 @@ final class RootAutoProfileEngine {
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
             report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Lower-priority switch pending":""));
+            String notice=activationNotice.verified(desired,desired.id.equals(plan.fallback.id));
+            if(notice!=null)status.accept("PROFILE_APPLIED "+notice);
             return;
         }
         TuningProfile target=desired;

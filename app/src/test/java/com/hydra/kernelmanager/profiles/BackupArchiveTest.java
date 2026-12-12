@@ -68,4 +68,27 @@ public class BackupArchiveTest {
         BackupArchive second=BackupArchive.plan(first,incoming,false,"phone","com.hydra.app").result;
         assertEquals(2,second.profiles.size());assertArrayEquals(first.encode(),second.encode());
     }
+    @Test public void toastPreferenceRoundTripsAndIsImported()throws Exception{
+        BackupArchive source=new BackupArchive(Collections.emptyList(),Collections.emptyMap(),
+                new ProfilePriority(false,Collections.emptyList()),true,5,2,"classic",true);
+        BackupArchive copy=BackupArchive.read(new ByteArrayInputStream(source.encode()));
+        assertTrue(copy.appliedToast);
+        assertArrayEquals(source.encode(),copy.encode());
+        assertTrue(BackupArchive.plan(archive(Collections.emptyList(),Collections.emptyMap()),copy,
+                false,"phone","com.hydra.app").result.appliedToast);
+    }
+    @Test public void previousBackupVersionDefaultsToastOff()throws Exception{
+        byte[] current=archive(Collections.emptyList(),Collections.emptyMap()).encode();
+        byte[] oldPayload=Arrays.copyOf(current,current.length-33);
+        // DataOutputStream.writeUTF prefix is two bytes; magic length is unchanged.
+        oldPayload[2+"HYDRA-BACKUP-1".length()-1]='1';
+        ByteArrayOutputStream old=new ByteArrayOutputStream();
+        old.write(oldPayload);
+        old.write(java.security.MessageDigest.getInstance("SHA-256").digest(oldPayload));
+        BackupArchive decoded=BackupArchive.read(new ByteArrayInputStream(old.toByteArray()));
+        assertFalse(decoded.appliedToast);
+        assertEquals(17,decoded.delaySeconds);
+        assertEquals(2,decoded.nightMode);
+    }
+
 }

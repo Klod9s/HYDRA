@@ -37,8 +37,16 @@ public final class AutoProfileService extends Service {
     private String sessionDevice;
     private String lastCommittedBaselineId;
     private SharedPreferences profiles,assignments,delaySettings;
+    private android.widget.Toast appliedToast;
+    private void cancelAppliedToast(){
+        if(appliedToast!=null){appliedToast.cancel();appliedToast=null;}
+    }
     private final Runnable reloadDelay=()->sendDelay();
     private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{
+        if(AutoProfileSettings.APPLIED_TOAST.equals(key)){
+            main.post(()->{if(!AutoProfileSettings.appliedToast(this))cancelAppliedToast();});
+            return;
+        }
         main.removeCallbacks(reloadDelay);main.postDelayed(reloadDelay,150);
     };
     private final Runnable reload=()->sendConfig();
@@ -191,6 +199,17 @@ public final class AutoProfileService extends Service {
             }catch(RuntimeException ex){finish("Error · session baseline unavailable",true);}
             return;
         }
+        if(message.startsWith("PROFILE_APPLIED ")){
+            if(!stopping && AutoProfileSettings.appliedToast(this)){
+                cancelAppliedToast();
+                try{
+                    appliedToast=android.widget.Toast.makeText(getApplicationContext(),
+                            "HYDRA · "+message.substring("PROFILE_APPLIED ".length())+" applied",android.widget.Toast.LENGTH_SHORT);
+                    appliedToast.show();
+                }catch(RuntimeException ignored){}
+            }
+            return;
+        }
         if(message.startsWith("STOPPED ")){finish("Off · "+message.substring(8),false);return;}
         if(message.startsWith("ERROR ")){finish("Error · "+message.substring(6),true);return;}
         if(!stopping)update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
@@ -253,6 +272,7 @@ public final class AutoProfileService extends Service {
     }
     private void release(){
         if(closing)return;closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
+        cancelAppliedToast();
         if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
         if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
         if(delaySettings!=null)delaySettings.unregisterOnSharedPreferenceChangeListener(delayChanged);

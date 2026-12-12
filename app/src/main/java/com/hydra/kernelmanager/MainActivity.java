@@ -68,7 +68,7 @@ import com.hydra.kernelmanager.settings.Appearance;
 public final class MainActivity extends AppCompatActivity {
     private static final int HOME = 1, CPU = 2, GPU = 3, SYSTEM = 4, SETTINGS = 5;
     private int selected = HOME;
-    private static final String[] CPU_PAGES={"Frequencies","Cpuset","Uclamp","Governor","Advanced"};
+    private static final String[] CPU_PAGES={"Policies","Cpuset","Uclamp","Advanced"};
     private static final String[] SYSTEM_PAGES={"Memory","ZRAM","Storage"};
     private int cpuPage,systemPage;
     private int renderedPage=-1, categoryStripPage=-1;
@@ -219,7 +219,12 @@ public final class MainActivity extends AppCompatActivity {
         super.onCreate(state);
         if (state != null) {
             selected = state.getInt("section", HOME);
-            cpuPage=Math.max(0,Math.min(CPU_PAGES.length-1,state.getInt("cpuPage",0)));
+            int savedCpuPage=state.getInt("cpuPage",0);
+            if(!state.getBoolean("combinedPolicies",false)){
+                if(savedCpuPage==3)savedCpuPage=0;
+                else if(savedCpuPage==4)savedCpuPage=3;
+            }
+            cpuPage=Math.max(0,Math.min(CPU_PAGES.length-1,savedCpuPage));
             systemPage=Math.max(0,Math.min(SYSTEM_PAGES.length-1,state.getInt("systemPage",0)));
             pendingDiagnostic = state.getString("pendingDiagnostic");
             pendingProfileExport=state.getString("pendingProfileExport");
@@ -437,6 +442,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
         out.putInt("cpuPage",cpuPage);
+        out.putBoolean("combinedPolicies",true);
         out.putInt("systemPage",systemPage);
         out.putString("pendingDiagnostic", pendingDiagnostic);
         out.putString("pendingProfileExport",pendingProfileExport);
@@ -488,11 +494,10 @@ public final class MainActivity extends AppCompatActivity {
         HardwareSnapshot data=state.snapshot;
         HardwareSnapshot.Page page;
         switch(key) {
-            case 20: page=HardwareSnapshot.Page.CPU; break;
+            case 20: page=HardwareSnapshot.Page.GOVERNOR; break;
             case 21: page=HardwareSnapshot.Page.CPUSET; break;
             case 22: page=HardwareSnapshot.Page.UCLAMP; break;
-            case 23: page=HardwareSnapshot.Page.GOVERNOR; break;
-            case 24: page=HardwareSnapshot.Page.ADVANCED; break;
+            case 23: page=HardwareSnapshot.Page.ADVANCED; break;
             case 30: page=HardwareSnapshot.Page.GPU; break;
             case 40: page=HardwareSnapshot.Page.MEMORY; break;
             case 41: page=HardwareSnapshot.Page.ZRAM; break;
@@ -505,7 +510,7 @@ public final class MainActivity extends AppCompatActivity {
             case CPU: devices.addAll(data.cpu); break;
             case GPU: devices.addAll(data.gpu); break;
             case STORAGE: devices.addAll(data.storage); break;
-            case GOVERNOR: devices.addAll(SchedulingPresentation.governorCards(data)); break;
+            case GOVERNOR: devices.addAll(data.cpu); devices.addAll(SchedulingPresentation.governorCards(data)); break;
             case MEMORY: case ZRAM:
                 for (HardwareSnapshot.Device d:data.memory) {
                     boolean swap="/proc/swaps".equals(d.path) || ZramTransaction.validPath(d.path);
@@ -516,11 +521,12 @@ public final class MainActivity extends AppCompatActivity {
                 for (HardwareSnapshot.Device d:data.scheduling) {
                     int category=CpusetTransaction.supported(d.path)?21:
                             UclampTransaction.supported(d.path)?22:
-                            (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?23:24;
+                            (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?-1:23;
                     if (category==key) devices.add(d);
                 }
         }
         List<Object> signature=cardSignature(data,devices);
+        if(page==HardwareSnapshot.Page.GOVERNOR)signature.add(rootController.automaticMode());
         if(page==HardwareSnapshot.Page.GPU){
             GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(data).preferred;
             if(candidate!=null&&candidate.adapter==GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ){
@@ -555,8 +561,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private HardwareSnapshot.Page activeDiscoveryPage() {
         if (selected==CPU) return new HardwareSnapshot.Page[]{
-                HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.CPUSET,HardwareSnapshot.Page.UCLAMP,
-                HardwareSnapshot.Page.GOVERNOR,HardwareSnapshot.Page.ADVANCED}[cpuPage];
+                HardwareSnapshot.Page.GOVERNOR,HardwareSnapshot.Page.CPUSET,HardwareSnapshot.Page.UCLAMP,
+                HardwareSnapshot.Page.ADVANCED}[cpuPage];
         if (selected==SYSTEM) return new HardwareSnapshot.Page[]{
                 HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.ZRAM,HardwareSnapshot.Page.STORAGE}[systemPage];
         return selected==GPU?HardwareSnapshot.Page.GPU:null;
@@ -1391,7 +1397,7 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         if (section==CPU) {
-            if (cpuPage==0) showCpu(data.cpu); else showScheduling(data);
+            if (cpuPage==0) showCpu(data); else showScheduling(data);
         }
         else if (section==GPU) showGpu(data.gpu);
         else showSystem(data);
@@ -1446,7 +1452,8 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void showCpu(List<HardwareSnapshot.Device> devices) {
+    private void showCpu(HardwareSnapshot data) {
+        List<HardwareSnapshot.Device> devices=data.cpu;
         if (devices.isEmpty()) {
             card("CPU", "Unavailable", "");
             return;
@@ -1454,16 +1461,65 @@ public final class MainActivity extends AppCompatActivity {
         for (HardwareSnapshot.Device d : devices) {
             String title="CPU / "+(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
                     ? basename(d.path.substring(0,d.path.length()-"/cpufreq".length())) : basename(d.path));
-            List<Object> signature=cardSignature(rootController.state().getValue().snapshot,java.util.Collections.singletonList(d));
+            List<HardwareSnapshot.Device> governors=SchedulingPresentation.policyGovernorCards(data,d.path);
+            List<HardwareSnapshot.Device> dependencies=new ArrayList<>();
+            dependencies.add(d);dependencies.addAll(governors);
+            List<Object> signature=cardSignature(data,dependencies);
+            signature.add(rootController.automaticMode());
+            signature.add(fieldsAt(data.scheduling,SchedutilCatalog.GLOBAL));
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
             metric(body, "Cores", SchedulingPresentation.policyCores(d.value("related_cpus")));
             metric(body, "Current frequency", freq(d, "scaling_cur_freq", 1000));
             if (com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)) {
                 addLegacyCpuControls(body,d);
-            } else addCpuControls(body, d);
+            } else addCpuControls(body, d, data, governors);
             details(body, java.util.Collections.singletonList(d));
         }
+        for(HardwareSnapshot.Device shared:SchedulingPresentation.sharedGovernorCards(data)){
+            String title="Governor / Shared schedutil";
+            List<Object> signature=cardSignature(data,java.util.Collections.singletonList(shared));
+            if(reuseCard(title,signature))continue;
+            LinearLayout body=boundPanel(title,signature);
+            showSchedutil(body,data,shared);
+            details(body,java.util.Collections.singletonList(shared));
+        }
+    }
+    private void addPolicyGovernorSettings(LinearLayout body,HardwareSnapshot data,HardwareSnapshot.Device policy,
+            List<HardwareSnapshot.Device> governors){
+        if(governors.isEmpty()){
+            if("schedutil".equals(policy.value("scaling_governor")) && !SchedulingPresentation.sharedGovernorCards(data).isEmpty())
+                body.addView(label("Shared governor settings are below the CPU policies.",13,R.color.hydra_muted,false));
+            return;
+        }
+        String key="policyGovernor:"+policy.path;
+        LinearLayout controls=vertical();
+        boolean expanded=expandedDetails.contains(key);
+        MaterialButton toggle=choice(body,"Governor settings",false,()->{});
+        toggle.setIconResource(expanded?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+        toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        toggle.setIconSize(dp(20));
+        toggle.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
+        toggle.setContentDescription(expanded?"Governor settings, expanded":"Governor settings, collapsed");
+        controls.setVisibility(expanded?View.VISIBLE:View.GONE);
+        for(HardwareSnapshot.Device governor:governors){
+            LinearLayout group=vertical();
+            group.setTag(governor.path);
+            group.addView(label(basename(governor.path),14,R.color.hydra_on_surface,true));
+            if(GovernorTunableTransaction.supported(governor.path))addGovernorTunableControls(group,data,governor);
+            else if(SchedutilCatalog.supported(governor.path))showSchedutil(group,data,governor);
+            addSchedulingRestoreControls(group,data,governor);
+            details(group,java.util.Collections.singletonList(governor));
+            controls.addView(group);
+        }
+        toggle.setOnClickListener(v->{
+            boolean open=controls.getVisibility()==View.VISIBLE;
+            controls.setVisibility(open?View.GONE:View.VISIBLE);
+            if(open)expandedDetails.remove(key);else expandedDetails.add(key);
+            toggle.setIconResource(open?R.drawable.ic_dropdown:R.drawable.ic_dropdown_up);
+            toggle.setContentDescription(open?"Governor settings, collapsed":"Governor settings, expanded");
+        });
+        body.addView(controls);
     }
 
     private void addLegacyCpuControls(LinearLayout body,HardwareSnapshot.Device d){
@@ -1518,7 +1574,8 @@ public final class MainActivity extends AppCompatActivity {
         button.setEnabled(state.connected && !state.busy && !rootController.automaticMode() && values.contains(current) && values.size()>1);
     }
 
-    private void addCpuControls(LinearLayout body, HardwareSnapshot.Device d) {
+    private void addCpuControls(LinearLayout body, HardwareSnapshot.Device d,HardwareSnapshot data,
+            List<HardwareSnapshot.Device> governors) {
         RootController.State state = rootController.state().getValue();
         if (state == null || state.snapshot == null) return;
         CpuFrequencyChoices min = CpuFrequencyChoices.from(d, CpuLimitTransaction.Limit.MIN,draftFrequency(d.path+"/scaling_max_freq"));
@@ -1526,6 +1583,7 @@ public final class MainActivity extends AppCompatActivity {
         addFrequencyButton(body, state, min, CpuLimitTransaction.Limit.MIN);
         addFrequencyButton(body, state, max, CpuLimitTransaction.Limit.MAX);
         addGovernorButton(body, state, d);
+        addPolicyGovernorSettings(body,data,d,governors);
         addRestoreControls(body, state, d);
         if (min.values.isEmpty() || max.values.isEmpty())
             body.addView(label("Frequency controls unavailable.",
@@ -2040,12 +2098,11 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showScheduling(HardwareSnapshot data) {
         boolean found=false;
-        List<HardwareSnapshot.Device> cards=cpuPage==3
-                ?SchedulingPresentation.governorCards(data):data.scheduling;
+        List<HardwareSnapshot.Device> cards=data.scheduling;
         for (HardwareSnapshot.Device d : cards) {
             int category=CpusetTransaction.supported(d.path)?1:
                     UclampTransaction.supported(d.path)?2:
-                    (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?3:4;
+                    (GovernorTunableTransaction.supported(d.path)||SchedutilCatalog.supported(d.path))?-1:3;
             if (category!=cpuPage) continue;
             found=true;
             String title;
@@ -3260,6 +3317,25 @@ public final class MainActivity extends AppCompatActivity {
             choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
                 holder[0].dismiss();showPrioritySettings();
             });
+            LinearLayout toastRow=new LinearLayout(this);
+            toastRow.setGravity(Gravity.CENTER_VERTICAL);
+            toastRow.addView(label("Profile applied toast",15,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
+            androidx.appcompat.widget.SwitchCompat toastToggle=new androidx.appcompat.widget.SwitchCompat(this);
+            toastToggle.setChecked(AutoProfileSettings.appliedToast(this));
+            toastToggle.setContentDescription("Show a toast when an automatic profile becomes active");
+            toastToggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+            toastToggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+            toastRow.addView(toastToggle,new LinearLayout.LayoutParams(-2,-2));
+            body.addView(toastRow,new LinearLayout.LayoutParams(-1,dp(48)));
+            toastToggle.setOnCheckedChangeListener((v,enabled)->{
+                if(!AutoProfileSettings.saveAppliedToast(this,enabled)){
+                    toastToggle.setOnCheckedChangeListener(null);
+                    toastToggle.setChecked(AutoProfileSettings.appliedToast(this));
+                    toastToggle.setEnabled(false);
+                    Toast.makeText(this,"Could not save toast preference. Reopen App profiles.",Toast.LENGTH_LONG).show();
+                }
+            });
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
                 known.add(profile.id);
@@ -3711,7 +3787,7 @@ public final class MainActivity extends AppCompatActivity {
                 HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.GPU,HardwareSnapshot.Page.CPUSET,
                 HardwareSnapshot.Page.UCLAMP,HardwareSnapshot.Page.GOVERNOR,
                 HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.STORAGE};
-        String[] names={"CPU frequencies","GPU","Cpuset","Uclamp","Governor","Memory","Storage"};
+        String[] names={"CPU policies","GPU","Cpuset","Uclamp","Governor settings","Memory","Storage"};
         boolean[] checked=new boolean[pages.length];
         boolean any=false;
         for (int i=0;i<pages.length;i++) {
@@ -4150,6 +4226,7 @@ public final class MainActivity extends AppCompatActivity {
                         +"\n"+review.result.assignments.size()+" app assignments ("+review.skippedAssignments+" skipped)"
                         +"\n"+review.incompatibleProfiles+" imported profiles from a different device or kernel; saved only"
                         +"\nRestoration: "+(incoming.delayEnabled?incoming.delaySeconds+" s":"Immediate")
+                         +"\nProfile applied toast: "+(incoming.appliedToast?"On":"Off")
                         +" • Priority: "+(incoming.priority.enabled?"On":"Off")
                         +"\nImported appearance and automatic preferences will replace local preferences.";
                 summary.setText(details);dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);

@@ -54,7 +54,7 @@ public final class BackupStore {
         Map<String,String> links=new AppAssignments(app).list();
         if(links.size()!=assignments.getAll().size())throw new IllegalArgumentException("Invalid stored app assignments");
         return new BackupArchive(read.profiles,links,AutoProfileSettings.priority(app,read.profiles),
-                AutoProfileSettings.enabled(app),AutoProfileSettings.seconds(app),Appearance.nightMode(app),Appearance.style(app));
+                AutoProfileSettings.enabled(app),AutoProfileSettings.seconds(app),Appearance.nightMode(app),Appearance.style(app),AutoProfileSettings.appliedToast(app));
     }
     public void restore(BackupArchive reviewedLocal,BackupArchive target)throws IOException{
         if(AutoProfileService.isActive())throw new IOException("Stop automatic profiles before restoring");
@@ -88,7 +88,8 @@ public final class BackupStore {
         require(a.commit());
         require(automatic.edit().putBoolean("priority_enabled",target.priority.enabled)
                 .putString("priority_order",String.join(",",target.priority.order))
-                .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds).commit());
+                .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds)
+                .putBoolean(AutoProfileSettings.APPLIED_TOAST,target.appliedToast).commit());
         require(appearance.edit().putInt("night",target.nightMode).putString("style",target.style).commit());
         if(!Arrays.equals(target.encode(),capture().encode()))throw new IOException("Restore verification failed");
     }

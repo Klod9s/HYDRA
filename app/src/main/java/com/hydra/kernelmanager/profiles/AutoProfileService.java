@@ -208,8 +208,18 @@ public final class AutoProfileService extends Service {
                 try{
                     appliedToast=android.widget.Toast.makeText(getApplicationContext(),
                             "HYDRA · "+message.substring("PROFILE_APPLIED ".length())+" applied",android.widget.Toast.LENGTH_SHORT);
+                    final String name=message.substring("PROFILE_APPLIED ".length());
+                    if(Build.VERSION.SDK_INT>=30){
+                        appliedToast.addCallback(new android.widget.Toast.Callback(){
+                            @Override public void onToastShown(){Log.i("HydraProfileToast","Shown: "+name);}
+                            @Override public void onToastHidden(){Log.i("HydraProfileToast","Hidden: "+name);}
+                        });
+                    }
+                    Log.i("HydraProfileToast","Requested: "+name);
                     appliedToast.show();
-                }catch(RuntimeException ignored){}
+                }catch(RuntimeException ex){
+                    Log.w("HydraProfileToast","Toast request failed: "+ex.getClass().getSimpleName());
+                }
             }
             return;
         }

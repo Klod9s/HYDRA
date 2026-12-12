@@ -1533,8 +1533,16 @@ public final class MainActivity extends AppCompatActivity {
         governorPolicyPath=null;governorName=null;openPage();
     }
     private void renderGovernorSettings(){
-        choice(content,"‹  Back to policies",false,this::closeGovernorSettings);
-        heading(basename(governorPolicyPath)+" / "+governorName,"Governor settings");
+        LinearLayout header=new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        compactIcon(header,R.drawable.ic_back,"Back to policies",this::closeGovernorSettings);
+        LinearLayout titles=vertical();
+        titles.addView(label(basename(governorPolicyPath)+" / "+governorName,23,R.color.hydra_on_surface,true));
+        titles.addView(label("Governor settings",14,R.color.hydra_muted,false));
+        header.addView(titles,new LinearLayout.LayoutParams(0,-2,1f));
+        LinearLayout.LayoutParams headerParams=new LinearLayout.LayoutParams(-1,-2);
+        headerParams.bottomMargin=dp(12);
+        content.addView(header,headerParams);
         RootController.State state=rootController.state().getValue();
         HardwareSnapshot data=state==null?null:state.snapshot;
         if(data==null || !state.connected || !data.loaded(HardwareSnapshot.Page.GOVERNOR)){
@@ -1688,22 +1696,31 @@ public final class MainActivity extends AppCompatActivity {
             }
         }
         final int policyId = policy;
-        LinearLayout row=new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        body.addView(row,new LinearLayout.LayoutParams(-1,-2));
-        MaterialButton button = choice(row, "Governor  •  " + current, false,
+        MaterialButton button = choice(body, "Governor  •  " + current, false,
                 () -> selectGovernor(currentSnapshot(), policyId, current, choices));
         bindPending(button,d.path+"/scaling_governor");
-        View frame=row.getChildAt(0);
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1f);
-        params.topMargin=dp(5);frame.setLayoutParams(params);
         button.setEnabled(state.connected && !state.busy && policyId >= 0 &&
                 choices.contains(current) && choices.size() > 1);
         if(!SchedulingPresentation.activeGovernorCards(data,d.path,current).isEmpty()){
-            MaterialButton gear=compactIcon(row,R.drawable.ic_settings,"Open "+current+" settings for policy "+policyId,
+            // Place the gear alongside the left-hand label, inside the picker.
+            // Keep it an independent touch/accessibility target above the selector.
+            LinearLayout visual=(LinearLayout)((ControlButton)button).visual;
+            visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            for(int i=0;i<visual.getChildCount();i++)
+                visual.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            View name=visual.getChildAt(0);
+            visual.removeViewAt(0);
+            LinearLayout labelGroup=new LinearLayout(this);
+            labelGroup.setGravity(Gravity.CENTER_VERTICAL);
+            labelGroup.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            labelGroup.addView(name,new LinearLayout.LayoutParams(-2,-2));
+            MaterialButton gear=compactIcon(labelGroup,R.drawable.ic_settings,"Open "+current+" settings for policy "+policyId,
                     ()->openGovernorSettings(d.path,current));
+            gear.setIconSize(dp(18));
+            gear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             gear.setTag(new GovernorGear(d.path+"/scaling_governor",current));
             gear.setEnabled(state.connected&&!state.busy);
+            visual.addView(labelGroup,0,new LinearLayout.LayoutParams(0,-2,1f));
         }
     }
 
@@ -2215,10 +2232,10 @@ public final class MainActivity extends AppCompatActivity {
         boolean eligible=candidate!=null&&candidate.eligible;
         boolean profileEligible=SchedutilCatalog.profileEligible(data,d.path);
         metric(body,"Access",editingProfile!=null?(profileEligible?"Profile compatible":"Read-only"):
-                eligible?"Experimental · manual only":"Read-only");
+                eligible?"Writable":"Read-only");
         if(editingProfile!=null){
             if(!profileEligible){
-                body.addView(label("Only eligible policy-local schedutil rates can be saved in manual profiles.",13,R.color.hydra_muted,false));
+                body.addView(label("Only eligible policy-local schedutil rates can be saved in profiles.",13,R.color.hydra_muted,false));
                 return;
             }
             String key=d.path+"/"+SchedutilCatalog.RATE;
@@ -2305,7 +2322,7 @@ public final class MainActivity extends AppCompatActivity {
         if(restore&&!value.equals(rootController.previousSchedutilRate(snapshot,candidate.path)))return;
         List<String> names=new ArrayList<>();
         for(String policy:candidate.policies)names.add(basename(policy));
-        new MaterialAlertDialogBuilder(this).setTitle(restore?"Restore previous rate":"Experimental schedutil write")
+        new MaterialAlertDialogBuilder(this).setTitle(restore?"Restore previous rate":"Change schedutil rate")
                 .setMessage(candidate.rate+" µs → "+value+" µs\n\nActive policies: "+String.join(", ",names)
                         +"\n\nHYDRA will verify the governor scope and rate again before writing. No automatic retry or rollback.")
                 .setNegativeButton("Cancel",null)

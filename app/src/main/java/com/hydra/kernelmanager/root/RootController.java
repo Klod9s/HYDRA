@@ -970,7 +970,7 @@ public final class RootController extends ViewModel {
         if(!coreControlReady(snapshot))return false;
         failedPages.clear();
         submit("Loading cores…",()->{
-            RootSession.Result result=session.scan();
+            RootSession.Result result=session.scanCoreControl(snapshot);
             CpuHotplugTransaction.Topology old=CpuHotplugTransaction.inspect(snapshot);
             if(old!=null&&!old.sameTopology(CpuHotplugTransaction.inspect(result.snapshot))){
                 restoreHistory.invalidateTopology();schedulingRestoreHistory.invalidateTopology();schedutilUndo=null;

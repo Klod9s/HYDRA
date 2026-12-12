@@ -120,6 +120,51 @@ public class TargetedRefreshTest {
         assertTrue(after.loaded(HardwareSnapshot.Page.GOVERNOR));
         assertTrue(after.loaded(HardwareSnapshot.Page.ADVANCED));
     }
+    @Test public void coreRefreshReplacesAllCpuAndSchedulingDataButKeepsIndependentPages(){
+        String info="/sys/devices/system/cpu/hydra_core_control";
+        HardwareSnapshot before=HardwareSnapshot.parse(
+                "CPU\t"+P0+"\tscaling_governor\twalt\nCPU\t"+P4+"\tscaling_governor\tschedutil\n"+
+                "SCHED\t"+P4+"/schedutil\trate_limit_us\t1000\n"+
+                "SCHED\t/dev/cpuctl/top-app\tcpu.uclamp.min\t0\n"+
+                "SCHED\t/dev/cpuset/top-app\tcpus\t0-7\n"+
+                "SCHED\t"+info+"\tonline\t0-7\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0\tgovernor\tmsm-adreno-tz\n"+
+                "MEM\t/proc/sys/vm\tswappiness\t60\nIO\t/sys/block/sda/queue\tscheduler\t[none]\n");
+        HardwareSnapshot fresh=HardwareSnapshot.parse(
+                "CPU\t"+P0+"\tscaling_governor\twalt\n"+
+                "SCHED\t/dev/cpuset/top-app\tcpus\t0-3\n"+
+                "SCHED\t"+info+"\tonline\t0-3\n");
+        HardwareSnapshot after=before.afterCoreControlRefresh(fresh);
+        assertEquals(1,after.cpu.size());
+        assertEquals(2,after.scheduling.size());
+        assertEquals("0-3",after.scheduling.get(0).value("cpus"));
+        assertSame(before.gpu,after.gpu);
+        assertSame(before.memory,after.memory);
+        assertSame(before.storage,after.storage);
+        assertTrue(after.loaded(HardwareSnapshot.Page.GOVERNOR));
+        assertTrue(after.loaded(HardwareSnapshot.Page.CPUSET));
+        assertFalse(after.loaded(HardwareSnapshot.Page.UCLAMP));
+        assertFalse(after.loaded(HardwareSnapshot.Page.ADVANCED));
+        assertFalse(after.allPagesLoaded());
+        assertEquals(before.pageReadMillis.get(HardwareSnapshot.Page.GPU),after.pageReadMillis.get(HardwareSnapshot.Page.GPU));
+        assertFalse(after.sectionRefreshMillis.containsKey("SCHED"));
+        HardwareSnapshot lazy=HardwareSnapshot.empty().afterCoreControlRefresh(fresh);
+        assertFalse(lazy.loaded(HardwareSnapshot.Page.GPU));
+        assertFalse(lazy.loaded(HardwareSnapshot.Page.MEMORY));
+    }
+    @Test public void coreRefreshBatchesExcludeIndependentAndAdvancedSubsystems(){
+        String[] batches=DiscoveryCommands.coreRefreshBatches();
+        assertEquals(5,batches.length);
+        String command=String.join(";",batches);
+        assertTrue(command.contains("/dev/cpuset"));
+        assertTrue(command.contains("scaling_governor"));
+        assertTrue(command.contains("/schedutil"));
+        assertFalse(command.contains("/sys/class/kgsl"));
+        assertFalse(command.contains("/sys/block/"));
+        assertFalse(command.contains("/proc/sys/vm"));
+        assertFalse(command.contains("/dev/cpuctl"));
+        assertTrue(DiscoveryCommands.CORE_CONTROL.contains("IFS= read -r v"));
+    }
     @Test public void commandPathsAreScopedAndValidated() {
         String cpu=DiscoveryCommands.refreshBatches("CPU",P4)[0];
         assertTrue(cpu.contains("for p in '"+P4+"'; do"));

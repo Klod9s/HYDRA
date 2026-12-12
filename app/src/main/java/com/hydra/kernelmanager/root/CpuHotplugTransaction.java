@@ -45,6 +45,19 @@ public final class CpuHotplugTransaction {
         }
         return new Topology(present,online,writable);
     }
+    /** The independently read Cpuset topology must agree with the final core probe. */
+    static boolean coherentRefresh(HardwareSnapshot snapshot,Topology before){
+        Topology after=inspect(snapshot);
+        if(before==null||!before.sameTopology(after))return false;
+        HardwareSnapshot.Device global=CpusetTransaction.find(snapshot,ROOT);
+        HardwareSnapshot.Device core=CpusetTransaction.find(snapshot,INFO);
+        if(global==null||core==null)return false;
+        for(String field:new String[]{"possible","present","online"}){
+            List<Integer> actual=SchedulingPresentation.cpuList(global.value(field));
+            if(actual.isEmpty()||!actual.equals(SchedulingPresentation.cpuList(core.value(field))))return false;
+        }
+        return true;
+    }
     /** Only a single offline operation, or an ordered set of offline cores to enable. */
     public static boolean validRequest(Topology t,List<Integer> cpus,boolean enable){
         if(t==null||cpus==null||cpus.isEmpty()||cpus.size()>128||new HashSet<>(cpus).size()!=cpus.size())return false;

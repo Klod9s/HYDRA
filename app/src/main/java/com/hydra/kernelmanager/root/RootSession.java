@@ -209,6 +209,39 @@ public final class RootSession implements AutoCloseable {
         if(CpuHotplugTransaction.inspect(result)==null)throw new IOException("Inconsistent CPU topology");
         return result;
     }
+    /** Refresh the CPU control surface without rescanning unrelated hardware.
+     * If topology changes during the read, do not publish any stale controls.
+     */
+    public synchronized Result scanCoreControl(HardwareSnapshot previous){
+        if(previous==null)return new Result(Status.CONNECTED,"Core refresh requires a snapshot.");
+        if(process==null||!process.isAlive()){
+            close();return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        long started=System.nanoTime(),commands=commandCount;
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
+        try{
+            CpuHotplugTransaction.Topology initial=CpuHotplugTransaction.inspect(readCoreInfo());
+            java.util.List<String> outputs=new java.util.ArrayList<>();
+            for(String command:DiscoveryCommands.coreRefreshBatches()){
+                Reply reply=execute(command,5000);
+                if(reply.code!=0)return new Result(Status.CONNECTED,"Core refresh failed; scan again before editing.");
+                outputs.add(reply.output);
+            }
+            Reply finalCore=execute(DiscoveryCommands.CORE_CONTROL,5000);
+            if(finalCore.code!=0)return new Result(Status.CONNECTED,"Core refresh failed; scan again before editing.");
+            outputs.add(finalCore.output);
+            HardwareSnapshot fresh=HardwareSnapshot.parse(outputs.toArray(new String[0]));
+            if(!CpuHotplugTransaction.coherentRefresh(fresh,initial))
+                return new Result(Status.CONNECTED,"Topology changed during core refresh; scan again before editing.");
+            String detail="Targeted core refresh: "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)
+                    +" ms; "+(commandCount-commands)+" shell requests.";
+            android.util.Log.i("HydraCpuHotplug",detail);
+            return new Result(Status.CONNECTED,detail,previous.afterCoreControlRefresh(fresh));
+        }catch(Failure e){return fail(e);}
+        catch(IOException e){return new Result(Status.CONNECTED,"Core refresh failed: "+e.getMessage());}
+    }
+
     // Validate the entire visible Android v1 Cpuset hierarchy, not only the
     // editable groups. Unknown layouts and enabled v2 cpusets fail closed.
     private boolean safeOffline(CpuHotplugTransaction.Topology topology,int cpu) throws Failure {
@@ -251,6 +284,7 @@ public final class RootSession implements AutoCloseable {
         }
         Result verified=verify(commandMs);
         if(verified.status!=Status.CONNECTED)return verified;
+        long started=System.nanoTime(),commands=commandCount;
         int applied=0;
         boolean attempted=false;
         String reason="";
@@ -298,9 +332,12 @@ public final class RootSession implements AutoCloseable {
             return new Result(failed.status,detail);
         }
         catch(IOException e){reason=e.getMessage();}
-        // A core can change CPUFreq policies, cgroups and vendor settings.
-        // Never retain the pre-operation snapshot or issue compensating writes.
-        Result scan=scan();
+        // Rediscover policy and Cpuset dependencies. Invalidate other scheduling
+        // pages until they are opened again; never retry or compensate a write.
+        android.util.Log.i("HydraCpuHotplug","Validation and write: "+
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+" ms; "+
+                (commandCount-commands)+" shell requests.");
+        Result scan=scanCoreControl(reviewed);
         String outcome=applied==cpus.size()?"APPLIED":attempted?"UNCERTAIN":"REJECTED";
         CpuHotplugTransaction.Topology scanned=CpuHotplugTransaction.inspect(scan.snapshot);
         if("APPLIED".equals(outcome)&&(last==null||!last.sameTopology(scanned))){

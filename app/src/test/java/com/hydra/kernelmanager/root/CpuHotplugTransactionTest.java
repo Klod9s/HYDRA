@@ -24,6 +24,18 @@ public class CpuHotplugTransactionTest {
         assertFalse(CpuHotplugTransaction.validRequest(topology("0,3","1"),Collections.singletonList(3),false));
         assertEquals(Collections.singletonList(3),topology("0-2","0").offlineWritable());
     }
+    @Test public void refreshRejectsChangedOrDisagreeingTopology(){
+        String info="SCHED\t"+P+"\tpossible\t0-3\nSCHED\t"+P+"\tpresent\t0-3\n"+
+                "SCHED\t"+P+"\tonline\t0-2\nSCHED\t"+P+"\tcpu3\t0\n"+
+                "SCHED\t"+P+"\tcpu3_writable\tyes\n";
+        String root="SCHED\t"+CpuHotplugTransaction.ROOT+"\t";
+        String global=root+"possible\t0-3\n"+root+"present\t0-3\n"+root+"online\t0-2\n";
+        CpuHotplugTransaction.Topology before=topology("0-2","0");
+        assertTrue(CpuHotplugTransaction.coherentRefresh(HardwareSnapshot.parse(info+global),before));
+        assertFalse(CpuHotplugTransaction.coherentRefresh(HardwareSnapshot.parse(info+global.replace("online\t0-2","online\t0-3")),before));
+        assertFalse(CpuHotplugTransaction.coherentRefresh(HardwareSnapshot.parse(info),before));
+        assertFalse(CpuHotplugTransaction.coherentRefresh(HardwareSnapshot.parse(info+global),topology("0-3","1")));
+    }
     @Test public void cpusetMustRetainAnOnlineCore(){
         assertTrue(CpuHotplugTransaction.safeMasks("G\nM\t0-3\nG\nM\t1-3\n",Arrays.asList(0,1,2)));
         assertFalse(CpuHotplugTransaction.safeMasks("G\nM\t0-3\nG\nM\t3\n",Arrays.asList(0,1,2)));

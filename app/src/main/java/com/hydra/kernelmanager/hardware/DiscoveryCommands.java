@@ -151,10 +151,12 @@ public final class DiscoveryCommands {
     /** Separate manual discovery, not part of foreground profile sampling. */
     public static final String CORE_CONTROL = HELPERS +
             "base=/sys/devices/system/cpu; info=\"$base/hydra_core_control\"; " +
-            "for k in possible present online; do v=$(/system/bin/cat \"$base/$k\" 2>/dev/null) || continue; " +
+            "for k in possible present online; do v=; if ! IFS= read -r v < \"$base/$k\" 2>/dev/null; then " +
+            "v=$(/system/bin/cat \"$base/$k\" 2>/dev/null) || continue; fi; " +
             "[ -n \"$v\" ] && emit SCHED \"$info\" \"$k\" \"$v\"; done; " +
             "count=0; for p in \"$base\"/cpu[0-9]*/online; do [ -f \"$p\" ] || continue; " +
-            "d=${p%/online}; k=${d##*/}; v=$(/system/bin/cat \"$p\" 2>/dev/null) || continue; " +
+            "d=${p%/online}; k=${d##*/}; v=; if ! IFS= read -r v < \"$p\" 2>/dev/null; then " +
+            "v=$(/system/bin/cat \"$p\" 2>/dev/null) || continue; fi; " +
             "[ \"$v\" = 0 ] || [ \"$v\" = 1 ] || continue; emit SCHED \"$info\" \"$k\" \"$v\"; " +
             "if [ -w \"$p\" ]; then v=yes; else v=no; fi; emit SCHED \"$info\" \"${k}_writable\" \"$v\"; " +
             "count=$((count+1)); [ \"$count\" -lt 128 ] || break; done; :";
@@ -269,6 +271,12 @@ public final class DiscoveryCommands {
             case STORAGE: return new String[]{STORAGE};
             default: throw new IllegalArgumentException("Unknown discovery page");
         }
+    }
+
+    /** Bounded batches for a manual core change, excluding unrelated subsystems. */
+    public static String[] coreRefreshBatches() {
+        return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES,
+                TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
     }
 
     /** Only fixed scopes or strictly validated block queue paths are accepted. */

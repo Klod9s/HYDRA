@@ -187,6 +187,38 @@ public final class HardwareSnapshot {
         return Collections.unmodifiableList(out);
     }
 
+    /**
+     * Core hotplug can recreate policies and cgroup interfaces. Replace the entire
+     * CPU/scheduling view with the narrowly rediscovered CPU, governor and Cpuset
+     * data. Other scheduling pages must be discovered again before use.
+     */
+    public HardwareSnapshot afterCoreControlRefresh(HardwareSnapshot fresh) {
+        if (fresh == null) throw new IllegalArgumentException("Missing core refresh");
+        return new HardwareSnapshot(this,fresh);
+    }
+
+    private HardwareSnapshot(HardwareSnapshot previous, HardwareSnapshot fresh) {
+        cpu=fresh.cpu;
+        scheduling=fresh.scheduling;
+        gpu=previous.gpu;
+        memory=previous.memory;
+        storage=previous.storage;
+        capturedAtMillis=previous.capturedAtMillis;
+        lastRefreshMillis=fresh.lastRefreshMillis;
+        partial=true;
+        Map<Page,Long> pages=new LinkedHashMap<>(previous.pageReadMillis);
+        pages.remove(Page.UCLAMP);
+        pages.remove(Page.ADVANCED);
+        pages.put(Page.CPU,lastRefreshMillis);
+        pages.put(Page.GOVERNOR,lastRefreshMillis);
+        pages.put(Page.CPUSET,lastRefreshMillis);
+        pageReadMillis=Collections.unmodifiableMap(pages);
+        Map<String,Long> times=new LinkedHashMap<>(previous.sectionRefreshMillis);
+        times.remove("SCHED");
+        times.put("CPU",lastRefreshMillis);
+        sectionRefreshMillis=Collections.unmodifiableMap(times);
+    }
+
     /** Merge only actually read scopes. Missing nodes in the refreshed scope disappear. */
     public HardwareSnapshot refreshed(HardwareSnapshot fresh,String scope,String path) {
         if (fresh==null || !java.util.Arrays.asList("CPU","WALT","WALT_TUNABLE","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM").contains(scope))

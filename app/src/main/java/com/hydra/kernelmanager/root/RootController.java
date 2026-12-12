@@ -179,7 +179,8 @@ public final class RootController extends ViewModel {
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
-        for (BatchItem item:items) if (item==null || !keys.add(item.key)) return false;
+        for (BatchItem item:items) if (item==null || item.key==null || !keys.add(item.key)) return false;
+        if(!SchedutilTransaction.compatibleBatchKeys(keys))return false;
         java.util.Map<String,HardwareSnapshot.Device> legacy=legacyBatchIdentities(snapshot,items);
         if(legacy==null || (automatic && !legacy.isEmpty()))return false;
         batchLegacyIdentities=legacy;
@@ -664,7 +665,7 @@ public final class RootController extends ViewModel {
                 int policy=Integer.parseInt(base.substring(base.lastIndexOf("policy")+6));
                 for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) restoreHistory.invalidate(policy,field);
             } catch (NumberFormatException ignored) {}
-        } else if (com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key)) {
+        } else if (com.hydra.kernelmanager.hardware.SchedutilCatalog.rateKey(key)) {
             schedutilUndo=null;
         } else if (GpuLimitTransaction.PATH.equals(base)) {
             for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) gpuRestoreHistory.invalidate(field);
@@ -1225,6 +1226,14 @@ public final class RootController extends ViewModel {
         if(!batchRunning || !dispatching || !com.hydra.kernelmanager.hardware.SchedutilCatalog.profileEligible(current,path)
                 || c==null || !expected.equals(c.rate)
                 || !SchedutilTransaction.sameProfileScope(reviewed,current,path))return false;
+        return applySchedutilRate(current,path,requested,true,true);
+    }
+    public boolean applyStagedSchedutil(HardwareSnapshot current,HardwareSnapshot reviewed,String path,String expected,String requested){
+        if(!batchRunning || !dispatching || automaticMode || !SchedutilTransaction.sameManualScope(reviewed,current,path)
+                || !com.hydra.kernelmanager.hardware.SchedutilCatalog.validRate(requested))return false;
+        com.hydra.kernelmanager.hardware.SchedutilCatalog.Candidate c=
+                com.hydra.kernelmanager.hardware.SchedutilCatalog.find(current,path);
+        if(c==null || !c.rate.equals(expected))return false;
         return applySchedutilRate(current,path,requested,true,true);
     }
     public boolean applySchedutilRate(HardwareSnapshot expected,String path,String requested,boolean restore){

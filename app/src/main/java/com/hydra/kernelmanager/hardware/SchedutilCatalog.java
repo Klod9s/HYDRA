@@ -18,9 +18,11 @@ public final class SchedutilCatalog {
     public static boolean profilePath(String path){
         return supported(path) && !GLOBAL.equals(path);
     }
+    public static boolean rateKey(String key){
+        return key!=null && key.endsWith("/"+RATE) && supported(key.substring(0,key.length()-RATE.length()-1));
+    }
     public static boolean profileKey(String key){
-        if(key==null || !key.endsWith("/"+RATE))return false;
-        return profilePath(key.substring(0,key.length()-RATE.length()-1));
+        return rateKey(key) && !key.equals(GLOBAL+"/"+RATE);
     }
     public static boolean profileEligible(HardwareSnapshot snapshot,String path){
         Candidate c=find(snapshot,path);

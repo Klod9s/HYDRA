@@ -46,6 +46,22 @@ public final class SchedutilTransaction {
         SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
         return new TreeSet<>(a.policies).equals(new TreeSet<>(b.policies))&&topology(before).equals(topology(after));
     }
+    /** Manual batches may include more than one rate, but never a governor switch.
+     * Compare ownership independently of other intentionally changed rates. */
+    static boolean sameManualScope(HardwareSnapshot before,HardwareSnapshot after,String path){
+        SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
+        return a!=null&&a.eligible&&b!=null&&b.eligible
+                &&new TreeSet<>(a.policies).equals(new TreeSet<>(b.policies))
+                &&topology(before).equals(topology(after));
+    }
+    static boolean compatibleBatchKeys(Collection<String> keys){
+        boolean rate=false,governor=false;
+        for(String key:keys){
+            rate|=SchedutilCatalog.rateKey(key);
+            governor|=key.startsWith(SchedutilCatalog.ROOT)&&key.endsWith("/scaling_governor");
+        }
+        return !rate||!governor;
+    }
     static boolean confirms(HardwareSnapshot before,HardwareSnapshot after,String path,String value){
         SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
         return a!=null&&a.eligible&&b!=null&&b.eligible&&value!=null&&value.equals(b.rate)

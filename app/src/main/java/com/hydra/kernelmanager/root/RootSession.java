@@ -1135,10 +1135,10 @@ public final class RootSession implements AutoCloseable {
                 snapshot=fresh.snapshot;
             }
             // Schedutil rate verification also needs fresh topology and scope.
-            if(expected.keySet().stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)){
+            if(expected.keySet().stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::rateKey)){
                 Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.GOVERNOR);
                 if(fresh.status!=Status.CONNECTED)return fresh;
-                for(String key:expected.keySet())if(com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key)){
+                for(String key:expected.keySet())if(com.hydra.kernelmanager.hardware.SchedutilCatalog.rateKey(key)){
                     String path=key.substring(0,key.lastIndexOf('/'));
                     if(fresh.snapshot==null || !SchedutilTransaction.confirms(snapshot,fresh.snapshot,path,expected.get(key)))
                         return new Result(Status.CONNECTED,"Final schedutil scope or rate changed; rescan.");

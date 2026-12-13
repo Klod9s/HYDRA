@@ -276,7 +276,8 @@ public final class MainActivity extends AppCompatActivity {
         categoryTabs.setBackgroundColor(color(R.color.hydra_surface));
         categoryTabs.setTabTextColors(color(R.color.hydra_muted),color(R.color.hydra_primary));
         categoryTabs.setSelectedTabIndicatorColor(color(R.color.hydra_primary));
-        categoryTabs.setTabRippleColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        categoryTabs.setTabIndicatorFullWidth(false);
+        categoryTabs.setTabRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)));
         categoryTabs.setVisibility(View.GONE);
         categoryTabs.addOnTabSelectedListener(new com.google.android.material.tabs.TabLayout.OnTabSelectedListener() {
             @Override public void onTabSelected(com.google.android.material.tabs.TabLayout.Tab tab) {
@@ -285,7 +286,7 @@ public final class MainActivity extends AppCompatActivity {
             @Override public void onTabUnselected(com.google.android.material.tabs.TabLayout.Tab tab) {}
             @Override public void onTabReselected(com.google.android.material.tabs.TabLayout.Tab tab) {}
         });
-        root.addView(categoryTabs,new LinearLayout.LayoutParams(-1,dp(48)));
+        root.addView(categoryTabs,new LinearLayout.LayoutParams(-1,dp(44)));
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -1449,8 +1450,8 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(5), 0, dp(5));
-        TextView key = label(name, 14, R.color.hydra_muted, false);
-        TextView val = label(value, 15, R.color.hydra_on_surface, true);
+        TextView key = label(name, 13, R.color.hydra_muted, false);
+        TextView val = label(value, 14, R.color.hydra_on_surface, true);
         val.setGravity(Gravity.END);
         row.addView(key, new LinearLayout.LayoutParams(0, -2, 1f));
         val.setPadding(dp(12),0,0,0);
@@ -4746,11 +4747,11 @@ public final class MainActivity extends AppCompatActivity {
         heading("Settings", "");
         LinearLayout night = panel("Color mode");
         int mode = Appearance.nightMode(this);
-        choice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+        menuChoice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM));
-        choice(night, "Light", mode == AppCompatDelegate.MODE_NIGHT_NO,
+        menuChoice(night, "Light", mode == AppCompatDelegate.MODE_NIGHT_NO,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
-        choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
+        menuChoice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
         renderBootProfileSettings();
         LinearLayout backup=panel("Backup & restore");
@@ -4995,12 +4996,26 @@ public final class MainActivity extends AppCompatActivity {
         button.setSelected(checked);
         button.setContentDescription(checked?text+", selected":text);
         button.setAllCaps(false);
+        button.setTextSize(14);button.setTypeface(Typeface.DEFAULT,Typeface.NORMAL);button.setLetterSpacing(0f);
         button.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         outlineButton(button,checked);
         button.setCornerRadius(dp(6));
-        button.setMinHeight(dp(46));
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(12),dp(9),dp(12),dp(9));
+        button.setInsetTop(0);button.setInsetBottom(0);
         button.setOnClickListener(v->action.run());
-        parent.addView(button,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(5);parent.addView(button,params);
+        return button;
+    }
+
+    // ONYX Minimal distinguishes a selection menu from an actionable kernel control.
+    private MaterialButton menuChoice(LinearLayout parent,String text,boolean checked,Runnable action){
+        MaterialButton button=choice(parent,text,checked,action);
+        if(!checked){
+            button.setStrokeWidth(0);
+            button.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+        }
         return button;
     }
 
@@ -5019,7 +5034,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void heading(String title, String subtitle) {
-        content.addView(label(title, 27, R.color.hydra_on_surface, true));
+        content.addView(label(title, 24, R.color.hydra_on_surface, true));
         if (!subtitle.isEmpty()) {
             TextView description=label(subtitle,14,R.color.hydra_muted,false);
             description.setPadding(0,dp(4),0,dp(12));
@@ -5038,11 +5053,12 @@ public final class MainActivity extends AppCompatActivity {
         String anchor=nextAnchor(title);
         body.setTag(anchor);
         groupAnchors.put(anchor,card);
-        body.setPadding(dp(14), dp(14), dp(14), dp(14));
-        body.addView(label(title, 15, R.color.hydra_primary, true));
+        body.setPadding(dp(12), dp(12), dp(12), dp(12));
+        TextView sectionTitle=label(title,14,R.color.hydra_on_surface,true);
+        body.addView(sectionTitle);
         card.addView(body);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(12);
+        lp.bottomMargin = dp(10);
         content.addView(card, lp);
         return body;
     }

@@ -125,8 +125,14 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private MaterialButton button(String label,Runnable action){
         MaterialButton b=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setCornerRadius(dp(6));
-        b.setTextColor(color(R.color.hydra_on_surface));b.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        b.setText(label);b.setAllCaps(false);b.setTextSize(14);b.setCornerRadius(dp(6));
+        b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.NORMAL);b.setLetterSpacing(0f);
+        b.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
+        b.setStrokeWidth(dp(1));b.setElevation(0);b.setStateListAnimator(null);
+        b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)));
+        b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
+        b.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
     private MaterialButton textAction(String label,Runnable action){
@@ -143,7 +149,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
         bg.setColor(color(R.color.hydra_card));bg.setCornerRadius(dp(6));bg.setStroke(dp(1),color(R.color.hydra_outline));p.setBackground(bg);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);parent.addView(p,lp);
-        p.addView(text(title,16,R.color.hydra_on_surface,true));return p;
+        p.addView(text(title,14,R.color.hydra_on_surface,true));return p;
     }
     private void description(LinearLayout p,String s){
         TextView t=text(s,13,R.color.hydra_muted,false);t.setPadding(0,dp(5),0,dp(5));p.addView(t);

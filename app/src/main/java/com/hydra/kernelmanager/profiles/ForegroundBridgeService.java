@@ -20,6 +20,9 @@ public final class ForegroundBridgeService extends Service {
     static final String ONYX="com.onyx.perfmonitor";
     static final String READY="com.hydra.kernelmanager.FOREGROUND_READY";
     private static volatile ForegroundBridgeService instance;
+    // Profile service and bridge lifecycle/observations run on the app main thread.
+    // Keep the latest snapshot even if the root helper beats bridge onCreate.
+    private static ForegroundObservation pendingObservation;
     private final Object lock=new Object();
     private final ExecutorService dispatch=Executors.newSingleThreadExecutor(r->{
         Thread t=new Thread(r,"HydraForegroundPublish");t.setDaemon(true);return t;
@@ -55,7 +58,12 @@ public final class ForegroundBridgeService extends Service {
                 ||checkCallingPermission(PERMISSION)!=PackageManager.PERMISSION_GRANTED
                 ||!CompanionTrust.trusted(this,ONYX))throw new SecurityException("Trusted ONYX required");
     }
-    @Override public void onCreate(){super.onCreate();instance=this;}
+    @Override public void onCreate(){
+        super.onCreate();instance=this;
+        ForegroundObservation initial=pendingObservation;
+        if(initial==null)initial=invalidObservation();
+        accept(initial,true);
+    }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(!AutoProfileService.isActive()){stopSelf();return START_NOT_STICKY;}
         sendBroadcast(new Intent(READY).setPackage(ONYX),PERMISSION);
@@ -63,12 +71,15 @@ public final class ForegroundBridgeService extends Service {
     }
     @Override public IBinder onBind(Intent intent){return endpoint;}
     static void observation(ForegroundObservation observation){
+        if(!AutoProfileService.isActive())return;
+        pendingObservation=observation;
         ForegroundBridgeService bridge=instance;
-        if(bridge!=null)bridge.accept(observation);
+        if(bridge!=null)bridge.accept(observation,false);
     }
-    private void accept(ForegroundObservation observation){
+    private void accept(ForegroundObservation observation,boolean lifecycle){
         synchronized(lock){
-            if(closed||!AutoProfileService.isActive())return;
+            if(closed||(!lifecycle&&!AutoProfileService.isActive()))return;
+            if(latest!=null&&observation.observedMs<latest.observedMs)return;
             latest=observation;sequence++;updates++;queueLocked();
         }
     }
@@ -96,16 +107,20 @@ public final class ForegroundBridgeService extends Service {
         if(subscriber!=null&&death!=null)try{subscriber.asBinder().unlinkToDeath(death,0);}catch(RuntimeException ignored){}
         subscriber=null;death=null;delivered=-1;
     }
+    private static ForegroundObservation invalidObservation(){
+        return new ForegroundObservation(SystemClock.elapsedRealtime(),-1,"",false,false,false);
+    }
     static void invalidate(){
+        pendingObservation=null;
         ForegroundBridgeService bridge=instance;
-        if(bridge!=null)bridge.accept(new ForegroundObservation(SystemClock.elapsedRealtime(),-1,"",false,false,false));
+        if(bridge!=null)bridge.accept(invalidObservation(),true);
     }
     @Override public void onDestroy(){
         synchronized(lock){
             closed=true;removeLocked();
             Log.i("HydraForegroundShare","Stopped observations="+updates+" callbacks="+callbacks);
         }
-        if(instance==this)instance=null;
+        if(instance==this){instance=null;pendingObservation=null;}
         dispatch.shutdownNow();super.onDestroy();
     }
 }

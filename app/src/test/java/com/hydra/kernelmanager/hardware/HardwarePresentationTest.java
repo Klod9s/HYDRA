@@ -34,6 +34,18 @@ public class HardwarePresentationTest {
                 HardwareSnapshot.parse("CPU\t/sys/policy0\tinterface\tcpufreq\n").cpu.get(0)).isEmpty());
     }
 
+    @Test public void reportDistinguishesReadabilityFromAdvisoryWriteAccess(){
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "CPU\t/sys/policy0\tscaling_min_freq\tUnavailable\n"+
+                "CPU\t/sys/policy0\tscaling_min_freq_writable\tno\n"+
+                "CPU\t/sys/policy0\tscaling_max_freq\t2000000\n"+
+                "CPU\t/sys/policy0\tscaling_max_freq_writable\tyes\n");
+        String report=HardwarePresentation.diagnostic(snapshot);
+        assertTrue(report.contains("[KNOWN CONTROL ACCESS SUMMARY]"));
+        assertTrue(report.contains("scaling_min_freq: value missing or unreadable; write probe not passed"));
+        assertTrue(report.contains("scaling_max_freq: write probe passed"));
+    }
+
     @Test public void groupsRelatedPathsWithoutMergingUnrelatedDevices() {
         HardwareSnapshot data = HardwareSnapshot.parse(
             "GPU\t/sys/class/kgsl/kgsl-3d0\tinterface\tkgsl\n" +

@@ -14,7 +14,7 @@ A free, open-source root kernel manager for Android. Modern controls, verified t
 
 </div>
 
-> **Release preparation:** The current development build is 0.7.0-dev. See [draft release notes](RELEASE_NOTES.md) for validation status. A public release is not implied by this README.
+> **v1.0.0** — First public release build. See the [release notes](RELEASE_NOTES.md) and [GitHub Releases](https://github.com/Klod9s/HYDRA/releases) for published APK availability.
 
 ## Features
 
@@ -64,7 +64,7 @@ Install compatible signed builds of [ONYX](https://github.com/Klod9s/ONYX) and H
 - **Automatic fallback:** ONYX retains independent detection when HYDRA stops, a connection fails, observations are stale, or the display is unsupported. Brief verified fullscreen transition races can keep detector ownership for up to 150 ms without confirming stale package data.
 - **Standalone operation:** Neither app needs the other installed. Sharing does not start HYDRA merely because ONYX is running, and it does not grant ONYX root access or unlock unavailable hardware metrics.
 
-Root, Shizuku and WADB companion sharing have been tested on the development device, including listener handoff, fallback and reconnection; external displays keep independent detection. Compatible signing certificates and Android's companion permissions are required. Separate-key integration depends on configured trusted certificates and platform support.
+Root, Shizuku and WADB companion sharing have been tested on the development device, including listener handoff, fallback and reconnection; external displays keep independent detection. Compatible signing certificates and Android's companion permissions are required. Official builds retain their respective signing keys; separate-key integration requires Android 12 or newer and matching trusted certificate pins. See [companion signing](COMPANION_SIGNING.md).
 
 ## Safety and compatibility
 
@@ -116,7 +116,7 @@ Release signing is configured through local environment variables (`HYDRA_KEYSTO
 
 ## Development
 
-- [Draft release notes](RELEASE_NOTES.md)
+- [v1.0.0 release notes](RELEASE_NOTES.md)
 - [Historical development milestones](docs/development-history.md)
 
 HYDRA is developed with AI assistance and real-device testing. Compatibility depends on device evidence; contributions and reproducible bug reports are welcome.

@@ -19,6 +19,7 @@ public final class ForegroundBridgeService extends Service {
     static final String PERMISSION="com.hydra.kernelmanager.permission.READ_FOREGROUND";
     static final String ONYX="com.onyx.perfmonitor";
     static final String READY="com.hydra.kernelmanager.FOREGROUND_READY";
+    static final String STOPPED="com.hydra.kernelmanager.FOREGROUND_STOPPED";
     private static volatile ForegroundBridgeService instance;
     // Profile service and bridge lifecycle/observations run on the app main thread.
     // Keep the latest snapshot even if the root helper beats bridge onCreate.
@@ -32,14 +33,14 @@ public final class ForegroundBridgeService extends Service {
     private ForegroundObservation latest;
     private IForegroundCallback subscriber;
     private IBinder.DeathRecipient death;
-    private boolean queued,closed;
+    private boolean queued,closed,sourceStopped;
     private final IForegroundSource.Stub endpoint=new IForegroundSource.Stub(){
         @Override public int protocolVersion(){enforcePeer();return 1;}
         @Override public void subscribe(IForegroundCallback callback){
             enforcePeer();
             if(callback==null)throw new IllegalArgumentException("Missing callback");
             synchronized(lock){
-                if(closed||!AutoProfileService.isActive())throw new IllegalStateException("Profile source inactive");
+                if(closed||sourceStopped||!AutoProfileService.isActive())throw new IllegalStateException("Profile source inactive");
                 removeLocked();
                 IBinder token=callback.asBinder();
                 death=()->{synchronized(lock){if(subscriber!=null&&subscriber.asBinder()==token)removeLocked();}};
@@ -61,11 +62,12 @@ public final class ForegroundBridgeService extends Service {
     @Override public void onCreate(){
         super.onCreate();instance=this;
         ForegroundObservation initial=pendingObservation;
-        if(initial==null)initial=invalidObservation();
+        if(initial==null)initial=new ForegroundObservation(0,-1,"",false,false,false);
         accept(initial,true);
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(!AutoProfileService.isActive()){stopSelf();return START_NOT_STICKY;}
+        synchronized(lock){sourceStopped=false;}
         sendBroadcast(new Intent(READY).setPackage(ONYX),PERMISSION);
         return START_NOT_STICKY;
     }
@@ -78,7 +80,7 @@ public final class ForegroundBridgeService extends Service {
     }
     private void accept(ForegroundObservation observation,boolean lifecycle){
         synchronized(lock){
-            if(closed||(!lifecycle&&!AutoProfileService.isActive()))return;
+            if(closed||(!lifecycle&&(sourceStopped||!AutoProfileService.isActive())))return;
             if(latest!=null&&observation.observedMs<latest.observedMs)return;
             latest=observation;sequence++;updates++;queueLocked();
         }
@@ -113,7 +115,12 @@ public final class ForegroundBridgeService extends Service {
     static void invalidate(){
         pendingObservation=null;
         ForegroundBridgeService bridge=instance;
-        if(bridge!=null)bridge.accept(invalidObservation(),true);
+        if(bridge!=null){
+            synchronized(bridge.lock){if(bridge.sourceStopped)return;bridge.sourceStopped=true;}
+            bridge.accept(invalidObservation(),true);
+            // Lifecycle only: drop the binding even if the final callback is coalesced.
+            bridge.sendBroadcast(new Intent(STOPPED).setPackage(ONYX),PERMISSION);
+        }
     }
     @Override public void onDestroy(){
         synchronized(lock){

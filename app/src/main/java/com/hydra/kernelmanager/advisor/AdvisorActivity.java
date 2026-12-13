@@ -46,7 +46,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private LinearLayout content;
     private ScrollView scroll;
     private ImageButton importButton;
-    private MaterialButton refreshButton;
+    private ImageButton refreshButton;
     private boolean busy;
     private boolean detail;
     private int offset;
@@ -73,11 +73,12 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout root=column();root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(8),dp(4),dp(12),dp(4));
-        MaterialButton back=button("Back",()->{if(detail)renderHistory();else finish();});
-        header.addView(back,new LinearLayout.LayoutParams(-2,-2));
+        ImageButton back=headerIcon(R.drawable.ic_back,"Back",()->{if(detail)renderHistory();else finish();});
+        header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
         title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        refreshButton=button("Refresh",()->load(true));header.addView(refreshButton);
+        refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",()->load(true));
+        header.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         root.addView(header);
         line(root);
         scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -109,6 +110,19 @@ public final class AdvisorActivity extends AppCompatActivity {
         return t;
     }
     private void line(LinearLayout parent){View line=new View(this);line.setBackgroundColor(color(R.color.hydra_outline));parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));}
+    private ImageButton headerIcon(int icon,String description,Runnable action){
+        ImageButton button=new ImageButton(this);
+        button.setImageResource(icon);button.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        button.setPadding(dp(12),dp(12),dp(12),dp(12));
+        button.setImageTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
+                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
+        android.util.TypedValue background=new android.util.TypedValue();
+        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,background,true))
+            button.setBackgroundResource(background.resourceId);
+        else button.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        button.setContentDescription(description);button.setTooltipText(description);
+        button.setOnClickListener(v->{if(!busy)action.run();});return button;
+    }
     private MaterialButton button(String label,Runnable action){
         MaterialButton b=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
         b.setText(label);b.setAllCaps(false);b.setTextSize(13);b.setCornerRadius(dp(6));

@@ -43,6 +43,21 @@ public final class BootProfileSettings {
             return eligible(profile)?profile:null;
         }catch(RuntimeException ex){return null;}
     }
+    /** Remember the UI choice independently of authorization to run at boot. */
+    public TuningProfile preferred(){
+        TuningProfile armed=selected();
+        if(armed!=null)return armed;
+        try{
+            String raw=prefs.getString("preferred_profile",null);
+            if(raw==null)return null;
+            TuningProfile profile=TuningProfile.decodeStored(raw);
+            return eligible(profile)&&device().equals(profile.device)?profile:null;
+        }catch(RuntimeException ex){return null;}
+    }
+    public boolean remember(TuningProfile profile){
+        if(enabled()||!eligible(profile)||!device().equals(profile.device))return false;
+        return prefs.edit().putString("preferred_profile",profile.encodeStored()).commit();
+    }
     public boolean enabled(){return selected()!=null;}
     public boolean compatible(TuningProfile profile){
         return eligible(profile)&&device().equals(profile.device)
@@ -52,12 +67,16 @@ public final class BootProfileSettings {
         int boot=bootCount();
         if(boot<0||!eligible(profile)||!device().equals(profile.device))return false;
         return prefs.edit().putString("profile",profile.encodeStored())
+                .putString("preferred_profile",profile.encodeStored())
                 .putString("fingerprint",Build.FINGERPRINT).putInt("configured_boot",boot)
                 .putString("status","Armed for the next reboot").commit();
     }
     public boolean disable(){
-        return prefs.edit().remove("profile").remove("fingerprint").remove("configured_boot")
-                .putString("status","Off").commit();
+        TuningProfile armed=selected();
+        SharedPreferences.Editor edit=prefs.edit().remove("profile").remove("fingerprint").remove("configured_boot")
+                .putString("status","Off");
+        if(armed!=null)edit.putString("preferred_profile",armed.encodeStored());
+        return edit.commit();
     }
     public String status(){return prefs.getString("status","Off");}
     void status(String text){prefs.edit().putString("status",text).apply();android.util.Log.i("HydraBoot",text);}

@@ -3133,8 +3133,12 @@ public final class MainActivity extends AppCompatActivity {
         }
         if("bfq".equals(ioSchedulerName)&&d.fields.containsKey("iosched/strict_guarantees"))
             metric(body,"Strict guarantees",d.value("iosched/strict_guarantees")+" (read-only)");
-        if("mq-deadline".equals(ioSchedulerName)&&d.fields.containsKey("iosched/async_depth"))
-            metric(body,"Async depth",d.value("iosched/async_depth")+" (read-only)");
+        if("mq-deadline".equals(ioSchedulerName)&&d.fields.containsKey("iosched/async_depth")){
+            MaterialButton depth=choice(body,"Async depth",false,()->{});
+            splitControl(depth,"Async depth",d.value("iosched/async_depth"),false);
+            depth.setContentDescription("Async depth, "+d.value("iosched/async_depth")+", read-only");
+            depth.setEnabled(false);
+        }
         details(body,java.util.Collections.singletonList(d));
     }
     private void confirmIoTunable(HardwareSnapshot snapshot,HardwareSnapshot.Device d,SystemTuningTransaction.Setting setting,String current,String requested){
@@ -4713,45 +4717,100 @@ public final class MainActivity extends AppCompatActivity {
 
     private void renderBootProfileSettings(){
         com.hydra.kernelmanager.profiles.BootProfileSettings boot=new com.hydra.kernelmanager.profiles.BootProfileSettings(this);
-        TuningProfile selected=boot.selected();
+        TuningProfile selected=boot.preferred();
+        boolean enabled=boot.enabled();
+        boolean ready=!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart;
         LinearLayout body=panel("Apply on boot");
-        MaterialButton control=choice(body,"Apply on boot",false,()->{
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
+        row.setClipToOutline(true);
+        TextView profile=bootSegment(selected==null?"Select profile":selected.name,false,
+                ()->chooseBootProfile(boot,boot.enabled()));
+        profile.setMaxLines(2);profile.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        profile.setContentDescription("Change boot profile, "+(selected==null?"none selected":selected.name));
+        row.addView(profile,new LinearLayout.LayoutParams(0,-2,1f));
+        View separator=new View(this);separator.setBackgroundColor(color(R.color.hydra_outline));
+        row.addView(separator,new LinearLayout.LayoutParams(dp(1),dp(24)));
+        TextView toggle=bootSegment(enabled?"On":"Off",true,()->{
             if(boot.enabled()){
                 if(!boot.disable())Toast.makeText(this,"Could not disable boot profile.",Toast.LENGTH_LONG).show();
                 renderPreservingPosition();
-            }else chooseBootProfile(boot);
+            }else{
+                TuningProfile preferred=boot.preferred();
+                if(preferred==null||!profileDevice().equals(preferred.device))chooseBootProfile(boot,true);
+                else confirmBootProfile(boot,preferred);
+            }
         });
-        splitControl(control,"Apply on boot",boot.enabled()?"On":"Off",false);
-        control.setEnabled(!rootController.automaticMode());
-        if(selected!=null){
-            metric(body,"Profile",selected.name);
-            choice(body,"Change boot profile",false,()->chooseBootProfile(boot)).setEnabled(!rootController.automaticMode());
+        toggle.setContentDescription("Apply on boot, "+(enabled?"On, tap to turn off":"Off, tap to turn on"));
+        row.addView(toggle,new LinearLayout.LayoutParams(dp(88),-2));
+        for(TextView segment:new TextView[]{profile,toggle}){
+            segment.setEnabled(ready);segment.setAlpha(ready?1f:.45f);
         }
+        LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
+        rowParams.topMargin=dp(5);body.addView(row,rowParams);
         metric(body,"Last status",boot.status());
         body.addView(label("Runs once after unlock and a short startup delay. Uses a saved profile snapshot, not later edits. No automatic retry.",13,R.color.hydra_muted,false));
     }
-    private void chooseBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot){
+
+    private TextView bootSegment(String value,boolean toggle,Runnable action){
+        TextView view=label(value,14,R.color.hydra_on_surface,toggle);
+        view.setGravity(Gravity.CENTER_VERTICAL|(toggle?Gravity.CENTER_HORIZONTAL:Gravity.START));
+        view.setMinHeight(dp(52));view.setPadding(dp(12),dp(10),dp(12),dp(10));
+        view.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)),
+                null,roundedSurface(android.graphics.Color.WHITE,0,6)));
+        view.setFocusable(true);
+        view.setOnClickListener(v->{if(!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart)action.run();});
+        return view;
+    }
+
+    private void chooseBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot,boolean arm){
         List<TuningProfile> eligible=new java.util.ArrayList<>();
         try{
             for(TuningProfile profile:profiles().list())
                 if(profileDevice().equals(profile.device)&&com.hydra.kernelmanager.profiles.BootProfileSettings.eligible(profile))eligible.add(profile);
         }catch(RuntimeException ex){profileError(ex);return;}
         if(eligible.isEmpty()){
-            new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
+            androidx.appcompat.app.AlertDialog unavailable=new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
                     .setMessage("Create a compatible CPU, GPU, memory or storage profile first. Advanced, legacy, scheduling and Extras controls are excluded from boot application.")
-                    .setPositiveButton("OK",null).show();return;
+                    .setPositiveButton("OK",null).create();
+            unavailable.show();minimalDialogSurface(unavailable);styleDialogActions(unavailable);return;
         }
         String[] names=new String[eligible.size()];
-        for(int index=0;index<names.length;index++)names[index]=eligible.get(index).name;
-        new MaterialAlertDialogBuilder(this).setTitle("Select boot profile").setItems(names,(dialog,index)->{
-            TuningProfile profile=eligible.get(index);
-            new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
-                    .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Enable",(confirm,which)->{
-                        if(!boot.enable(profile))Toast.makeText(this,"Could not save boot authorization.",Toast.LENGTH_LONG).show();
-                        renderPreservingPosition();
-                    }).show();
-        }).setNegativeButton("Cancel",null).show();
+        TuningProfile preferred=boot.preferred();
+        int initial=-1;
+        for(int i=0;i<names.length;i++){
+            names[i]=eligible.get(i).name;
+            if(preferred!=null&&preferred.id.equals(eligible.get(i).id))initial=i;
+        }
+        final int[] chosen={initial};
+        androidx.appcompat.app.AlertDialog picker=new MaterialAlertDialogBuilder(this).setTitle("Select boot profile")
+                .setSingleChoiceItems(names,initial,(dialog,index)->{
+                    chosen[0]=index;
+                    ((androidx.appcompat.app.AlertDialog)dialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);
+                }).setNegativeButton("Cancel",null).setPositiveButton("Done",null).create();
+        picker.show();styleValuePicker(picker,initial);
+        picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(initial>=0);
+        picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(chosen[0]<0||rootController.automaticMode()||AutoProfileService.isActive()||pendingAutomaticStart)return;
+            TuningProfile profile=eligible.get(chosen[0]);picker.dismiss();
+            if(arm||boot.enabled())confirmBootProfile(boot,profile);
+            else{
+                if(!boot.remember(profile))Toast.makeText(this,"Could not select boot profile.",Toast.LENGTH_LONG).show();
+                renderPreservingPosition();
+            }
+        });
+    }
+
+    private void confirmBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot,TuningProfile profile){
+        androidx.appcompat.app.AlertDialog confirm=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
+                .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
+                    if(rootController.automaticMode()||AutoProfileService.isActive()||pendingAutomaticStart)return;
+                    if(!boot.enable(profile))Toast.makeText(this,"Could not save boot authorization.",Toast.LENGTH_LONG).show();
+                    renderPreservingPosition();
+                }).create();
+        confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
     }
 
     private boolean backupRestoreReady(){

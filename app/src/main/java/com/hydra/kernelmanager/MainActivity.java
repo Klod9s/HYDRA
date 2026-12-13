@@ -1450,7 +1450,7 @@ public final class MainActivity extends AppCompatActivity {
     private void metric(LinearLayout body, String name, String value) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(5), 0, dp(5));
+        row.setPadding(0, dp(9), 0, dp(9));
         TextView key = label(name, 13, R.color.hydra_muted, false);
         TextView val = label(value, 14, R.color.hydra_on_surface, true);
         val.setGravity(Gravity.END);

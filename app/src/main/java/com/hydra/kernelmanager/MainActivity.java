@@ -4003,6 +4003,7 @@ public final class MainActivity extends AppCompatActivity {
             priorityRow.addView(priorityToggle,new LinearLayout.LayoutParams(dp(88),-2));
             LinearLayout.LayoutParams priorityParams=new LinearLayout.LayoutParams(-1,-2);
             priorityParams.topMargin=dp(5);priorityParams.bottomMargin=dp(8);body.addView(priorityRow,priorityParams);
+            addChromeDivider(body);
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
                 known.add(profile.id);
@@ -4068,14 +4069,16 @@ public final class MainActivity extends AppCompatActivity {
             body.addView(prioritySwitchRow("Enable profile priority",
                     "Highest priority at the top. Drag or tap the chevrons to reorder. Normal is always lowest and cannot be moved.",toggle),
                     new LinearLayout.LayoutParams(-1,dp(48)));
+            addChromeDivider(body);
             androidx.recyclerview.widget.RecyclerView list=new androidx.recyclerview.widget.RecyclerView(this);
             list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
             final androidx.recyclerview.widget.ItemTouchHelper[] dragHandle=new androidx.recyclerview.widget.ItemTouchHelper[1];
             class RankRow extends androidx.recyclerview.widget.RecyclerView.ViewHolder{
                 final TextView title,grip;
+                final android.widget.ImageView lock;
                 final MaterialButton up,down;
-                RankRow(LinearLayout row,TextView title,TextView grip,MaterialButton up,MaterialButton down){
-                    super(row);this.title=title;this.grip=grip;this.up=up;this.down=down;
+                RankRow(LinearLayout row,TextView title,TextView grip,android.widget.ImageView lock,MaterialButton up,MaterialButton down){
+                    super(row);this.title=title;this.grip=grip;this.lock=lock;this.up=up;this.down=down;
                 }
             }
             androidx.recyclerview.widget.RecyclerView.Adapter<RankRow> adapter=new androidx.recyclerview.widget.RecyclerView.Adapter<RankRow>(){
@@ -4085,12 +4088,20 @@ public final class MainActivity extends AppCompatActivity {
                     row.setPadding(dp(8),dp(4),dp(8),dp(4));row.setBackground(minimalSelection(false));
                     TextView grip=label("≡",26,R.color.hydra_muted,true);grip.setGravity(Gravity.CENTER);
                     grip.setContentDescription("Drag to reorder profile");
-                    row.addView(grip,new LinearLayout.LayoutParams(dp(40),-1));
+                    android.widget.FrameLayout handleSlot=new android.widget.FrameLayout(MainActivity.this);
+                    handleSlot.addView(grip,new android.widget.FrameLayout.LayoutParams(-1,-1));
+                    android.widget.ImageView lock=new android.widget.ImageView(MainActivity.this);
+                    lock.setImageResource(R.drawable.ic_priority_lock);
+                    lock.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_muted)));
+                    lock.setContentDescription("Locked at lowest priority");
+                    lock.setVisibility(View.GONE);
+                    handleSlot.addView(lock,new android.widget.FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));
+                    row.addView(handleSlot,new LinearLayout.LayoutParams(dp(40),-1));
                     TextView title=label("",14,R.color.hydra_on_surface,true);
                     row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
                     MaterialButton up=compactIcon(row,R.drawable.ic_dropdown_up,"Move profile up",()->{});
                     MaterialButton down=compactIcon(row,R.drawable.ic_dropdown,"Move profile down",()->{});
-                    RankRow holder=new RankRow(row,title,grip,up,down);
+                    RankRow holder=new RankRow(row,title,grip,lock,up,down);
                     grip.setOnTouchListener((v,event)->{
                         if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN && dragHandle[0]!=null){
                             dragHandle[0].startDrag(holder);return true;
@@ -4105,6 +4116,7 @@ public final class MainActivity extends AppCompatActivity {
                     // INVISIBLE retains identical columns and text alignment for Normal.
                     int visibility=normal?View.INVISIBLE:View.VISIBLE;
                     holder.grip.setVisibility(visibility);
+                    holder.lock.setVisibility(normal?View.VISIBLE:View.GONE);
                     holder.up.setVisibility(visibility);holder.down.setVisibility(visibility);
                     holder.up.setEnabled(!normal&&pos>0);holder.down.setEnabled(!normal&&pos<order.size()-1);
                     holder.up.setOnClickListener(v->move(holder,-1));

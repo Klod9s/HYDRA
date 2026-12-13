@@ -21,6 +21,15 @@ public final class ForegroundBridgeService extends Service {
     static final String READY="com.hydra.kernelmanager.FOREGROUND_READY";
     static final String STOPPED="com.hydra.kernelmanager.FOREGROUND_STOPPED";
     private static volatile ForegroundBridgeService instance;
+    public static String diagnosticStatus(){
+        ForegroundBridgeService bridge=instance;
+        if(bridge==null)return "Not running";
+        synchronized(bridge.lock){
+            return "Running="+(!bridge.closed&&!bridge.sourceStopped)
+                    +"; subscriber="+(bridge.subscriber!=null)
+                    +"; observations="+bridge.updates+"; delivered callbacks="+bridge.callbacks;
+        }
+    }
     // Profile service and bridge lifecycle/observations run on the app main thread.
     // Keep the latest snapshot even if the root helper beats bridge onCreate.
     private static ForegroundObservation pendingObservation;
@@ -125,6 +134,7 @@ public final class ForegroundBridgeService extends Service {
     @Override public void onDestroy(){
         synchronized(lock){
             closed=true;removeLocked();
+            com.hydra.kernelmanager.root.SupportDiagnostics.event("Foreground bridge","Stopped; observations="+updates+"; callbacks="+callbacks);
             Log.i("HydraForegroundShare","Stopped observations="+updates+" callbacks="+callbacks);
         }
         if(instance==this){instance=null;pendingObservation=null;}

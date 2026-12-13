@@ -12,10 +12,19 @@ val hasReleaseSigning = releaseSigningValues.all { !it.isNullOrBlank() }
 require(releaseSigningValues.none { !it.isNullOrBlank() } || hasReleaseSigning) {
     "Supply all four HYDRA release signing environment variables or none."
 }
+// Public SHA-256 certificate digest of the companion APK, not a signing secret.
+val companionPin = providers.gradleProperty("ONYX_CERT_SHA256")
+    .orElse(providers.environmentVariable("ONYX_CERT_SHA256"))
+    .orElse("").get().trim().replace(":", "").uppercase(java.util.Locale.ROOT)
+require(companionPin.isEmpty() || companionPin.matches(Regex("[0-9A-F]{64}"))) {
+    "ONYX_CERT_SHA256 must be a SHA-256 signing certificate digest (64 hex digits)."
+}
+
 android {
     namespace = "com.hydra.kernelmanager"
     compileSdk { version = release(37) }
     defaultConfig {
+        resValue("string", "companion_cert_sha256", companionPin.ifEmpty { "UNCONFIGURED" })
         applicationId = "com.hydra.kernelmanager"
         minSdk = 26
         targetSdk = 37

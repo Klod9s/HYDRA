@@ -45,7 +45,7 @@ public final class OnyxSessionSource {
         PackageManager pm=context.getPackageManager();
         try{pm.getPackageInfo(PACKAGE,0);}
         catch(PackageManager.NameNotFoundException e){return Availability.ONYX_NOT_INSTALLED;}
-        if(pm.checkSignatures(context.getPackageName(),PACKAGE)!=PackageManager.SIGNATURE_MATCH)
+        if(!CompanionTrust.trusted(context,PACKAGE))
             return Availability.SIGNATURE_MISMATCH;
         ProviderInfo provider=pm.resolveContentProvider(AUTHORITY,0);
         if(provider==null)return Availability.UPDATE_ONYX;

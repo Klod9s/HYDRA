@@ -72,7 +72,7 @@ public final class HardwareSnapshot {
             sched = replace(sched,fresh.scheduling,path,false);
         }
         if (scope.equals("UCLAMP")) {
-            sched = replace(sched,fresh.scheduling,"/dev/cpuctl",false);
+            if(!CgroupV2.clampGroup(path))sched = replace(sched,fresh.scheduling,"/dev/cpuctl",false);
             sched = replace(sched,fresh.scheduling,path,false);
         }
         scheduling = sched;
@@ -98,7 +98,7 @@ public final class HardwareSnapshot {
                 || path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)");
     }
     private static boolean uclamp(String path) {
-        return path.equals("/dev/cpuctl") ||
+        return path.equals("/dev/cpuctl") || CgroupV2.clampGroup(path) ||
                 path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)");
     }
     private static boolean governor(String path) {

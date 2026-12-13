@@ -42,7 +42,12 @@ public final class TuningProfile {
         return key!=null && key.matches("/sys/class/devfreq/[A-Za-z0-9_.-]{1,128}/(min_freq|max_freq|governor)")
                 && !key.contains("/../") && !key.contains("/./");
     }
-    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key)||(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null&&!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(key));}
+    public static boolean unifiedClampKey(String key){
+        if(key==null||key.lastIndexOf('/')<=0)return false;
+        int i=key.lastIndexOf('/');
+        return com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(key.substring(0,i))&&clamp(key.substring(i+1))!=null;
+    }
+    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key)||unifiedClampKey(key)||(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null&&!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(key));}
     public static HardwareSnapshot.Page page(String key) {
         if (key==null || key.length()>256) return null;
         int i=key.lastIndexOf('/');

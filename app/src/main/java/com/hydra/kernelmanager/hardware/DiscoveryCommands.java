@@ -211,6 +211,20 @@ public final class DiscoveryCommands {
             "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
 
+    private static String unifiedClampDiscovery(String path){
+        return SCHED_HELPERS+"d='"+path+"'; if [ -f \"$d/cpu.uclamp.min\" ] && [ -f \"$d/cpu.uclamp.max\" ]; then "+
+                "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+
+                "if "+CgroupV2.clampGuard(path)+"; then emit SCHED \"$d\" cgroup2_verified yes; emit SCHED \"$d\" leaf yes; "+
+                "for k in cpu.uclamp.min cpu.uclamp.max; do if [ -w \"$d/$k\" ]; then v=yes; else v=no; fi; "+
+                "emit SCHED \"$d\" \"${k}_writable\" \"$v\"; done; fi; fi; :";
+    }
+    private static String unifiedClamps(){
+        return unifiedClampDiscovery(CgroupV2.ROOT+"/top-app")+"; "+
+                unifiedClampDiscovery(CgroupV2.ROOT+"/foreground")+"; "+
+                unifiedClampDiscovery(CgroupV2.ROOT+"/background")+"; "+
+                unifiedClampDiscovery(CgroupV2.ROOT+"/system-background");
+    }
+
     private static final String VM_REFRESH = HELPERS +
             "p=/proc/sys/vm; for k in swappiness dirty_ratio dirty_background_ratio dirty_bytes dirty_background_bytes vfs_cache_pressure dirty_expire_centisecs dirty_writeback_centisecs page-cluster compaction_proactiveness min_free_kbytes watermark_scale_factor watermark_boost_factor vfs_cache_pressure_denom swap_vma_readahead; do " +
             "if v=$(/system/bin/cat \"$p/$k\" 2>/dev/null); then [ -n \"$v\" ] && emit MEM \"$p\" \"$k\" \"$v\"; fi; done; " +
@@ -270,7 +284,7 @@ public final class DiscoveryCommands {
             case CPU: return new String[]{CPU};
             case GPU: return new String[]{GPU};
             case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
-            case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS};
+            case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS,unifiedClamps()};
             case GOVERNOR: return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES};
             case ADVANCED: return new String[]{SCHED_GLOBAL,advancedGroupBatch("/dev/cpuset"),advancedGroupBatch("/dev/cpuctl"),
                     groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
@@ -311,6 +325,7 @@ public final class DiscoveryCommands {
                         CPUSET_ACCESS.replace("for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background /dev/cpuset/restricted; do ",
                                 "for dir in '"+path+"'; do ")};
             case "UCLAMP":
+                if(CgroupV2.clampGroup(path))return new String[]{unifiedClampDiscovery(path)};
                 if (path==null || !path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)"))
                     throw new IllegalArgumentException("Unsupported clamp group");
                 return new String[]{SCHED_HELPERS+

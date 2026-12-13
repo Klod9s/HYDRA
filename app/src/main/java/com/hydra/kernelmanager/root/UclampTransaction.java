@@ -23,7 +23,8 @@ public final class UclampTransaction {
     }
     private UclampTransaction() {}
     public static boolean supported(String path) {
-        return path != null && path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)");
+        return com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(path)
+                || (path != null && path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)"));
     }
     public static int hundredths(Setting setting,String raw) {
         if (setting == null || raw == null) return -1;
@@ -67,6 +68,9 @@ public final class UclampTransaction {
     public static List<String> choices(HardwareSnapshot.Device d,Setting setting) {
         if (d == null || setting == null || !supported(d.path) || !"yes".equals(d.value("leaf"))
                 || !"yes".equals(d.value(setting.node+"_writable"))) return Collections.emptyList();
+        if(com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path)
+                && (!"yes".equals(d.value("cgroup2_verified")) || !"domain".equals(d.value("cgroup.type"))))
+            return Collections.emptyList();
         String min=normalize(Setting.MIN,d.value(Setting.MIN.node));
         String max=normalize(Setting.MAX,d.value(Setting.MAX.node));
         if (!compatible(min,max)) return Collections.emptyList();

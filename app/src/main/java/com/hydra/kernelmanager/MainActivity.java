@@ -2408,6 +2408,8 @@ public final class MainActivity extends AppCompatActivity {
                 title = "Governor / " + basename(parent) + " / " + basename(d.path);
             } else if (d.path.equals("/dev/cpuset") || d.path.startsWith("/dev/cpuset/"))
                 title = "Cpuset / " + basename(d.path);
+            else if (com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path))
+                title = "Uclamp / "+basename(d.path)+" (v2)";
             else if (d.path.equals("/dev/cpuctl") || d.path.startsWith("/dev/cpuctl/"))
                 title = "Uclamp / " + basename(d.path);
             else if (d.path.equals("/dev/stune") || d.path.startsWith("/dev/stune/"))
@@ -2422,6 +2424,11 @@ public final class MainActivity extends AppCompatActivity {
                 addCpusetControl(body,data,d);
             } else if (UclampTransaction.supported(d.path)) {
                 addUclampControls(body,data,d);
+                if(com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path)){
+                    if(d.fields.containsKey("cpuset.cpus.effective"))
+                        metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value("cpuset.cpus.effective")));
+                    body.addView(label("Manual only. Configured clamps may be constrained by parent groups.",12,R.color.hydra_muted,false));
+                }
             } else if (GovernorTunableTransaction.supported(d.path)) {
                 addGovernorTunableControls(body,data,d);
             } else if(SchedutilCatalog.supported(d.path)){

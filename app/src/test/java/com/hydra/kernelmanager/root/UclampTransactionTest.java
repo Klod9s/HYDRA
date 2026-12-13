@@ -66,6 +66,45 @@ public class UclampTransactionTest {
         assertTrue(UclampTransaction.choices(d,MAX).contains("max"));
         assertFalse(UclampTransaction.choices(d,MAX).contains("10.00"));
     }
+    @Test public void unifiedClampRequiresVerifiedNamedLeafAndIsManualOnly(){
+        String path="/sys/fs/cgroup/top-app";
+        String raw="SCHED\t"+path+"\tcpu.uclamp.min\t0.00\n"+
+                "SCHED\t"+path+"\tcpu.uclamp.max\tmax\n"+
+                "SCHED\t"+path+"\tcpu.uclamp.min_writable\tyes\n"+
+                "SCHED\t"+path+"\tcpu.uclamp.max_writable\tyes\n"+
+                "SCHED\t"+path+"\tleaf\tyes\n";
+        assertTrue(UclampTransaction.choices(HardwareSnapshot.parse(raw).scheduling.get(0),MIN).isEmpty());
+        raw+="SCHED\t"+path+"\tcgroup2_verified\tyes\nSCHED\t"+path+"\tcgroup.type\tdomain\n";
+        HardwareSnapshot.Device group=HardwareSnapshot.parse(raw).scheduling.get(0);
+        assertTrue(UclampTransaction.choices(group,MIN).contains("25.00"));
+        assertFalse(UclampTransaction.supported("/sys/fs/cgroup"));
+        assertFalse(UclampTransaction.supported("/sys/fs/cgroup/top-app/uid_1000"));
+        String key=path+"/"+MIN.node;
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(key,"25.00"));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(key));
+        Fake f=new Fake();
+        f.nodes.put(path+"/"+MIN.node,"0.00");f.nodes.put(path+"/"+MAX.node,"max");
+        assertEquals(APPLIED,UclampTransaction.run(f,path,MIN,"0.00","max","25.00").status);
+        assertEquals(APPLIED,UclampTransaction.run(f,path,MIN,"25.00","max","0.00").status);
+        assertEquals("0.00",f.nodes.get(GROUP+"/"+MIN.node));
+        f.nested=true;
+        assertEquals(REJECTED,UclampTransaction.run(f,path,MIN,"0.00","max","25.00").status);
+        assertEquals(2,f.writes);
+    }
+    @Test public void unifiedDiscoveryAndRefreshStayScoped(){
+        String path="/sys/fs/cgroup/top-app";
+        String command=com.hydra.kernelmanager.hardware.DiscoveryCommands.refreshBatches("UCLAMP",path)[0];
+        assertTrue(command.contains("cgroup2_verified"));
+        assertTrue(command.contains("/proc/self/mountinfo"));
+        assertFalse(command.contains("/dev/cpuctl"));
+        HardwareSnapshot old=HardwareSnapshot.parse("SCHED\t"+GROUP+"\tcpu.uclamp.min\t0.00\n"+
+                "SCHED\t/dev/cpuctl\tcpu.uclamp.min\t0.00\n");
+        HardwareSnapshot fresh=HardwareSnapshot.parse("SCHED\t"+path+"\tcpu.uclamp.min\t25.00\n");
+        HardwareSnapshot merged=old.refreshed(fresh,"UCLAMP",path);
+        assertEquals(3,merged.scheduling.size());
+        assertNotNull(CpusetTransaction.find(merged,"/dev/cpuctl"));
+        assertEquals("25.00",CpusetTransaction.find(merged,path).value(MIN.node));
+    }
     @Test public void changesAndRestoresEachClampIndependently() {
         Fake f=new Fake();
         assertEquals(APPLIED,f.run(MIN,"0.00","max","10.00").status);

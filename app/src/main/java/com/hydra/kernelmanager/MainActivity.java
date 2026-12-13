@@ -380,8 +380,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void addChromeDivider(LinearLayout parent){
         View divider=new View(this);
-        divider.setBackgroundColor(androidx.core.graphics.ColorUtils.blendARGB(
-                color(R.color.hydra_outline),color(R.color.hydra_surface),0.45f));
+        divider.setBackgroundColor(color(R.color.hydra_outline));
         parent.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
     }
 

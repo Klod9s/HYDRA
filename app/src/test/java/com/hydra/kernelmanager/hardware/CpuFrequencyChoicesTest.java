@@ -98,4 +98,48 @@ public class CpuFrequencyChoicesTest {
         assertFalse(CpuBoost.safeDisable(HardwareSnapshot.parse(raw.replace("scaling_max_freq\t2054400","scaling_max_freq\t3206400")),path+"/boost"));
         assertFalse(CpuBoost.writableSwitch(HardwareSnapshot.parse(raw.replace("boost_writable\tyes","boost_writable\tno")),path+"/boost"));
     }
+
+    private static String boostPolicy(int id,String policy,String global,String globalWritable,String maximum){
+        String p="CPU\t"+CpuBoost.ROOT+"/policy"+id+"\t";
+        return p+"interface\tcpufreq\n"+p+"boost\t"+policy+"\n"+
+                p+"boost_writable\t"+("Absent".equals(policy)?"no":"yes")+"\n"+
+                p+"global_boost\t"+global+"\n"+p+"global_boost_writable\t"+globalWritable+"\n"+
+                p+"cpuinfo_min_freq\t480000\n"+p+"cpuinfo_max_freq\t3206400\n"+
+                p+"scaling_available_frequencies\t480000 2054400\n"+
+                p+"scaling_boost_frequencies\t3206400\n"+
+                p+"scaling_min_freq\t480000\n"+p+"scaling_max_freq\t"+maximum+"\n";
+    }
+    @Test public void globalOnlyBoostWorksWithoutPerPolicySwitchesOrHotplugMetadata(){
+        String global=CpuBoost.ROOT+"/boost";
+        HardwareSnapshot s=HardwareSnapshot.parse(boostPolicy(0,"Absent","1","yes","2054400")+
+                boostPolicy(7,"Absent","1","yes","2054400"));
+        assertEquals("1",CpuBoost.switchValue(s,global));
+        assertTrue(CpuBoost.writableSwitch(s,global));
+        assertFalse(CpuBoost.writableSwitch(s,CpuBoost.ROOT+"/policy7/boost"));
+        assertTrue(CpuBoost.safeDisable(s,global));
+        for(HardwareSnapshot.Device policy:s.cpu)
+            assertTrue(CpuFrequencyChoices.from(policy,Limit.MAX).values.contains(3206400L));
+    }
+    @Test public void globalDisableChecksEveryPolicyAndRejectsInconsistentMetadata(){
+        String global=CpuBoost.ROOT+"/boost";
+        String p0=boostPolicy(0,"Absent","1","yes","2054400");
+        HardwareSnapshot s=HardwareSnapshot.parse(p0+boostPolicy(7,"1","1","yes","3206400"));
+        assertTrue(CpuBoost.writableSwitch(s,global));
+        assertFalse(CpuBoost.safeDisable(s,global));
+        assertFalse(CpuBoost.safeDisable(s,CpuBoost.ROOT+"/policy7/boost"));
+        assertFalse(CpuBoost.writableSwitch(HardwareSnapshot.parse(p0+boostPolicy(7,"1","0","yes","2054400")),global));
+        assertFalse(CpuBoost.writableSwitch(HardwareSnapshot.parse(p0+boostPolicy(7,"1","1","no","2054400")),global));
+        assertFalse(CpuBoost.writableSwitch(HardwareSnapshot.parse(p0+boostPolicy(7,"1","Unavailable","no","2054400")),global));
+    }
+    @Test public void globalRefreshReplacesBoostDataForAllPoliciesAndPreservesOtherPages(){
+        HardwareSnapshot before=HardwareSnapshot.parse(boostPolicy(0,"Absent","1","yes","2054400")+
+                boostPolicy(7,"1","1","yes","2054400")+"MEM\t/proc/sys/vm\tswappiness\t60\n");
+        HardwareSnapshot fresh=HardwareSnapshot.parse(boostPolicy(0,"Absent","0","yes","2054400")+
+                boostPolicy(7,"1","0","yes","2054400"));
+        HardwareSnapshot after=before.loadedPage(HardwareSnapshot.Page.GOVERNOR,fresh);
+        assertEquals("0",CpuBoost.switchValue(after,CpuBoost.ROOT+"/boost"));
+        assertSame(before.memory,after.memory);
+        for(HardwareSnapshot.Device policy:after.cpu)
+            assertFalse(CpuFrequencyChoices.from(policy,Limit.MAX).values.contains(3206400L));
+    }
 }

@@ -1483,6 +1483,7 @@ public final class MainActivity extends AppCompatActivity {
             signature.add(rootController.automaticMode());
             signature.add(rootController.stagedItems().isEmpty());
             signature.add(AutoProfileService.isActive());
+            signature.add(hasPendingCoreChanges(data));
             for(HardwareSnapshot.Device shared:SchedulingPresentation.sharedGovernorCards(data)){
                 signature.add(shared.path);signature.add(shared.fields);
             }
@@ -1762,6 +1763,16 @@ public final class MainActivity extends AppCompatActivity {
                     13, R.color.hydra_muted, false));
     }
 
+    private boolean hasPendingCoreChanges(HardwareSnapshot snapshot){
+        CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);
+        return coreDraft!=null&&live!=null&&live.sameTopology(coreDraftBase)
+                &&!coreDraft.equals(new java.util.HashSet<>(live.online));
+    }
+
+    private boolean boostUiReady(HardwareSnapshot snapshot){
+        return coreUiReady(snapshot)&&!hasPendingCoreChanges(snapshot);
+    }
+
     private void addCpuBoostControl(LinearLayout body,HardwareSnapshot data,String path,String name){
         String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
         if(!"0".equals(value)&&!"1".equals(value))return;
@@ -1770,15 +1781,15 @@ public final class MainActivity extends AppCompatActivity {
         if(!writable){metric(body,name,"1".equals(value)?"Enabled (read-only)":"Disabled (read-only)");return;}
         MaterialButton button=choice(body,name+"  •  "+("1".equals(value)?"Enabled":"Disabled"),false,()->{
             HardwareSnapshot snapshot=currentSnapshot();
-            if(!coreUiReady(snapshot)||!value.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return;
+            if(!boostUiReady(snapshot)||!value.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return;
             new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
                     .setMessage("Uses the kernel's own boost switch. Available frequency steps may change. HYDRA does not override thermal limits or adjust CPU frequencies automatically.")
                     .setNegativeButton("Cancel",null).setPositiveButton("1".equals(target)?"Enable":"Disable",(dialog,which)->{
-                        if(!coreUiReady(snapshot)||!rootController.changeCpuBoost(snapshot,path,value,target))
+                        if(!boostUiReady(snapshot)||!rootController.changeCpuBoost(snapshot,path,value,target))
                             Toast.makeText(this,"State changed or pending edits exist. Review and try again.",Toast.LENGTH_LONG).show();
                     }).show();
         });
-        button.setEnabled(coreUiReady(currentSnapshot()));
+        button.setEnabled(boostUiReady(currentSnapshot()));
     }
 
     private Long draftFrequency(String key){
@@ -3228,11 +3239,11 @@ public final class MainActivity extends AppCompatActivity {
         if(profiles!=null&&profiles.writable)for(String name:profiles.choices){
             MaterialButton button=choice(body,name,name.equals(profiles.current),()->{
                 HardwareSnapshot live=currentSnapshot();
-                if(!coreUiReady(live)||!rootController.selectThermalProfile(live,profiles,name))
+                if(!boostUiReady(live)||!rootController.selectThermalProfile(live,profiles,name))
                     Toast.makeText(this,"Profile changed or pending edits exist. Review again.",Toast.LENGTH_LONG).show();
                 holder[0].dismiss();
             });
-            button.setEnabled(profiles.canSelect(name)&&coreUiReady(currentSnapshot()));
+            button.setEnabled(profiles.canSelect(name)&&boostUiReady(currentSnapshot()));
         }
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Thermal profiles").setView(body)
                 .setPositiveButton("Close",null).create();

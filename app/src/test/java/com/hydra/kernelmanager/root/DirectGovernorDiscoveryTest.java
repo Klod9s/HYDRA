@@ -164,4 +164,21 @@ public class DirectGovernorDiscoveryTest {
         assertEquals("441600 614400 1286400",d.value("scaling_available_frequencies"));
     }
 
+
+    @Test public void globalOnlyBoostDiscoveryKeepsMissingPolicySwitchExplicit()throws IOException{
+        Fake f=device();
+        f.nodes.put(ROOT+"/boost","1");f.writable.add(ROOT+"/boost");
+        f.nodes.put(P+"/scaling_boost_frequencies","3206400");
+        HardwareSnapshot s=DirectGovernorDiscovery.scan(f,true);
+        HardwareSnapshot.Device policy=s.cpu.get(0);
+        assertEquals("1",policy.value("global_boost"));
+        assertEquals("yes",policy.value("global_boost_writable"));
+        assertEquals("Absent",policy.value("boost"));
+        assertEquals("no",policy.value("boost_writable"));
+        assertEquals("3206400",policy.value("scaling_boost_frequencies"));
+        f.unreadable.add(ROOT+"/boost");
+        policy=DirectGovernorDiscovery.scan(f,true).cpu.get(0);
+        assertEquals("Unavailable",policy.value("global_boost"));
+        assertEquals("no",policy.value("global_boost_writable"));
+    }
 }

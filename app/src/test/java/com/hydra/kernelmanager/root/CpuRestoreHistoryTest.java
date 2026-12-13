@@ -94,4 +94,19 @@ public class CpuRestoreHistoryTest {
         h.invalidateTopology();
         assertTrue(h.verificationReport(snapshot("250")).contains("Uncertain ownership"));
     }
+
+    @Test public void driftLoggedOnceAndDoesNotResurrectRestoration(){
+        CpuRestoreHistory history=new CpuRestoreHistory();
+        history.record(7,MAX,APPLIED,"3206400","2284800","2284800");
+        assertNull(history.observe(7,MAX,"2284800"));
+        assertNull(history.observe(7,MAX,"Unavailable"));
+        String event=history.observe(7,MAX,"1920000");
+        assertNotNull(event);assertTrue(event.contains("policy7 MAX"));
+        assertTrue(event.contains("expected 2284800, observed 1920000"));
+        assertNull(history.observe(7,MAX,"1920000"));
+        assertNull(history.observe(7,MAX,"2284800"));
+        assertFalse(history.get(7,MAX).canRestore("2284800"));
+        history.record(7,MAX,APPLIED,"1920000","2956800","2956800");
+        assertNotNull(history.observe(7,MAX,"2284800"));
+    }
 }

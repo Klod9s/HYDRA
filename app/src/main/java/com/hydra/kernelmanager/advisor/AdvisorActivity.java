@@ -129,6 +129,14 @@ public final class AdvisorActivity extends AppCompatActivity {
         b.setTextColor(color(R.color.hydra_on_surface));b.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
+    private MaterialButton textAction(String label,Runnable action){
+        MaterialButton b=button(label,action);
+        b.setStrokeWidth(0);b.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+        b.setElevation(0);b.setStateListAnimator(null);b.setLetterSpacing(0f);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setGravity(Gravity.CENTER);
+        b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)));
+        return b;
+    }
     private LinearLayout panel(String title){return panel(content,title);}
     private LinearLayout panel(LinearLayout parent,String title){
         LinearLayout p=column();p.setPadding(dp(12),dp(12),dp(12),dp(12));
@@ -191,19 +199,30 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private void renderHistory(){
-        detail=false;content.removeAllViews();scroll.scrollTo(0,0);
+        detail=false;
+        // Returning from a comparison (or a failed read) retains the baseline and
+        // lets the next distinct session launch a new comparison immediately.
+        if(comparing)tuned=null;
+        content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout intro=panel("Performance Advisor");
         description(intro,comparing?"Select a baseline recording, then a tuned recording.":"Open a session for analysis or compare two recordings.");
         if(comparing){
             description(intro,"Baseline: "+(baseline==null?"Choose session":baseline.title()));
             description(intro,"Tuned: "+(tuned==null?"Choose session":tuned.title()));
-            MaterialButton compare=button("Compare sessions",this::compareSelected);
-            compare.setEnabled(baseline!=null&&tuned!=null);intro.addView(compare);
-            LinearLayout actions=new LinearLayout(this);
-            actions.addView(button("Clear",()->{baseline=null;tuned=null;renderHistory();}),new LinearLayout.LayoutParams(0,-2,1f));
-            actions.addView(button("Cancel",()->{comparing=false;baseline=null;tuned=null;renderHistory();}),new LinearLayout.LayoutParams(0,-2,1f));
+            LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);
+            MaterialButton clear=textAction("Clear",()->{baseline=null;tuned=null;renderHistory();});
+            clear.setEnabled(baseline!=null);
+            clear.setTextColor(ColorStateList.valueOf(color(baseline==null?R.color.hydra_muted:R.color.hydra_on_surface)));
+            actions.addView(clear,new LinearLayout.LayoutParams(-2,-2));
+            actions.addView(textAction("Cancel",()->{comparing=false;baseline=null;tuned=null;renderHistory();}),new LinearLayout.LayoutParams(-2,-2));
             intro.addView(actions);
-        }else intro.addView(button("Compare sessions",()->{comparing=true;baseline=null;tuned=null;renderHistory();}));
+        }else{
+            MaterialButton compare=button("Compare sessions",()->{comparing=true;baseline=null;tuned=null;renderHistory();});
+            compare.setIconResource(R.drawable.ic_compare_sessions);
+            compare.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+            compare.setIconSize(dp(20));compare.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+            intro.addView(compare);
+        }
         LinearLayout shared=panel("ONYX history");description(shared,status());
         if(!error.isEmpty())description(shared,error);
         if(remote.isEmpty() && availability==OnyxSessionSource.Availability.AVAILABLE && error.isEmpty())description(shared,"No saved sessions.");
@@ -268,11 +287,10 @@ public final class AdvisorActivity extends AppCompatActivity {
         info.setFocusable(true);info.setOnClickListener(v->{
             if(busy)return;
             if(!comparing){open.run();return;}
-            if(baseline!=null&&baseline.key.equals(choice.key)){baseline=tuned;tuned=null;}
-            else if(tuned!=null&&tuned.key.equals(choice.key))tuned=null;
-            else if(baseline==null)baseline=choice;
-            else tuned=choice;
-            renderHistory();
+            if(baseline==null){baseline=choice;renderHistory();return;}
+            if(baseline.key.equals(choice.key)){baseline=null;tuned=null;renderHistory();return;}
+            tuned=choice;
+            compareSelected();
         });
         row.addView(info,new LinearLayout.LayoutParams(0,-2,1f));
         ImageButton rename=new ImageButton(this);
@@ -304,7 +322,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private void compareSelected(){
         final SessionChoice a=baseline,b=tuned;
-        if(a==null||b==null||a.key.equals(b.key))return;
+        if(busy||a==null||b==null||a.key.equals(b.key))return;
         begin("Reading baseline and tuned sessions…");
         worker.execute(()->{
             try{

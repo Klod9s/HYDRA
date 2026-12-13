@@ -1462,6 +1462,13 @@ public final class MainActivity extends AppCompatActivity {
      * card heading, at its trailing edge. Details stay read-only and lazy. */
     private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
         if(devices.isEmpty() || body.getChildCount()==0 || !(body.getChildAt(0) instanceof TextView))return;
+        String name=((TextView)body.getChildAt(0)).getText().toString();
+        attachPanelInfo(body,()->showHardwareDetails(name,devices));
+    }
+
+    /** Shared trailing information affordance for hardware and Settings cards. */
+    private void attachPanelInfo(LinearLayout body,Runnable action){
+        if(body.getChildCount()==0||!(body.getChildAt(0) instanceof TextView))return;
         TextView title=(TextView)body.getChildAt(0);
         String name=title.getText().toString();
         body.removeViewAt(0);
@@ -1479,9 +1486,21 @@ public final class MainActivity extends AppCompatActivity {
         info.setContentDescription(name+" information");
         info.setTooltipText("Details");
         info.setFocusable(true);
-        info.setOnClickListener(v->showHardwareDetails(name,devices));
+        info.setOnClickListener(v->action.run());
         header.addView(info,new LinearLayout.LayoutParams(dp(32),dp(24)));
         body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
+    }
+
+    private void settingsInfo(LinearLayout body,String message){
+        if(body.getChildCount()==0||!(body.getChildAt(0) instanceof TextView))return;
+        String name=((TextView)body.getChildAt(0)).getText().toString();
+        attachPanelInfo(body,()->{
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                    .setTitle(name).setMessage(message).setPositiveButton("OK",null).create();
+            dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+            TextView text=dialog.findViewById(android.R.id.message);
+            if(text!=null)text.setTextIsSelectable(true);
+        });
     }
 
     private void showHardwareDetails(String title,List<HardwareSnapshot.Device> devices){
@@ -4701,7 +4720,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
         renderBootProfileSettings();
         LinearLayout backup=panel("Backup & restore");
-        backup.addView(label("Profiles, app assignments, priority, restoration and appearance.",13,R.color.hydra_muted,false));
+        settingsInfo(backup,"Profiles, app assignments, priority, restoration and appearance.");
         if(new BackupStore(this).recoveryPending())
             backup.addView(label("Interrupted restore detected. Restart HYDRA to recover saved settings.",13,R.color.hydra_muted,true));
         choice(backup,"Export backup",false,()->openBackupDocument(false));
@@ -4712,7 +4731,10 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        card("About HYDRA", "0.7.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        LinearLayout about=panel("About HYDRA");
+        settingsInfo(about,"Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+        TextView version=label("0.7.0-dev",21,R.color.hydra_on_surface,true);
+        version.setPadding(0,dp(8),0,dp(5));about.addView(version);
     }
 
     private void renderBootProfileSettings(){
@@ -4721,6 +4743,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean enabled=boot.enabled();
         boolean ready=!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart;
         LinearLayout body=panel("Apply on boot");
+        settingsInfo(body,"Runs once after unlock and a short startup delay. Uses a saved profile snapshot, not later edits. No automatic retry.");
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
         row.setClipToOutline(true);
@@ -4749,7 +4772,6 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
         rowParams.topMargin=dp(5);body.addView(row,rowParams);
         metric(body,"Last status",boot.status());
-        body.addView(label("Runs once after unlock and a short startup delay. Uses a saved profile snapshot, not later edits. No automatic retry.",13,R.color.hydra_muted,false));
     }
 
     private TextView bootSegment(String value,boolean toggle,Runnable action){

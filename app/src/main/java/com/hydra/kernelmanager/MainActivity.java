@@ -1597,15 +1597,14 @@ public final class MainActivity extends AppCompatActivity {
         body.removeViewAt(0);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
-        MaterialButton refresh=choice(header,"↻",false,()->{
+        MaterialButton refresh=compactIcon(header,R.drawable.ic_core_refresh,"Refresh CPU core control",()->{
             HardwareSnapshot live=currentSnapshot();
             if(!coreUiReady(live)||!rootController.loadCoreControl(live))
                 Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
         });
-        refresh.setTextSize(20);refresh.setGravity(Gravity.CENTER);refresh.setPadding(0,0,0,0);
-        refresh.setStrokeWidth(0);refresh.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
-        refresh.setLayoutParams(new LinearLayout.LayoutParams(dp(36),dp(40)));
-        refresh.setContentDescription("Refresh CPU core control");refresh.setTooltipText("Refresh cores");
+        refresh.setIconSize(dp(22));
+        refresh.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
+        refresh.setTooltipText("Refresh cores");
         refresh.setEnabled(ready);
         TextView info=new TextView(this);
         info.setText("ⓘ");info.setTextSize(20);info.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
@@ -3516,10 +3515,28 @@ public final class MainActivity extends AppCompatActivity {
         if (saved.isEmpty()) list.addView(label(result.unreadable>0?"No readable profiles":"No profiles yet",14,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
         for (TuningProfile profile:saved) {
-            choice(list,profile.name,false,()->{
+            LinearLayout row=new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
+            MaterialButton name=choice(row,profile.name,false,()->{
                 holder[0].dismiss();
                 showProfileActions(profile);
             });
+            name.setStrokeWidth(0);
+            name.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+            name.setPadding(dp(12),dp(8),dp(4),dp(8));
+            name.setMinWidth(0);name.setMinimumWidth(0);name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
+            MaterialButton apply=compactIcon(row,R.drawable.ic_apply_tuning,"Apply "+profile.name,
+                    ()->confirmProfileApply(profile,holder[0]));
+            apply.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(48)));
+            apply.setEnabled(canApplySavedProfile(profile));
+            MaterialButton delete=compactIcon(row,R.drawable.ic_cancel_rename,"Delete "+profile.name,
+                    ()->confirmProfileDelete(profile,holder[0]));
+            delete.setLayoutParams(new LinearLayout.LayoutParams(dp(44),dp(48)));
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
+            rowParams.bottomMargin=dp(6);list.addView(row,rowParams);
         }
         body.addView(listScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(320),dp(Math.max(48,saved.size()*60)))));
         MaterialButton current=choice(body,"New from current settings",false,()->{
@@ -3536,6 +3553,47 @@ public final class MainActivity extends AppCompatActivity {
         holder[0].show();
         minimalDialogSurface(holder[0]);
         styleDialogActions(holder[0]);
+    }
+
+    private boolean canApplySavedProfile(TuningProfile profile){
+        RootController.State live=rootController.state().getValue();
+        return profile!=null&&profile.device.equals(profileDevice())&&live!=null&&live.connected&&!live.busy
+                &&live.snapshot!=null&&!rootController.automaticMode()&&!AutoProfileService.isActive()
+                &&!pendingAutomaticStart&&rootController.stagedItems().isEmpty()&&editingProfile==null;
+    }
+
+    private void confirmProfileApply(TuningProfile profile,androidx.appcompat.app.AlertDialog list){
+        if(!canApplySavedProfile(profile)){
+            Toast.makeText(this,"Connect root, stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();return;
+        }
+        androidx.appcompat.app.AlertDialog confirm=new MaterialAlertDialogBuilder(this)
+                .setTitle("Apply "+profile.name+"?")
+                .setMessage("Apply "+profile.values.size()+" saved "+(profile.values.size()==1?"setting":"settings")+
+                        " to the live kernel? Settings affect the device globally.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Apply",(d,w)->{
+                    if(!canApplySavedProfile(profile)){
+                        Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_SHORT).show();return;
+                    }
+                    list.dismiss();applyProfileDirect(profile);
+                }).create();
+        confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
+    }
+
+    private void confirmProfileDelete(TuningProfile profile,androidx.appcompat.app.AlertDialog list){
+        androidx.appcompat.app.AlertDialog confirm=new MaterialAlertDialogBuilder(this)
+                .setTitle("Delete "+profile.name+"?")
+                .setMessage("This removes the saved profile and its app assignments. Current kernel settings stay unchanged.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
+                    try{
+                        if(!profiles().delete(profile)){
+                            Toast.makeText(this,"Could not delete profile. It may have changed.",Toast.LENGTH_SHORT).show();return;
+                        }
+                        if(!assignments().removeProfile(profile.id))
+                            Toast.makeText(this,"Profile deleted; stale assignments can be removed in App profiles.",Toast.LENGTH_LONG).show();
+                        list.dismiss();showProfiles();
+                    }catch(RuntimeException e){profileError(e);}
+                }).create();
+        confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
     }
 
     private AppAssignments assignments() {
@@ -4185,14 +4243,6 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();beginProfileEditor(active[0]);
         });
         edit.setEnabled(compatible && currentSnapshot()!=null && !rootController.automaticMode());
-        MaterialButton apply=choice(body,"Apply",false,()->{
-            holder[0].dismiss();
-            applyProfileDirect(active[0]);
-        });
-        RootController.State live=rootController.state().getValue();
-        boolean canApply=compatible && live!=null && live.connected && !live.busy && live.snapshot!=null
-                && !rootController.automaticMode() && rootController.stagedItems().isEmpty();
-        apply.setEnabled(canApply);
         choice(body,"Review",false,()->{
             holder[0].dismiss();
             showSavedProfileReview(active[0]);
@@ -4204,22 +4254,6 @@ public final class MainActivity extends AppCompatActivity {
         choice(body,"Export profile",false,()->{
             holder[0].dismiss();
             exportProfile(active[0]);
-        });
-        choice(body,"Delete profile",false,()->{
-            holder[0].dismiss();
-            new MaterialAlertDialogBuilder(this).setTitle("Delete "+active[0].name+"?")
-                    .setMessage("Saved profile only. Current kernel settings stay unchanged.")
-                    .setNegativeButton("Cancel",null)
-                    .setPositiveButton("Delete",(d,w)->{
-                        try {
-                            if (!profiles().delete(active[0])) Toast.makeText(this,"Could not delete profile",Toast.LENGTH_SHORT).show();
-                            else {
-                                if (!assignments().removeProfile(active[0].id))
-                                    Toast.makeText(this,"Profile deleted; stale assignments can be removed in App profiles.",Toast.LENGTH_LONG).show();
-                                showProfiles();
-                            }
-                        } catch(RuntimeException e) { profileError(e); }
-                    }).show();
         });
         LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setPadding(dp(20),dp(10),dp(12),0);

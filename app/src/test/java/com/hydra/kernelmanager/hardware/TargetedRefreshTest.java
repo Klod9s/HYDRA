@@ -154,7 +154,7 @@ public class TargetedRefreshTest {
     }
     @Test public void coreRefreshBatchesExcludeIndependentAndAdvancedSubsystems(){
         String[] batches=DiscoveryCommands.coreRefreshBatches();
-        assertEquals(5,batches.length);
+        assertEquals(3,batches.length);
         String command=String.join(";",batches);
         assertTrue(command.contains("/dev/cpuset"));
         assertTrue(command.contains("scaling_governor"));

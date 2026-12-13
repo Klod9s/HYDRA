@@ -65,6 +65,24 @@ public final class CpuHotplugTransaction {
         for(Integer cpu:cpus)if(cpu==null||!t.canToggle(cpu)||t.online.contains(cpu))return false;
         return true;
     }
+    /** Plan a reviewed final mask, enabling before disabling to preserve capacity.
+     * Every individual offline still requires live Cpuset validation at execution. */
+    public static Map<Integer,Boolean> plan(Topology topology,Collection<Integer> desired){
+        if(topology==null||desired==null||desired.size()>128)return null;
+        Set<Integer> target=new HashSet<>(desired);
+        if(target.size()!=desired.size()||!topology.present.containsAll(target)
+                ||target.size()<2||!target.contains(0))return null;
+        Map<Integer,Boolean> changes=new LinkedHashMap<>();
+        for(int cpu:topology.present)if(target.contains(cpu)&&!topology.online.contains(cpu)){
+            if(!topology.canToggle(cpu))return null;
+            changes.put(cpu,true);
+        }
+        for(int cpu:topology.present)if(!target.contains(cpu)&&topology.online.contains(cpu)){
+            if(!topology.canToggle(cpu))return null;
+            changes.put(cpu,false);
+        }
+        return Collections.unmodifiableMap(changes);
+    }
     static List<Integer> expectedAfter(Topology t,int cpu,boolean enable){
         TreeSet<Integer> after=new TreeSet<>(t.online);
         if(enable)after.add(cpu);else after.remove(cpu);

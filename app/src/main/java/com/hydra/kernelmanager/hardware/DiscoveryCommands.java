@@ -276,7 +276,7 @@ public final class DiscoveryCommands {
     /** Bounded batches for a manual core change, excluding unrelated subsystems. */
     public static String[] coreRefreshBatches() {
         return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES,
-                TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
+                "("+TOPOLOGY_REFRESH+") && ("+editableGroups("/dev/cpuset",true)+") && ("+CPUSET_ACCESS+")"};
     }
 
     /** Only fixed scopes or strictly validated block queue paths are accepted. */

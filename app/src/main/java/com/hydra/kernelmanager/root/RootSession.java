@@ -279,6 +279,15 @@ public final class RootSession implements AutoCloseable {
         CpuHotplugTransaction.Topology expected=CpuHotplugTransaction.inspect(reviewed);
         if(!CpuHotplugTransaction.validRequest(expected,cpus,enable))
             return new Result(Status.CONNECTED,"CPU hotplug / cores: REJECTED — Unsupported request.",reviewed);
+        java.util.Set<Integer> desired=new java.util.TreeSet<>(expected.online);
+        if(enable)desired.addAll(cpus);else desired.removeAll(cpus);
+        return changeCoreMask(reviewed,desired);
+    }
+    public synchronized Result changeCoreMask(HardwareSnapshot reviewed,java.util.Collection<Integer> desired){
+        CpuHotplugTransaction.Topology expected=CpuHotplugTransaction.inspect(reviewed);
+        java.util.Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(expected,desired);
+        if(plan==null||plan.isEmpty())
+            return new Result(Status.CONNECTED,"CPU hotplug / cores: REJECTED — Unsupported or empty request.",reviewed);
         if(process==null||!process.isAlive()){
             close();return new Result(Status.DISCONNECTED,"Connect to root first.");
         }
@@ -290,7 +299,9 @@ public final class RootSession implements AutoCloseable {
         String reason="";
         CpuHotplugTransaction.Topology last=null;
         try{
-            for(int cpu:cpus){
+            for(java.util.Map.Entry<Integer,Boolean> step:plan.entrySet()){
+                int cpu=step.getKey();
+                boolean enable=step.getValue();
                 CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(readCoreInfo());
                 if(!expected.sameTopology(live)||!CpuHotplugTransaction.validRequest(live,
                         java.util.Collections.singletonList(cpu),enable)){
@@ -327,7 +338,7 @@ public final class RootSession implements AutoCloseable {
             }
         }catch(Failure e){
             Result failed=fail(e);
-            String detail="CPU hotplug / cores: "+(attempted?"UNCERTAIN":"REJECTED")+" — "+applied+"/"+cpus.size()+" verified. "+failed.detail;
+            String detail="CPU hotplug / cores: "+(attempted?"UNCERTAIN":"REJECTED")+" — "+applied+"/"+plan.size()+" verified. "+failed.detail;
             android.util.Log.w("HydraCpuHotplug",detail);
             return new Result(failed.status,detail);
         }
@@ -338,13 +349,14 @@ public final class RootSession implements AutoCloseable {
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+" ms; "+
                 (commandCount-commands)+" shell requests.");
         Result scan=scanCoreControl(reviewed);
-        String outcome=applied==cpus.size()?"APPLIED":attempted?"UNCERTAIN":"REJECTED";
+        String outcome=applied==plan.size()?"APPLIED":attempted?"UNCERTAIN":"REJECTED";
         CpuHotplugTransaction.Topology scanned=CpuHotplugTransaction.inspect(scan.snapshot);
         if("APPLIED".equals(outcome)&&(last==null||!last.sameTopology(scanned))){
             outcome="UNCERTAIN";reason="Topology changed after verification or refresh failed.";
         }
-        String detail="CPU hotplug / cores: "+outcome+" — "+applied+"/"+cpus.size()+" verified. "+reason+"\n"+scan.detail;
-        android.util.Log.i("HydraCpuHotplug",detail);
+        String summary="CPU hotplug / cores: "+outcome+" — "+applied+"/"+plan.size()+" verified. "+reason;
+        String detail=summary+"\n"+scan.detail;
+        android.util.Log.i("HydraCpuHotplug",summary);
         return new Result(scan.status,detail,scanned==null?null:scan.snapshot);
     }
 

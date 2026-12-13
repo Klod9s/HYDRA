@@ -51,4 +51,20 @@ public class CpuHotplugTransactionTest {
     @Test public void profileAndBootProfileCannotContainHotplug(){
         assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(CpuHotplugTransaction.ROOT+"/cpu3/online","0"));
     }
+
+    @Test public void batchMaskEnablesBeforeDisablingAndProtectsMinimum(){
+        CpuHotplugTransaction.Topology t=topology("0-2","0");
+        java.util.Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(t,Arrays.asList(0,3));
+        // The fixture only declares CPU3 writable; CPU1/2 cannot be offlined.
+        assertNull(plan);
+        assertEquals(Collections.singletonMap(3,true),CpuHotplugTransaction.plan(t,Arrays.asList(0,1,2,3)));
+        assertNull(CpuHotplugTransaction.plan(t,Collections.singletonList(0)));
+        assertNull(CpuHotplugTransaction.plan(t,Arrays.asList(1,2,3)));
+        CpuHotplugTransaction.Topology writable=new CpuHotplugTransaction.Topology(
+                Arrays.asList(0,1,2,3),Arrays.asList(0,1,2),new java.util.HashSet<>(Arrays.asList(1,2,3)));
+        java.util.Map<Integer,Boolean> mixed=CpuHotplugTransaction.plan(writable,Arrays.asList(0,3));
+        assertEquals(Arrays.asList(3,1,2),new java.util.ArrayList<>(mixed.keySet()));
+        assertEquals(Arrays.asList(true,false,false),new java.util.ArrayList<>(mixed.values()));
+    }
+
 }

@@ -516,6 +516,12 @@ public final class MainActivity extends AppCompatActivity {
         }
         List<Object> signature=cardSignature(data,devices);
         if(page==HardwareSnapshot.Page.GOVERNOR||page==HardwareSnapshot.Page.STORAGE)signature.add(rootController.automaticMode());
+        if(page==HardwareSnapshot.Page.GOVERNOR){
+            signature.add(coreDraft==null?null:new java.util.TreeSet<>(coreDraft));
+            signature.add(coreRestoreMask==null?null:new java.util.TreeSet<>(coreRestoreMask));
+            signature.add(rootController.stagedItems().isEmpty());
+            signature.add(AutoProfileService.isActive());
+        }
         if(page==HardwareSnapshot.Page.GPU){
             GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(data).preferred;
             if(candidate!=null&&candidate.adapter==GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ){
@@ -717,6 +723,7 @@ public final class MainActivity extends AppCompatActivity {
         if (state==null) return;
         RootController.State previous=previousState;
         previousState=state;
+        reconcileCoreDraft(state);
         // Disconnect or uncertain outcomes invalidate every detached control.
         // Otherwise verify each page against its current dependencies when opened.
         if (!state.connected || state.snapshot==null) cachedTabs.clear();
@@ -1486,23 +1493,77 @@ public final class MainActivity extends AppCompatActivity {
         return snapshot!=null&&currentSnapshot()==snapshot&&editingProfile==null&&!pendingAutomaticStart
                 &&!AutoProfileService.isActive()&&!rootController.automaticMode()&&rootController.stagedItems().isEmpty();
     }
+    // Local, manual-only draft; never saved to profiles, boot settings or backups.
+    private CpuHotplugTransaction.Topology coreDraftBase,coreRestoreExpected;
+    private java.util.Set<Integer> coreDraft,coreRestoreMask,coreSubmittedMask,coreSubmittedBefore;
+
+    private void reconcileCoreDraft(RootController.State state){
+        if(state.busy)return;
+        CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(state.snapshot);
+        if(coreSubmittedMask!=null){
+            boolean applied=state.connected&&live!=null&&state.detail.startsWith("CPU hotplug / cores: APPLIED")
+                    &&coreSubmittedMask.equals(new java.util.HashSet<>(live.online));
+            if(applied){
+                if(coreRestoreMask==null)coreRestoreMask=coreSubmittedBefore;
+                coreRestoreExpected=live;
+                if(coreRestoreMask.equals(new java.util.HashSet<>(live.online))){
+                    coreRestoreMask=null;coreRestoreExpected=null;
+                }
+            }else{coreRestoreMask=null;coreRestoreExpected=null;}
+            coreSubmittedMask=null;coreSubmittedBefore=null;
+            coreDraft=null;coreDraftBase=null;
+        }
+        if(!state.connected||live==null||!live.sameTopology(coreRestoreExpected)){
+            coreRestoreMask=null;coreRestoreExpected=null;
+        }
+        if(!state.connected||live==null||!live.sameTopology(coreDraftBase)
+                ||rootController.automaticMode()||AutoProfileService.isActive()){
+            coreDraft=null;coreDraftBase=null;
+        }
+        if(rootController.automaticMode()||AutoProfileService.isActive()){
+            coreRestoreMask=null;coreRestoreExpected=null;
+        }
+    }
+
     private void showCoreControl(HardwareSnapshot data){
         LinearLayout body=panel("CPU core control");
         CpuHotplugTransaction.Topology topology=CpuHotplugTransaction.inspect(data);
+        boolean ready=coreUiReady(currentSnapshot());
+        // The small refresh affordance is also the initial discovery action.
+        TextView title=(TextView)body.getChildAt(0);
+        body.removeViewAt(0);
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        MaterialButton refresh=choice(header,"↻",false,()->{
+            HardwareSnapshot live=currentSnapshot();
+            if(!coreUiReady(live)||!rootController.loadCoreControl(live))
+                Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+        });
+        refresh.setTextSize(20);refresh.setGravity(Gravity.CENTER);refresh.setPadding(0,0,0,0);
+        refresh.setStrokeWidth(0);refresh.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+        refresh.setLayoutParams(new LinearLayout.LayoutParams(dp(36),dp(40)));
+        refresh.setContentDescription("Refresh CPU core control");refresh.setTooltipText("Refresh cores");
+        refresh.setEnabled(ready);
+        TextView info=new TextView(this);
+        info.setText("ⓘ");info.setTextSize(20);info.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        info.setGravity(Gravity.CENTER);info.setTextColor(color(R.color.hydra_muted));
+        info.setContentDescription("CPU core control information");info.setTooltipText("Details");
+        info.setOnClickListener(v->{
+            String message="Manual only. Select cores, then Apply. Restore returns to the original verified mask in this app session. CPU0 and at least two online cores are protected. Each offline write checks Cpuset dependencies. Core changes can invalidate CPU policy restore history.";
+            HardwareSnapshot.Device device=CpusetTransaction.find(data,CpuHotplugTransaction.INFO);
+            if(device!=null)message+="\n\n"+device.fields.toString();
+            new MaterialAlertDialogBuilder(this).setTitle("CPU core control").setMessage(message).setPositiveButton("OK",null).show();
+        });
+        header.addView(info,new LinearLayout.LayoutParams(dp(32),dp(40)));
+        body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
         if(topology==null){
-            body.addView(label("Load online cores and kernel hotplug support.",13,R.color.hydra_muted,false));
-            choice(body,"Load core controls",false,()->{
-                HardwareSnapshot live=currentSnapshot();
-                if(!coreUiReady(live)||!rootController.loadCoreControl(live))
-                    Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
-            }).setEnabled(currentSnapshot()!=null&&!rootController.automaticMode());
+            body.addView(label("Tap refresh to load core controls.",12,R.color.hydra_muted,false));
             return;
         }
-        metric(body,"Online cores",topology.online.size()+" / "+topology.present.size());
-        boolean ready=currentSnapshot()!=null&&!rootController.automaticMode();
+        java.util.Set<Integer> desired=coreDraft!=null&&topology.sameTopology(coreDraftBase)
+                ?new java.util.TreeSet<>(coreDraft):new java.util.TreeSet<>(topology.online);
         for(int start=0;start<topology.present.size();start+=4){
-            LinearLayout row=new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
             body.addView(row,new LinearLayout.LayoutParams(-1,-2));
             for(int col=0;col<4;col++){
                 int index=start+col;
@@ -1510,43 +1571,58 @@ public final class MainActivity extends AppCompatActivity {
                     row.addView(new View(this),new LinearLayout.LayoutParams(0,1,1f));continue;
                 }
                 int cpu=topology.present.get(index);
-                boolean online=topology.online.contains(cpu);
+                boolean online=desired.contains(cpu),pending=online!=topology.online.contains(cpu);
                 String status=cpu==0?"Protected":online?"Online":"Offline";
-                MaterialButton tile=choice(row,"CPU "+cpu+"\n"+status,online,
-                        ()->confirmCoreChange(topology,java.util.Collections.singletonList(cpu),!online));
-                tile.setGravity(Gravity.CENTER);
-                tile.setTextSize(12);
-                tile.setPadding(dp(2),dp(4),dp(2),dp(4));
+                java.util.Set<Integer> next=new java.util.TreeSet<>(desired);
+                if(online)next.remove(cpu);else next.add(cpu);
+                MaterialButton tile=choice(row,"CPU "+cpu+"\n"+status+(pending?" *":""),online,()->{
+                    HardwareSnapshot live=currentSnapshot();
+                    if(!coreUiReady(live)||!topology.sameTopology(CpuHotplugTransaction.inspect(live))
+                            ||CpuHotplugTransaction.plan(topology,next)==null)return;
+                    coreDraftBase=topology;coreDraft=new java.util.TreeSet<>(next);
+                    cachedTabs.remove(20);renderPreservingPosition();
+                });
+                tile.setGravity(Gravity.CENTER);tile.setTextSize(12);tile.setPadding(dp(2),dp(4),dp(2),dp(4));
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(62),1f);
                 lp.setMargins(dp(2),dp(2),dp(2),dp(2));tile.setLayoutParams(lp);
-                tile.setEnabled(ready&&(online?topology.canOffline(cpu):topology.canToggle(cpu)));
-                if(cpu!=0&&!topology.canToggle(cpu))tile.setContentDescription("CPU "+cpu+", "+status+", read-only");
+                tile.setEnabled(ready&&topology.canToggle(cpu)&&CpuHotplugTransaction.plan(topology,next)!=null);
             }
         }
-        List<Integer> offline=topology.offlineWritable();
-        choice(body,"Enable all cores",false,()->confirmCoreChange(topology,offline,true))
-                .setEnabled(ready&&!offline.isEmpty());
-        choice(body,"Refresh core status",false,()->{
-            HardwareSnapshot live=currentSnapshot();
-            if(!coreUiReady(live)||!rootController.loadCoreControl(live))
-                Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
-        }).setEnabled(ready);
-        body.addView(label("Manual only. Offlining requires a supported Cpuset layout. Core changes refresh hardware and invalidate CPU restore history.",12,R.color.hydra_muted,false));
-        details(body,java.util.Collections.singletonList(CpusetTransaction.find(data,CpuHotplugTransaction.INFO)));
+        Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(topology,desired);
+        boolean pending=plan!=null&&!plan.isEmpty();
+        boolean restorable=coreRestoreMask!=null&&topology.sameTopology(coreRestoreExpected)
+                &&CpuHotplugTransaction.plan(topology,coreRestoreMask)!=null
+                &&!coreRestoreMask.equals(new java.util.HashSet<>(topology.online));
+        LinearLayout actions=new LinearLayout(this);body.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        MaterialButton restore=choice(actions,pending?"Reset":"Restore",false,()->{
+            if(pending){coreDraft=null;coreDraftBase=null;cachedTabs.remove(20);renderPreservingPosition();}
+            else if(coreRestoreMask!=null)confirmCoreMask(topology,new java.util.TreeSet<>(coreRestoreMask),true);
+        });
+        restore.setLayoutParams(new LinearLayout.LayoutParams(0,dp(44),1f));
+        restore.setGravity(Gravity.CENTER);restore.setEnabled(ready&&(pending||restorable));
+        MaterialButton apply=choice(actions,"Apply",false,()->confirmCoreMask(topology,desired,false));
+        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,dp(44),1f);ap.leftMargin=dp(6);apply.setLayoutParams(ap);
+        apply.setGravity(Gravity.CENTER);apply.setEnabled(ready&&pending);
     }
-    private void confirmCoreChange(CpuHotplugTransaction.Topology reviewed,List<Integer> cpus,boolean enable){
+    private void confirmCoreMask(CpuHotplugTransaction.Topology reviewed,java.util.Set<Integer> desired,boolean restore){
         HardwareSnapshot snapshot=currentSnapshot();
         CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);
-        if(!coreUiReady(snapshot)||!reviewed.sameTopology(live)||!CpuHotplugTransaction.validRequest(live,cpus,enable)){
+        Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(live,desired);
+        if(!coreUiReady(snapshot)||!reviewed.sameTopology(live)||plan==null||plan.isEmpty()){
             Toast.makeText(this,"Core state changed or manual tuning is unavailable. Refresh hardware.",Toast.LENGTH_LONG).show();return;
         }
-        String target=cpus.size()==1?"CPU "+cpus.get(0):cpus.size()+" offline cores";
-        new MaterialAlertDialogBuilder(this).setTitle((enable?"Enable ":"Disable ")+target+"?")
-                .setMessage(enable?"HYDRA will enable supported cores and verify the online mask. CPU policy settings may change."
-                        :"HYDRA checks every visible Cpuset group before offlining. CPU policy settings and CPU masks may change; performance can decrease. Re-enable the core if needed.")
-                .setNegativeButton("Cancel",null).setPositiveButton(enable?"Enable":"Disable",(dialog,which)->{
-                    if(!coreUiReady(snapshot)||!rootController.changeCores(snapshot,cpus,enable))
+        new MaterialAlertDialogBuilder(this).setTitle(restore?"Restore CPU cores?":"Apply CPU core changes?")
+                .setMessage(plan.size()+" core change(s). HYDRA enables cores before disabling and verifies every write. Cpuset checks may block unsafe changes. CPU policy settings may change.")
+                .setNegativeButton("Cancel",null).setPositiveButton(restore?"Restore":"Apply",(dialog,which)->{
+                    if(!coreUiReady(snapshot)){
+                        Toast.makeText(this,"State changed. Refresh hardware.",Toast.LENGTH_SHORT).show();return;
+                    }
+                    coreSubmittedBefore=new java.util.TreeSet<>(live.online);
+                    coreSubmittedMask=new java.util.TreeSet<>(desired);
+                    if(!rootController.changeCoreMask(snapshot,desired)){
+                        coreSubmittedBefore=null;coreSubmittedMask=null;
                         Toast.makeText(this,"State changed. Refresh hardware.",Toast.LENGTH_SHORT).show();
+                    }
                 }).show();
     }
 

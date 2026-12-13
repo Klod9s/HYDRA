@@ -995,6 +995,23 @@ public final class RootController extends ViewModel {
         },false);
         return true;
     }
+    /** Manual hotplug batch, isolated from policy edits and automatic profiles. */
+    public boolean changeCoreMask(HardwareSnapshot snapshot,java.util.Collection<Integer> desired){
+        if(!coreControlReady(snapshot))return false;
+        final java.util.Set<Integer> target=new java.util.TreeSet<>(desired);
+        java.util.Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(CpuHotplugTransaction.inspect(snapshot),target);
+        if(plan==null||plan.isEmpty())return false;
+        failedPages.clear();
+        submit("Changing CPU cores…",()->{
+            try{return session.changeCoreMask(snapshot,target);}
+            finally{
+                restoreHistory.invalidateTopology();
+                schedulingRestoreHistory.invalidateTopology();
+                schedutilUndo=null;
+            }
+        },false);
+        return true;
+    }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {

@@ -123,6 +123,38 @@ public final class KernelGuide {
         add(m,"Vibration level","Adjusts a vendor-specific haptic intensity level.","Use vendor calibration or a comfortable lower intensity.","Scale varies by device.");
         add(m,"Battery charge limit (%)","Requests a charging ceiling through a supported battery driver.","80% can be a practical optional longevity target; use 100% when full runtime is needed.","A lower ceiling reduces available runtime; enforcement depends on the driver.");
         add(m,"Thermal profiles","Selects vendor-defined thermal management behavior.","Keep the normal vendor profile; never disable thermal protection.","Aggressive profiles may increase heat or reduce sustained performance.");
+        add(m,"Strict guarantees","BFQ's stricter service guarantees can favor predictability over throughput.","Read-only in HYDRA; keep the vendor policy.","May reduce throughput on some storage.");
+        add(m,"Async depth","Controls or reports the allowed asynchronous request depth, depending on the scheduler.","Read-only in HYDRA; keep the scheduler policy.","Affects parallelism and latency.");
+        add(m,"Minimum free memory","Memory reserve used to establish VM watermarks.","Read-only; leave vendor tuning intact.","An inadequate reserve can cause allocation failures.");
+        add(m,"Watermark scale factor","Controls the distance between reclaim watermarks.","Read-only; keep vendor tuning.","Changes can increase reclaim frequency or reserve more RAM.");
+        add(m,"Watermark boost factor","Controls reclaim-watermark increases following fragmentation.","Read-only; keep vendor tuning.","Aggressive reclaim can add CPU work.");
+        add(m,"VFS cache pressure denominator","Reference denominator for the VFS cache-pressure ratio on supported kernels.","Read-only; interpret together with VFS cache pressure.","The same numerator can have different effects with a different denominator.");
+        add(m,"VMA swap readahead","Controls whether supported swap readahead follows virtual memory access patterns.","Read-only; leave vendor tuning intact.","May change swap-in latency and extra reads.");
+        add(m,"TCP receive buffer","TCP receive buffer size limits and targets.","Read-only; keep vendor autotuning.","Changes affect memory and throughput.");
+        add(m,"TCP send buffer","TCP send buffer size limits and targets.","Read-only; keep vendor autotuning.","Changes affect memory and throughput.");
+        add(m,"Kernel log levels","Logging severity thresholds used by the kernel.","Read-only in HYDRA.","Log policy affects diagnostic visibility.");
+        add(m,"Available entropy","Kernel-reported entropy availability.","Read-only; no tuning needed.","Not a performance score.");
+        add(m,"Filesystem sync","Reports vendor filesystem synchronization behavior.","Read-only; preserve data-integrity protections.","Disabling sync can risk data loss.");
+        add(m,"Filesystem sync (vendor)","Reports the vendor synchronization interface.","Read-only; preserve data-integrity protections.","Disabling sync can risk data loss.");
+        add(m,"Dynamic fsync","Reports a vendor-specific synchronization policy.","Read-only; preserve data-integrity protections.","Behavior and risk vary by implementation.");
+        add(m,"KSM pages shared","Count of shared KSM pages.","Read-only; inspect alongside scanning cost.","A count alone does not measure net power savings.");
+        add(m,"KSM pages sharing","Count of additional mappings using shared KSM pages.","Read-only; use as a memory-sharing indicator.","Does not measure scanning overhead.");
+        add(m,"Boeffla wakelock block list","Reports vendor wakelock blocking configuration.","Read-only; do not block arbitrary wakelocks.","Blocking can disrupt device functions.");
+        add(m,"WLAN wake control","Reports a vendor WLAN wake setting.","Read-only; preserve connectivity behavior.","Changes may affect notifications or network reliability.");
+        add(m,"IPA wake control","Reports a vendor network accelerator wake setting.","Read-only; preserve vendor behavior.","Changes may affect connectivity.");
+        add(m,"KCAL RGB","Reports a vendor display color calibration value.","Read-only in HYDRA.","Color changes can affect accuracy.");
+        add(m,"Headphone gain","Reports vendor headphone gain.","Read-only; keep safe calibrated levels.","Excessive gain can harm hearing.");
+        add(m,"Faux headphone gain","Reports a vendor headphone gain interface.","Read-only; keep safe calibrated levels.","Excessive gain can harm hearing.");
+        add(m,"Boeffla headphone gain","Reports a vendor headphone volume interface.","Read-only; keep safe calibrated levels.","Excessive gain can harm hearing.");
+        add(m,"Sweep to wake","Reports a supported wake gesture configuration.","Read-only; use vendor behavior.","May affect standby consumption.");
+        add(m,"Vibration voltage","Reports a vendor haptic voltage setting.","Read-only; keep hardware calibration.","Improper voltage can damage hardware.");
+        add(m,"Power suspend mode","Reports vendor power-suspend behavior.","Read-only; keep vendor policy.","Changes can affect sleep and wake reliability.");
+        add(m,"CPU idle governor","Selects eligible CPU idle states according to expected idle time and latency.","Read-only; keep vendor governor.","Idle-state choices trade wake latency against power.");
+        add(m,"CPU0 idle state","Reports an exposed CPU idle state name.","Read-only; no tuning needed.","A name alone does not establish residency.");
+        add(m,"Battery charge start (%)","Reports the driver's charging restart threshold.","Read-only; interpret with the charging ceiling.","Support and hysteresis vary by driver.");
+        add(m,"Charge current limit (µA)","Reports a driver's charging current limit.","Read-only; preserve charging and thermal protections.","Unsafe changes can increase heat or damage the battery.");
+        add(m,"WireGuard version","Reports the installed kernel WireGuard version.","Read-only; no tuning needed.","Version alone does not measure network performance.");
+        add(m,"K-Lapse version","Reports the vendor color-adjustment module version.","Read-only; no tuning needed.","Features depend on the implementation.");
         return Collections.unmodifiableMap(m);
     }
     private static void add(Map<String,Entry> m,String label,String description,String recommendation,String tradeoff) {

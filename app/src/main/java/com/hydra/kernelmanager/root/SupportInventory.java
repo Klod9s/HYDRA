@@ -20,13 +20,25 @@ final class SupportInventory {
     static int count(){return GROUPS.length;}
     static String title(int i){return GROUPS[i][0];}
     static String command(int i){
-        return "n=0; for p in "+GROUPS[i][1]+"; do "+
+        // Sample every fixed glob before filling spare slots. A large early
+        // directory must not hide later interfaces (e.g. cooling devices).
+        String[] patterns=GROUPS[i][1].split(" ");
+        int quota=LIMIT/patterns.length;
+        String globs="'"+String.join("' '",patterns)+"'";
+        return "n=0; extra=0; for pass in 1 2; do "+
+                "if [ \"$pass\" -eq 2 ] && [ \"$extra\" -eq 0 ]; then break; fi; "+
+                "for pattern in "+globs+"; do seen=0; "+
+                // Only the hard-coded pattern is expanded. Quote all matched paths.
+                "for p in $pattern; do "+
                 "[ -e \"$p\" ] || [ -L \"$p\" ] || continue; "+
-                "if [ \"$n\" -ge "+LIMIT+" ]; then printf '[entry limit reached]\\n'; break; fi; "+
+                "seen=$((seen+1)); if [ \"$pass\" -eq 1 ]; then "+
+                "if [ \"$seen\" -gt "+quota+" ]; then extra=1; break; fi; "+
+                "elif [ \"$seen\" -le "+quota+" ]; then continue; fi; "+
+                "if [ \"$n\" -ge "+LIMIT+" ]; then printf '[entry limit reached]\\n'; break 3; fi; "+
                 "n=$((n+1)); if [ ${#p} -gt 240 ]; then printf '[long path omitted]\\n'; continue; fi; "+
                 "t=file; [ -d \"$p\" ] && t=dir; [ -L \"$p\" ] && t=link; "+
                 "r=no; w=no; [ -r \"$p\" ] && r=yes; [ -w \"$p\" ] && w=yes; "+
                 "printf '%s | %s | read=%s write=%s\\n' \"$p\" \"$t\" \"$r\" \"$w\"; "+
-                "done; if [ \"$n\" -eq 0 ]; then printf '[no matching accessible entries]\\n'; fi";
+                "done; done; done; if [ \"$n\" -eq 0 ]; then printf '[no matching accessible entries]\\n'; fi";
     }
 }

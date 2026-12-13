@@ -134,6 +134,38 @@ public class RootSessionTest {
         }
     }
 
+    @Test public void thermalInventoryReservesSpaceForLaterInterfaces() throws Exception {
+        // Use a host shell only when available (Windows developers may lack /bin/sh).
+        org.junit.Assume.assumeTrue(new java.io.File("/bin/sh").canExecute());
+        java.nio.file.Path dir=java.nio.file.Files.createTempDirectory("hydra-thermal");
+        try{
+            for(int i=0;i<45;i++)java.nio.file.Files.createFile(dir.resolve("thermal_zone"+i));
+            java.nio.file.Files.createFile(dir.resolve("cooling_device0"));
+            java.nio.file.Files.createDirectory(dir.resolve("thermal_message"));
+            java.nio.file.Files.createFile(dir.resolve("thermal_message/vendor node"));
+            int group=0;
+            while(group<SupportInventory.count() && !"Thermal".equals(SupportInventory.title(group)))group++;
+            assertTrue(group<SupportInventory.count());
+            String command=SupportInventory.command(group).replace("/sys/class/thermal/","./");
+            Process process=new ProcessBuilder("/bin/sh","-c",command).directory(dir.toFile()).start();
+            java.util.List<String> lines=new java.util.ArrayList<>();
+            try(java.io.BufferedReader in=new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()))){
+                for(String line;(line=in.readLine())!=null;)lines.add(line);
+            }
+            assertEquals(0,process.waitFor());
+            assertEquals(SupportInventory.LIMIT+1,lines.size());
+            assertEquals(lines.size(),new java.util.HashSet<>(lines).size());
+            assertTrue(lines.toString().contains("cooling_device0"));
+            assertTrue(lines.toString().contains("thermal_message/vendor node"));
+            assertEquals("[entry limit reached]",lines.get(lines.size()-1));
+        }finally{
+            try(java.util.stream.Stream<java.nio.file.Path> paths=java.nio.file.Files.walk(dir)){
+                for(java.nio.file.Path path:paths.sorted(java.util.Comparator.reverseOrder()).toArray(java.nio.file.Path[]::new))
+                    java.nio.file.Files.deleteIfExists(path);
+            }
+        }
+    }
+
     @Test public void supportInventoryCommandsAreBoundedAndUseAccessProbesOnly(){
         assertEquals(40,SupportInventory.LIMIT);
         for(int i=0;i<SupportInventory.count();i++){
@@ -172,7 +204,7 @@ public class RootSessionTest {
                     if (request.startsWith("id -u\n")) reply = uid;
                     else if (request.startsWith("uname -r\n")) reply = "6.12-test";
                     else if(request.startsWith(SupportInventory.PROPERTIES+"\n"))reply="ro.soc.model: TestChip";
-                    else if(request.startsWith("n=0; for p in ")){
+                    else if(request.startsWith("n=0; extra=0; for pass in ")){
                         if(supportSections++==failSupportAfter)throw new IOException("support transport interrupted");
                         reply="/sys/example | file | read=yes write=no";
                     }

@@ -15,6 +15,7 @@ HYDRA is a free, open-source kernel manager for rooted Android devices, designed
 - Save, compare, import and export profiles; assign profiles to apps and configure automatic switching with priorities and restoration delays.
 - Quick Settings control for automatic profiles and separately authorized apply-on-boot for eligible settings.
 - Private backup and restore, hardware diagnostics and performance Advisor with session analysis and comparison.
+- Expanded on-demand support reports: SoC/ROM identity, known control access summaries, bounded read-only kernel path inventory, recent profile lifecycle events, boot/companion status and export without a working root connection. Device validation of the expanded report is pending.
 - Optional ONYX integration: trusted read-only session history and shared foreground detection with independent fallback.
 - Reduced redundant work through cached discovery, batched reads, scoped refreshes and an event-driven automatic profile helper.
 
@@ -28,7 +29,7 @@ Kernel changes are device-wide. Abrupt termination or failed writes can leave se
 
 - Root + Root: device-tested automatic connection, rapid switching, profile restoration, disable/re-enable, force-stop fallback and reconnection. Screen locking and recording verified by the tester.
 - Transient fullscreen task races no longer require immediate detector reactivation; the ownership grace is bounded to 150 ms and never confirms an invalid package.
-- ONYX Shizuku/WADB companion regression remains pending. Neither app is required for the other's standalone functionality.
+- ONYX Shizuku and WADB shared detection, listener release, fallback and reconnection have passed development-device testing. Neither app is required for the other's standalone functionality.
 - Shared sessions and foreground observations require compatible trusted signing certificates and platform permissions.
 - No controlled battery or CPU overhead reduction figure is claimed; combined benchmarks are deferred.
 

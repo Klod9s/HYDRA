@@ -123,6 +123,7 @@ public final class MainActivity extends AppCompatActivity {
     private java.util.Map<String,CardBinding> previousCards=java.util.Collections.emptyMap();
     private final java.util.IdentityHashMap<View,Boolean> temporarilyDisabled=new java.util.IdentityHashMap<>();
     private int reusedCards;
+    private final java.util.Set<String> expandedKernelGuides=new java.util.HashSet<>();
 
     // Called at dialog opening, never at confirmation. The dialog remains snapshot-bound.
     private HardwareSnapshot currentSnapshot() {
@@ -894,7 +895,13 @@ public final class MainActivity extends AppCompatActivity {
         visual.setMinimumHeight(dp(52));
         visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         TextView left=label(name,14,R.color.hydra_on_surface,false);
-        visual.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
+        com.hydra.kernelmanager.hardware.KernelGuide.Entry guide=kernelGuide(name);
+        TextView explanation=guide==null?null:guideText();
+        if(guide!=null){
+            visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            visual.setPadding(dp(12),dp(6),dp(12),dp(6));
+            visual.addView(guideLabel(parent,left,name,guide,explanation),new LinearLayout.LayoutParams(0,-2,1f));
+        }else visual.addView(left,new LinearLayout.LayoutParams(0,-2,1f));
         TextView right=label(value,14,R.color.hydra_on_surface,true);
         right.setGravity(Gravity.END);
         right.setPadding(dp(8),0,showChevron?dp(8):0,0);
@@ -918,7 +925,55 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.topMargin=dp(5);
         parent.addView(frame,index,lp);
+        if(explanation!=null)parent.addView(explanation,index+1,new LinearLayout.LayoutParams(-1,-2));
         return right;
+    }
+
+    private com.hydra.kernelmanager.hardware.KernelGuide.Entry kernelGuide(String name){
+        return com.hydra.kernelmanager.hardware.KernelGuide.find(name,selected==GPU);
+    }
+
+    private TextView guideText(){
+        TextView text=label("",13,R.color.hydra_muted,false);
+        text.setPadding(dp(12),dp(8),dp(12),dp(8));
+        text.setVisibility(View.GONE);
+        return text;
+    }
+
+    /** A separate read-only target above the existing picker. No root or tuning callbacks. */
+    private LinearLayout guideLabel(LinearLayout body,TextView title,String name,
+            com.hydra.kernelmanager.hardware.KernelGuide.Entry guide,TextView explanation){
+        LinearLayout header=new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setMinimumHeight(dp(40));
+        header.setFocusable(true);
+        header.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(title,new LinearLayout.LayoutParams(-2,-2,1f));
+        android.widget.ImageView arrow=new android.widget.ImageView(this);
+        arrow.setImageResource(R.drawable.ic_dropdown);
+        arrow.setColorFilter(color(R.color.hydra_muted));
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams arrowParams=new LinearLayout.LayoutParams(dp(16),dp(16));
+        arrowParams.leftMargin=dp(3);
+        header.addView(arrow,arrowParams);
+        String key=pageKey()+":"+String.valueOf(body.getTag())+":"+name.replace(" • Pending","");
+        java.util.function.Consumer<Boolean> show=expanded->{
+            if(expanded && explanation.getText().length()==0)explanation.setText(guide.text());
+            explanation.setVisibility(expanded?View.VISIBLE:View.GONE);
+            arrow.setRotation(expanded?180f:0f);
+            header.setContentDescription(name+(expanded?", collapse explanation":", expand explanation"));
+        };
+        show.accept(expandedKernelGuides.contains(key));
+        header.setOnClickListener(v->{
+            boolean expanded=explanation.getVisibility()!=View.VISIBLE;
+            if(expanded){
+                if(expandedKernelGuides.size()>=256)expandedKernelGuides.clear();
+                expandedKernelGuides.add(key);
+            }else expandedKernelGuides.remove(key);
+            show.accept(expanded);
+        });
+        return header;
     }
 
     private static final class GovernorGear{
@@ -1460,10 +1515,13 @@ public final class MainActivity extends AppCompatActivity {
         TextView key = label(name, 13, R.color.hydra_muted, false);
         TextView val = label(value, 14, R.color.hydra_on_surface, true);
         val.setGravity(Gravity.END);
-        row.addView(key, new LinearLayout.LayoutParams(0, -2, 1f));
+        com.hydra.kernelmanager.hardware.KernelGuide.Entry guide=kernelGuide(name);
+        TextView explanation=guide==null?null:guideText();
+        row.addView(guide==null?key:guideLabel(body,key,name,guide,explanation),new LinearLayout.LayoutParams(0,-2,1f));
         val.setPadding(dp(12),0,0,0);
         row.addView(val, new LinearLayout.LayoutParams(0, -2, 1.15f));
         body.addView(row);
+        if(explanation!=null)body.addView(explanation,new LinearLayout.LayoutParams(-1,-2));
         return row;
     }
 
@@ -1605,7 +1663,8 @@ public final class MainActivity extends AppCompatActivity {
         TextView title=(TextView)body.getChildAt(0);
         body.removeViewAt(0);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView coreExplanation=guideText();
+        header.addView(guideLabel(body,title,"CPU core control",kernelGuide("CPU core control"),coreExplanation),new LinearLayout.LayoutParams(0,-2,1f));
         MaterialButton refresh=compactIcon(header,R.drawable.ic_core_refresh,"Refresh CPU core control",()->{
             HardwareSnapshot live=currentSnapshot();
             if(!coreUiReady(live)||!rootController.loadCoreControl(live))
@@ -1627,6 +1686,7 @@ public final class MainActivity extends AppCompatActivity {
         });
         header.addView(info,new LinearLayout.LayoutParams(dp(32),dp(40)));
         body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(coreExplanation,1,new LinearLayout.LayoutParams(-1,-2));
         if(topology==null){
             body.addView(label("Tap refresh to load core controls.",12,R.color.hydra_muted,false));
             addGlobalBoostControl(body,data);
@@ -1939,7 +1999,8 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout labelGroup=new LinearLayout(this);
             labelGroup.setGravity(Gravity.CENTER_VERTICAL);
             labelGroup.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            labelGroup.addView(name,new LinearLayout.LayoutParams(-2,-2));
+            labelGroup.addView(name,new LinearLayout.LayoutParams(0,-2,1f));
+            name.setImportantForAccessibility(name.isClickable()?View.IMPORTANT_FOR_ACCESSIBILITY_YES:View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             MaterialButton gear=compactIcon(labelGroup,R.drawable.ic_settings,"Open "+current+" settings for policy "+policyId,
                     ()->openGovernorSettings(d.path,current));
             // Normal picker height: 48dp touch target + 2dp padding each side.
@@ -2149,6 +2210,7 @@ public final class MainActivity extends AppCompatActivity {
                 String saved=pendingValue(key);
                 MaterialButton edit=choice(body,standardGpuFieldName(field)+"  •  "+standardGpuDisplay(field,saved==null?current:saved),false,
                         ()->selectStandardGpuProfile(snapshot,field,key,values,current));
+                splitControl(edit,standardGpuFieldName(field),standardGpuDisplay(field,saved==null?current:saved));
                 edit.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
             }
             return true;
@@ -3119,7 +3181,8 @@ public final class MainActivity extends AppCompatActivity {
             for(int i=0;i<visual.getChildCount();i++)visual.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             View nameView=visual.getChildAt(0);visual.removeViewAt(0);
             LinearLayout group=new LinearLayout(this);group.setGravity(Gravity.CENTER_VERTICAL);
-            group.addView(nameView,new LinearLayout.LayoutParams(-2,-2));
+            group.addView(nameView,new LinearLayout.LayoutParams(0,-2,1f));
+            nameView.setImportantForAccessibility(nameView.isClickable()?View.IMPORTANT_FOR_ACCESSIBILITY_YES:View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             MaterialButton gear=compactIcon(group,R.drawable.ic_settings,"Open "+current+" scheduler settings",
                     ()->openIoSettings(device.path,current));
             visual.setPadding(dp(12),dp(2),dp(12),dp(2));gear.setIconSize(dp(22));
@@ -3430,10 +3493,12 @@ public final class MainActivity extends AppCompatActivity {
         });
         export.setEnabled(state==null||!state.busy);
         choice(body,"View log",false,this::showDiagnosticLog);
-        choice(body,"Thermal profiles",false,()->{
+        MaterialButton thermal=choice(body,"Thermal profiles",false,()->{
             if(!rootController.inspectThermalProfiles(currentSnapshot()))
                 Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
-        }).setEnabled(coreUiReady(currentSnapshot()));
+        });
+        splitControl(thermal,"Thermal profiles","Open",false);
+        thermal.setEnabled(coreUiReady(currentSnapshot()));
     }
 
     private void exportSupportReport(){

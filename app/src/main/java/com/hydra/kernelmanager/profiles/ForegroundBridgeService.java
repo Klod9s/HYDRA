@@ -76,7 +76,11 @@ public final class ForegroundBridgeService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if(!AutoProfileService.isActive()){stopSelf();return START_NOT_STICKY;}
-        synchronized(lock){sourceStopped=false;}
+        synchronized(lock){
+            sourceStopped=false;
+            // A restarted helper can report before this start reaches an existing bridge.
+            if(pendingObservation!=null && pendingObservation!=latest)accept(pendingObservation,false);
+        }
         sendBroadcast(new Intent(READY).setPackage(ONYX),PERMISSION);
         return START_NOT_STICKY;
     }
@@ -91,7 +95,11 @@ public final class ForegroundBridgeService extends Service {
         synchronized(lock){
             if(closed||(!lifecycle&&(sourceStopped||!AutoProfileService.isActive())))return;
             if(latest!=null&&observation.observedMs<latest.observedMs)return;
-            latest=observation;sequence++;updates++;queueLocked();
+            updates++;
+            // Preserve valid heartbeats for ONYX freshness and always send lifecycle changes.
+            boolean redundant=!lifecycle && observation.repeatsInvalid(latest);
+            latest=observation;
+            if(!redundant){sequence++;queueLocked();}
         }
     }
     private void queueLocked(){
@@ -137,7 +145,8 @@ public final class ForegroundBridgeService extends Service {
             com.hydra.kernelmanager.root.SupportDiagnostics.event("Foreground bridge","Stopped; observations="+updates+"; callbacks="+callbacks);
             Log.i("HydraForegroundShare","Stopped observations="+updates+" callbacks="+callbacks);
         }
-        if(instance==this){instance=null;pendingObservation=null;}
+        // invalidate() owns session cleanup. A new session may already have a pending value.
+        if(instance==this)instance=null;
         dispatch.shutdownNow();super.onDestroy();
     }
 }

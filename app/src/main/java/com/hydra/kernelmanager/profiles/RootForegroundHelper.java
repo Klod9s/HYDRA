@@ -21,10 +21,9 @@ public final class RootForegroundHelper {
     private long lastHeartbeat;
     private long lastSafety=-1;
     private long queryCount,eventQueries,safetyQueries,duplicateReports,publishedReports,dumpReads,maxQueryMs,maxEventWaitMs;
-    private String lastPublished,lastDelivered;
     private Object powerManager,windowManager;
     private Method interactive,keyguardLocked;
-    private final java.util.concurrent.atomic.AtomicLong events=new java.util.concurrent.atomic.AtomicLong();
+    private synchronized long eventCount(){return gate.revision();}
     private final ForegroundQueryGate gate=new ForegroundQueryGate();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
     private final ArrayBlockingQueue<String> statuses=new ArrayBlockingQueue<>(16);
@@ -33,8 +32,7 @@ public final class RootForegroundHelper {
     private boolean screenKnown,screenInteractive,keyguardKnown,screenLocked;
     private RootAutoProfileEngine engine;
     private android.os.Handler main;
-    private final java.util.concurrent.atomic.AtomicReference<String> latest=new java.util.concurrent.atomic.AtomicReference<>();
-    private final java.util.concurrent.atomic.AtomicBoolean delivery=new java.util.concurrent.atomic.AtomicBoolean();
+    private boolean deliveryPosted;
     private Object manager,listener;
     private IBinder binder;
     private Method focused,unregister;
@@ -130,32 +128,27 @@ public final class RootForegroundHelper {
         if(!statuses.offer(safe)){statuses.poll();statuses.offer(safe);}
         statusWake.release();
     }
-    // Worker-only publication; empty string is reserved for confirmed screen/keyguard lock.
-    private void deliver(String pkg) {
-        if(!valid(pkg) || "com.android.systemui".equals(pkg))return;
-        publish(pkg);
+    private synchronized void publish(String pkg,long sequence){
+        if(!gate.offer(pkg,sequence)){duplicateReports++;return;}
+        publishedReports++;
+        if(!deliveryPosted){deliveryPosted=true;main.post(this::deliverLatest);}
     }
-    private void publish(String pkg){
-        if(pkg.equals(lastPublished)){duplicateReports++;return;}
-        lastPublished=pkg;publishedReports++;
-        latest.set(pkg);
-        if(delivery.compareAndSet(false,true))main.post(this::deliverLatest);
-    }
+
     private void deliverLatest(){
-        String pkg=latest.getAndSet(null);
-        if(pkg!=null && !pkg.equals(lastDelivered)){
-            lastDelivered=pkg;
-            if(pkg.isEmpty())engine.normal();else engine.foreground(pkg);
+        String pkg;
+        synchronized(this){
+            deliveryPosted=false;
+            pkg=gate.take();
         }
-        delivery.set(false);
-        if(latest.get()!=null && delivery.compareAndSet(false,true))main.post(this::deliverLatest);
+        if(pkg==null)return;
+        if(pkg.isEmpty())engine.normal();else engine.foreground(pkg);
     }
 
     private void safetyRead() {
         long now=SystemClock.elapsedRealtime();
-        if(now-lastHeartbeat>=10000) {
+        if(now-lastHeartbeat>=30000) {
             lastHeartbeat=now;
-            android.util.Log.i("HydraRootProfiles","Heartbeat pid="+android.os.Process.myPid()+" callbacks="+events.get()
+            android.util.Log.i("HydraRootProfiles","Heartbeat pid="+android.os.Process.myPid()+" callbacks="+eventCount()
                     +" queries="+queryCount+" eventQueries="+eventQueries+" safetyQueries="+safetyQueries
                     +" published="+publishedReports+" duplicates="+duplicateReports+" dumpReads="+dumpReads
                     +" maxQueryMs="+maxQueryMs+" maxEventWaitMs="+maxEventWaitMs);
@@ -201,7 +194,6 @@ public final class RootForegroundHelper {
     }
 
     private synchronized void changed(){
-        events.incrementAndGet();
         gate.event(SystemClock.elapsedRealtime());scheduleWake();
     }
 
@@ -262,11 +254,35 @@ public final class RootForegroundHelper {
         }
     }
 
+    // Worker-only. Cache members, never task instances. Keep topActivity
+    // independent of optional display metadata on vendor implementations.
+    private java.lang.reflect.Field topActivity,displayId,configuration,windowConfiguration;
+    private Method windowingMode;
+
+    private Class<?> taskType,configType,windowType;
+
+    private boolean defaultFullscreen(Object task) throws ReflectiveOperationException {
+        if(displayId==null)displayId=taskType.getField("displayId");
+        if(displayId.getInt(task)!=0)return false;
+        if(configuration==null)configuration=taskType.getField("configuration");
+        Object config=configuration.get(task);
+        if(configType!=config.getClass()){
+            windowConfiguration=config.getClass().getField("windowConfiguration");
+            configType=config.getClass();
+        }
+        Object window=windowConfiguration.get(config);
+        if(windowType!=window.getClass()){
+            windowingMode=window.getClass().getMethod("getWindowingMode");
+            windowType=window.getClass();
+        }
+        return Integer.valueOf(1).equals(windowingMode.invoke(window));
+    }
+
     private void query(boolean safety) {
-        long sequence=events.get();
+        long sequence=eventCount();
         if(locked()){
             shared("",false);
-            publish("");
+            publish("",sequence);
             return;
         }
         String pkg="";
@@ -275,15 +291,16 @@ public final class RootForegroundHelper {
             connect();register();
             Object task=focused.invoke(manager);
             if(task!=null) {
-                Object top=task.getClass().getField("topActivity").get(task);
+                if(taskType!=task.getClass()){
+                    topActivity=task.getClass().getField("topActivity");
+                    taskType=task.getClass();
+                    displayId=configuration=null;
+                }
+                Object top=topActivity.get(task);
                 if(top instanceof ComponentName) pkg=((ComponentName)top).getPackageName();
                 // Only a positively identified default-display fullscreen task is shareable.
                 try{
-                    int display=task.getClass().getField("displayId").getInt(task);
-                    Object configuration=task.getClass().getField("configuration").get(task);
-                    Object window=configuration.getClass().getField("windowConfiguration").get(configuration);
-                    int mode=(Integer)window.getClass().getMethod("getWindowingMode").invoke(window);
-                    defaultFullscreen=display==0&&mode==1;
+                    defaultFullscreen=defaultFullscreen(task);
                 }catch(Throwable ignored){}
             }
         } catch(Throwable e) {System.err.println("HYDRA_HELPER structured query: "+e.getClass().getSimpleName());}
@@ -294,10 +311,10 @@ public final class RootForegroundHelper {
         lastStructured=pkg;
         // Independent cross-check belongs to the periodic safety read, not
         // every foreground callback. Invalid structured results still fall back immediately.
-        if(safety && stable && now-lastIndependent>=4000 && events.get()==sequence) {
+        if(safety && stable && now-lastIndependent>=4000 && eventCount()==sequence) {
             lastIndependent=now;dumpReads++;
             String checked=activities.readPackage();
-            if(events.get()==sequence && valid(checked) && !"com.android.systemui".equals(checked)) {
+            if(eventCount()==sequence && valid(checked) && !"com.android.systemui".equals(checked)) {
                 if(!pkg.equals(checked)) {pkg=checked;transport="ACTIVITY_BINDER";}
             }
         }
@@ -310,14 +327,18 @@ public final class RootForegroundHelper {
         if(!valid(pkg)) pkg="";
         String report=transport+":"+(pkg.isEmpty()?"unknown":pkg);
         if(!report.equals(lastReported)) {
-            android.util.Log.i("HydraRootProfiles","Foreground "+report+" callbacks="+events.get());
+            android.util.Log.i("HydraRootProfiles","Foreground "+report+" callbacks="+eventCount());
             lastReported=report;
         }
-        deliver(pkg);
-        boolean eligible=defaultFullscreen&&screenKnown&&screenInteractive&&keyguardKnown&&!screenLocked
-                &&pkg.equals(structured)&&ForegroundObservation.packageName(pkg);
-        boolean consistent=events.get()==sequence;
-        shared(pkg,eligible&&consistent,eligible&&!consistent);
+        boolean usable=ForegroundObservation.packageName(pkg);
+        boolean eligible=usable&&defaultFullscreen&&screenKnown&&screenInteractive&&keyguardKnown&&!screenLocked
+                &&pkg.equals(structured);
+        // Commit both decisions against one event revision. No Binder calls under this lock.
+        synchronized(this){
+            boolean consistent=gate.revision()==sequence;
+            if(consistent && usable)publish(pkg,sequence);
+            shared(pkg,eligible&&consistent,eligible&&!consistent);
+        }
     }
 
     private void shared(String pkg,boolean valid){shared(pkg,valid,false);}
@@ -332,6 +353,6 @@ public final class RootForegroundHelper {
     }
 
     private static boolean valid(String pkg) {
-        return pkg!=null && pkg.length()<=255 && pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+");
+        return ForegroundObservation.wellFormed(pkg);
     }
 }

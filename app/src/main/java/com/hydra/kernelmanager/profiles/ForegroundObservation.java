@@ -20,9 +20,20 @@ final class ForegroundObservation {
                 || (!valid&&!pkg.isEmpty()))throw new IllegalArgumentException("Invalid foreground identity");
         return new ForegroundObservation(at,display,pkg,valid,interactive,locked);
     }
+    private static final java.util.regex.Pattern PACKAGE =
+            java.util.regex.Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+");
+
+    static boolean wellFormed(String pkg){
+        return pkg!=null && pkg.length()<=255 && PACKAGE.matcher(pkg).matches();
+    }
+
+    boolean repeatsInvalid(ForegroundObservation previous){
+        return !valid && previous!=null && !previous.valid && displayId==previous.displayId
+                && interactive==previous.interactive && locked==previous.locked;
+    }
+
     static boolean packageName(String pkg){
-        return pkg!=null&&pkg.length()<=255&&pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
-                &&!"com.android.systemui".equals(pkg);
+        return wellFormed(pkg) && !"com.android.systemui".equals(pkg);
     }
     private static boolean bit(String value){
         if("1".equals(value))return true;

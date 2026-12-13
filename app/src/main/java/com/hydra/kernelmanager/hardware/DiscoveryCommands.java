@@ -13,7 +13,7 @@ public final class DiscoveryCommands {
             "boost_field() { bf_node=\"$1\"; bf_key=\"$2\"; bf_value=Unavailable; " +
             "if [ ! -e \"$bf_node\" ]; then bf_value=Absent; " +
             "elif [ -r \"$bf_node\" ]; then bf_read=; " +
-            "if IFS= read -r bf_read < \"$bf_node\" 2>/dev/null && [ -n \"$bf_read\" ]; then bf_value=\"$bf_read\"; fi; fi; " +
+            "if IFS= read -r bf_read < \"$bf_node\" 2>/dev/null; then case \"$bf_read\" in *[![:space:]]*) bf_value=\"$bf_read\";; *) [ \"$bf_key\" = scaling_boost_frequencies ] && bf_value=None;; esac; fi; fi; " +
             "emit CPU \"$p\" \"$bf_key\" \"$bf_value\"; }; ";
     private static final String MODERN_CPU = HELPERS + BOOST_FIELDS +
             "for p in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do " +

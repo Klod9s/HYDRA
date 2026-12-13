@@ -181,4 +181,11 @@ public class DirectGovernorDiscoveryTest {
         assertEquals("Unavailable",policy.value("global_boost"));
         assertEquals("no",policy.value("global_boost_writable"));
     }
+
+    @Test public void successfulEmptyBoostTableIsNotAnUnreadableNode()throws IOException{
+        Fake f=device();f.nodes.put(P+"/scaling_boost_frequencies"," ");
+        assertEquals("None",DirectGovernorDiscovery.scan(f,true).cpu.get(0).value("scaling_boost_frequencies"));
+        f.unreadable.add(P+"/scaling_boost_frequencies");
+        assertEquals("Unavailable",DirectGovernorDiscovery.scan(f,true).cpu.get(0).value("scaling_boost_frequencies"));
+    }
 }

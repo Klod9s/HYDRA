@@ -154,4 +154,16 @@ public class CpuFrequencyChoicesTest {
         assertNull(CpuBoost.globalDisableCaps(HardwareSnapshot.parse(boostPolicy(7,"1","1","yes","3206400")
                 .replace("boost_writable\tyes","boost_writable\tno"))));
     }
+
+    @Test public void emptyBoostTableAndUnlistedEffectiveMinDoNotBlockOrdinaryCap(){
+        String raw=boostPolicy(0,"Absent","1","yes","2054400")
+                .replace("scaling_boost_frequencies\t3206400","scaling_boost_frequencies\tNone")
+                .replace("scaling_min_freq\t480000","scaling_min_freq\t633600");
+        HardwareSnapshot s=HardwareSnapshot.parse(raw+boostPolicy(7,"1","1","yes","3206400"));
+        CpuBoost.DisablePlan plan=CpuBoost.planGlobalDisable(s);
+        assertNull(plan.error);assertEquals(Long.valueOf(2054400),plan.caps.get(CpuBoost.ROOT+"/policy7"));
+        assertTrue(CpuBoost.safeDisable(s,CpuBoost.ROOT+"/policy0/boost"));
+        CpuBoost.DisablePlan bad=CpuBoost.planGlobalDisable(HardwareSnapshot.parse(raw.replace("scaling_boost_frequencies\tNone","scaling_boost_frequencies\tUnavailable")));
+        assertNotNull(bad.error);assertTrue(bad.error.contains("policy0"));
+    }
 }

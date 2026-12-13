@@ -29,6 +29,7 @@ final class DirectGovernorDiscovery {
         Kind kind(String path) throws IOException;
         String[] list(String path) throws IOException;
         String read(String path) throws IOException;
+        default String readBoostTable(String path)throws IOException{return read(path);}
         boolean writable(String path) throws IOException;
     }
     static final Source FILES=new Source(){
@@ -48,6 +49,7 @@ final class DirectGovernorDiscovery {
             return entries;
         }
         public String read(String path)throws IOException{return DirectKernelIo.read(path);}
+        public String readBoostTable(String path)throws IOException{return DirectKernelIo.readOptionalTable(path);}
         public boolean writable(String path){return new File(path).canWrite();}
     };
     private DirectGovernorDiscovery(){}
@@ -91,8 +93,9 @@ final class DirectGovernorDiscovery {
                     Kind kind=source.kind(node);
                     if(kind==Kind.MISSING)value=CpuBoost.ABSENT;
                     else if(kind==Kind.REGULAR){
-                        String read=source.read(node);
-                        if(read!=null && !read.trim().isEmpty() && !read.matches("(?s).*[\\n\\r\\t].*"))value=read.trim();
+                        String read=CpuBoost.TABLE.equals(field)?source.readBoostTable(node):source.read(node);
+                        if(CpuBoost.TABLE.equals(field)&&read!=null&&read.trim().isEmpty())value=CpuBoost.EMPTY;
+                        else if(read!=null && !read.trim().isEmpty() && !read.matches("(?s).*[\\n\\r\\t].*"))value=read.trim();
                     }
                 }catch(IOException | RuntimeException ignored){} // Optional capability; fail closed.
                 emit(rows,"CPU",path,field,value);

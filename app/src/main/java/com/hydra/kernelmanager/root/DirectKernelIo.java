@@ -15,7 +15,11 @@ final class DirectKernelIo {
             return readValue(in);
         }
     }
-    static String readValue(InputStream in) throws IOException {
+    static String readOptionalTable(String path)throws IOException{
+        try(FileInputStream in=new FileInputStream(path)){return readValue(in,true);}
+    }
+    static String readValue(InputStream in) throws IOException {return readValue(in,false);}
+    private static String readValue(InputStream in,boolean allowEmpty) throws IOException {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         byte[] buffer=new byte[4096];
         for(int n;(n=in.read(buffer))!=-1;){
@@ -23,7 +27,7 @@ final class DirectKernelIo {
             out.write(buffer,0,n);
         }
         String value=new String(out.toByteArray(),StandardCharsets.UTF_8).trim();
-        if(value.isEmpty() || value.indexOf('\n')>=0 || value.indexOf('\r')>=0)
+        if((!allowEmpty&&value.isEmpty()) || value.indexOf('\n')>=0 || value.indexOf('\r')>=0)
             throw new IOException("Invalid kernel value");
         return value;
     }

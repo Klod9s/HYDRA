@@ -1773,25 +1773,24 @@ public final class MainActivity extends AppCompatActivity {
         return coreUiReady(snapshot)&&!hasPendingCoreChanges(snapshot);
     }
 
-    private androidx.appcompat.widget.SwitchCompat binaryToggle(LinearLayout body,String name,boolean checked,
+    private void binaryToggle(LinearLayout body,String name,boolean checked,
             boolean ready,java.util.function.Consumer<Boolean> action){
-        androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
-        toggle.setText(name);toggle.setTextColor(color(R.color.hydra_on_surface));toggle.setChecked(checked);
-        toggle.setContentDescription(name);
-        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
-                new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
-        toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
-        body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
-        toggle.setEnabled(ready);
-        toggle.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener(){
-            boolean resetting;
-            @Override public void onCheckedChanged(android.widget.CompoundButton view,boolean enabled){
-                if(resetting)return;
-                resetting=true;view.setChecked(checked);resetting=false;
-                action.accept(enabled);
-            }
-        });
-        return toggle;
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=label(name,14,R.color.hydra_on_surface,true);
+        row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        for(boolean value:new boolean[]{false,true}){
+            boolean selected=value==checked;
+            MaterialButton option=choice(row,value?"ON":"OFF",selected,()->{
+                if(value!=checked)action.accept(value);
+            });
+            option.setGravity(Gravity.CENTER);option.setTextSize(12);
+            option.setPadding(0,0,0,0);option.setMinWidth(0);option.setMinimumWidth(0);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(52),dp(42));
+            lp.leftMargin=dp(4);option.setLayoutParams(lp);
+            option.setEnabled(ready);
+            option.setContentDescription(name+" "+(value?"on":"off")+(selected?", selected":""));
+        }
+        body.addView(row,new LinearLayout.LayoutParams(-1,dp(48)));
     }
     private void addCpuBoostControl(LinearLayout body,HardwareSnapshot data,String path,String name){
         String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);

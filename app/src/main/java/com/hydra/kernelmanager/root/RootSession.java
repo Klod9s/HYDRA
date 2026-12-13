@@ -378,10 +378,17 @@ public final class RootSession implements AutoCloseable {
         java.util.Set<String> paths=new java.util.TreeSet<>(),beforePaths=new java.util.TreeSet<>();
         for(HardwareSnapshot.Device d:reviewed.cpu)beforePaths.add(d.path);
         for(HardwareSnapshot.Device d:live.cpu)paths.add(d.path);
-        java.util.Map<String,Long> caps=com.hydra.kernelmanager.hardware.CpuBoost.globalDisableCaps(live);
-        if(!paths.equals(beforePaths)||caps==null||!"1".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,global))
-                ||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(live,global))
-            return new Result(Status.CONNECTED,prefix+"REJECTED — Cannot verify ordinary limits or writable policy switches.",live);
+        com.hydra.kernelmanager.hardware.CpuBoost.DisablePlan plan=com.hydra.kernelmanager.hardware.CpuBoost.planGlobalDisable(live);
+        String blocked=!paths.equals(beforePaths)?"CPU policy topology changed":
+                !"1".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,global))?"Global boost state changed":
+                !com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(live,global)?"Global boost not writable":plan.error;
+        if(blocked!=null){
+            String detail=prefix+"REJECTED — "+blocked;
+            android.util.Log.w("HydraCpuBoost",detail);
+            return new Result(Status.CONNECTED,detail,live);
+        }
+        java.util.Map<String,Long> caps=plan.caps;
+        android.util.Log.i("HydraCpuBoost","Global disable plan: "+caps);
         java.util.Map<String,String> expectedMax=new java.util.LinkedHashMap<>();
         for(HardwareSnapshot.Device d:live.cpu)if(com.hydra.kernelmanager.hardware.CpuBoost.modern(d.path))
             expectedMax.put(d.path,caps.containsKey(d.path)?Long.toString(caps.get(d.path)):d.value("scaling_max_freq"));
@@ -392,7 +399,8 @@ public final class RootSession implements AutoCloseable {
             int policy=Integer.parseInt(d.path.substring(d.path.lastIndexOf("policy")+6));
             long expected=Long.parseLong(d.value("scaling_max_freq"));
             CpuLimitTransaction.Result result=cpuLimit(policy,CpuLimitTransaction.Limit.MAX,expected,cap,false);
-            trace.append("\n").append(d.path).append(" MAX ").append(expected).append(" → ").append(cap).append(": ").append(result.status);
+            trace.append("\n").append(d.path).append(" MAX ").append(expected).append(" → ").append(cap).append(": ").append(result.status).append(" — ").append(result.detail);
+            android.util.Log.i("HydraCpuBoost",d.path+" MAX "+expected+" → "+cap+": "+result.status+" observed="+result.observed);
             if(result.status!=CpuLimitTransaction.Status.APPLIED&&result.status!=CpuLimitTransaction.Status.UNCHANGED)
                 return finishGlobalBoost(live,prefix+"STOPPED — Could not lower maximum safely.",trace);
         }

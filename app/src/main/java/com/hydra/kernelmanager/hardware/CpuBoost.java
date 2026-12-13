@@ -7,7 +7,7 @@ import java.util.*;
 public final class CpuBoost {
     public static final String ROOT="/sys/devices/system/cpu/cpufreq";
     public static final String TABLE="scaling_boost_frequencies", POLICY="boost", GLOBAL="global_boost";
-    public static final String ABSENT="Absent", UNKNOWN="Unavailable";
+    public static final String ABSENT="Absent", UNKNOWN="Unavailable", EMPTY="None";
     private CpuBoost(){}
     public static boolean modern(String policy){return policy!=null && policy.matches(ROOT+"/policy(0|[1-9][0-9]{0,5})");}
     public static boolean enabled(String policy,String global){
@@ -61,47 +61,65 @@ public final class CpuBoost {
         }
         return found;
     }
-    /** Plan only downward changes; never raise an already lower cap or adjust minimum.
-     * Null means an ordinary maximum cannot be established safely. */
-    public static Map<String,Long> globalDisableCaps(HardwareSnapshot snapshot){
-        if(snapshot==null)return null;
-        Map<String,Long> result=new LinkedHashMap<>();
+    private static Set<Long> ordinarySteps(HardwareSnapshot.Device d){
+        Set<Long> ordinary=new TreeSet<>(boostSteps(d.value("scaling_available_frequencies")));
+        String raw=d.value(TABLE);
+        if(UNKNOWN.equals(raw))return Collections.emptySet();
+        Set<Long> marked=boostSteps(raw);
+        if(!ABSENT.equals(raw)&&!EMPTY.equals(raw)&&marked.isEmpty())return Collections.emptySet();
+        ordinary.removeAll(marked);
+        return ordinary;
+    }
+    public static final class DisablePlan {
+        public final Map<String,Long> caps;
+        public final String error;
+        DisablePlan(Map<String,Long> caps,String error){
+            this.caps=Collections.unmodifiableMap(new LinkedHashMap<>(caps));this.error=error;
+        }
+    }
+    /** Plan downward caps only. Never rewrite a minimum. */
+    public static DisablePlan planGlobalDisable(HardwareSnapshot snapshot){
+        Map<String,Long> caps=new LinkedHashMap<>();
+        if(snapshot==null)return new DisablePlan(caps,"CPU snapshot unavailable");
         boolean found=false;
         for(HardwareSnapshot.Device d:snapshot.cpu){
             if(!modern(d.path))continue;
             found=true;
-            Set<Long> ordinary=new TreeSet<>(boostSteps(d.value("scaling_available_frequencies")));
-            String boostTable=d.value(TABLE);
-            if(UNKNOWN.equals(boostTable))return null;
-            Set<Long> markedBoost=boostSteps(boostTable);
-            if(!ABSENT.equals(boostTable)&&markedBoost.isEmpty())return null;
-            ordinary.removeAll(markedBoost);
+            Set<Long> ordinary=ordinarySteps(d);
+            if(ordinary.isEmpty())return new DisablePlan(caps,d.path+": no verified ordinary frequencies; regular="+
+                    d.value("scaling_available_frequencies")+", boost="+d.value(TABLE));
             try{
                 long min=Long.parseLong(d.value("scaling_min_freq")),max=Long.parseLong(d.value("scaling_max_freq"));
                 long hwMin=Long.parseLong(d.value("cpuinfo_min_freq")),hwMax=Long.parseLong(d.value("cpuinfo_max_freq"));
-                if(min<hwMin||max<min||max>hwMax||!ordinary.contains(min))return null;
+                if(hwMin<=0||hwMax<hwMin||min<hwMin||max<min||max>hwMax||boostSteps(d.value(TABLE)).contains(min))
+                    return new DisablePlan(caps,d.path+": incompatible bounds "+min+"/"+max+" (hardware "+hwMin+"/"+hwMax+")");
                 long cap=-1;
                 for(long n:ordinary)if(n>=min&&n<=max&&n<=hwMax)cap=Math.max(cap,n);
-                if(cap<0)return null;
-                if(cap!=max)result.put(d.path,cap);
+                if(cap<0)return new DisablePlan(caps,d.path+": no non-boost maximum at or below "+max+" and at or above minimum "+min);
+                if(cap!=max)caps.put(d.path,cap);
                 String policy=d.value(POLICY);
-                if(!ABSENT.equals(policy)&&!"0".equals(policy)&&!"1".equals(policy))return null;
-                if("1".equals(policy)&&!writableSwitch(snapshot,d.path+"/boost"))return null;
-            }catch(NumberFormatException ex){return null;}
+                if(!ABSENT.equals(policy)&&!"0".equals(policy)&&!"1".equals(policy))
+                    return new DisablePlan(caps,d.path+": policy boost state "+policy);
+                if("1".equals(policy)&&!writableSwitch(snapshot,d.path+"/boost"))
+                    return new DisablePlan(caps,d.path+": policy boost is enabled but not writable");
+            }catch(NumberFormatException ex){return new DisablePlan(caps,d.path+": unreadable frequency bounds");}
         }
-        return found?result:null;
+        return new DisablePlan(caps,found?null:"No modern CPU policies");
     }
-    /** Require ordinary, listed limits before disabling boost. Never adjust limits implicitly. */
+    public static Map<String,Long> globalDisableCaps(HardwareSnapshot snapshot){
+        DisablePlan plan=planGlobalDisable(snapshot);
+        return plan.error==null?plan.caps:null;
+    }
+    /** A live unlisted minimum is an observation, not a requested OPP. */
     public static boolean safeDisable(HardwareSnapshot snapshot,String path){
         if(snapshot==null||!switchPath(path))return false;
         boolean global=(ROOT+"/boost").equals(path),found=false;
         for(HardwareSnapshot.Device device:snapshot.cpu){
             if(!modern(device.path)||(!global&&!path.equals(device.path+"/boost")))continue;
-            Set<Long> ordinary=boostSteps(device.value("scaling_available_frequencies"));
+            Set<Long> ordinary=ordinarySteps(device);
             try{
                 long min=Long.parseLong(device.value("scaling_min_freq")),max=Long.parseLong(device.value("scaling_max_freq"));
-                if(min>max||!ordinary.contains(min)||!ordinary.contains(max)
-                        ||boostOnlyStep(device,min)||boostOnlyStep(device,max))return false;
+                if(min<=0||min>max||!ordinary.contains(max)||boostSteps(device.value(TABLE)).contains(min))return false;
             }catch(NumberFormatException e){return false;}
             found=true;
         }

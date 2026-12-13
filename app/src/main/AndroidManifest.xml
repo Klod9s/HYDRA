@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="com.onyx.perfmonitor.permission.READ_SESSIONS" />
+    <!-- Required as the sender of ONYX\'s permission-protected lifecycle broadcasts. -->
+    <uses-permission android:name="com.hydra.kernelmanager.permission.READ_FOREGROUND" />
     <permission android:name="com.hydra.kernelmanager.permission.READ_FOREGROUND"
         android:protectionLevel="${foregroundProtection}" android:knownCerts="@string/companion_cert_sha256" />
     <queries>

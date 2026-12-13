@@ -118,6 +118,7 @@ public final class RootController extends ViewModel {
         if (dispatching) stepState=value; else state.setValue(value);
     }
     private void publish(State value) {
+        if(!value.connected)extraHistory.clear();
         diagnosticLog.add(value.detail);
         if (batchRunning) mainHandler.post(()->advanceBatch(value));
         else state.postValue(value);

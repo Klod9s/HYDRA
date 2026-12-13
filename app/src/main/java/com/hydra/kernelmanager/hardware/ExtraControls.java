@@ -82,10 +82,16 @@ public final class ExtraControls {
         number("kcal_sat",display,"KCAL saturation","/sys/devices/platform/kcal_ctrl.0/kcal_sat",128,383,color);
         number("kcal_cont",display,"KCAL contrast","/sys/devices/platform/kcal_ctrl.0/kcal_cont",128,383,color);
         read("klapse",display,"K-Lapse version","/sys/module/klapse/version");
-        read("klapse_mode",display,"K-Lapse mode","/sys/module/klapse/parameters/klapse_enable");
-        read("speaker_gain",sound,"Speaker gain","/sys/kernel/sound_control/speaker_gain");
+        add("klapse_mode",display,"K-Lapse mode","/sys/module/klapse/parameters/enabled_mode",Kind.CHOICE,0,0,color,"0","1","2");
+        number("klapse_start",display,"K-Lapse start minute","/sys/module/klapse/parameters/start_minute",0,1439,color);
+        number("klapse_stop",display,"K-Lapse stop minute","/sys/module/klapse/parameters/stop_minute",0,1439,color);
+        for(String channel:new String[]{"r","g","b"})
+            number("klapse_target_"+channel,display,"K-Lapse target "+channel.toUpperCase(Locale.ROOT),
+                    "/sys/module/klapse/parameters/target_"+channel,0,256,color);
+        String audio="Lower playback volume before changing gain. Positive gain can distort audio, damage speakers or harm hearing. Only the known scalar Flar interface is editable.";
+        number("speaker_gain",sound,"Speaker gain","/sys/kernel/sound_control/speaker_gain",-10,20,audio);
         read("headphone_gain",sound,"Headphone gain","/sys/kernel/sound_control/headphone_gain");
-        read("mic_gain",sound,"Microphone gain","/sys/kernel/sound_control/mic_gain");
+        number("mic_gain",sound,"Microphone gain","/sys/kernel/sound_control/mic_gain",-10,20,audio);
         read("faux_gain",sound,"Faux headphone gain","/sys/kernel/sound_control_3/gpl_headphone_gain");
         read("boeffla_gain",sound,"Boeffla headphone gain","/sys/class/misc/boeffla_sound/headphone_volume");
         bool("dt2w",g,"Double tap to wake","/sys/android_touch/doubletap2wake","Can affect wake behavior and power consumption.");
@@ -142,7 +148,7 @@ public final class ExtraControls {
         }
         if(spec.kind==Kind.DOZE||spec.kind==Kind.SELINUX)return "0".equals(value)||"1".equals(value);
         if(spec.kind==Kind.INTEGER){
-            try{return value.matches("[0-9]{1,9}")&&Integer.parseInt(value)>=spec.min&&Integer.parseInt(value)<=spec.max;}
+            try{return value.matches("-?[0-9]{1,9}")&&Integer.parseInt(value)>=spec.min&&Integer.parseInt(value)<=spec.max;}
             catch(NumberFormatException e){return false;}
         }
         return choices(spec,device).contains(value);
@@ -186,10 +192,18 @@ public final class ExtraControls {
         if(spec.kind==Kind.TCP)guard+="(found=no; for v in $(/system/bin/cat /proc/sys/net/ipv4/tcp_available_congestion_control); do "+
                 "[ \"$v\" = "+quote(requested)+" ] && found=yes; done; test \"$found\" = yes) && ";
         if(spec.kind==Kind.SELINUX)return guard+"/system/bin/setenforce "+requested;
+        if("charge_end".equals(spec.id)){
+            String start="/sys/class/power_supply/battery/charge_control_start_threshold";
+            guard+="(if [ -e '"+start+"' ]; then n=$(/system/bin/cat '"+start+"') && case \"$n\" in ''|*[!0-9]*) false;; *) [ \"$n\" -lt "+requested+" ];; esac; else :; fi) && ";
+        }
         return guard+"printf '%s\\n' "+quote(requested)+" > "+path;
     }
     public static String display(Spec spec,String value){
         if(spec.kind==Kind.SELINUX)return "1".equals(value)?"Enforcing":"0".equals(value)?"Permissive":value;
+        if("klapse_mode".equals(spec.id))return "0".equals(value)?"Off":"1".equals(value)?"Time-based":"2".equals(value)?"Brightness-based":value;
+        if("fastopen".equals(spec.id))return "0".equals(value)?"Off":"1".equals(value)?"Client":"2".equals(value)?"Server":"3".equals(value)?"Client + server":value;
+        if("timestamps".equals(spec.id))return "0".equals(value)?"Off":"1".equals(value)?"Random offset":"2".equals(value)?"No random offset":value;
+        if("ecn".equals(spec.id))return "0".equals(value)?"Off":"1".equals(value)?"Incoming + outgoing":"2".equals(value)?"Incoming only":value;
         if(isBinary(spec)&&validBinary(value))return on(value)?"On":"Off";
         return value;
     }

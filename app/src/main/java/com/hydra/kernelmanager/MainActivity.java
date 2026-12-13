@@ -2700,14 +2700,17 @@ public final class MainActivity extends AppCompatActivity {
                         });
                     else{
                         List<String> options=com.hydra.kernelmanager.hardware.ExtraControls.choices(spec,node);
-                        String[] names=options.toArray(new String[0]);
+                        String[] names=new String[options.size()];
+                        for(int index=0;index<names.length;index++)names[index]=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,options.get(index));
                         new MaterialAlertDialogBuilder(this).setTitle(spec.label)
                                 .setSingleChoiceItems(names,options.indexOf(value),(dialog,which)->{
-                                    dialog.dismiss();if(!value.equals(names[which]))confirmExtra(data,spec,value,names[which]);
+                                    dialog.dismiss();String requested=options.get(which);
+                                    if(!value.equals(requested))confirmExtra(data,spec,value,requested);
                                 }).setNegativeButton("Cancel",null).show();
                     }
                 });
-                splitControl(control,spec.label,value,spec.kind!=com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER);
+                splitControl(control,spec.label,com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value),
+                        spec.kind!=com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER);
                 control.setEnabled(ready);
             }
             CpuRestoreHistory.Entry previous=rootController.extraOriginal(spec.id);

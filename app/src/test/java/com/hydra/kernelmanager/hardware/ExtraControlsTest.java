@@ -52,4 +52,19 @@ public class ExtraControlsTest {
         assertNull(ExtraControls.guardedWrite(spec,node,"100","101"));
         assertNull(ExtraControls.guardedWrite(spec,node,"100","0"));
     }
+
+    @Test public void signedSoundValuesAreRestrictedToKnownScalarRange(){
+        ExtraControls.Spec spec=ExtraControls.find("speaker_gain");
+        HardwareSnapshot.Device node=ExtraControls.observed(state("speaker_gain","0",null),spec);
+        assertNotNull(ExtraControls.guardedWrite(spec,node,"0","-5"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"0","21"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"0","0;reboot"));
+    }
+    @Test public void klapseChoiceUsesKnownDriverMode(){
+        ExtraControls.Spec spec=ExtraControls.find("klapse_mode");
+        HardwareSnapshot.Device node=ExtraControls.observed(state("klapse_mode","0",null),spec);
+        assertNotNull(ExtraControls.guardedWrite(spec,node,"0","2"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"0","3"));
+        assertEquals("Brightness-based",ExtraControls.display(spec,"2"));
+    }
 }

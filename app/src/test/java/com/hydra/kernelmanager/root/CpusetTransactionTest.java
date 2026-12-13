@@ -41,13 +41,78 @@ public class CpusetTransactionTest {
             if(acceptedUnchanged)return true;
             if(changedTopologyAfterWrite)nodes.put(CPU+"/online","0-6");
             nodes.put(path,mask);
-            if (!ineffective) nodes.put(path.substring(0,path.lastIndexOf('/'))+"/effective_cpus",mask);
+            if (!ineffective) {
+                String group=path.substring(0,path.lastIndexOf('/'));
+                nodes.put(group+"/"+CpusetTransaction.effectiveNode(group),mask);
+            }
             if (lost) throw new IOException("Lost response");
             return true;
         }
         SystemTuningTransaction.Result run(String expected,String requested) {
             return CpusetTransaction.run(this,GROUP,expected,requested,ALL);
         }
+    }
+    private static final String V2="/sys/fs/cgroup", V2_GROUP=V2+"/top-app";
+    private static String v2Rows(String mask,String effective){
+        return "SCHED\t"+CPU+"\tpossible\t0-7\n"+
+                "SCHED\t"+CPU+"\tonline\t0-7\n"+
+                "SCHED\t"+V2+"\tcpuset.cpus.effective\t0-7\n"+
+                "SCHED\t"+V2_GROUP+"\tcpuset.cpus\t"+mask+"\n"+
+                "SCHED\t"+V2_GROUP+"\tcpuset.cpus.effective\t"+effective+"\n"+
+                "SCHED\t"+V2_GROUP+"\tcpuset.cpus_writable\tyes\n"+
+                "SCHED\t"+V2_GROUP+"\tleaf\tyes\n"+
+                "SCHED\t"+V2_GROUP+"\tcpuset2_verified\tyes\n";
+    }
+    private static Fake v2Fake(){
+        Fake f=new Fake();
+        f.nodes.put(V2+"/cpuset.cpus.effective","0-7");
+        f.nodes.put(V2_GROUP+"/cpuset.cpus","0-7");
+        f.nodes.put(V2_GROUP+"/cpuset.cpus.effective","0-7");
+        return f;
+    }
+    @Test public void unifiedCpusetUsesNativeNodesAndManualProfiles(){
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(v2Rows("0-7","0-7"));
+        assertEquals(ALL,CpusetTransaction.allowed(snapshot,CpusetTransaction.find(snapshot,V2_GROUP)));
+        String key=V2_GROUP+"/cpuset.cpus";
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(key,"0-6"));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(key));
+        assertEquals("0-7",RootController.batchValue(snapshot,key));
+        assertEquals("0-7",ProfilePlanner.capture(snapshot).get(key));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(V2_GROUP+"/cpus","0-6"));
+        assertFalse(CpusetTransaction.supported(V2));
+        assertFalse(CpusetTransaction.supported(V2_GROUP+"/uid_1000"));
+        Fake f=v2Fake();
+        assertEquals(APPLIED,CpusetTransaction.run(f,V2_GROUP,"0-7","0-6",ALL).status);
+        assertEquals("0-6",f.nodes.get(V2_GROUP+"/cpuset.cpus.effective"));
+        assertEquals(APPLIED,CpusetTransaction.run(f,V2_GROUP,"0-6","0-7",ALL).status);
+        assertEquals(REJECTED,CpusetTransaction.run(f,V2_GROUP,"0-7","0-6",ALL,true,()->true).status);
+        assertEquals("0-7",f.nodes.get(GROUP+"/cpus"));
+        assertEquals(2,f.writes);
+    }
+    @Test public void unifiedCpusetRejectsInheritedUnverifiedAndMismatchedMasks(){
+        for(String raw:new String[]{v2Rows("<empty>","0-7"),v2Rows("0-7","0-6"),
+                v2Rows("0-7","0-7").replace("cpuset2_verified\tyes","cpuset2_verified\tno")}){
+            HardwareSnapshot snapshot=HardwareSnapshot.parse(raw);
+            assertTrue(CpusetTransaction.allowed(snapshot,CpusetTransaction.find(snapshot,V2_GROUP)).isEmpty());
+        }
+        Fake f=v2Fake();f.nodes.put(V2_GROUP+"/cpuset.cpus","");
+        assertEquals(REJECTED,CpusetTransaction.run(f,V2_GROUP,"0-7","0-6",ALL).status);
+        assertEquals(0,f.writes);
+        Fake g=v2Fake();g.ineffective=true;
+        assertEquals(UNCERTAIN,CpusetTransaction.run(g,V2_GROUP,"0-7","0-6",ALL).status);
+        assertEquals(1,g.writes);
+    }
+    @Test public void unifiedRefreshPreservesV1AndOtherGroups(){
+        String command=com.hydra.kernelmanager.hardware.DiscoveryCommands.refreshBatches("CPUSET",V2_GROUP)[0];
+        assertTrue(command.contains("cpuset2_verified"));
+        assertTrue(command.contains("cpuset.cpus.partition"));
+        assertTrue(command.contains("/proc/self/mountinfo"));
+        assertFalse(command.contains("/dev/cpuset"));
+        HardwareSnapshot before=HardwareSnapshot.parse(v2Rows("0-7","0-7")+
+                "SCHED\t"+GROUP+"\tcpus\t0-7\n");
+        HardwareSnapshot after=before.refreshed(HardwareSnapshot.parse(v2Rows("0-6","0-6")),"CPUSET",V2_GROUP);
+        assertEquals("0-7",CpusetTransaction.find(after,GROUP).value("cpus"));
+        assertEquals("0-6",RootController.batchValue(after,V2_GROUP+"/cpuset.cpus"));
     }
     @Test public void canonicalMasksAndSafetyBounds() {
         assertEquals("0-2,5-6",CpusetTransaction.canonical(Arrays.asList(6,0,1,2,5,1)));

@@ -1,38 +1,27 @@
-# HYDRA — First public release (draft)
+# HYDRA v1.0.0 — Initial public release
 
-Current build: **0.7.0-dev**. Final release version and signed APK are pending.
+HYDRA is a free, open-source kernel manager for rooted Android devices, focused on clear controls, verified tuning and efficient background operation.
 
-HYDRA is a free, open-source kernel manager for rooted Android devices, designed around clear controls, verified kernel writes and low background overhead. ONYX is optional.
+## Features
 
-## Highlights
+- Modern monochrome interface with dedicated CPU, GPU, System, Profiles and Advisor tools.
+- CPU frequency limits, governors, supported WALT/schedutil tunables, cpusets, utilization clamps, core online/offline controls and CPU boost.
+- GPU frequency and governor controls on supported interfaces; experimental non-KGSL support where eligible.
+- Memory, protected ZRAM configuration, storage schedulers, read-ahead, scheduler tunables and supported network/power extras.
+- Staged Apply and Restore with verified read-back, capability checks and explicit uncertain-result reporting.
+- Save, compare, import and export profiles; assign them to apps with configurable priorities and restoration delays.
+- Quick Settings toggle for automatic profiles and separately authorized apply-on-boot for eligible settings.
+- Local backup and restore, performance session analysis and comparison.
+- Optional ONYX companion integration: protected read-only session access and shared foreground detection with automatic independent fallback.
+- Event-driven foreground monitoring, cached hardware discovery, batched root reads and targeted refreshes.
+- Expanded hardware diagnostics: device/SoC and ROM details, known control access summaries, bounded read-only kernel path inventory, recent lifecycle events, boot and companion status, and basic export without a working root connection.
 
-- Modern monochrome interface, focused CPU/GPU/System pages and on-demand hardware discovery.
-- CPU frequency and governor controls, WALT/schedutil tunables, cpuset and uclamp settings, supported core online/offline controls and boost.
-- GPU frequency and governor tuning on supported interfaces, with experimental non-KGSL support where eligible.
-- Memory, protected ZRAM configuration, storage schedulers, read-ahead, scheduler tunables and experimental queue controls.
-- Capability-gated extras for networking, memory and power; SELinux is runtime-only. Keep Enforcing enabled for routine use.
-- Staged batch Apply and Restore, verified read-back, targeted refresh and explicit uncertain-result handling.
-- Save, compare, import and export profiles; assign profiles to apps and configure automatic switching with priorities and restoration delays.
-- Quick Settings control for automatic profiles and separately authorized apply-on-boot for eligible settings.
-- Private backup and restore, hardware diagnostics and performance Advisor with session analysis and comparison.
-- Expanded on-demand support reports: SoC/ROM identity, known control access summaries, bounded read-only kernel path inventory, recent profile lifecycle events, boot/companion status and export without a working root connection. Device validation of the expanded report is pending.
-- Optional ONYX integration: trusted read-only session history and shared foreground detection with independent fallback.
-- Reduced redundant work through cached discovery, batched reads, scoped refreshes and an event-driven automatic profile helper.
+## Requirements and safety
 
-## Requirements and limitations
+Android 8.0+ and working root access. ONYX is optional. Different signing certificates require Android 12+ and mutual explicit trust. Kernel interfaces vary by device, ROM and chipset; unsupported controls may be unavailable. Power-efficient workqueues may be restricted by the kernel.
 
-Android 8.0+ with working root access. Controls vary across devices, kernels and ROMs; unsupported nodes are not forced. Experimental controls and OEM-restricted values may be ineffective. Power-efficient workqueues were reported as not applied/uncertain on the development device.
+Kernel tuning is device-wide. Review changes, verify read-back and test profiles before enabling apply-on-boot. Keep SELinux Enforcing for routine use. Restore is limited to eligible tracked originals; abrupt termination can leave settings changed.
 
-Kernel changes are device-wide. Abrupt termination or failed writes can leave settings active. Back up configurations, verify changes manually and leave apply-on-boot disabled until tested. Restore is limited to eligible tracked original values.
+Rooted full diagnostics and shared foreground detection with ONYX Root, Shizuku and WADB passed development-device tests. Basic diagnostics without root remain to be verified on-device. No controlled battery-saving percentage is claimed.
 
-## Companion integration and verification
-
-- Root + Root: device-tested automatic connection, rapid switching, profile restoration, disable/re-enable, force-stop fallback and reconnection. Screen locking and recording verified by the tester.
-- Transient fullscreen task races no longer require immediate detector reactivation; the ownership grace is bounded to 150 ms and never confirms an invalid package.
-- ONYX Shizuku and WADB shared detection, listener release, fallback and reconnection have passed development-device testing. Neither app is required for the other's standalone functionality.
-- Shared sessions and foreground observations require compatible trusted signing certificates and platform permissions.
-- No controlled battery or CPU overhead reduction figure is claimed; combined benchmarks are deferred.
-
-## Before publishing
-
-Confirm final version, run the complete release build and signing checks, verify APK install/update and companion permissions, complete pending regression tests, review license notices and release assets. This file is a draft, not a published GitHub release.
+[ONYX](https://github.com/Klod9s/ONYX) · [README](README.md) · [Companion signing](COMPANION_SIGNING.md)

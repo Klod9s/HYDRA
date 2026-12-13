@@ -68,8 +68,9 @@ public final class DiscoveryCommands {
             "gpu_count=0; for p in /sys/class/devfreq/*; do [ -d \"$p\" ] || continue; " +
             "gpu_count=$((gpu_count+1)); if [ \"$gpu_count\" -gt 128 ]; then " +
             "emit GPU /sys/class/devfreq scan_status truncated; break; fi; " +
-            "gpu_identity \"$p\"; n=\"$gi_real $p $gi_driver\"; case \"$n\" in " +
-            "*gpu*|*GPU*|*mali*|*Mali*|*kgsl*|*adreno*|*3d0*|*g3d*|*xclipse*|*Xclipse*|*pvr*|*PVR*|*powervr*|*panfrost*|*panthor*|*sgpu*|*kbase*) " +
+            "gpu_identity \"$p\"; gpu_name=; if [ -r \"$p/name\" ]; then IFS= read -r gpu_name < \"$p/name\" 2>/dev/null; fi; " +
+            "n=\"$gi_real $p $gi_driver $gpu_name\"; case \"$n\" in " +
+            "*[gG][pP][uU]*|*[mM][aA][lL][iI]*|*[kK][gG][sS][lL]*|*[aA][dD][rR][eE][nN][oO]*|*3[dD]0*|*[gG]3[dD]*|*[xX][cC][lL][iI][pP][sS][eE]*|*[pP][vV][rR]*|*[pP][oO][wW][eE][rR][vV][rR]*|*panfrost*|*panthor*|*sgpu*|*kbase*|*pvrsrvkm*) " +
             "if [ -n \"$kgsl_real\" ] && [ \"$gi_real\" = \"$kgsl_real\" ]; then continue; fi; " +
             "emit GPU \"$p\" interface devfreq; gpu_meta \"$p\"; fields GPU \"$p\" name governor available_governors " +
             "available_frequencies min_freq max_freq cur_freq; gpu_access \"$p\";; esac; done; :";
@@ -135,6 +136,10 @@ public final class DiscoveryCommands {
             "cpu.uclamp.min cpu.uclamp.max uclamp.min uclamp.max cpu.shares cpu.weight cpu.max " +
             "schedtune.boost schedtune.prefer_idle";
 
+    private static final String V2_GROUP_FIELDS =
+            "cgroup.controllers cgroup.subtree_control cgroup.type cpuset.cpus.partition " +
+            "cpuset.cpus.exclusive cpuset.cpus.exclusive.effective cpu.uclamp.min cpu.uclamp.max";
+
     private static String groupBatch(String root) {
         return SCHED_HELPERS + "root='" + root + "'; if [ -d \"$root\" ]; then " +
                 "count=0; examined=0; seen='|'; for dir in \"$root\" \"$root/top-app\" \"$root/foreground\" " +
@@ -146,7 +151,9 @@ public final class DiscoveryCommands {
                 "[ -f \"$dir/cpuset.cpus.effective\" ] || [ -f \"$dir/cpu.uclamp.min\" ] || " +
                 "[ -f \"$dir/uclamp.min\" ] || [ -f \"$dir/cpu.shares\" ] || " +
                 "[ -f \"$dir/cpu.weight\" ] || [ -f \"$dir/schedtune.boost\" ]; then " +
-                "sched_fields \"$dir\" " + GROUP_FIELDS + "; count=$((count+1)); " +
+                "sched_fields \"$dir\" " + GROUP_FIELDS + "; " +
+                (root.equals("/sys/fs/cgroup")?"sched_fields \"$dir\" "+V2_GROUP_FIELDS+"; ":"")+
+                "count=$((count+1)); " +
                 "[ \"$count\" -lt 12 ] || break; fi; done; fi; :";
     }
 

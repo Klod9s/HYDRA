@@ -2431,6 +2431,18 @@ public final class MainActivity extends AppCompatActivity {
                 metric(body,"Possible CPUs",SchedulingPresentation.cpuSummary(d.value("possible")));
             } else {
                 if (d.fields.containsKey("cpus")) metric(body,"Allowed CPUs",SchedulingPresentation.cpuSummary(d.value("cpus")));
+                if (d.path.startsWith("/sys/fs/cgroup/")||d.path.equals("/sys/fs/cgroup")) {
+                    if(d.fields.containsKey("cpuset.cpus")) {
+                        String configured=d.value("cpuset.cpus");
+                        metric(body,"Configured CPUs","<empty>".equals(configured)?"Inherited":SchedulingPresentation.cpuSummary(configured));
+                    }
+                    if(d.fields.containsKey("cpuset.cpus.effective"))
+                        metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value("cpuset.cpus.effective")));
+                    if(d.fields.containsKey("cpu.uclamp.min"))
+                        metric(body,"Uclamp min",UclampTransaction.display(UclampTransaction.Setting.MIN,d.value("cpu.uclamp.min")));
+                    if(d.fields.containsKey("cpu.uclamp.max"))
+                        metric(body,"Uclamp max",UclampTransaction.display(UclampTransaction.Setting.MAX,d.value("cpu.uclamp.max")));
+                }
                 metric(body,"Access","Read-only");
             }
             addSchedulingRestoreControls(body,data,d);

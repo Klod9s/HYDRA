@@ -100,11 +100,11 @@ public final class GpuAdapterCatalog {
         if(!kgsl){
             if(!classPath||!"devfreq".equals(d.value("interface"))) {
                 adapter=Adapter.UNKNOWN;reason="Not a recognized devfreq endpoint";
-            }else if(HardwarePresentation.isGpuBandwidthMonitor(d)||nonGpu(leaf(d.path))||nonGpu(leaf(canonical))||nonGpu(d.value("name"))){
+            }else if(HardwarePresentation.isGpuBandwidthMonitor(d)||nonGpu(leaf(d.path))||nonGpu(leaf(canonical))||nonGpu(parentDevice(canonical))||nonGpu(d.value("name"))){
                 adapter=Adapter.UNKNOWN;reason="Non-GPU frequency domain";
             }else if(!gpuName(leaf(d.path))&&!gpuName(leaf(canonical))&&!gpuName(d.value("name"))&&!gpuDriver(driver)){
                 adapter=Adapter.UNKNOWN;reason="No GPU identity evidence";
-            }else if(canonical.isEmpty()||!gpuName(leaf(canonical))||!gpuDriver(driver)){
+            }else if(canonical.isEmpty()||!gpuEndpoint(canonical)||!gpuDriver(driver)){
                 reason="GPU driver or canonical endpoint identity is unconfirmed";
             }else if(driver.equals("kgsl")||driver.equals("kgsl-3d")||driver.equals("kgsl-3d0")||driver.equals("adreno")){
                 // Never classify KGSL as generic, even when class/devfreq exposes an alias.
@@ -143,6 +143,16 @@ public final class GpuAdapterCatalog {
     private static boolean gpuName(String s){
         return s!=null&&!nonGpu(s)&&s.toLowerCase(Locale.ROOT)
                 .matches("(?:[a-z0-9]+[.,:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0|sgpu|amdgpu|panfrost|panthor)[0-9]*");
+    }
+    private static String parentDevice(String canonical){
+        int i=canonical.lastIndexOf("/devfreq/");
+        return i<0?"":leaf(canonical.substring(0,i));
+    }
+    /** Some drivers register a numbered devfreq class endpoint under the actual GPU device. */
+    private static boolean gpuEndpoint(String canonical){
+        String name=leaf(canonical),parent=parentDevice(canonical);
+        return !nonGpu(parent)&&(gpuName(name)
+                ||(name.matches("devfreq[0-9]{1,6}")&&gpuName(parent)));
     }
     private static boolean kgslEndpoint(String canonical){
         if(canonical.isEmpty())return false;

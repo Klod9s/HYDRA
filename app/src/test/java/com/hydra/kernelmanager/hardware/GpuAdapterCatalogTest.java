@@ -39,6 +39,18 @@ public class GpuAdapterCatalogTest {
         assertEquals(State.INCOMPLETE,catalog(valid(MALI,MALI_REAL,"Unavailable")).state);
         assertEquals(State.INCOMPLETE,catalog(valid(MALI,MALI_REAL,"unknown")).state);
     }
+    @Test public void numberedDevfreqGpuEndpointsNeedNamedParentAndKnownDriver(){
+        String path="/sys/class/devfreq/devfreq0";
+        String real="/sys/devices/platform/13000000.mali/devfreq/devfreq0";
+        GpuAdapterCatalog c=catalog(valid(path,real,"panfrost"));
+        assertEquals(State.CANDIDATE,c.state);
+        assertEquals(Adapter.STANDARD_DEVFREQ,c.preferred.adapter);
+        assertNull(catalog(valid(path,real,"unknown")).preferred);
+        assertNull(catalog(valid(path,"/sys/devices/platform/unknown/devfreq/devfreq0","panfrost")).preferred);
+        assertNull(catalog(valid(path,"/sys/devices/platform/gpu-bus/devfreq/devfreq0","mali")).preferred);
+        assertNull(catalog(valid(MALI,"/sys/devices/platform/gpu-bus/devfreq/mali","mali")).preferred);
+        assertNull(catalog(valid(path,real,"panfrost")+row(path,"governor","gpubw_mon")).preferred);
+    }
     @Test public void unrelatedDomainsDoNotBecomeGpuTargets(){
         String bus=valid("/sys/class/devfreq/gpu-bus","/sys/devices/platform/gpu-bus/devfreq/gpu-bus","mali");
         String memory=valid("/sys/class/devfreq/ddr","/sys/devices/platform/ddr/devfreq/ddr","ddr");
@@ -114,6 +126,9 @@ public class GpuAdapterCatalogTest {
         String full=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.GPU)[0];
         assertTrue(full.contains("canonical_path"));
         assertTrue(full.contains("device/driver"));
+        assertTrue(full.contains("gpu_name"));
+        assertTrue(full.contains("[gG][pP][uU]"));
+        assertTrue(full.contains("pvrsrvkm"));
         assertTrue(full.contains("scan_status truncated"));
         assertTrue(full.contains("ga_node}_writable"));
         String refresh=DiscoveryCommands.refreshBatches("GPU",null)[0];

@@ -983,6 +983,25 @@ public final class RootController extends ViewModel {
     public void test() { submit("Testing…", session::test); }
     public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
 
+    private volatile String supportInventory="Not collected. Use Collect full diagnostics.";
+    public String supportInventory(){return supportInventory;}
+    /** Explicit user action only; no new worker, periodic scan or tuning write. */
+    public void collectSupportDiagnostics(){
+        State current=state.getValue();
+        if(current==null||current.busy||!current.connected||automaticMode||batchRunning
+                ||worker.isShutdown()||!stagedItems().isEmpty())return;
+        failedPages.clear();
+        supportInventory="Collection started; no inventory available yet.";
+        submit("Collecting diagnostics…",()->{
+            RootSession.Result inventory=session.supportInventory();
+            supportInventory=inventory.detail;
+            if(inventory.status!=RootSession.Status.CONNECTED)
+                return new RootSession.Result(inventory.status,"Support inventory interrupted; export available evidence.");
+            RootSession.Result scan=session.scan();
+            return new RootSession.Result(scan.status,"Support diagnostics: "+scan.detail,scan.snapshot);
+        },false);
+    }
+
     private volatile com.hydra.kernelmanager.hardware.ThermalProfiles thermalProfiles;
     public com.hydra.kernelmanager.hardware.ThermalProfiles thermalProfiles(){return thermalProfiles;}
     public boolean inspectThermalProfiles(HardwareSnapshot snapshot){

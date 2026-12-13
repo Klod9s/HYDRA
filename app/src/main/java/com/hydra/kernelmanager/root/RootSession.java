@@ -363,7 +363,8 @@ public final class RootSession implements AutoCloseable {
     /** Explicit standard CPUFreq boost toggle, never used by profiles or boot. */
     public synchronized Result changeCpuBoost(HardwareSnapshot reviewed,String path,String expected,String target){
         final String prefix="CPU boost / "+path+": ";
-        if(reviewed==null||!com.hydra.kernelmanager.hardware.CpuBoost.switchPath(path)
+        if(reviewed==null||path==null||path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
+                ||!com.hydra.kernelmanager.hardware.CpuBoost.switchPath(path)
                 ||!("0".equals(expected)||"1".equals(expected))
                 ||!("0".equals(target)||"1".equals(target))||expected.equals(target)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(reviewed,path)))
@@ -411,6 +412,43 @@ public final class RootSession implements AutoCloseable {
             Result failed=fail(failure);
             return new Result(failed.status,prefix+(attempted?"UNCERTAIN — ":"REJECTED — ")+failed.detail);
         }
+    }
+
+    /** Explicit, bounded read of manufacturer/firmware profile metadata. */
+    public synchronized Result scanThermalProfiles(){
+        if(process==null||!process.isAlive()){close();return new Result(Status.DISCONNECTED,"Thermal profiles: root disconnected.");}
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
+        try{
+            Reply reply=execute(com.hydra.kernelmanager.hardware.ThermalProfiles.DISCOVERY,5000);
+            if(reply.code!=0)return new Result(Status.CONNECTED,"Thermal profiles: discovery failed.");
+            HardwareSnapshot raw=HardwareSnapshot.parse(reply.output);
+            return new Result(Status.CONNECTED,com.hydra.kernelmanager.hardware.ThermalProfiles.from(raw).report(),raw);
+        }catch(Failure e){return fail(e);}
+    }
+
+    public synchronized Result changeThermalProfile(com.hydra.kernelmanager.hardware.ThermalProfiles reviewed,String target){
+        final String prefix="Thermal profiles: ";
+        if(reviewed==null||!reviewed.canSelect(target))return new Result(Status.CONNECTED,prefix+"REJECTED — invalid selection.");
+        Result before=scanThermalProfiles();
+        if(before.status!=Status.CONNECTED||before.snapshot==null)return before;
+        com.hydra.kernelmanager.hardware.ThermalProfiles live=com.hydra.kernelmanager.hardware.ThermalProfiles.from(before.snapshot);
+        if(!reviewed.current.equals(live.current)||!reviewed.choices.equals(live.choices)||!live.canSelect(target))
+            return new Result(Status.CONNECTED,prefix+"REJECTED — profile changed; review again.\n"+live.report(),before.snapshot);
+        String path=com.hydra.kernelmanager.hardware.ThermalProfiles.NODE;
+        // Both values are constrained to known names by canSelect. Check live state and advertised
+        // choices again at the write boundary; let the firmware enforce its own limits.
+        String command="test -f '"+path+"' && test -w '"+path+"' && test \"$(cat '"+path+"')\" = '"+live.current+"' && "+
+                "found=no; for v in $(cat '"+path+"_choices'); do [ \"$v\" = '"+target+"' ] && found=yes; done; "+
+                "test \"$found\" = yes && printf '%s\\n' '"+target+"' > '"+path+"'";
+        // Group the choice loop so no write can occur after a failed initial guard.
+        command=command.replace("&& found=no;", "&& (found=no;")+")";
+        try{
+            Reply write=execute(command,5000);
+            Result after=scanThermalProfiles();
+            boolean applied=write.code==0&&after.snapshot!=null&&target.equals(com.hydra.kernelmanager.hardware.ThermalProfiles.from(after.snapshot).current);
+            return new Result(after.status,prefix+(applied?"APPLIED — verified named profile.":"UNCERTAIN — refresh; no retry.")+"\n"+after.detail,after.snapshot);
+        }catch(Failure e){Result failed=fail(e);return new Result(failed.status,prefix+"UNCERTAIN — "+failed.detail);}
     }
 
     /** First visit discovery. Successful empty results still count as loaded. */

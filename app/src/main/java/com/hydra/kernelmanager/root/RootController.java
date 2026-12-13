@@ -967,6 +967,31 @@ public final class RootController extends ViewModel {
     public void test() { submit("Testing…", session::test); }
     public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
 
+    private volatile com.hydra.kernelmanager.hardware.ThermalProfiles thermalProfiles;
+    public com.hydra.kernelmanager.hardware.ThermalProfiles thermalProfiles(){return thermalProfiles;}
+    public boolean inspectThermalProfiles(HardwareSnapshot snapshot){
+        if(!coreControlReady(snapshot))return false;
+        submit("Reading thermal profiles…",()->{
+            RootSession.Result result=session.scanThermalProfiles();
+            thermalProfiles=result.snapshot==null?null:com.hydra.kernelmanager.hardware.ThermalProfiles.from(result.snapshot);
+            return new RootSession.Result(result.status,"Thermal profiles: "+result.detail,null);
+        });
+        return true;
+    }
+    public boolean selectThermalProfile(HardwareSnapshot snapshot,com.hydra.kernelmanager.hardware.ThermalProfiles reviewed,String target){
+        if(!coreControlReady(snapshot)||reviewed==null||reviewed!=thermalProfiles||!reviewed.canSelect(target))return false;
+        submit("Changing thermal profile…",()->{
+            RootSession.Result result=session.changeThermalProfile(reviewed,target);
+            thermalProfiles=result.snapshot==null?null:com.hydra.kernelmanager.hardware.ThermalProfiles.from(result.snapshot);
+            // A manufacturer profile may alter multiple limits. Invalidate cached controls
+            // and restore ownership, even if the write outcome is uncertain.
+            restoreHistory.invalidateTopology();schedulingRestoreHistory.invalidateTopology();schedutilUndo=null;
+            return new RootSession.Result(result.status,result.detail.startsWith("Thermal profiles:")?result.detail:"Thermal profiles: "+result.detail,
+                    result.status==RootSession.Status.CONNECTED?HardwareSnapshot.empty():null);
+        },false);
+        return true;
+    }
+
     /** Explicit, read-only verification. Reuse the normal governor discovery
      * and reconciliation paths; never start background monitoring or reapply. */
     public boolean checkCpuOverrides(HardwareSnapshot snapshot){
@@ -1032,7 +1057,8 @@ public final class RootController extends ViewModel {
         return true;
     }
     public boolean changeCpuBoost(HardwareSnapshot snapshot,String path,String expected,String target){
-        if(!coreControlReady(snapshot)||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(snapshot,path)
+        if(!coreControlReady(snapshot)||path==null||path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
+                ||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(snapshot,path)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return false;
         submit("Changing CPU boost…",()->session.changeCpuBoost(snapshot,path,expected,target),false);
         return true;

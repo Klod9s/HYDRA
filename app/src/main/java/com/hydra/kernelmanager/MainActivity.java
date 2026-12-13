@@ -728,6 +728,8 @@ public final class MainActivity extends AppCompatActivity {
                 &&!isFinishing()&&!isDestroyed()){
             showDiagnosticLog();
         }
+        if(!state.busy&&previous!=null&&previous.busy&&state.detail.startsWith("Thermal profiles:")
+                &&!isFinishing()&&!isDestroyed())showThermalProfiles(state.detail);
         // Disconnect or uncertain outcomes invalidate every detached control.
         // Otherwise verify each page against its current dependencies when opened.
         if (!state.connected || state.snapshot==null) cachedTabs.clear();
@@ -1464,15 +1466,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showCpu(HardwareSnapshot data) {
-        if(editingProfile==null){
-            showCoreControl(data);
-            String path=com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost";
-            String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
-            if("0".equals(value)||"1".equals(value)){
-                LinearLayout boost=panel("CPU boost");
-                addCpuBoostControl(boost,data,path,"Global boost");
-            }
-        }
+        if(editingProfile==null)showCoreControl(data);
         List<HardwareSnapshot.Device> devices=data.cpu;
         if (devices.isEmpty()) {
             card("CPU", "Unavailable", "");
@@ -3211,6 +3205,29 @@ public final class MainActivity extends AppCompatActivity {
         export.setEnabled(full && !state.busy);
         if (!full) export.setTooltipText("Collect full diagnostics first");
         choice(body,"View log",false,this::showDiagnosticLog);
+        choice(body,"Thermal profiles",false,()->{
+            if(!rootController.inspectThermalProfiles(currentSnapshot()))
+                Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+        }).setEnabled(coreUiReady(currentSnapshot()));
+    }
+
+    private void showThermalProfiles(String report){
+        com.hydra.kernelmanager.hardware.ThermalProfiles profiles=rootController.thermalProfiles();
+        LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(12));
+        body.addView(label(report,13,R.color.hydra_on_surface,false));
+        final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
+        if(profiles!=null&&profiles.writable)for(String name:profiles.choices){
+            MaterialButton button=choice(body,name,name.equals(profiles.current),()->{
+                HardwareSnapshot live=currentSnapshot();
+                if(!coreUiReady(live)||!rootController.selectThermalProfile(live,profiles,name))
+                    Toast.makeText(this,"Profile changed or pending edits exist. Review again.",Toast.LENGTH_LONG).show();
+                holder[0].dismiss();
+            });
+            button.setEnabled(profiles.canSelect(name)&&coreUiReady(currentSnapshot()));
+        }
+        holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Thermal profiles").setView(body)
+                .setPositiveButton("Close",null).create();
+        holder[0].show();minimalDialogSurface(holder[0]);styleDialogActions(holder[0]);
     }
 
     private void showDiagnosticLog(){

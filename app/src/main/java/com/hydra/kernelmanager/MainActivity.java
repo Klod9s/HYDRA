@@ -3550,16 +3550,17 @@ public final class MainActivity extends AppCompatActivity {
     private void showImportReview(TuningProfile imported) {
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(8),dp(20),0);
-        body.addView(label(imported.values.size()+" settings • "+imported.device,14,R.color.hydra_muted,false));
+        body.addView(label(imported.values.size()+(imported.values.size()==1?" setting • ":" settings • ")+imported.device,14,R.color.hydra_muted,false));
         if (!imported.device.equals(profileDevice()))
             body.addView(label("Different device or kernel. You can save and compare, but cannot apply this profile.",13,R.color.hydra_muted,false));
-        com.google.android.material.textfield.TextInputLayout input=new com.google.android.material.textfield.TextInputLayout(this);
-        input.setHint("Profile name");
-        com.google.android.material.textfield.TextInputEditText name=new com.google.android.material.textfield.TextInputEditText(this);
-        name.setSingleLine(true);
-        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(48)});
-        name.setText(imported.name);
-        input.addView(name,new LinearLayout.LayoutParams(-1,-2)); body.addView(input);
+        android.widget.EditText name=profileNameField(imported.name);
+        name.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        name.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        name.setContentDescription("Profile name");
+        LinearLayout.LayoutParams nameParams=new LinearLayout.LayoutParams(-1,-2);
+        nameParams.topMargin=dp(12);
+        nameParams.bottomMargin=dp(8);
+        body.addView(name,nameParams);
         ScrollView sc=new ScrollView(this); LinearLayout list=vertical(); sc.addView(list);
         for (Map.Entry<String,String> entry:imported.values.entrySet()) {
             TextView row=label(batchTitle(entry.getKey())+"\n"+formatBatchValue(entry.getKey(),entry.getValue()),13,R.color.hydra_on_surface,false);
@@ -3580,7 +3581,7 @@ public final class MainActivity extends AppCompatActivity {
                     Toast.makeText(this,"Could not save profile",Toast.LENGTH_LONG).show(); return;
                 }
                 dialog.dismiss(); showProfiles();
-            } catch(IllegalArgumentException e) { input.setError(e.getMessage()); }
+            } catch(IllegalArgumentException e) { name.setError(e.getMessage()); }
             catch(RuntimeException e) { profileError(e); }
         });
     }

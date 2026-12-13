@@ -19,12 +19,12 @@ public final class HardwareSnapshot {
         public String value(String key) { return fields.getOrDefault(key, "Unavailable"); }
     }
 
-    public enum Page { CPU, GPU, CPUSET, UCLAMP, GOVERNOR, ADVANCED, MEMORY, ZRAM, STORAGE }
+    public enum Page { CPU, GPU, CPUSET, UCLAMP, GOVERNOR, ADVANCED, MEMORY, ZRAM, STORAGE, EXTRAS }
     public final Map<Page,Long> pageReadMillis;
     public boolean loaded(Page page) { return pageReadMillis.containsKey(page); }
     public boolean allPagesLoaded() { return pageReadMillis.size()==Page.values().length; }
 
-    public final List<Device> cpu, gpu, memory, storage, scheduling;
+    public final List<Device> cpu, gpu, memory, storage, scheduling, extras;
     public final long capturedAtMillis;
     public final long lastRefreshMillis;
     public final boolean partial;
@@ -40,6 +40,7 @@ public final class HardwareSnapshot {
         memory = devices(groups.get("MEM"));
         storage = devices(groups.get("IO"));
         scheduling = devices(groups.get("SCHED"));
+        extras = devices(groups.get("EXTRA"));
         capturedAtMillis = full?System.currentTimeMillis():0;
         lastRefreshMillis = capturedAtMillis;
         partial = !full;
@@ -47,7 +48,7 @@ public final class HardwareSnapshot {
         if (full) for (Page page:Page.values()) pages.put(page,capturedAtMillis);
         pageReadMillis=Collections.unmodifiableMap(pages);
         Map<String,Long> times = new LinkedHashMap<>();
-        if (full) for (String group : new String[]{"CPU","GPU","MEM","IO","SCHED"}) times.put(group,capturedAtMillis);
+        if (full) for (String group : new String[]{"CPU","GPU","MEM","IO","SCHED","EXTRA"}) times.put(group,capturedAtMillis);
         sectionRefreshMillis = Collections.unmodifiableMap(times);
     }
 
@@ -75,6 +76,7 @@ public final class HardwareSnapshot {
             sched = replace(sched,fresh.scheduling,path,false);
         }
         scheduling = sched;
+        extras = previous.extras;
         capturedAtMillis = previous.capturedAtMillis;
         lastRefreshMillis = fresh.lastRefreshMillis;
         partial = true;
@@ -152,6 +154,7 @@ public final class HardwareSnapshot {
         gpu=page==Page.GPU?fresh.gpu:previous.gpu;
         memory=page==Page.MEMORY || page==Page.ZRAM?replacePage(previous.memory,fresh.memory,page):previous.memory;
         storage=page==Page.STORAGE?fresh.storage:previous.storage;
+        extras=page==Page.EXTRAS?fresh.extras:previous.extras;
         scheduling=page==Page.CPUSET || page==Page.UCLAMP || page==Page.GOVERNOR || page==Page.ADVANCED
                 ?replacePage(previous.scheduling,fresh.scheduling,page):previous.scheduling;
         capturedAtMillis=previous.capturedAtMillis;
@@ -165,6 +168,7 @@ public final class HardwareSnapshot {
         if (page==Page.CPU || page==Page.GOVERNOR) times.put("CPU",lastRefreshMillis);
         if (page==Page.GPU) times.put("GPU",lastRefreshMillis);
         if (page==Page.STORAGE) times.put("IO",lastRefreshMillis);
+        if (page==Page.EXTRAS) times.put("EXTRA",lastRefreshMillis);
         sectionRefreshMillis=Collections.unmodifiableMap(times);
     }
 
@@ -200,6 +204,7 @@ public final class HardwareSnapshot {
     private HardwareSnapshot(HardwareSnapshot previous, HardwareSnapshot fresh) {
         cpu=fresh.cpu;
         scheduling=fresh.scheduling;
+        extras=previous.extras;
         gpu=previous.gpu;
         memory=previous.memory;
         storage=previous.storage;
@@ -235,6 +240,7 @@ public final class HardwareSnapshot {
         cpu=updateFields(previous.cpu,pending);gpu=updateFields(previous.gpu,pending);
         memory=updateFields(previous.memory,pending);storage=updateFields(previous.storage,pending);
         scheduling=updateFields(previous.scheduling,pending);
+        extras=previous.extras;
         if(!pending.isEmpty())throw new IllegalArgumentException("Unknown live field");
         capturedAtMillis=previous.capturedAtMillis;
         lastRefreshMillis=System.currentTimeMillis();
@@ -271,7 +277,7 @@ public final class HardwareSnapshot {
                 if (row.length != 4 || !row[1].startsWith("/") || row[2].isEmpty()
                         || row[3].trim().isEmpty()) continue;
                 if (!("CPU".equals(row[0]) || "GPU".equals(row[0]) ||
-                        "MEM".equals(row[0]) || "IO".equals(row[0]) || "SCHED".equals(row[0]))) continue;
+                        "MEM".equals(row[0]) || "IO".equals(row[0]) || "SCHED".equals(row[0]) || "EXTRA".equals(row[0]))) continue;
                 groups.computeIfAbsent(row[0], k -> new LinkedHashMap<>())
                         .computeIfAbsent(row[1], k -> new LinkedHashMap<>())
                         .putIfAbsent(row[2], row[3].trim());

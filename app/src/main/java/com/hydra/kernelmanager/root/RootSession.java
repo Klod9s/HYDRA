@@ -195,6 +195,11 @@ public final class RootSession implements AutoCloseable {
                     return new Result(Status.CONNECTED, "Scheduling scan failed; scan again before editing.");
                 outputs.add(scheduling.output);
             }
+            for(String command:com.hydra.kernelmanager.hardware.ExtraControls.discovery()){
+                Reply extras=execute(command,5000);
+                if(extras.code!=0)return new Result(Status.CONNECTED,"Extras scan failed; scan again.");
+                outputs.add(extras.output);
+            }
             HardwareSnapshot snapshot = HardwareSnapshot.parse(outputs.toArray(new String[0]));
             return new Result(Status.CONNECTED, "Hardware scan complete.", snapshot);
         } catch (Failure e) {
@@ -545,6 +550,31 @@ public final class RootSession implements AutoCloseable {
             boolean applied=write.code==0&&after.snapshot!=null&&target.equals(com.hydra.kernelmanager.hardware.ThermalProfiles.from(after.snapshot).current);
             return new Result(after.status,prefix+(applied?"APPLIED — verified named profile.":"UNCERTAIN — refresh; no retry.")+"\n"+after.detail,after.snapshot);
         }catch(Failure e){Result failed=fail(e);return new Result(failed.status,prefix+"UNCERTAIN — "+failed.detail);}
+    }
+
+    /** Explicit, serial, capability-gated Extras write; no retries or boot persistence. */
+    public synchronized Result changeExtra(HardwareSnapshot reviewed,String id,String expected,String requested){
+        final String prefix="Extras / "+id+": ";
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.find(id);
+        if(spec==null||reviewed==null)return new Result(Status.CONNECTED,prefix+"REJECTED — invalid control.",reviewed);
+        Result before=discoverPage(reviewed,HardwareSnapshot.Page.EXTRAS);
+        if(before.snapshot==null)return new Result(before.status,prefix+"REJECTED — discovery failed. "+before.detail);
+        HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.ExtraControls.observed(before.snapshot,spec);
+        String command=com.hydra.kernelmanager.hardware.ExtraControls.guardedWrite(spec,live,expected,requested);
+        if(command==null)return new Result(Status.CONNECTED,prefix+"REJECTED — capability or live value changed.",before.snapshot);
+        try{
+            Reply write=execute(command,5000);
+            Result after=discoverPage(before.snapshot,HardwareSnapshot.Page.EXTRAS);
+            String actual=com.hydra.kernelmanager.hardware.ExtraControls.current(
+                    com.hydra.kernelmanager.hardware.ExtraControls.observed(after.snapshot,spec));
+            boolean success=write.code==0&&requested.equals(actual);
+            String detail=prefix+(success?"APPLIED":"UNCERTAIN")+" — "+expected+" → "+requested+"; observed "+actual;
+            android.util.Log.i("HydraExtras",detail);
+            return new Result(after.status,detail,after.snapshot);
+        }catch(Failure ex){
+            Result failed=fail(ex);
+            return new Result(failed.status,prefix+"UNCERTAIN — "+failed.detail);
+        }
     }
 
     /** First visit discovery. Successful empty results still count as loaded. */

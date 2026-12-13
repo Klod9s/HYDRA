@@ -877,7 +877,7 @@ public final class RootController extends ViewModel {
             com.hydra.kernelmanager.profiles.TuningProfile profile,java.util.function.Consumer<HardwareSnapshot> completed){
         if (requested==null || requested.isEmpty() || requested.contains(null)) return false;
         final java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.copyOf(requested);
-        if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM))
+        if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM) || pages.contains(HardwareSnapshot.Page.EXTRAS))
             return false;
         if (pages.contains(HardwareSnapshot.Page.GOVERNOR)) pages.remove(HardwareSnapshot.Page.CPU);
         State before=state.getValue();
@@ -988,6 +988,31 @@ public final class RootController extends ViewModel {
             restoreHistory.invalidateTopology();schedulingRestoreHistory.invalidateTopology();schedutilUndo=null;
             return new RootSession.Result(result.status,result.detail.startsWith("Thermal profiles:")?result.detail:"Thermal profiles: "+result.detail,
                     result.status==RootSession.Status.CONNECTED?HardwareSnapshot.empty():null);
+        },false);
+        return true;
+    }
+
+    private final java.util.Map<String,CpuRestoreHistory.Entry> extraHistory=new java.util.concurrent.ConcurrentHashMap<>();
+    public CpuRestoreHistory.Entry extraOriginal(String id){return extraHistory.get(id);}
+    public boolean refreshExtras(HardwareSnapshot snapshot){
+        if(!coreControlReady(snapshot))return false;
+        submit("Refreshing Extras…",()->session.discoverPage(snapshot,HardwareSnapshot.Page.EXTRAS));return true;
+    }
+    public boolean changeExtra(HardwareSnapshot snapshot,String id,String expected,String requested){
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.find(id);
+        HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,spec);
+        if(!coreControlReady(snapshot)||!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node)
+                ||!expected.equals(com.hydra.kernelmanager.hardware.ExtraControls.current(node))
+                ||!com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,requested)||expected.equals(requested))return false;
+        submit("Changing "+spec.label+"…",()->{
+            RootSession.Result result=session.changeExtra(snapshot,id,expected,requested);
+            if(result.detail.startsWith("Extras / "+id+": APPLIED")){
+                CpuRestoreHistory.Entry old=extraHistory.get(id);
+                String original=old!=null&&old.canRestore(expected)?old.original:expected;
+                if(original.equals(requested))extraHistory.remove(id);
+                else extraHistory.put(id,new CpuRestoreHistory.Entry(original,requested,false));
+            }else extraHistory.remove(id);
+            return result;
         },false);
         return true;
     }
@@ -2073,6 +2098,7 @@ public final class RootController extends ViewModel {
 
     public void disconnect() {
         if(automaticMode) return;
+        extraHistory.clear();
         submit("Disconnecting…", () -> {
             session.close();
             return new RootSession.Result(RootSession.Status.DISCONNECTED, "Root session closed.");
@@ -2081,6 +2107,11 @@ public final class RootController extends ViewModel {
 
     private void reconcileHistory(HardwareSnapshot snapshot) {
         if (snapshot == null) return;
+        if(snapshot.loaded(HardwareSnapshot.Page.EXTRAS))extraHistory.entrySet().removeIf(entry->{
+            com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.find(entry.getKey());
+            return !entry.getValue().canRestore(com.hydra.kernelmanager.hardware.ExtraControls.current(
+                    com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,spec)));
+        });
         gpuRestoreHistory.observe(snapshot);
         systemRestoreHistory.observe(snapshot);
         schedulingRestoreHistory.observe(snapshot);

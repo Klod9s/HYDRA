@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.hardware;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class ExtraControlsTest {
+    private HardwareSnapshot state(String id,String value,String choices){
+        String prefix="EXTRA\t"+ExtraControls.BASE+"/"+id+"\t";
+        return HardwareSnapshot.parse(prefix+"value\t"+value+"\n"+prefix+"writable\tyes\n"+
+                (choices==null?"":prefix+"choices\t"+choices+"\n"));
+    }
+    @Test public void extrasReadIsIsolatedAndIncludedInFullDiagnostics(){
+        HardwareSnapshot before=HardwareSnapshot.parse("CPU\t/sys/devices/system/cpu/cpufreq/policy0\tscaling_min_freq\t100\n");
+        HardwareSnapshot after=before.loadedPage(HardwareSnapshot.Page.EXTRAS,state("window","1",null));
+        assertSame(before.cpu,after.cpu);assertSame(before.scheduling,after.scheduling);
+        assertEquals(1,after.extras.size());assertTrue(after.loaded(HardwareSnapshot.Page.EXTRAS));
+        assertEquals("1",ExtraControls.current(ExtraControls.observed(after,ExtraControls.find("window"))));
+        assertTrue(HardwarePresentation.diagnostic(after).contains("[EXTRAS]"));
+        assertTrue(after.loadedPage(HardwareSnapshot.Page.EXTRAS,HardwareSnapshot.parse("")).extras.isEmpty());
+    }
+    @Test public void tcpOnlyUsesLiveAdvertisedNamesAndStaleGuard(){
+        ExtraControls.Spec spec=ExtraControls.find("tcp");
+        HardwareSnapshot.Device node=ExtraControls.observed(state("tcp","cubic","cubic reno bbr"),spec);
+        assertNotNull(ExtraControls.guardedWrite(spec,node,"cubic","bbr"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"reno","bbr"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"cubic","unknown"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"cubic","bbr;reboot"));
+    }
+    @Test public void binaryPreservesKernelEncodingAndReadOnlyCannotWrite(){
+        ExtraControls.Spec spec=ExtraControls.find("workqueue");
+        HardwareSnapshot.Device node=ExtraControls.observed(state("workqueue","Y",null),spec);
+        assertEquals("N",ExtraControls.toggled(spec,"Y",false));
+        assertNotNull(ExtraControls.guardedWrite(spec,node,"Y","N"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"Y","0"));
+        spec=ExtraControls.find("fsync");
+        node=ExtraControls.observed(state("fsync","1",null),spec);
+        assertNull(ExtraControls.guardedWrite(spec,node,"1","0"));
+    }
+    @Test public void selinuxAndDozeAreExactRuntimeOperations(){
+        ExtraControls.Spec spec=ExtraControls.find("selinux");
+        HardwareSnapshot.Device node=ExtraControls.observed(state("selinux","1",null),spec);
+        assertTrue(ExtraControls.guardedWrite(spec,node,"1","0").endsWith("/system/bin/setenforce 0"));
+        spec=ExtraControls.find("doze_light");
+        node=ExtraControls.observed(state("doze_light","1",null),spec);
+        assertTrue(ExtraControls.guardedWrite(spec,node,"1","0").endsWith("deviceidle disable light"));
+    }
+    @Test public void chargeLimitBoundedAndUnsupportedValuesReadOnly(){
+        ExtraControls.Spec spec=ExtraControls.find("charge_end");
+        HardwareSnapshot.Device node=ExtraControls.observed(state("charge_end","100",null),spec);
+        assertNotNull(ExtraControls.guardedWrite(spec,node,"100","80"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"100","101"));
+        assertNull(ExtraControls.guardedWrite(spec,node,"100","0"));
+    }
+}

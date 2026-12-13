@@ -271,6 +271,7 @@ public final class DiscoveryCommands {
             case MEMORY: return new String[]{MEMORY+":"};
             case ZRAM: return new String[]{ZRAM+":"};
             case STORAGE: return new String[]{STORAGE};
+            case EXTRAS: return ExtraControls.discovery();
             default: throw new IllegalArgumentException("Unknown discovery page");
         }
     }

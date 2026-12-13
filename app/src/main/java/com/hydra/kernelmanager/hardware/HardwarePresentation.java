@@ -96,6 +96,7 @@ public final class HardwarePresentation {
         append(out, "MEMORY", snapshot.memory);
         append(out, "STORAGE", snapshot.storage);
         append(out, "SCHEDULING", snapshot.scheduling);
+        append(out, "EXTRAS", snapshot.extras);
         return out.toString();
     }
 

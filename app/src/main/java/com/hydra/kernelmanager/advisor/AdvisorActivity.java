@@ -162,7 +162,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             case AVAILABLE:return "ONYX connected";
             case ONYX_NOT_INSTALLED:return "ONYX not installed · direct import available";
             case UPDATE_ONYX:return "Update ONYX to access shared sessions";
-            case SIGNATURE_MISMATCH:return "ONYX and HYDRA use different signing keys";
+            case SIGNATURE_MISMATCH:return "ONYX signing certificate is not trusted by this HYDRA build";
             default:return "ONYX session permission unavailable";
         }
     }

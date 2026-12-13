@@ -1,3 +1,5 @@
+import java.util.Locale
+
 plugins {
     id("com.android.application")
 }
@@ -15,7 +17,7 @@ require(releaseSigningValues.none { !it.isNullOrBlank() } || hasReleaseSigning) 
 // Public SHA-256 certificate digest of the companion APK, not a signing secret.
 val companionPin = providers.gradleProperty("ONYX_CERT_SHA256")
     .orElse(providers.environmentVariable("ONYX_CERT_SHA256"))
-    .orElse("").get().trim().replace(":", "").uppercase(java.util.Locale.ROOT)
+    .orElse("").get().trim().replace(":", "").uppercase(Locale.ROOT)
 require(companionPin.isEmpty() || companionPin.matches(Regex("[0-9A-F]{64}"))) {
     "ONYX_CERT_SHA256 must be a SHA-256 signing certificate digest (64 hex digits)."
 }

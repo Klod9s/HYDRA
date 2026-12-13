@@ -5,6 +5,32 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ForegroundQueryGateTest {
+    @Test public void eventRejectsInFlightReadAndCancelsQueuedPackage(){
+        ForegroundQueryGate g=new ForegroundQueryGate();
+        long start=g.revision();
+        assertTrue(g.offer("game.one",start));
+        g.event(100);
+        assertNull(g.take());
+        assertFalse(g.offer("game.two",start));
+        assertTrue(g.offer("game.one",g.revision()));
+        assertEquals("game.one",g.take());
+        assertFalse(g.offer("game.one",g.revision()));
+    }
+
+    @Test public void latestWinsAndConfirmedLockSurvivesTaskEvents(){
+        ForegroundQueryGate g=new ForegroundQueryGate();
+        assertTrue(g.offer("game.one",0));
+        assertTrue(g.offer("game.two",0));
+        assertEquals("game.two",g.take());
+        assertTrue(g.offer("game.one",0));
+        assertFalse(g.offer("game.two",0));
+        assertNull(g.take());
+        assertTrue(g.offer("",0));
+        g.event(20);
+        assertEquals("",g.take());
+        assertTrue(g.offer("game.two",g.revision()));
+    }
+
     @Test public void idleCallbackReadsImmediatelyThenSettlesOnce(){
         ForegroundQueryGate g=new ForegroundQueryGate();
         assertEquals(-1,g.delay(0));

@@ -16,7 +16,30 @@ final class ForegroundQueryGate {
             this.event=event;this.safety=safety;this.leading=leading;this.eventWaitMs=eventWaitMs;
         }
     }
+    // Access under the same monitor as event(). A new task event invalidates
+    // queued packages, but a confirmed screen lock always restores normal.
+    private String queuedPackage,lastDelivered;
+    private long revision;
+
+    long revision(){return revision;}
+
+    boolean offer(String pkg,long observedRevision){
+        if(!pkg.isEmpty() && observedRevision!=revision)return false;
+        if(pkg.equals(queuedPackage))return false;
+        queuedPackage=pkg.equals(lastDelivered)?null:pkg;
+        return queuedPackage!=null;
+    }
+
+    String take(){
+        String pkg=queuedPackage;
+        queuedPackage=null;
+        if(pkg!=null)lastDelivered=pkg;
+        return pkg;
+    }
+
     void event(long now){
+        revision++;
+        if(queuedPackage!=null && !queuedPackage.isEmpty())queuedPackage=null;
         if(first<0){
             first=now;
             leading=!running && (finishedAt<0 || now-finishedAt>=MIN_GAP_MS);

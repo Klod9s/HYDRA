@@ -61,6 +61,7 @@ public final class AutoProfileService extends Service {
     @Override public IBinder onBind(Intent intent){return null;}
     @Override public void onCreate(){
         super.onCreate();
+        com.hydra.kernelmanager.root.SupportDiagnostics.event("Automatic profiles","Service created");
         Log.i("HydraProfiles","Profile service created pid="+android.os.Process.myPid());
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
@@ -239,6 +240,7 @@ public final class AutoProfileService extends Service {
         });
     }
     private void update(String next){
+        if(!next.equals(status))com.hydra.kernelmanager.root.SupportDiagnostics.event("Automatic profiles",next);
         status=next;Log.i("HydraProfiles",next);
         AutoProfileTileService.requestSync();
         try{getSystemService(NotificationManager.class).notify(NOTIFICATION,notification(next));}catch(RuntimeException ignored){}
@@ -254,6 +256,7 @@ public final class AutoProfileService extends Service {
     private void finish(String message,boolean error){
         if(closing)return;
         if(resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record");
+        com.hydra.kernelmanager.root.SupportDiagnostics.event("Automatic profiles",message);
         status=message;Log.i("HydraProfiles",message);release();
         stopForeground(STOP_FOREGROUND_REMOVE);
         if(error)try{

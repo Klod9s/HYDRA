@@ -46,6 +46,7 @@ public final class ProfileDialogStyle {
             Button b=dialog.getButton(id);
             if(b==null)continue;
             b.setBackgroundTintList(null);b.setStateListAnimator(null);b.setElevation(0f);b.setAllCaps(false);
+            b.setLetterSpacing(0f);b.setTextSize(14);b.setMinHeight(dp(context,48));
             b.setBackground(new RippleDrawable(ColorStateList.valueOf(ColorUtils.setAlphaComponent(ink,32)),
                     null,surface(context,Color.WHITE,0)));
             b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},

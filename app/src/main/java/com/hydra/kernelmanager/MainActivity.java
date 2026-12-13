@@ -1221,6 +1221,19 @@ public final class MainActivity extends AppCompatActivity {
             save=headerAction(toolbar,"Save to profile","Save selected settings to a profile",()->{});
             discard=headerAction(toolbar,"Discard","Discard pending settings",()->{});
         }
+        // Equal-width actions fit the review on narrow screens without horizontal clipping.
+        for(int i=0;i<toolbar.getChildCount();i++){
+            MaterialButton action=(MaterialButton)toolbar.getChildAt(i);
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,-2,1f);
+            if(i>0)slot.setMarginStart(dp(6));
+            action.setLayoutParams(slot);action.setMinHeight(dp(48));
+            action.setPadding(dp(4),dp(6),dp(4),dp(6));
+            action.setLetterSpacing(0f);action.setGravity(Gravity.CENTER);
+            action.setMaxLines(2);
+        }
+        TextView selectedCount=label("",13,R.color.hydra_muted,false);
+        selectedCount.setPadding(0,dp(6),0,0);
+        body.addView(selectedCount);
         LinearLayout.LayoutParams toolbarParams=new LinearLayout.LayoutParams(-1,-2);
         toolbarParams.topMargin=dp(8);
         toolbarParams.bottomMargin=dp(8);
@@ -1259,6 +1272,11 @@ public final class MainActivity extends AppCompatActivity {
             value.setPadding(0,dp(3),0,0);
             detail.addView(value);
             if (gpuWarning) detail.addView(label("Above reported GPU maximum",12,R.color.hydra_muted,false));
+            com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(item.key);
+            if(extra!=null&&!extra.warning.isEmpty()){
+                TextView caution=label(extra.warning,12,R.color.hydra_muted,false);
+                caution.setPadding(0,dp(5),0,0);detail.addView(caution);
+            }
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1f));
             detail.setOnClickListener(v->check.setChecked(!check.isChecked()));
             LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
@@ -1269,7 +1287,14 @@ public final class MainActivity extends AppCompatActivity {
         }
         TextView note=label("",12,R.color.hydra_muted,false);
         note.setPadding(0,dp(8),0,0);
-        body.addView(note);
+        ScrollView warningScroll=new ScrollView(this){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                int cap=Math.min(dp(112),getResources().getDisplayMetrics().heightPixels/6);
+                super.onMeasure(widthSpec,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST));
+            }
+        };
+        warningScroll.addView(note,new ScrollView.LayoutParams(-1,-2));
+        body.addView(warningScroll,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout actions=new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         MaterialButton cancel=headerAction(actions,"Cancel","Cancel",()->{});
@@ -1336,6 +1361,7 @@ public final class MainActivity extends AppCompatActivity {
                     advancedVm|=setting!=null&&setting.advancedVm();
                 }
             }
+            selectedCount.setText(count+" of "+items.size()+" selected");
             confirm.setEnabled(count>0&&!(schedutil&&governorChange));
             for (int k=0;k<checks.size();k++) rows.get(k).setBackground(minimalSelection(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
@@ -1351,15 +1377,14 @@ public final class MainActivity extends AppCompatActivity {
                     break;
                 }
             }
-            for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()){
-                com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(items.get(i).key);
-                if(extra!=null&&!extra.warning.isEmpty())warning+=(warning.isEmpty()?"":"\n")+extra.label+": "+extra.warning;
-            }
+            // Detailed Extras warnings stay inside the scrollable review rows.
+            if(items.stream().anyMatch(item->com.hydra.kernelmanager.hardware.ExtraControls.forKey(item.key)!=null))
+                warning+=(warning.isEmpty()?"":"\n")+"Review the warnings under each Extras setting.";
             if (cpuset) warning+=(warning.isEmpty()?"":"\n")+"CPU masks affect the whole group.";
             if ((!restore && count<checks.size()) || (restore && !rootController.stagedItems().isEmpty()))
                 warning+=(warning.isEmpty()?"":"\n")+(restore?"Pending changes will be discarded.":"Unselected changes will be discarded.");
             note.setText(warning);
-            note.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
+            warningScroll.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
         };
         for (com.google.android.material.checkbox.MaterialCheckBox check:checks)
             check.setOnCheckedChangeListener((v,checked)->update.run());
@@ -2710,10 +2735,15 @@ public final class MainActivity extends AppCompatActivity {
                     List<String> options=com.hydra.kernelmanager.hardware.ExtraControls.choices(spec,node);
                     String[] names=new String[options.size()];
                     for(int i=0;i<names.length;i++)names[i]=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,options.get(i));
-                    new MaterialAlertDialogBuilder(this).setTitle(spec.label)
-                        .setSingleChoiceItems(names,options.indexOf(initial),(dialog,which)->{
-                            dialog.dismiss();stageExtra(data,spec,value,options.get(which));
-                        }).setNegativeButton("Cancel",null).show();
+                    int initialIndex=options.indexOf(initial);
+                    final int[] chosen={initialIndex};
+                    androidx.appcompat.app.AlertDialog picker=new MaterialAlertDialogBuilder(this).setTitle(spec.label)
+                        .setSingleChoiceItems(names,initialIndex,(dialog,which)->chosen[0]=which)
+                        .setNegativeButton("Cancel",null).setPositiveButton(applyLabel(),null).create();
+                    picker.show();styleValuePicker(picker,initialIndex);
+                    picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+                        if(chosen[0]>=0&&stageExtra(data,spec,value,options.get(chosen[0])))picker.dismiss();
+                    });
                 }
             });
             String shown=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value);
@@ -3563,8 +3593,14 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(name,nameParams);
         ScrollView sc=new ScrollView(this); LinearLayout list=vertical(); sc.addView(list);
         for (Map.Entry<String,String> entry:imported.values.entrySet()) {
-            TextView row=label(batchTitle(entry.getKey())+"\n"+formatBatchValue(entry.getKey(),entry.getValue()),13,R.color.hydra_on_surface,false);
-            row.setPadding(0,dp(8),0,dp(8)); list.addView(row);
+            LinearLayout row=vertical();
+            row.setPadding(dp(12),dp(10),dp(12),dp(10));
+            row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
+            row.addView(label(batchTitle(entry.getKey()),14,R.color.hydra_on_surface,true));
+            TextView value=label(formatBatchValue(entry.getKey(),entry.getValue()),13,R.color.hydra_muted,false);
+            value.setPadding(0,dp(4),0,0);row.addView(value);
+            LinearLayout.LayoutParams itemParams=new LinearLayout.LayoutParams(-1,-2);
+            itemParams.bottomMargin=dp(6);list.addView(row,itemParams);
         }
         body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(300),dp(imported.values.size()*64))));
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
@@ -4388,7 +4424,10 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(8),dp(20),0);
         android.widget.EditText name=profileNameField(existing==null?"":existing.name);
-        if(!reviewOnly)body.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        if(!reviewOnly){
+            LinearLayout.LayoutParams nameParams=new LinearLayout.LayoutParams(-1,-2);
+            nameParams.bottomMargin=dp(12);body.addView(name,nameParams);
+        }
         body.addView(label(reviewOnly?"Uncheck settings to remove them from this profile.":
                 "Uncheck any setting to exclude it from the saved profile. No live kernel writes.",12,R.color.hydra_muted,false));
         TextView count=label("",13,R.color.hydra_muted,false);
@@ -4396,7 +4435,8 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(count);
         ScrollView reviewScroll=new ScrollView(this);
         LinearLayout list=vertical(); reviewScroll.addView(list);
-        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,candidates.size())*72))));
+        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(
+                Math.min(dp(360),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,candidates.size())*72))));
         List<String> keys=new java.util.ArrayList<>(candidates.keySet());
         List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
         int initialCount=0;
@@ -4406,7 +4446,7 @@ public final class MainActivity extends AppCompatActivity {
             String previous=existing==null?null:existing.values.get(key);
             String value=formatBatchValue(key,candidates.get(key));
             if(previous!=null && !previous.equals(candidates.get(key)))value=formatBatchValue(key,previous)+" → "+value;
-            else if(existing!=null && previous==null)value+=" · New";
+            // The selection state already communicates inclusion; avoid redundant New labels.
             check.setText(batchTitle(key)+"\n"+value);
             check.setTextColor(color(R.color.hydra_on_surface));
             styleMonochromeCheck(check);
@@ -4415,10 +4455,11 @@ public final class MainActivity extends AppCompatActivity {
             check.setChecked(checked);
             if(checked)initialCount++;
             check.setBackground(minimalSelection(check.isChecked()));
-            list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
+            rowParams.bottomMargin=dp(5);list.addView(check,rowParams);checks.add(check);
         }
         MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this)
-                .setView(body).setNeutralButton("Select all / clear",null)
+                .setView(body).setNeutralButton("Select all",null)
                 .setPositiveButton(reviewOnly?"Save changes":"Save",null);
         final MaterialButton closeReview;
         if(reviewOnly){
@@ -4442,6 +4483,7 @@ public final class MainActivity extends AppCompatActivity {
             int n=0;
             for (com.google.android.material.checkbox.MaterialCheckBox c:checks) { if (c.isChecked()) n++; c.setBackground(minimalSelection(c.isChecked())); }
             count.setText(n+" selected / "+TuningProfile.MAX_SETTINGS+" max");
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setText(n>=Math.min(keys.size(),TuningProfile.MAX_SETTINGS)?"Clear all":"Select all");
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS
                     && (!reviewOnly||n!=keys.size()));
         };
@@ -4551,7 +4593,8 @@ public final class MainActivity extends AppCompatActivity {
         ScrollView reviewScroll=new ScrollView(this);
         LinearLayout list=vertical(); reviewScroll.addView(list);
         int rows=review.changes.size()+review.blocked.size();
-        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(dp(360),dp(Math.max(1,rows)*80))));
+        body.addView(reviewScroll,new LinearLayout.LayoutParams(-1,Math.min(
+                Math.min(dp(360),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,rows)*80))));
         List<com.google.android.material.checkbox.MaterialCheckBox> checks=new java.util.ArrayList<>();
         for (RootController.BatchItem item:review.changes) {
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
@@ -4563,8 +4606,11 @@ public final class MainActivity extends AppCompatActivity {
                 display+="\nAbove reported KGSL limit";
             check.setText(display);
             check.setTextColor(color(R.color.hydra_on_surface));
-            check.setPadding(0,dp(8),0,dp(8)); check.setChecked(true);
-            list.addView(check,new LinearLayout.LayoutParams(-1,-2)); checks.add(check);
+            styleMonochromeCheck(check);
+            check.setPadding(dp(6),dp(8),dp(6),dp(8));check.setChecked(true);
+            check.setBackground(minimalSelection(true));
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
+            rowParams.bottomMargin=dp(5);list.addView(check,rowParams);checks.add(check);
         }
         for (String key:review.blocked) {
             TextView blocked=label(batchTitle(key)+"\nUnavailable or incompatible with current limits",13,R.color.hydra_muted,false);
@@ -4583,7 +4629,10 @@ public final class MainActivity extends AppCompatActivity {
         styleDialogActions(dialog);
         Runnable update=()->{
             int n=0;
-            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if(c.isChecked()) n++;
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks){
+                if(c.isChecked())n++;
+                c.setBackground(minimalSelection(c.isChecked()));
+            }
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(launchPackage==null?n>0:
                     review.blocked.isEmpty() && n==review.changes.size());
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setText(launchPackage==null?"Apply ("+n+")":

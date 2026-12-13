@@ -726,10 +726,7 @@ public final class MainActivity extends AppCompatActivity {
         reconcileCoreDraft(state);
         if(!state.busy&&previous!=null&&previous.busy&&state.detail.startsWith("CPU verification")
                 &&!isFinishing()&&!isDestroyed()){
-            androidx.appcompat.app.AlertDialog verification=new MaterialAlertDialogBuilder(this)
-                    .setTitle("CPU setting verification").setMessage(state.detail)
-                    .setPositiveButton("OK",null).create();
-            verification.show();minimalDialogSurface(verification);styleDialogActions(verification);
+            showDiagnosticLog();
         }
         // Disconnect or uncertain outcomes invalidate every detached control.
         // Otherwise verify each page against its current dependencies when opened.
@@ -1469,12 +1466,6 @@ public final class MainActivity extends AppCompatActivity {
     private void showCpu(HardwareSnapshot data) {
         if(editingProfile==null){
             showCoreControl(data);
-            LinearLayout verify=panel("CPU setting verification");
-            choice(verify,"Check applied settings",false,()->{
-                HardwareSnapshot live=currentSnapshot();
-                if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
-                    Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
-            }).setEnabled(coreUiReady(currentSnapshot()));
             String path=com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost";
             String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
             if("0".equals(value)||"1".equals(value)){
@@ -3219,12 +3210,36 @@ public final class MainActivity extends AppCompatActivity {
         });
         export.setEnabled(full && !state.busy);
         if (!full) export.setTooltipText("Collect full diagnostics first");
+        choice(body,"View log",false,this::showDiagnosticLog);
+    }
+
+    private void showDiagnosticLog(){
+        ScrollView scroll=new ScrollView(this);
+        TextView text=label(rootController.diagnosticLog(),12,R.color.hydra_on_surface,false);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextIsSelectable(true);
+        text.setPadding(dp(20),dp(8),dp(20),dp(12));
+        scroll.addView(text);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Hardware log").setView(scroll)
+                .setNeutralButton("Clear",(d,w)->rootController.clearDiagnosticLog())
+                .setNegativeButton("Close",null)
+                .setPositiveButton("Verify CPU",(d,w)->{
+                    HardwareSnapshot live=currentSnapshot();
+                    if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
+                        Toast.makeText(this,"Connect root, stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+                }).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                .setEnabled(coreUiReady(currentSnapshot()));
+        scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private String diagnostic(HardwareSnapshot snapshot) {
         return "HYDRA 0.7.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
                 + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
-                + HardwarePresentation.diagnostic(snapshot);
+                + HardwarePresentation.diagnostic(snapshot)
+                +"\n\n=== HYDRA SESSION LOG ===\n"+rootController.diagnosticLog();
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -3876,9 +3891,6 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void startAutomaticProfiles() {
-        if(rootController.exclusiveManualMode()){
-            Toast.makeText(this,"Release Exclusive manual control in Settings first.",Toast.LENGTH_LONG).show();return;
-        }
         if(new BackupStore(this).recoveryPending()){
             Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
         }
@@ -3900,9 +3912,6 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void launchAutomaticProfiles() {
-        if(rootController.exclusiveManualMode()){
-            Toast.makeText(this,"Release Exclusive manual control in Settings first.",Toast.LENGTH_LONG).show();return;
-        }
         try { AutoProfileService.start(this); }
         catch(RuntimeException e) { profileError(e); }
     }
@@ -4512,26 +4521,6 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State rootState=rootController.state().getValue();
         LinearLayout advanced=panel("Root & troubleshooting");
         boolean ready=rootState!=null && rootState.connected && !rootState.busy;
-        boolean exclusive=rootController.exclusiveManualMode();
-        MaterialButton exclusiveButton=choice(advanced,exclusive?"Exclusive manual control  •  On":"Exclusive manual control  •  Off",exclusive,()->{
-            if(rootController.exclusiveManualMode()){
-                if(rootController.setExclusiveManualMode(false))renderPreservingPosition();
-                else Toast.makeText(this,"Finish the current operation first.",Toast.LENGTH_SHORT).show();
-                return;
-            }
-            new MaterialAlertDialogBuilder(this).setTitle("Exclusive manual control?")
-                    .setMessage("Reserve HYDRA for manual tuning until released, disconnected or the app process exits. Automatic app profiles, including Quick Settings starts, cannot take over. Android and other root apps can still change kernel settings. No thermal protection is disabled or settings automatically reapplied.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
-                        if(pendingAutomaticStart||AutoProfileService.isActive()||editingProfile!=null
-                                ||!rootController.setExclusiveManualMode(true)){
-                            Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();return;
-                        }
-                        renderPreservingPosition();
-                    }).show();
-        });
-        exclusiveButton.setEnabled(exclusive?(rootState!=null&&!rootState.busy):
-                ready&&rootState.snapshot!=null&&!rootController.automaticMode()&&!AutoProfileService.isActive()
-                &&!pendingAutomaticStart&&editingProfile==null&&rootController.stagedItems().isEmpty());
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);

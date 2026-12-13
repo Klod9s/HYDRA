@@ -58,11 +58,15 @@ public final class CpuRestoreHistory {
     }
 
     /** Once drift has been observed, a later coincidental match is not proof of ownership. */
-    public synchronized void observe(int policy, Field field, String current) {
+    public synchronized String observe(int policy, Field field, String current) {
         Entry entry = entries.get(key(policy, field));
         if (entry != null && !entry.uncertain && current != null &&
-                !"Unavailable".equals(current) && !entry.lastApplied.equals(current))
+                !"Unavailable".equals(current) && !entry.lastApplied.equals(current)){
             entries.put(key(policy,field),new Entry(entry.original,entry.lastApplied,true,current));
+            return "CPU setting changed: policy"+policy+" "+field+" — expected "+entry.lastApplied
+                    +", observed "+current+" (cause unknown)";
+        }
+        return null;
     }
 
     /** A refreshed policy disappearing must not revive old ownership when it returns. */

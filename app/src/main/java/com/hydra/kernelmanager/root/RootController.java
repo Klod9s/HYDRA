@@ -25,6 +25,9 @@ public final class RootController extends ViewModel {
 
     private final RootSession session = new RootSession();
     private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
+    private final DiagnosticLog diagnosticLog=new DiagnosticLog();
+    public String diagnosticLog(){return diagnosticLog.report();}
+    public void clearDiagnosticLog(){diagnosticLog.clear();}
     private final GpuRestoreHistory gpuRestoreHistory = new GpuRestoreHistory();
     private final SystemRestoreHistory systemRestoreHistory = new SystemRestoreHistory();
     private final SchedulingRestoreHistory schedulingRestoreHistory = new SchedulingRestoreHistory();
@@ -57,22 +60,10 @@ public final class RootController extends ViewModel {
 
     // Main-thread only. Prevent manual staging/batches while the service owns tuning.
     private boolean automaticMode;
-    private final ExclusiveManualControl exclusiveControl=new ExclusiveManualControl();
     public boolean automaticMode() { return automaticMode; }
-    public boolean exclusiveManualMode(){return exclusiveControl.active();}
-    /** Process-local reservation: no kernel writes, persistence, or extra workers. */
-    public boolean setExclusiveManualMode(boolean enabled){
-        State current=state.getValue();
-        if(current==null||worker.isShutdown())return false;
-        if(!exclusiveControl.set(enabled,current.connected&&current.snapshot!=null,
-                current.busy||batchRunning,automaticMode,!stagedItems().isEmpty()))return false;
-        android.util.Log.i("HydraExclusive","Manual reservation "+(enabled?"enabled":"released"));
-        state.setValue(current);
-        return true;
-    }
     public boolean beginAutomaticMode() {
         State current=state.getValue();
-        if (exclusiveManualMode() || automaticMode || current==null || !current.connected || current.busy ||
+        if (automaticMode || current==null || !current.connected || current.busy ||
                 current.snapshot==null || !stagedItems().isEmpty() || worker.isShutdown()) return false;
         automaticMode=true;
         updateManualDiscoveryVisibility();
@@ -83,7 +74,7 @@ public final class RootController extends ViewModel {
      * The root helper still independently connects and validates all live values. */
     public boolean beginAutomaticRecoveryMode(){
         State current=state.getValue();
-        if(exclusiveManualMode() || automaticMode || current==null || current.busy || batchRunning ||
+        if(automaticMode || current==null || current.busy || batchRunning ||
                 !stagedItems().isEmpty() || worker.isShutdown())return false;
         automaticMode=true;updateManualDiscoveryVisibility();state.setValue(current);return true;
     }
@@ -127,6 +118,7 @@ public final class RootController extends ViewModel {
         if (dispatching) stepState=value; else state.setValue(value);
     }
     private void publish(State value) {
+        diagnosticLog.add(value.detail);
         if (batchRunning) mainHandler.post(()->advanceBatch(value));
         else state.postValue(value);
     }
@@ -186,7 +178,7 @@ public final class RootController extends ViewModel {
 
     private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion,boolean automatic,boolean allowConstraintSkip,java.util.function.BooleanSupplier stillCurrent) {
-        if (automaticMode!=automatic || (automatic&&exclusiveManualMode())) return false;
+        if (automaticMode!=automatic) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
@@ -708,6 +700,7 @@ public final class RootController extends ViewModel {
         batchLegacyIdentities=java.util.Collections.emptyMap();
         manualProfileBatch=false;manualCpuConstraintKey=null;manualWaltRetryKey=null;manualWaltVerifiedKey=null;
         manualWaltRetries=0;skippedManualTargets.clear();constrainedCpuTargets.clear();
+        diagnosticLog.add(detail);
         state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
         if (completion!=null) completion.accept(success && !partial && current.connected && current.snapshot!=null);
     }
@@ -838,6 +831,7 @@ public final class RootController extends ViewModel {
                 result=session.discoverPage(baseline,page);
                 if (result.snapshot!=null) reconcileHistory(result.snapshot);
                 android.util.Log.i("HydraPerf",result.detail);
+                diagnosticLog.add(result.detail);
             } catch (RuntimeException e) {
                 session.close();
                 result=new RootSession.Result(RootSession.Status.ERROR,"Page discovery failed.");
@@ -2054,7 +2048,6 @@ public final class RootController extends ViewModel {
 
     public void disconnect() {
         if(automaticMode) return;
-        if(exclusiveManualMode()&&!setExclusiveManualMode(false))return;
         submit("Disconnecting…", () -> {
             session.close();
             return new RootSession.Result(RootSession.Status.DISCONNECTED, "Root session closed.");
@@ -2074,10 +2067,18 @@ public final class RootController extends ViewModel {
             if (!suffix.matches("0|[1-9][0-9]*")) continue;
             try {
                 int policy = Integer.parseInt(suffix);
-                restoreHistory.observe(policy, CpuRestoreHistory.Field.MIN, d.value("scaling_min_freq"));
-                restoreHistory.observe(policy, CpuRestoreHistory.Field.MAX, d.value("scaling_max_freq"));
-                restoreHistory.observe(policy, CpuRestoreHistory.Field.GOVERNOR, d.value("scaling_governor"));
+                observeCpuDrift(policy,CpuRestoreHistory.Field.MIN,d.value("scaling_min_freq"));
+                observeCpuDrift(policy,CpuRestoreHistory.Field.MAX,d.value("scaling_max_freq"));
+                observeCpuDrift(policy,CpuRestoreHistory.Field.GOVERNOR,d.value("scaling_governor"));
             } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    private void observeCpuDrift(int policy,CpuRestoreHistory.Field field,String observed){
+        String drift=restoreHistory.observe(policy,field,observed);
+        if(drift!=null){
+            android.util.Log.i("HydraCpuOverride",drift);
+            diagnosticLog.add(drift);
         }
     }
 

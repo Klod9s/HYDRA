@@ -56,11 +56,6 @@ public final class AutoProfileTileService extends TileService {
                 MAIN.postDelayed(STOP_TIMEOUT,8000);
                 AutoProfileService.stop(this);
             }else{
-                if(((com.hydra.kernelmanager.HydraApplication)getApplication()).rootController().exclusiveManualMode()){
-                    Log.i("HydraExclusive","Quick Settings profile start blocked");
-                    Toast.makeText(this,"HYDRA: release Exclusive manual control in Settings first",Toast.LENGTH_LONG).show();
-                    return;
-                }
                 startPending=true;
                 MAIN.postDelayed(START_TIMEOUT,8000);
                 AutoProfileService.startFromTile(this);

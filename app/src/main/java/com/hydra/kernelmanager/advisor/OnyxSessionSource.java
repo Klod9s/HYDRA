@@ -4,6 +4,10 @@ package com.hydra.kernelmanager.advisor;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.pm.PermissionInfo;
+import java.util.HashSet;
+import java.util.Arrays;
+import java.util.Set;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
@@ -46,8 +50,17 @@ public final class OnyxSessionSource {
         ProviderInfo provider=pm.resolveContentProvider(AUTHORITY,0);
         if(provider==null)return Availability.UPDATE_ONYX;
         if(!PACKAGE.equals(provider.packageName) || !provider.exported ||
-                !PERMISSION.equals(provider.readPermission) || provider.grantUriPermissions)
+                !AUTHORITY.equals(provider.authority) || !provider.enabled ||
+                !PERMISSION.equals(provider.readPermission) || !PERMISSION.equals(provider.writePermission)
+                || provider.grantUriPermissions || provider.uriPermissionPatterns!=null
+                || provider.pathPermissions!=null)
             return Availability.PERMISSION_DENIED;
+        try{
+            PermissionInfo permission=pm.getPermissionInfo(PERMISSION,0);
+            if(!PACKAGE.equals(permission.packageName) ||
+                    (permission.protectionLevel & PermissionInfo.PROTECTION_MASK_BASE)!=PermissionInfo.PROTECTION_SIGNATURE)
+                return Availability.PERMISSION_DENIED;
+        }catch(PackageManager.NameNotFoundException e){return Availability.PERMISSION_DENIED;}
         if(context.checkSelfPermission(PERMISSION)!=PackageManager.PERMISSION_GRANTED)
             return Availability.PERMISSION_DENIED;
         return Availability.AVAILABLE;
@@ -72,21 +85,32 @@ public final class OnyxSessionSource {
     }
     private List<Entry> queryPage(Uri uri,int limit,String[] columns)throws IOException{
         List<Entry> rows=new ArrayList<>();
-        try(Cursor cursor=context.getContentResolver().query(uri,columns,null,null,null)){
+        Set<String> seen=new HashSet<>();
+        // Only an unsupported projection at query time can trigger the old-provider fallback.
+        final Cursor response;
+        try{response=context.getContentResolver().query(uri,columns,null,null,null);}
+        catch(IllegalArgumentException e){throw e;}
+        catch(RuntimeException e){throw new IOException("Unable to query ONYX session index",e);}
+        try(Cursor cursor=response){
             if(cursor==null)throw new IOException("Session index unavailable");
-            if(cursor.getCount()>limit || cursor.getColumnCount()!=columns.length)
+            if(cursor.getCount()>limit || !Arrays.equals(cursor.getColumnNames(),columns))
                 throw new IOException("Unexpected session index response");
             int id=cursor.getColumnIndexOrThrow(COLUMNS[0]),modified=cursor.getColumnIndexOrThrow(COLUMNS[1]),
                     size=cursor.getColumnIndexOrThrow(COLUMNS[2]);
             int label=cursor.getColumnIndex("display_name");
             while(cursor.moveToNext()){
+                if(cursor.getType(id)!=Cursor.FIELD_TYPE_STRING ||
+                        cursor.getType(size)!=Cursor.FIELD_TYPE_INTEGER ||
+                        cursor.getType(modified)!=Cursor.FIELD_TYPE_INTEGER ||
+                        (label>=0&&!cursor.isNull(label)&&cursor.getType(label)!=Cursor.FIELD_TYPE_STRING))
+                    throw new IOException("Invalid session index field type");
                 String name=cursor.getString(id);
                 long bytes=cursor.getLong(size),stamp=cursor.getLong(modified);
-                if(!validId(name) || bytes<=0 || stamp<0)throw new IOException("Invalid session index row");
+                if(!validId(name) || !seen.add(name) || bytes<=0 || stamp<0 || rows.size()>=limit)
+                    throw new IOException("Invalid or duplicate session index row");
                 rows.add(new Entry(name,stamp,bytes,label<0?"":cursor.getString(label)));
             }
-        }catch(IllegalArgumentException e){throw e;}
-        catch(RuntimeException e){throw new IOException("Unable to read ONYX session index",e);}
+        }catch(RuntimeException e){throw new IOException("Unable to read ONYX session index",e);}
         return Collections.unmodifiableList(rows);
     }
     /** Read the original session in place. Caller owns and must close the stream. */

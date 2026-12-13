@@ -28,6 +28,26 @@ public class OnyxSessionSourceInstrumentedTest {
             assertTrue("Original session stream should contain data",in.read()!=-1);
         }
     }
+    @Test public void rejectsUnknownQueryArgumentsAndInvalidPaging()throws Exception{
+        assertEquals(OnyxSessionSource.Availability.AVAILABLE,new OnyxSessionSource(context()).availability());
+        for(Uri uri:new Uri[]{
+                index().buildUpon().appendQueryParameter("limit","0").build(),
+                index().buildUpon().appendQueryParameter("limit","101").build(),
+                index().buildUpon().appendQueryParameter("offset","-1").build(),
+                index().buildUpon().appendQueryParameter("limit","1").appendQueryParameter("limit","2").build(),
+                index().buildUpon().appendQueryParameter("selection","*").build()}){
+            try(android.database.Cursor ignored=context().getContentResolver().query(uri,null,null,null,null)){
+                fail("Invalid query accepted: "+uri);
+            }catch(IllegalArgumentException expected){}
+        }
+        try(android.database.Cursor ignored=context().getContentResolver().query(index(),new String[]{"_data"},null,null,null)){
+            fail("Arbitrary projection accepted");
+        }catch(IllegalArgumentException expected){}
+        try{context().getContentResolver().delete(index(),null,null);fail("Delete accepted");}
+        catch(SecurityException expected){}
+        try{context().getContentResolver().update(index(),new ContentValues(),null,null);fail("Update accepted");}
+        catch(SecurityException expected){}
+    }
     @Test public void rejectsMalformedPathAndWrites()throws Exception{
         OnyxSessionSource source=new OnyxSessionSource(context());
         assertEquals(OnyxSessionSource.Availability.AVAILABLE,source.availability());

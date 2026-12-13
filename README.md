@@ -64,7 +64,7 @@ Install compatible signed builds of [ONYX](https://github.com/Klod9s/ONYX) and H
 - **Automatic fallback:** ONYX retains independent detection when HYDRA stops, a connection fails, observations are stale, or the display is unsupported. Brief verified fullscreen transition races can keep detector ownership for up to 150 ms without confirming stale package data.
 - **Standalone operation:** Neither app needs the other installed. Sharing does not start HYDRA merely because ONYX is running, and it does not grant ONYX root access or unlock unavailable hardware metrics.
 
-Root + Root sharing has been tested on the development device. ONYX Shizuku/WADB companion regression is pending; external displays keep independent detection. Compatible signing certificates and Android's companion permissions are required. Separate-key integration depends on configured trusted certificates and platform support.
+Root, Shizuku and WADB companion sharing have been tested on the development device, including listener handoff, fallback and reconnection; external displays keep independent detection. Compatible signing certificates and Android's companion permissions are required. Separate-key integration depends on configured trusted certificates and platform support.
 
 ## Safety and compatibility
 
@@ -78,6 +78,12 @@ HYDRA validates supported settings against live kernel state and reports failed 
 Hardware discovery and diagnostic exports are on demand, with cached snapshots, targeted refreshes and batched root reads. Direct kernel writes are used where supported, with the existing shell fallback on older Android versions. Automatic profiles reuse an event-driven root helper; companion sharing does not add a second foreground detector or a separate persistent helper.
 
 Profiles and app assignments are kept locally. Backup and profile exchange use Android's document picker. The Advisor reads trusted ONYX sessions on demand or uses explicitly imported files. No controlled battery-saving percentage is claimed; combined ONYX/HYDRA benchmarking is deferred until after release.
+
+## Hardware diagnostics
+
+Open **Home → Hardware diagnostics → Collect full diagnostics → Export TXT**. Full collection requires root and automatic profiles stopped. The report includes device/SoC and ROM identity, known hardware values, advisory access checks, a bounded read-only inventory of CPU/GPU/thermal/scheduling/power/storage interfaces, recent hardware and automatic-profile lifecycle events, boot profile status and companion status. Unknown files are listed, not opened or modified. Collection is on demand; no diagnostic background polling is added.
+
+If root is denied or a scan fails, use **Export TXT** directly to retain basic device information, connection status and available partial evidence. Scan coverage is intentionally bounded and access probes are not proof of working kernel writes. Review the report before sharing, since operation logs may include profile or app names.
 
 ## Troubleshooting
 

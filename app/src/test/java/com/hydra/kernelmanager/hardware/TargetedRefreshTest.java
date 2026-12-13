@@ -6,6 +6,20 @@ import static org.junit.Assert.*;
 public class TargetedRefreshTest {
     private static final String P0="/sys/devices/system/cpu/cpufreq/policy0";
     private static final String P4="/sys/devices/system/cpu/cpufreq/policy4";
+    @Test public void fullScanIncludesUnifiedCapabilitiesBeforeGenericGroupDiagnostics(){
+        String[] batches=DiscoveryCommands.schedulingBatches();
+        int unified=-1,generic=-1;
+        for(int i=0;i<batches.length;i++){
+            if(batches[i].contains("cpuset2_verified")&&batches[i].contains("cgroup2_verified"))unified=i;
+            if(batches[i].contains("root='/sys/fs/cgroup';"))generic=i;
+        }
+        assertTrue(unified>=0&&generic>unified);
+        assertTrue(batches[unified].contains("/proc/self/mountinfo"));
+        assertTrue(batches[unified].contains("/sys/fs/cgroup/restricted"));
+        String guard=CgroupV2.cpusetGuard("/sys/fs/cgroup/top-app");
+        assertTrue(guard.contains("|/sys/fs/cgroup/cpuset.cpus.effective) exit 1"));
+        assertTrue(guard.contains("-f /sys/fs/cgroup/cpuset.cpus.effective"));
+    }
     @Test public void refreshOnlyTargetPolicyAndRemoveMissingFields() {
         HardwareSnapshot before=HardwareSnapshot.parse(
                 "CPU\t"+P0+"\tscaling_min_freq\t100\nCPU\t"+P0+"\tscaling_max_freq\t200\n"+

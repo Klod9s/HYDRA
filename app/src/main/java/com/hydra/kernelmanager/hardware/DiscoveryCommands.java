@@ -364,7 +364,7 @@ public final class DiscoveryCommands {
     /** Bounded, read-only batches; no PID walks, cgroup moves or arbitrary user paths. */
     public static String[] schedulingBatches() {
         return new String[] { SCHED_GLOBAL+"; "+CORE_CONTROL, groupBatch("/dev/cpuset"), groupBatch("/dev/cpuctl"),
-                groupBatch("/dev/stune"), groupBatch("/sys/fs/cgroup"),
+                groupBatch("/dev/stune"), unifiedGroups(), groupBatch("/sys/fs/cgroup"),
                 groupBatch("/sys/fs/cgroup/cpuset"), groupBatch("/sys/fs/cgroup/cpu"),
                 SCHED_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES, CPUSET_ACCESS, UCLAMP_ACCESS };
     }

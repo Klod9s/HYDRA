@@ -98,6 +98,16 @@ public class ProfileLiveNodesTest {
         TuningProfile p=TuningProfile.create("Game","onyx",Collections.singletonMap(SET+"/cpus","0-2"));
         assertNull(ProfileLiveNodes.forProfile(h,p));
     }
+    @Test public void unifiedManualProfilesNeverUseCachedAutomaticPreflight(){
+        String path="/sys/fs/cgroup/top-app";
+        HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",path,"cpu.uclamp.min","0.00")+
+                row("SCHED",path,"cpu.uclamp.max","max")+row("SCHED",path,"cpuset.cpus","0-3")+
+                row("SCHED",path,"cpuset.cpus.effective","0-3"));
+        TuningProfile p=TuningProfile.create("Manual","onyx",Collections.singletonMap(path+"/cpu.uclamp.min","25.00"));
+        assertNull(ProfileLiveNodes.forProfile(h,p));
+        assertNull(ProfileLiveNodes.forScope(h,"PROFILE_UCLAMP",path));
+        assertNull(ProfileLiveNodes.forScope(h,"PROFILE_CPUSET",path));
+    }
     @Test public void clampReadsBothBoundsEvenForSingleRequestedSetting(){
         HardwareSnapshot h=HardwareSnapshot.parse(row("SCHED",CLAMP,"cpu.uclamp.min","0.00")+
                 row("SCHED",CLAMP,"cpu.uclamp.max","max"));

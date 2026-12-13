@@ -32,8 +32,9 @@ public class AdapterProfileTest {
         assertFalse(TuningProfile.valid("/proc/gpufreqv2/gpufreq_status","600000000"));
     }
     @Test public void manualOnlyAdaptersCannotBecomeAutomatic(){
-        for(String key:Arrays.asList(L+"/scaling_max_freq",G+"/max_freq")){
-            TuningProfile p=TuningProfile.create("Manual","device",Collections.singletonMap(key,"900000"));
+        for(String key:Arrays.asList(L+"/scaling_max_freq",G+"/max_freq","/sys/fs/cgroup/top-app/cpu.uclamp.min","/sys/fs/cgroup/top-app/cpuset.cpus")){
+            String value=key.endsWith("/cpuset.cpus")?"0-3":key.endsWith("/cpu.uclamp.min")?"25.00":"900000";
+            TuningProfile p=TuningProfile.create("Manual","device",Collections.singletonMap(key,value));
             try{AutoProfilePlan.assignedKeys(Collections.singletonList(p),Collections.singletonMap("com.test.app",p.id),"device");fail();}
             catch(IllegalArgumentException expected){}
         }

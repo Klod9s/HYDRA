@@ -996,6 +996,8 @@ public final class MainActivity extends AppCompatActivity {
             group="CPU / "+path.substring(GovernorTunableTransaction.ROOT.length()).replace("/walt"," / WALT");
         } else if (path.equals(GpuLimitTransaction.PATH)) group="GPU";
         else if (TuningProfile.standardGpuKey(key)) group="GPU / Devfreq";
+        else if (TuningProfile.unifiedCpusetKey(key)) group="Cpuset / "+path.substring(path.lastIndexOf('/')+1)+" (v2)";
+        else if (TuningProfile.unifiedClampKey(key)) group="Uclamp / "+path.substring(path.lastIndexOf('/')+1)+" (v2)";
         else if (path.startsWith("/dev/cpuset/")) group="Cpuset / "+path.substring("/dev/cpuset/".length());
         else if (path.startsWith("/dev/cpuctl/")) group="Uclamp / "+path.substring("/dev/cpuctl/".length());
         else if (path.equals("/proc/sys/vm")) group="Virtual memory";

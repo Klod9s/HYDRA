@@ -1568,22 +1568,35 @@ public final class RootSession implements AutoCloseable {
                 }
                 snapshot=fresh.snapshot;
             }
-            // Unified group writes are manual only and require fresh mount/leaf verification.
+            // Rediscover each unified group once; verify all expected fields against
+            // the same fresh group snapshot, including both configured/effective masks.
+            java.util.Map<String,Boolean> unifiedGroups=new java.util.LinkedHashMap<>();
             for(String key:expected.keySet()){
                 int split=key.lastIndexOf('/');
                 if(split<=0)continue;
-                String path=key.substring(0,split);
-                String node=key.substring(split+1);
+                String path=key.substring(0,split),node=key.substring(split+1);
                 boolean cpuset=CpusetTransaction.unified(path)&&(CpusetTransaction.node(path).equals(node)||CpusetTransaction.effectiveNode(path).equals(node));
                 if(!cpuset&&!com.hydra.kernelmanager.profiles.TuningProfile.unifiedClampKey(key))continue;
-                Result fresh=refresh(snapshot,cpuset?"CPUSET":"UCLAMP",path);
+                unifiedGroups.merge(path,cpuset,(a,b)->a||b);
+            }
+            for(java.util.Map.Entry<String,Boolean> groupScope:unifiedGroups.entrySet()){
+                String path=groupScope.getKey();
+                Result fresh=refresh(snapshot,groupScope.getValue()?"CPUSET":"UCLAMP",path);
                 if(fresh.status!=Status.CONNECTED)return fresh;
                 HardwareSnapshot.Device group=CpusetTransaction.find(fresh.snapshot,path);
-                UclampTransaction.Setting setting=com.hydra.kernelmanager.profiles.TuningProfile.clamp(key.substring(split+1));
-                if(fresh.snapshot==null || (cpuset?CpusetTransaction.allowed(fresh.snapshot,group).isEmpty():UclampTransaction.choices(group,setting).isEmpty())
-                        || !expected.get(key).equals(cpuset&&CpusetTransaction.effectiveNode(path).equals(node)
-                                ?(group==null?null:CpusetTransaction.normalize(group.value(node))):RootController.batchValue(fresh.snapshot,key)))
-                    return new Result(Status.CONNECTED,"Final unified clamp identity or value changed; rescan.");
+                if(fresh.snapshot==null||group==null)
+                    return new Result(Status.CONNECTED,"Final unified group unavailable; rescan.");
+                for(String key:expected.keySet()){
+                    if(!key.startsWith(path+"/"))continue;
+                    String node=key.substring(path.length()+1);
+                    boolean cpuset=CpusetTransaction.node(path).equals(node)||CpusetTransaction.effectiveNode(path).equals(node);
+                    UclampTransaction.Setting setting=com.hydra.kernelmanager.profiles.TuningProfile.clamp(node);
+                    if(!cpuset&&setting==null)continue;
+                    boolean eligible=cpuset?!CpusetTransaction.allowed(fresh.snapshot,group).isEmpty():!UclampTransaction.choices(group,setting).isEmpty();
+                    String actual=cpuset?CpusetTransaction.normalize(group.value(node)):RootController.batchValue(fresh.snapshot,key);
+                    if(!eligible||!expected.get(key).equals(actual))
+                        return new Result(Status.CONNECTED,"Final unified group identity or value changed; rescan.");
+                }
                 snapshot=fresh.snapshot;
             }
             // Schedutil rate verification also needs fresh topology and scope.

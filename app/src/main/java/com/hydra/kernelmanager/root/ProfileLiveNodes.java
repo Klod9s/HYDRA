@@ -15,6 +15,7 @@ final class ProfileLiveNodes {
     static Set<String> forProfile(HardwareSnapshot snapshot,TuningProfile profile){
         Set<String> out=new LinkedHashSet<>();
         for(String key:profile.values.keySet()){
+            if(TuningProfile.manualOnlyKey(key))return null;
             HardwareSnapshot.Page page=TuningProfile.page(key);
             if(!snapshot.loaded(page))return null;
             String base=key.substring(0,key.lastIndexOf('/'));
@@ -58,7 +59,7 @@ final class ProfileLiveNodes {
                         !add(out,snapshot.scheduling,path,"cpus","effective_cpus"))return null;
                 break;
             case "PROFILE_UCLAMP":
-                if(!UclampTransaction.supported(path) ||
+                if(!UclampTransaction.supported(path) || com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(path) ||
                         !add(out,snapshot.scheduling,path,"cpu.uclamp.min","cpu.uclamp.max"))return null;
                 break;
             default:return null;

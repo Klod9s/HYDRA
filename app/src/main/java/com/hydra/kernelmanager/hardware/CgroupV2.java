@@ -25,11 +25,11 @@ public final class CgroupV2 {
                 "while IFS= read -r line; do set -- $line; [ \"$#\" -ge 6 ] || exit 1; "+
                 "case \"$5\" in /sys/fs/cgroup) "+
                 "case \"$line\" in *' - cgroup2 '*) [ \"$4\" = / ] || exit 1; found=$((found+1));; *) exit 1;; esac;; "+
-                "\"$d\"|\"$d/\"*) exit 1;; esac; done < /proc/self/mountinfo; "+
+                "\"$d\"|\"$d/\"*|/sys/fs/cgroup/cpuset.cpus.effective) exit 1;; esac; done < /proc/self/mountinfo; "+
                 "[ \"$found\" = 1 ] || exit 1; set +f; "+
                 "[ \"$(readlink -f \"$d\" 2>/dev/null)\" = \"$d\" ] && [ -r \"$d\" ] && [ -x \"$d\" ] || exit 1; "+
                 "[ \"$(/system/bin/cat \"$d/cgroup.type\" 2>/dev/null)\" = domain ] || exit 1; "+
-                (cpuset?"[ \"$(readlink -f /sys/fs/cgroup/cpuset.cpus.effective 2>/dev/null)\" = /sys/fs/cgroup/cpuset.cpus.effective ] || exit 1; "+
+                (cpuset?"[ -f /sys/fs/cgroup/cpuset.cpus.effective ] && [ \"$(readlink -f /sys/fs/cgroup/cpuset.cpus.effective 2>/dev/null)\" = /sys/fs/cgroup/cpuset.cpus.effective ] || exit 1; "+
                 "if [ -e \"$d/cpuset.cpus.partition\" ]; then [ \"$(/system/bin/cat \"$d/cpuset.cpus.partition\")\" = member ] || exit 1; fi; "+
                 "for k in cpuset.cpus.exclusive cpuset.cpus.exclusive.effective; do if [ -e \"$d/$k\" ]; then v=$(/system/bin/cat \"$d/$k\") || exit 1; [ -z \"$v\" ] || exit 1; fi; done; ":"")+
                 "for k in "+nodes+"; do [ -f \"$d/$k\" ] && "+

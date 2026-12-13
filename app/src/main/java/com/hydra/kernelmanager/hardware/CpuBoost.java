@@ -61,6 +61,32 @@ public final class CpuBoost {
         }
         return found;
     }
+    /** Plan only downward changes; never raise an already lower cap or adjust minimum.
+     * Null means an ordinary maximum cannot be established safely. */
+    public static Map<String,Long> globalDisableCaps(HardwareSnapshot snapshot){
+        if(snapshot==null)return null;
+        Map<String,Long> result=new LinkedHashMap<>();
+        boolean found=false;
+        for(HardwareSnapshot.Device d:snapshot.cpu){
+            if(!modern(d.path))continue;
+            found=true;
+            Set<Long> ordinary=new TreeSet<>(boostSteps(d.value("scaling_available_frequencies")));
+            ordinary.removeAll(boostSteps(d.value(TABLE)));
+            try{
+                long min=Long.parseLong(d.value("scaling_min_freq")),max=Long.parseLong(d.value("scaling_max_freq"));
+                long hwMin=Long.parseLong(d.value("cpuinfo_min_freq")),hwMax=Long.parseLong(d.value("cpuinfo_max_freq"));
+                if(min<hwMin||max<min||max>hwMax||!ordinary.contains(min))return null;
+                long cap=-1;
+                for(long n:ordinary)if(n>=min&&n<=max&&n<=hwMax)cap=Math.max(cap,n);
+                if(cap<0)return null;
+                if(cap!=max)result.put(d.path,cap);
+                String policy=d.value(POLICY);
+                if(!ABSENT.equals(policy)&&!"0".equals(policy)&&!"1".equals(policy))return null;
+                if("1".equals(policy)&&!writableSwitch(snapshot,d.path+"/boost"))return null;
+            }catch(NumberFormatException ex){return null;}
+        }
+        return found?result:null;
+    }
     /** Require ordinary, listed limits before disabling boost. Never adjust limits implicitly. */
     public static boolean safeDisable(HardwareSnapshot snapshot,String path){
         if(snapshot==null||!switchPath(path))return false;

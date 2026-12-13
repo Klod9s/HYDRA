@@ -89,7 +89,7 @@ public final class BackupStore {
         require(automatic.edit().putBoolean("priority_enabled",target.priority.enabled)
                 .putString("priority_order",String.join(",",target.priority.order))
                 .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds)
-                .putBoolean(AutoProfileSettings.APPLIED_TOAST,target.appliedToast).commit());
+                .remove(AutoProfileSettings.APPLIED_TOAST).commit());
         require(appearance.edit().putInt("night",target.nightMode).putString("style",target.style).commit());
         if(!Arrays.equals(target.encode(),capture().encode()))throw new IOException("Restore verification failed");
     }

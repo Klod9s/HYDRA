@@ -10,11 +10,10 @@ public final class AutoProfileSettings {
     static final String APPLIED_TOAST="applied_toast";
     private AutoProfileSettings(){}
     public static boolean appliedToast(Context context){
-        try{return preferences(context).getBoolean(APPLIED_TOAST,false);}
-        catch(ClassCastException e){return false;}
+        return false; // Legacy archive field; feature retired.
     }
     public static boolean saveAppliedToast(Context context,boolean enabled){
-        return preferences(context).edit().putBoolean(APPLIED_TOAST,enabled).commit();
+        return preferences(context).edit().remove(APPLIED_TOAST).commit();
     }
     static SharedPreferences preferences(Context context){
         return context.getApplicationContext().getSharedPreferences("automatic_profile_settings_v1",Context.MODE_PRIVATE);

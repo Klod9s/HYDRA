@@ -142,4 +142,16 @@ public class CpuFrequencyChoicesTest {
         for(HardwareSnapshot.Device policy:after.cpu)
             assertFalse(CpuFrequencyChoices.from(policy,Limit.MAX).values.contains(3206400L));
     }
+
+    @Test public void globalDisablePlansOnlyNecessaryDownwardCaps(){
+        HardwareSnapshot s=HardwareSnapshot.parse(boostPolicy(0,"Absent","1","yes","2054400")+
+                boostPolicy(7,"1","1","yes","3206400"));
+        java.util.Map<String,Long> caps=CpuBoost.globalDisableCaps(s);
+        assertNotNull(caps);assertEquals(1,caps.size());
+        assertEquals(Long.valueOf(2054400),caps.get(CpuBoost.ROOT+"/policy7"));
+        assertNull(CpuBoost.globalDisableCaps(HardwareSnapshot.parse(boostPolicy(7,"1","1","yes","3206400")
+                .replace("scaling_min_freq\t480000","scaling_min_freq\t3206400"))));
+        assertNull(CpuBoost.globalDisableCaps(HardwareSnapshot.parse(boostPolicy(7,"1","1","yes","3206400")
+                .replace("boost_writable\tyes","boost_writable\tno"))));
+    }
 }

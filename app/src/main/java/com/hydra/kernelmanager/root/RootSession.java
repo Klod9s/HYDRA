@@ -362,6 +362,89 @@ public final class RootSession implements AutoCloseable {
 
     /** Explicit standard CPUFreq boost toggle, never used by profiles or boot. */
     public synchronized Result changeCpuBoost(HardwareSnapshot reviewed,String path,String expected,String target){
+        if((com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost").equals(path)
+                &&"1".equals(expected)&&"0".equals(target))return disableGlobalBoost(reviewed);
+        return changeCpuBoostSingle(reviewed,path,expected,target);
+    }
+
+    private Result disableGlobalBoost(HardwareSnapshot reviewed){
+        final String global=com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost";
+        final String prefix="CPU boost / "+global+": ";
+        if(reviewed==null||!"1".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(reviewed,global)))
+            return new Result(Status.CONNECTED,prefix+"REJECTED — stale request.",reviewed);
+        Result read=discoverPage(reviewed,HardwareSnapshot.Page.GOVERNOR);
+        if(read.snapshot==null)return read;
+        HardwareSnapshot live=read.snapshot;
+        java.util.Set<String> paths=new java.util.TreeSet<>(),beforePaths=new java.util.TreeSet<>();
+        for(HardwareSnapshot.Device d:reviewed.cpu)beforePaths.add(d.path);
+        for(HardwareSnapshot.Device d:live.cpu)paths.add(d.path);
+        java.util.Map<String,Long> caps=com.hydra.kernelmanager.hardware.CpuBoost.globalDisableCaps(live);
+        if(!paths.equals(beforePaths)||caps==null||!"1".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,global))
+                ||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(live,global))
+            return new Result(Status.CONNECTED,prefix+"REJECTED — Cannot verify ordinary limits or writable policy switches.",live);
+        StringBuilder trace=new StringBuilder();
+        for(HardwareSnapshot.Device d:live.cpu){
+            Long cap=caps.get(d.path);
+            if(cap==null)continue;
+            int policy=Integer.parseInt(d.path.substring(d.path.lastIndexOf("policy")+6));
+            long expected=Long.parseLong(d.value("scaling_max_freq"));
+            CpuLimitTransaction.Result result=cpuLimit(policy,CpuLimitTransaction.Limit.MAX,expected,cap,false);
+            trace.append("\n").append(d.path).append(" MAX ").append(expected).append(" → ").append(cap).append(": ").append(result.status);
+            if(result.status!=CpuLimitTransaction.Status.APPLIED&&result.status!=CpuLimitTransaction.Status.UNCHANGED)
+                return finishGlobalBoost(live,prefix+"STOPPED — Could not lower maximum safely.",trace);
+        }
+        read=discoverPage(live,HardwareSnapshot.Page.GOVERNOR);
+        if(read.snapshot==null)return new Result(read.status,prefix+"UNCERTAIN — Refresh failed."+trace);
+        live=read.snapshot;
+        for(HardwareSnapshot.Device d:live.cpu) {
+            if(!com.hydra.kernelmanager.hardware.CpuBoost.modern(d.path))continue;
+            String policy=d.path+"/boost";
+            String state=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,policy);
+            if("0".equals(state))continue;
+            boolean absent=false;
+            for(HardwareSnapshot.Device latest:live.cpu)if(latest.path.equals(d.path))
+                absent=com.hydra.kernelmanager.hardware.CpuBoost.ABSENT.equals(latest.value("boost"));
+            if(absent)continue;
+            if(!"1".equals(state)||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(live,policy))
+                return finishGlobalBoost(live,prefix+"STOPPED — Policy boost unavailable.",trace);
+            Result step=changeCpuBoostSingle(live,policy,"1","0");
+            trace.append("\n").append(step.detail);
+            if(step.snapshot==null)return new Result(step.status,prefix+"UNCERTAIN — Policy refresh failed."+trace);
+            live=step.snapshot;
+            if(!"0".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,policy)))
+                return finishGlobalBoost(live,prefix+"STOPPED — Policy boost not disabled.",trace);
+        }
+        if("1".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,global))){
+            Result step=changeCpuBoostSingle(live,global,"1","0");
+            trace.append("\n").append(step.detail);
+            if(step.snapshot==null)return new Result(step.status,prefix+"UNCERTAIN — Global refresh failed."+trace);
+            live=step.snapshot;
+        }
+        boolean applied="0".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,global))
+                &&com.hydra.kernelmanager.hardware.CpuBoost.safeDisable(live,global);
+        java.util.Set<String> finalPaths=new java.util.TreeSet<>();
+        for(HardwareSnapshot.Device d:live.cpu){
+            finalPaths.add(d.path);
+            if(!com.hydra.kernelmanager.hardware.CpuBoost.modern(d.path))continue;
+            String state=d.value("boost");
+            if(!"0".equals(state)&&!com.hydra.kernelmanager.hardware.CpuBoost.ABSENT.equals(state))applied=false;
+            Long cap=caps.get(d.path);
+            if(cap!=null&&!Long.toString(cap).equals(d.value("scaling_max_freq")))applied=false;
+        }
+        applied=applied&&paths.equals(finalPaths);
+        String detail=prefix+(applied?"APPLIED — Global and policy boost disabled; limits verified.":"UNCERTAIN — Final limits or switches changed; no retry.")+trace;
+        android.util.Log.i("HydraCpuBoost",detail);
+        return new Result(Status.CONNECTED,detail,live);
+    }
+
+    private Result finishGlobalBoost(HardwareSnapshot live,String detail,StringBuilder trace){
+        Result refreshed=discoverPage(live,HardwareSnapshot.Page.GOVERNOR);
+        String report=detail+" Completed changes are retained; no automatic rollback."+trace+"\n"+refreshed.detail;
+        android.util.Log.i("HydraCpuBoost",report);
+        return new Result(refreshed.status,report,refreshed.snapshot);
+    }
+
+    private Result changeCpuBoostSingle(HardwareSnapshot reviewed,String path,String expected,String target){
         final String prefix="CPU boost / "+path+": ";
         if(reviewed==null||!com.hydra.kernelmanager.hardware.CpuBoost.switchPath(path)
                 ||!("0".equals(expected)||"1".equals(expected))

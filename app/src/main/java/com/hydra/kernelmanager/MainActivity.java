@@ -768,7 +768,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void disableContentButtons(View view) {
-        if (view instanceof MaterialButton) {
+        if (view instanceof MaterialButton || view instanceof androidx.appcompat.widget.SwitchCompat) {
             if (!temporarilyDisabled.containsKey(view)) temporarilyDisabled.put(view,view.isEnabled());
             view.setEnabled(false);
         }
@@ -1773,23 +1773,44 @@ public final class MainActivity extends AppCompatActivity {
         return coreUiReady(snapshot)&&!hasPendingCoreChanges(snapshot);
     }
 
+    private androidx.appcompat.widget.SwitchCompat binaryToggle(LinearLayout body,String name,boolean checked,
+            boolean ready,java.util.function.Consumer<Boolean> action){
+        androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
+        toggle.setText(name);toggle.setTextColor(color(R.color.hydra_on_surface));toggle.setChecked(checked);
+        toggle.setContentDescription(name);
+        toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
+        toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
+        toggle.setEnabled(ready);
+        toggle.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener(){
+            boolean resetting;
+            @Override public void onCheckedChanged(android.widget.CompoundButton view,boolean enabled){
+                if(resetting)return;
+                resetting=true;view.setChecked(checked);resetting=false;
+                action.accept(enabled);
+            }
+        });
+        return toggle;
+    }
     private void addCpuBoostControl(LinearLayout body,HardwareSnapshot data,String path,String name){
         String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
         if(!"0".equals(value)&&!"1".equals(value))return;
         String target="1".equals(value)?"0":"1";
         boolean writable=com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(data,path);
         if(!writable){metric(body,name,"1".equals(value)?"Enabled (read-only)":"Disabled (read-only)");return;}
-        MaterialButton button=choice(body,name+"  •  "+("1".equals(value)?"Enabled":"Disabled"),false,()->{
+        binaryToggle(body,name,"1".equals(value),boostUiReady(currentSnapshot()),enabled->{
             HardwareSnapshot snapshot=currentSnapshot();
             if(!boostUiReady(snapshot)||!value.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return;
             new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
-                    .setMessage("Uses the kernel's own boost switch. Available frequency steps may change. HYDRA does not override thermal limits or adjust CPU frequencies automatically.")
+                    .setMessage("0".equals(target)&&path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
+                            ?"Lower affected maximum frequencies to verified ordinary steps, disable policy boost switches, then disable global boost. Minimum limits are not changed. If any step fails, stop and retain verified changes."
+                            :"Uses the kernel's own boost switch. Available frequency steps may change. HYDRA does not override thermal limits.")
                     .setNegativeButton("Cancel",null).setPositiveButton("1".equals(target)?"Enable":"Disable",(dialog,which)->{
                         if(!boostUiReady(snapshot)||!rootController.changeCpuBoost(snapshot,path,value,target))
                             Toast.makeText(this,"State changed or pending edits exist. Review and try again.",Toast.LENGTH_LONG).show();
                     }).show();
         });
-        button.setEnabled(boostUiReady(currentSnapshot()));
     }
 
     private Long draftFrequency(String key){
@@ -2479,6 +2500,20 @@ public final class MainActivity extends AppCompatActivity {
             String expected=d.value(setting.node);
             List<String> choices=GovernorTunableTransaction.choices(snapshot,d,setting);
             String name=GovernorTunableTransaction.label(setting);
+            if(setting==GovernorTunableTransaction.Setting.PREDICTIVE_LOAD&&choices.contains("0")&&choices.contains("1")&&choices.contains(expected)){
+                String key=d.path+"/"+setting.node;
+                String pending=pendingValue(key);
+                binaryToggle(body,name+ (pending!=null&&!pending.equals(expected)?" • Pending":""),
+                        "1".equals(pending==null?expected:pending),state!=null&&state.connected&&!state.busy
+                                &&state.snapshot==snapshot&&!rootController.automaticMode(),enabled->{
+                    String requested=enabled?"1":"0";
+                    if(stageOrApply(currentSnapshot(),key,expected,requested,
+                            (c,fresh)->c.applyGovernorTunable(fresh,d.path,setting,expected,requested))){
+                        cachedTabs.remove(20);renderPreservingPosition();
+                    }else Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                });
+                continue;
+            }
             MaterialButton edit=choice(body,name+"  •  "+GovernorTunableTransaction.display(setting,expected),false,
                     () -> selectGovernorTunable(currentSnapshot(),d.path,setting,name,expected,choices));
         bindPending(edit,d.path+"/"+setting.node);
@@ -2870,6 +2905,13 @@ public final class MainActivity extends AppCompatActivity {
             metric(body,name,queueSettingDisplay(setting,current)+" (read-only)");
             return;
         }
+        if(choices.size()==2&&choices.contains("0")&&choices.contains("1")&&choices.contains(current)){
+            binaryToggle(body,name,"1".equals(current),currentSnapshot()==snapshot&&!rootController.automaticMode(),enabled->{
+                HardwareSnapshot live=currentSnapshot();
+                if(experimentalQueueReady(live))confirmExperimentalQueue(live,device.path,name,setting,current,enabled?"1":"0");
+            });
+            return;
+        }
         MaterialButton edit=choice(body,name+"  •  "+queueSettingDisplay(setting,current),false,
                 ()->selectExperimentalQueue(currentSnapshot(),device.path,name,setting,current,choices));
         splitControl(edit,name,queueSettingDisplay(setting,current));
@@ -2890,6 +2932,14 @@ public final class MainActivity extends AppCompatActivity {
                 }).setNegativeButton("Cancel",null).setPositiveButton("Review",(d,w)->{
                     if(!experimentalQueueReady(snapshot))return;
                     String requested=choices.get(index[0]);
+                    confirmExperimentalQueue(snapshot,path,name,setting,current,requested);
+                }).create();
+        picker.show();styleValuePicker(picker,initial);
+        picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+    }
+    private void confirmExperimentalQueue(HardwareSnapshot snapshot,String path,String name,
+            SystemTuningTransaction.Setting setting,String current,String requested){
+        if(!experimentalQueueReady(snapshot)||current.equals(requested))return;
                     new MaterialAlertDialogBuilder(this).setTitle("Experimental storage write")
                             .setMessage(path+"\n"+name+": "+queueSettingDisplay(setting,current)+" → "+queueSettingDisplay(setting,requested)
                                     +"\n\nManual only. This can affect I/O latency and throughput. HYDRA verifies the current scheduler, access and effective read-back. No automatic retry or rollback.")
@@ -2897,9 +2947,7 @@ public final class MainActivity extends AppCompatActivity {
                                 if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,path,setting,current,requested))
                                     Toast.makeText(this,"State changed. Refresh Storage and try again.",Toast.LENGTH_LONG).show();
                             }).show();
-                }).create();
-        picker.show();styleValuePicker(picker,initial);
-        picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
+
     }
     private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
             String name, SystemTuningTransaction.Setting setting, String suffix) {
@@ -2968,6 +3016,11 @@ public final class MainActivity extends AppCompatActivity {
             if(!SystemTuningTransaction.canEdit(d,setting)){
                 metric(body,setting.label,current+suffix+" (read-only)");continue;
             }
+            if(setting.min==0&&setting.max==1&&("0".equals(current)||"1".equals(current))){
+                binaryToggle(body,setting.label,"1".equals(current),state.connected&&!state.busy&&!rootController.automaticMode(),enabled->{
+                    if(experimentalQueueReady(data))confirmIoTunable(data,d,setting,current,enabled?"1":"0");
+                });
+            }else{
             MaterialButton edit=choice(body,setting.label+"  •  "+current+suffix,false,()->{
                 HardwareSnapshot live=currentSnapshot();
                 if(!experimentalQueueReady(live)||live!=data)return;
@@ -2979,6 +3032,7 @@ public final class MainActivity extends AppCompatActivity {
             });
             splitControl(edit,setting.label,current+suffix,false);
             edit.setEnabled(state.connected&&!state.busy&&!rootController.automaticMode());
+            }
             CpuRestoreHistory.Entry entry=rootController.originalSystemValue(d.path,setting);
             if(SystemRestoreHistory.eligible(d,setting,entry)){
                 MaterialButton restore=choice(body,"Restore "+setting.label+" · "+entry.original+suffix,false,
@@ -3744,25 +3798,6 @@ public final class MainActivity extends AppCompatActivity {
                 holder[0].dismiss();
                 if(enabled) startAutomaticProfiles();
                 else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}
-            });
-            LinearLayout toastRow=new LinearLayout(this);
-            toastRow.setGravity(Gravity.CENTER_VERTICAL);
-            toastRow.addView(label("Profile applied toast",15,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
-            androidx.appcompat.widget.SwitchCompat toastToggle=new androidx.appcompat.widget.SwitchCompat(this);
-            toastToggle.setChecked(AutoProfileSettings.appliedToast(this));
-            toastToggle.setContentDescription("Show a toast when an automatic profile becomes active");
-            toastToggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
-                    new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
-            toastToggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
-            toastRow.addView(toastToggle,new LinearLayout.LayoutParams(-2,-2));
-            body.addView(toastRow,new LinearLayout.LayoutParams(-1,dp(48)));
-            toastToggle.setOnCheckedChangeListener((v,enabled)->{
-                if(!AutoProfileSettings.saveAppliedToast(this,enabled)){
-                    toastToggle.setOnCheckedChangeListener(null);
-                    toastToggle.setChecked(AutoProfileSettings.appliedToast(this));
-                    toastToggle.setEnabled(false);
-                    Toast.makeText(this,"Could not save toast preference. Reopen App profiles.",Toast.LENGTH_LONG).show();
-                }
             });
             ProfilePriority priority=AutoProfileSettings.priority(this,saved);
             choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
@@ -4654,8 +4689,7 @@ public final class MainActivity extends AppCompatActivity {
                         +"\n"+review.result.assignments.size()+" app assignments ("+review.skippedAssignments+" skipped)"
                         +"\n"+review.incompatibleProfiles+" imported profiles from a different device or kernel; saved only"
                         +"\nRestoration: "+(incoming.delayEnabled?incoming.delaySeconds+" s":"Immediate")
-                         +"\nProfile applied toast: "+(incoming.appliedToast?"On":"Off")
-                        +" • Priority: "+(incoming.priority.enabled?"On":"Off")
+                         +"\nPriority: "+(incoming.priority.enabled?"On":"Off")
                         +"\nImported appearance and automatic preferences will replace local preferences.";
                 summary.setText(details);dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);
             }catch(RuntimeException ex){

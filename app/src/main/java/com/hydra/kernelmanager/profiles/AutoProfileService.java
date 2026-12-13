@@ -37,19 +37,9 @@ public final class AutoProfileService extends Service {
     private String sessionDevice;
     private String lastCommittedBaselineId;
     private SharedPreferences profiles,assignments,delaySettings;
-    private android.widget.Toast appliedToast;
-    private void cancelAppliedToast(){
-        if(appliedToast!=null){
-            try{appliedToast.cancel();}catch(RuntimeException ignored){}
-            appliedToast=null;
-        }
-    }
     private final Runnable reloadDelay=()->sendDelay();
     private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{
-        if(AutoProfileSettings.APPLIED_TOAST.equals(key)){
-            main.post(()->{if(!AutoProfileSettings.appliedToast(this))cancelAppliedToast();});
-            return;
-        }
+        if(AutoProfileSettings.APPLIED_TOAST.equals(key))return;
         main.removeCallbacks(reloadDelay);main.postDelayed(reloadDelay,150);
     };
     private final Runnable reload=()->sendConfig();
@@ -202,27 +192,7 @@ public final class AutoProfileService extends Service {
             }catch(RuntimeException ex){finish("Error · session baseline unavailable",true);}
             return;
         }
-        if(message.startsWith("PROFILE_APPLIED ")){
-            if(!stopping && AutoProfileSettings.appliedToast(this)){
-                cancelAppliedToast();
-                try{
-                    appliedToast=android.widget.Toast.makeText(getApplicationContext(),
-                            "HYDRA · "+message.substring("PROFILE_APPLIED ".length())+" applied",android.widget.Toast.LENGTH_SHORT);
-                    final String name=message.substring("PROFILE_APPLIED ".length());
-                    if(Build.VERSION.SDK_INT>=30){
-                        appliedToast.addCallback(new android.widget.Toast.Callback(){
-                            @Override public void onToastShown(){Log.i("HydraProfileToast","Shown: "+name);}
-                            @Override public void onToastHidden(){Log.i("HydraProfileToast","Hidden: "+name);}
-                        });
-                    }
-                    Log.i("HydraProfileToast","Requested: "+name);
-                    appliedToast.show();
-                }catch(RuntimeException ex){
-                    Log.w("HydraProfileToast","Toast request failed: "+ex.getClass().getSimpleName());
-                }
-            }
-            return;
-        }
+        if(message.startsWith("PROFILE_APPLIED "))return; // Older helper compatibility.
         if(message.startsWith("STOPPED ")){finish("Off · "+message.substring(8),false);return;}
         if(message.startsWith("ERROR ")){finish("Error · "+message.substring(6),true);return;}
         if(!stopping)update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
@@ -285,7 +255,6 @@ public final class AutoProfileService extends Service {
     }
     private void release(){
         if(closing)return;closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
-        cancelAppliedToast();
         if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
         if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
         if(delaySettings!=null)delaySettings.unregisterOnSharedPreferenceChangeListener(delayChanged);

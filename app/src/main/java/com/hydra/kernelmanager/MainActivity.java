@@ -3980,9 +3980,29 @@ public final class MainActivity extends AppCompatActivity {
                 else try {AutoProfileService.stop(this);}catch(RuntimeException e){profileError(e);}
             });
             ProfilePriority priority=AutoProfileSettings.priority(this,saved);
-            choice(body,"Profile priority  •  "+(priority.enabled?"Enabled":"Disabled"),false,()->{
+            LinearLayout priorityRow=new LinearLayout(this);priorityRow.setGravity(Gravity.CENTER_VERTICAL);
+            priorityRow.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
+            priorityRow.setClipToOutline(true);
+            TextView priorityLabel=splitActionSegment("Profile priority",false,()->{
                 holder[0].dismiss();showPrioritySettings();
             });
+            priorityLabel.setContentDescription("Configure profile priority");
+            priorityRow.addView(priorityLabel,new LinearLayout.LayoutParams(0,-2,1f));
+            View priorityDivider=new View(this);priorityDivider.setBackgroundColor(color(R.color.hydra_outline));
+            priorityRow.addView(priorityDivider,new LinearLayout.LayoutParams(dp(1),dp(24)));
+            TextView priorityToggle=splitActionSegment(priority.enabled?"On":"Off",true,()->{
+                try{
+                    ProfilePriority latest=AutoProfileSettings.priority(this,profiles().list());
+                    if(!AutoProfileSettings.savePriority(this,!latest.enabled,latest.order)){
+                        Toast.makeText(this,"Could not save priority",Toast.LENGTH_LONG).show();return;
+                    }
+                    holder[0].dismiss();showAppProfiles();
+                }catch(RuntimeException ex){profileError(ex);}
+            });
+            priorityToggle.setContentDescription("Profile priority, "+(priority.enabled?"On, tap to turn off":"Off, tap to turn on"));
+            priorityRow.addView(priorityToggle,new LinearLayout.LayoutParams(dp(88),-2));
+            LinearLayout.LayoutParams priorityParams=new LinearLayout.LayoutParams(-1,-2);
+            priorityParams.topMargin=dp(5);priorityParams.bottomMargin=dp(8);body.addView(priorityRow,priorityParams);
             java.util.Set<String> known=new java.util.HashSet<>();
             for (TuningProfile profile:saved) {
                 known.add(profile.id);
@@ -4013,6 +4033,24 @@ public final class MainActivity extends AppCompatActivity {
         } catch(RuntimeException e) { profileError(e); }
     }
 
+    private LinearLayout prioritySwitchRow(String title,String description,androidx.appcompat.widget.SwitchCompat toggle){
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name=label(title,14,R.color.hydra_on_surface,false);
+        row.addView(name,new LinearLayout.LayoutParams(0,-2,1f));
+        TextView info=label("ⓘ",20,R.color.hydra_muted,true);
+        info.setGravity(Gravity.CENTER);info.setIncludeFontPadding(false);
+        info.setContentDescription(title+" information");info.setTooltipText("Details");info.setFocusable(true);
+        info.setOnClickListener(v->{
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                    .setTitle(title).setMessage(description).setPositiveButton("OK",null).create();
+            dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        });
+        row.addView(info,new LinearLayout.LayoutParams(dp(40),dp(48)));
+        toggle.setContentDescription(title);row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
+        name.setOnClickListener(v->toggle.setChecked(!toggle.isChecked()));
+        return row;
+    }
+
     private void showPrioritySettings(){
         try{
             List<TuningProfile> saved=profiles().list();
@@ -4022,13 +4060,14 @@ public final class MainActivity extends AppCompatActivity {
             for(TuningProfile p:saved)names.put(p.id,p.name);
             LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
             androidx.appcompat.widget.SwitchCompat toggle=new androidx.appcompat.widget.SwitchCompat(this);
-            toggle.setText("Enable profile priority");toggle.setChecked(config.enabled);
+            toggle.setChecked(config.enabled);
             toggle.setTextColor(color(R.color.hydra_on_surface));
             toggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
                     new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
             toggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
-            body.addView(toggle,new LinearLayout.LayoutParams(-1,dp(48)));
-            body.addView(label("Highest priority at the top. Drag or tap the chevrons to reorder.",13,R.color.hydra_muted,false));
+            body.addView(prioritySwitchRow("Enable profile priority",
+                    "Highest priority at the top. Drag or tap the chevrons to reorder. Normal is always lowest and cannot be moved.",toggle),
+                    new LinearLayout.LayoutParams(-1,dp(48)));
             androidx.recyclerview.widget.RecyclerView list=new androidx.recyclerview.widget.RecyclerView(this);
             list.setLayoutManager(new androidx.recyclerview.widget.LinearLayoutManager(this));
             final androidx.recyclerview.widget.ItemTouchHelper[] dragHandle=new androidx.recyclerview.widget.ItemTouchHelper[1];
@@ -4061,23 +4100,38 @@ public final class MainActivity extends AppCompatActivity {
                     return holder;
                 }
                 @Override public void onBindViewHolder(RankRow holder,int pos){
-                    holder.title.setText(names.get(order.get(pos)));
-                    holder.up.setEnabled(pos>0);holder.down.setEnabled(pos<order.size()-1);
+                    boolean normal=pos==order.size();
+                    holder.title.setText(normal?"Normal":names.get(order.get(pos)));
+                    // INVISIBLE retains identical columns and text alignment for Normal.
+                    int visibility=normal?View.INVISIBLE:View.VISIBLE;
+                    holder.grip.setVisibility(visibility);
+                    holder.up.setVisibility(visibility);holder.down.setVisibility(visibility);
+                    holder.up.setEnabled(!normal&&pos>0);holder.down.setEnabled(!normal&&pos<order.size()-1);
                     holder.up.setOnClickListener(v->move(holder,-1));
                     holder.down.setOnClickListener(v->move(holder,1));
                 }
                 private void move(RankRow holder,int delta){
                     int from=holder.getBindingAdapterPosition(),to=from+delta;
-                    if(from<0 || to<0 || to>=order.size())return;
+                    if(from<0 || from>=order.size() || to<0 || to>=order.size())return;
                     java.util.Collections.swap(order,from,to);notifyDataSetChanged();
                 }
-                @Override public int getItemCount(){return order.size();}
+                @Override public int getItemCount(){return order.size()+1;}
             };
             list.setAdapter(adapter);
             androidx.recyclerview.widget.ItemTouchHelper drag=new androidx.recyclerview.widget.ItemTouchHelper(
                     new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
                         androidx.recyclerview.widget.ItemTouchHelper.UP|androidx.recyclerview.widget.ItemTouchHelper.DOWN,0){
                         @Override public boolean isLongPressDragEnabled(){return true;}
+                        @Override public int getMovementFlags(androidx.recyclerview.widget.RecyclerView rv,
+                                androidx.recyclerview.widget.RecyclerView.ViewHolder holder){
+                            int pos=holder.getBindingAdapterPosition();
+                            return pos>=0&&pos<order.size()?super.getMovementFlags(rv,holder):0;
+                        }
+                        @Override public boolean canDropOver(androidx.recyclerview.widget.RecyclerView rv,
+                                androidx.recyclerview.widget.RecyclerView.ViewHolder current,androidx.recyclerview.widget.RecyclerView.ViewHolder target){
+                            int pos=target.getBindingAdapterPosition();
+                            return pos>=0&&pos<order.size();
+                        }
                         @Override public boolean onMove(androidx.recyclerview.widget.RecyclerView rv,
                                 androidx.recyclerview.widget.RecyclerView.ViewHolder a,androidx.recyclerview.widget.RecyclerView.ViewHolder b){
                             int from=a.getBindingAdapterPosition(),to=b.getBindingAdapterPosition();
@@ -4091,19 +4145,18 @@ public final class MainActivity extends AppCompatActivity {
                     });
             dragHandle[0]=drag;
             drag.attachToRecyclerView(list);
-            body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(Math.min(dp(320),getResources().getDisplayMetrics().heightPixels/3),dp(Math.max(1,order.size())*60))));
-            body.addView(label("Normal  ·  Always lowest",14,R.color.hydra_muted,true));
+            body.addView(list,new LinearLayout.LayoutParams(-1,Math.min(Math.min(dp(320),getResources().getDisplayMetrics().heightPixels/3),dp((order.size()+1)*60))));
             addChromeDivider(body);
             androidx.appcompat.widget.SwitchCompat delayToggle=new androidx.appcompat.widget.SwitchCompat(this);
-            delayToggle.setText("Delay profile activation");
             delayToggle.setChecked(AutoProfileSettings.enabled(this));
             delayToggle.setTextColor(color(R.color.hydra_on_surface));
             delayToggle.setThumbTintList(new ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},
                     new int[]{color(R.color.hydra_primary),color(R.color.hydra_muted)}));
             delayToggle.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
-            body.addView(delayToggle,new LinearLayout.LayoutParams(-1,dp(48)));
+            LinearLayout delayRow=prioritySwitchRow("Delay profile activation",
+                    "Lower-priority profiles (including Normal) wait before activation. Higher-priority profiles activate immediately.",delayToggle);
+            body.addView(delayRow,new LinearLayout.LayoutParams(-1,dp(48)));
             LinearLayout delayDetails=vertical();
-            delayDetails.addView(label("Lower-priority profiles (including Normal) wait before activation. Higher-priority profiles activate immediately.",12,R.color.hydra_muted,false));
             TextView delayValue=label("Delay · "+AutoProfileSettings.seconds(this)+" s",14,R.color.hydra_on_surface,true);
             delayValue.setPadding(0,dp(8),0,0);delayDetails.addView(delayValue);
             androidx.appcompat.widget.AppCompatSeekBar delaySlider=new androidx.appcompat.widget.AppCompatSeekBar(this);
@@ -4115,7 +4168,7 @@ public final class MainActivity extends AppCompatActivity {
             delayDetails.addView(delaySlider,new LinearLayout.LayoutParams(-1,dp(40)));
             body.addView(delayDetails);
             Runnable delayVisibility=()->{
-                delayToggle.setVisibility(toggle.isChecked()?View.VISIBLE:View.GONE);
+                delayRow.setVisibility(toggle.isChecked()?View.VISIBLE:View.GONE);
                 delayDetails.setVisibility(toggle.isChecked()&&delayToggle.isChecked()?View.VISIBLE:View.GONE);
             };
             toggle.setOnCheckedChangeListener((v,enabled)->delayVisibility.run());
@@ -4809,6 +4862,12 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private TextView bootSegment(String value,boolean toggle,Runnable action){
+        return splitActionSegment(value,toggle,()->{
+            if(!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart)action.run();
+        });
+    }
+
+    private TextView splitActionSegment(String value,boolean toggle,Runnable action){
         TextView view=label(value,14,R.color.hydra_on_surface,toggle);
         view.setGravity(Gravity.CENTER_VERTICAL|(toggle?Gravity.CENTER_HORIZONTAL:Gravity.START));
         view.setMinHeight(dp(52));view.setPadding(dp(12),dp(10),dp(12),dp(10));
@@ -4816,7 +4875,7 @@ public final class MainActivity extends AppCompatActivity {
                 ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)),
                 null,roundedSurface(android.graphics.Color.WHITE,0,6)));
         view.setFocusable(true);
-        view.setOnClickListener(v->{if(!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart)action.run();});
+        view.setOnClickListener(v->action.run());
         return view;
     }
 

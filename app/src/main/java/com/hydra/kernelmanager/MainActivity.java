@@ -4648,6 +4648,7 @@ public final class MainActivity extends AppCompatActivity {
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
         choice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
                 () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
+        renderBootProfileSettings();
         LinearLayout backup=panel("Backup & restore");
         backup.addView(label("Profiles, app assignments, priority, restoration and appearance.",13,R.color.hydra_muted,false));
         if(new BackupStore(this).recoveryPending())
@@ -4661,6 +4662,49 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
         card("About HYDRA", "0.7.0-dev", "Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
+    }
+
+    private void renderBootProfileSettings(){
+        com.hydra.kernelmanager.profiles.BootProfileSettings boot=new com.hydra.kernelmanager.profiles.BootProfileSettings(this);
+        TuningProfile selected=boot.selected();
+        LinearLayout body=panel("Apply on boot");
+        MaterialButton control=choice(body,"Apply on boot",false,()->{
+            if(boot.enabled()){
+                if(!boot.disable())Toast.makeText(this,"Could not disable boot profile.",Toast.LENGTH_LONG).show();
+                renderPreservingPosition();
+            }else chooseBootProfile(boot);
+        });
+        splitControl(control,"Apply on boot",boot.enabled()?"On":"Off",false);
+        control.setEnabled(!rootController.automaticMode());
+        if(selected!=null){
+            metric(body,"Profile",selected.name);
+            choice(body,"Change boot profile",false,()->chooseBootProfile(boot)).setEnabled(!rootController.automaticMode());
+        }
+        metric(body,"Last status",boot.status());
+        body.addView(label("Runs once after unlock and a short startup delay. Uses a saved profile snapshot, not later edits. No automatic retry.",13,R.color.hydra_muted,false));
+    }
+    private void chooseBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot){
+        List<TuningProfile> eligible=new java.util.ArrayList<>();
+        try{
+            for(TuningProfile profile:profiles().list())
+                if(profileDevice().equals(profile.device)&&com.hydra.kernelmanager.profiles.BootProfileSettings.eligible(profile))eligible.add(profile);
+        }catch(RuntimeException ex){profileError(ex);return;}
+        if(eligible.isEmpty()){
+            new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
+                    .setMessage("Create a compatible CPU, GPU, memory or storage profile first. Advanced, legacy, scheduling and Extras controls are excluded from boot application.")
+                    .setPositiveButton("OK",null).show();return;
+        }
+        String[] names=new String[eligible.size()];
+        for(int index=0;index<names.length;index++)names[index]=eligible.get(index).name;
+        new MaterialAlertDialogBuilder(this).setTitle("Select boot profile").setItems(names,(dialog,index)->{
+            TuningProfile profile=eligible.get(index);
+            new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
+                    .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Enable",(confirm,which)->{
+                        if(!boot.enable(profile))Toast.makeText(this,"Could not save boot authorization.",Toast.LENGTH_LONG).show();
+                        renderPreservingPosition();
+                    }).show();
+        }).setNegativeButton("Cancel",null).show();
     }
 
     private boolean backupRestoreReady(){

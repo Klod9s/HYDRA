@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.profiles;
+
+import android.app.*;
+import android.content.Intent;
+import android.os.*;
+import androidx.lifecycle.Observer;
+import com.hydra.kernelmanager.HydraApplication;
+import com.hydra.kernelmanager.MainActivity;
+import com.hydra.kernelmanager.R;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.root.*;
+
+/** One-shot boot job. Shares the normal root owner; never runs alongside app profiles. */
+public final class BootProfileService extends Service {
+    private static final int NOTIFICATION=7403;
+    private static final String CHANNEL="boot_profile";
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private RootController root;
+    private BootProfileSettings settings;
+    private TuningProfile profile;
+    private int boot=-1;
+    private boolean started,owned,finished,destroyed,connecting,operation;
+    private final Runnable start=this::apply;
+    private final Observer<RootController.State> connection=this::connected;
+
+    @Override public IBinder onBind(Intent intent){return null;}
+    @Override public int onStartCommand(Intent intent,int flags,int id){
+        if(started)return START_NOT_STICKY;
+        started=true;
+        settings=new BootProfileSettings(this);
+        try{
+            NotificationManager manager=getSystemService(NotificationManager.class);
+            manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Apply on boot",NotificationManager.IMPORTANCE_LOW));
+            Intent open=new Intent(this,MainActivity.class);
+            Notification notification=new Notification.Builder(this,CHANNEL)
+                    .setSmallIcon(R.drawable.ic_hydra_tile).setContentTitle("HYDRA · Apply on boot")
+                    .setContentText("Checking selected boot profile").setOngoing(true)
+                    .setContentIntent(PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build();
+            if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            else startForeground(NOTIFICATION,notification);
+            profile=settings.claim();
+            boot=settings.bootCount();
+            if(profile==null){finish(null);return START_NOT_STICKY;}
+            // Let post-unlock framework and vendor startup work settle. No wakelock or alarm.
+            main.postDelayed(start,20000);
+        }catch(RuntimeException ex){finish("Skipped: "+ex.getClass().getSimpleName());}
+        return START_NOT_STICKY;
+    }
+    private boolean current(){return !destroyed&&!finished&&settings.authorized(profile,boot);}
+    private void apply(){
+        if(!current()){finish("Skipped: authorization changed");return;}
+        if(new BackupStore(this).recoveryPending()||getPackageManager().isSafeMode()){
+            finish("Skipped: recovery pending or safe mode");return;
+        }
+        root=((HydraApplication)getApplication()).rootController();
+        if(!root.beginAutomaticRecoveryMode()){finish("Skipped: root busy or app profiles running");return;}
+        owned=true;
+        RootController.State state=root.state().getValue();
+        if(state!=null&&state.connected){preflight();return;}
+        connecting=true;
+        root.connect();
+        root.state().observeForever(connection);
+    }
+    private void connected(RootController.State state){
+        if(!connecting||state==null||state.busy)return;
+        connecting=false;root.state().removeObserver(connection);
+        if(destroyed){release();return;}
+        if(!state.connected){finish("Failed: root not available");return;}
+        preflight();
+    }
+    private void preflight(){
+        if(!current()){finish("Skipped: authorization changed");return;}
+        operation=true;
+        if(!root.prepareProfilePages(profile.pages(),snapshot->{
+            operation=false;
+            if(!current()){finish("Stopped: authorization changed");return;}
+            if(snapshot==null){finish("Failed: hardware discovery");return;}
+            ProfilePlanner.Review review=ProfilePlanner.reviewAutomatic(snapshot,profile);
+            if(!review.blocked.isEmpty()){finish("Skipped: incompatible settings ("+review.blocked.size()+")");return;}
+            if(review.changes.isEmpty()){verify();return;}
+            operation=true;
+            if(!root.runAutomaticBatch(snapshot,review.changes,this::current,success->{
+                operation=false;
+                if(!success||!current()){finish("Stopped: write not fully verified; current values retained");return;}
+                verify();
+            })){operation=false;finish("Skipped: batch rejected");}
+        })){operation=false;finish("Skipped: preflight rejected");}
+    }
+    private void verify(){
+        if(!current()){finish("Stopped: authorization changed");return;}
+        operation=true;
+        if(!root.verifyProfileForLaunch(profile,this::current,success->{
+            operation=false;
+            finish(success?"Applied and verified: "+profile.name:"Failed: final verification; current values retained");
+        })){operation=false;finish("Failed: final verification unavailable");}
+    }
+    private void release(){
+        if(root!=null&&owned&&!operation&&!connecting){
+            owned=false;
+            root.endAutomaticMode();
+            root.refreshAfterAutomaticMode();
+        }
+    }
+    private void finish(String status){
+        if(finished){release();return;}
+        finished=true;main.removeCallbacks(start);
+        if(status!=null&&settings!=null)settings.status(status);
+        release();
+        stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
+    }
+    @Override public void onDestroy(){
+        destroyed=true;main.removeCallbacks(start);
+        // In-flight callbacks release the reservation only after the root worker stops.
+        if(!finished&&settings!=null)settings.status("Interrupted: no retry until next boot");
+        release();super.onDestroy();
+    }
+}

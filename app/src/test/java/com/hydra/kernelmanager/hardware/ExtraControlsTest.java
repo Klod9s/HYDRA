@@ -88,4 +88,15 @@ public class ExtraControlsTest {
         assertEquals("1",com.hydra.kernelmanager.root.RootController.batchValue(snapshot,key));
         assertEquals("1",com.hydra.kernelmanager.root.ProfilePlanner.capture(snapshot).get(key));
     }
+    @Test public void targetedExtrasRefreshPreservesOtherControlsAndDropsMissingTarget(){
+        HardwareSnapshot before=state("window","1",null).loadedPage(HardwareSnapshot.Page.EXTRAS,
+                HardwareSnapshot.parse("EXTRA\t/hydra/extras/window\tvalue\t1\nEXTRA\t/hydra/extras/sack\tvalue\t1\n"));
+        HardwareSnapshot after=before.refreshed(state("window","0",null),"EXTRA",ExtraControls.BASE+"/window");
+        assertEquals("0",ExtraControls.current(ExtraControls.observed(after,ExtraControls.find("window"))));
+        assertEquals("1",ExtraControls.current(ExtraControls.observed(after,ExtraControls.find("sack"))));
+        assertEquals(before.pageReadMillis,after.pageReadMillis);
+        assertNull(ExtraControls.observed(after.refreshed(HardwareSnapshot.parse(""),"EXTRA",ExtraControls.BASE+"/window"),ExtraControls.find("window")));
+        assertEquals(1,ExtraControls.discovery(ExtraControls.find("window")).length);
+        assertFalse(ExtraControls.discovery(ExtraControls.find("window"))[0].contains("tcp_sack"));
+    }
 }

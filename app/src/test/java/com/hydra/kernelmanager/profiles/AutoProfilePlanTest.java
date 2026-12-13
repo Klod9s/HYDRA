@@ -47,4 +47,20 @@ public class AutoProfilePlanTest {
                 fallback.id,DEVICE,"com.hydra.kernelmanager");
         assertTrue(AutoProfilePlan.sameValues(plan.fallback,plan.forPackage("com.game.app")));
     }
+    @Test public void extrasRestoreBaselineAcrossSparseAppProfiles(){
+        String tcp="/hydra/extras/tcp",window="/hydra/extras/window";
+        TuningProfile game=TuningProfile.create("Game",DEVICE,Map.of(tcp,"bbr"));
+        TuningProfile browser=TuningProfile.create("Browser",DEVICE,Map.of(window,"0"));
+        AutoProfilePlan plan=AutoProfilePlan.fromBaseline(Arrays.asList(game,browser),
+                Map.of("com.game.app",game.id,"com.browser.app",browser.id),DEVICE,"com.hydra.kernelmanager",
+                Map.of(tcp,"cubic",window,"1"));
+        assertEquals(Map.of(tcp,"bbr",window,"1"),plan.forPackage("com.game.app").values);
+        assertEquals(Map.of(tcp,"cubic",window,"0"),plan.forPackage("com.browser.app").values);
+        assertEquals(Map.of(tcp,"cubic",window,"1"),plan.forPackage(null).values);
+    }
+    @Test(expected=IllegalArgumentException.class)
+    public void manualOnlyExtrasCannotEnterAutomaticPlan(){
+        TuningProfile game=TuningProfile.create("Game",DEVICE,Map.of("/hydra/extras/charge_end","80"));
+        AutoProfilePlan.assignedKeys(Collections.singletonList(game),Map.of("com.game.app",game.id),DEVICE);
+    }
 }

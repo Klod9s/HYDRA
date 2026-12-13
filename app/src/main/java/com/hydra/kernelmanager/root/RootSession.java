@@ -382,6 +382,9 @@ public final class RootSession implements AutoCloseable {
         if(!paths.equals(beforePaths)||caps==null||!"1".equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,global))
                 ||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(live,global))
             return new Result(Status.CONNECTED,prefix+"REJECTED — Cannot verify ordinary limits or writable policy switches.",live);
+        java.util.Map<String,String> expectedMax=new java.util.LinkedHashMap<>();
+        for(HardwareSnapshot.Device d:live.cpu)if(com.hydra.kernelmanager.hardware.CpuBoost.modern(d.path))
+            expectedMax.put(d.path,caps.containsKey(d.path)?Long.toString(caps.get(d.path)):d.value("scaling_max_freq"));
         StringBuilder trace=new StringBuilder();
         for(HardwareSnapshot.Device d:live.cpu){
             Long cap=caps.get(d.path);
@@ -428,8 +431,11 @@ public final class RootSession implements AutoCloseable {
             if(!com.hydra.kernelmanager.hardware.CpuBoost.modern(d.path))continue;
             String state=d.value("boost");
             if(!"0".equals(state)&&!com.hydra.kernelmanager.hardware.CpuBoost.ABSENT.equals(state))applied=false;
-            Long cap=caps.get(d.path);
-            if(cap!=null&&!Long.toString(cap).equals(d.value("scaling_max_freq")))applied=false;
+            if(!d.value("scaling_max_freq").equals(expectedMax.get(d.path))){
+                applied=false;
+                trace.append("\n").append(d.path).append(" MAX expected ").append(expectedMax.get(d.path))
+                        .append(", observed ").append(d.value("scaling_max_freq"));
+            }
         }
         applied=applied&&paths.equals(finalPaths);
         String detail=prefix+(applied?"APPLIED — Global and policy boost disabled; limits verified.":"UNCERTAIN — Final limits or switches changed; no retry.")+trace;

@@ -71,7 +71,11 @@ public final class CpuBoost {
             if(!modern(d.path))continue;
             found=true;
             Set<Long> ordinary=new TreeSet<>(boostSteps(d.value("scaling_available_frequencies")));
-            ordinary.removeAll(boostSteps(d.value(TABLE)));
+            String boostTable=d.value(TABLE);
+            if(UNKNOWN.equals(boostTable))return null;
+            Set<Long> markedBoost=boostSteps(boostTable);
+            if(!ABSENT.equals(boostTable)&&markedBoost.isEmpty())return null;
+            ordinary.removeAll(markedBoost);
             try{
                 long min=Long.parseLong(d.value("scaling_min_freq")),max=Long.parseLong(d.value("scaling_max_freq"));
                 long hwMin=Long.parseLong(d.value("cpuinfo_min_freq")),hwMax=Long.parseLong(d.value("cpuinfo_max_freq"));

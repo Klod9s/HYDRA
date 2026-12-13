@@ -160,7 +160,7 @@ public final class MainActivity extends AppCompatActivity {
                 if (SchedulingRestoreHistory.supported(d.path,field))
                     signature.add(rootController.originalSchedulingValue(d.path,field));
             if (CpusetTransaction.supported(d.path)) {
-                signature.add(fieldsAt(data.scheduling,CpusetTransaction.ROOT));
+                signature.add(fieldsAt(data.scheduling,CpusetTransaction.parent(d.path)));
                 signature.add(fieldsAt(data.scheduling,CpusetTransaction.TOPOLOGY));
             }
             if (GovernorTunableTransaction.supported(d.path))
@@ -510,6 +510,10 @@ public final class MainActivity extends AppCompatActivity {
                 break;
             default:
                 for (HardwareSnapshot.Device d:data.scheduling) {
+                    if(CpusetTransaction.unified(d.path)){
+                        if((key==21&&d.fields.containsKey("cpuset.cpus"))||(key==22&&d.fields.containsKey("cpu.uclamp.min")))devices.add(d);
+                        continue;
+                    }
                     int category=CpusetTransaction.supported(d.path)?21:
                             UclampTransaction.supported(d.path)?22:
                             SchedulingPresentation.governorSettingsPath(d.path)?-1:23;
@@ -977,7 +981,7 @@ public final class MainActivity extends AppCompatActivity {
         if (node.endsWith("_rate_limit_us")) return value+" µs";
         if (node.equals("read_ahead_kb")) return value+" KiB";
         if (node.equals("dirty_expire_centisecs")||node.equals("dirty_writeback_centisecs"))return value+" cs";
-        if (node.equals("cpus")) return SchedulingPresentation.policyCores(value);
+        if (node.equals("cpus")||node.equals("cpuset.cpus")) return SchedulingPresentation.policyCores(value);
         return value;
     }
 
@@ -1002,7 +1006,7 @@ public final class MainActivity extends AppCompatActivity {
             case "scaling_min_freq": case "min_freq": name="Minimum frequency"; break;
             case "scaling_max_freq": case "max_freq": name="Maximum frequency"; break;
             case "scaling_governor": case "governor": name="Governor"; break;
-            case "cpus": name="Allowed CPUs"; break;
+            case "cpuset.cpus": case "cpus": name="Allowed CPUs"; break;
             case "cpu.uclamp.min": name="Minimum utilization"; break;
             case "cpu.uclamp.max": name="Maximum utilization"; break;
             case "hispeed_freq": name="Hispeed frequency"; break;
@@ -1353,7 +1357,7 @@ public final class MainActivity extends AppCompatActivity {
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;
                 RootController.BatchItem item=items.get(i);
-                cpuset|=item.key.startsWith("/dev/cpuset/");
+                cpuset|=item.key.startsWith("/dev/cpuset/")||TuningProfile.unifiedCpusetKey(item.key);
                 profileEligible|=TuningProfile.valid(item.key,item.requested);
                 sharedSchedutil|=item.key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
                 schedutil|=SchedutilCatalog.rateKey(item.key);
@@ -2395,7 +2399,9 @@ public final class MainActivity extends AppCompatActivity {
         List<HardwareSnapshot.Device> cards=data.scheduling;
         for (HardwareSnapshot.Device d : cards) {
             if(CpuHotplugTransaction.INFO.equals(d.path))continue;
-            int category=CpusetTransaction.supported(d.path)?1:
+            boolean unified=CpusetTransaction.unified(d.path);
+            if(unified&& !((cpuPage==1&&d.fields.containsKey("cpuset.cpus"))||(cpuPage==2&&d.fields.containsKey("cpu.uclamp.min"))))continue;
+            int category=unified?cpuPage:CpusetTransaction.supported(d.path)?1:
                     UclampTransaction.supported(d.path)?2:
                     SchedulingPresentation.governorSettingsPath(d.path)?-1:3;
             if (category!=cpuPage) continue;
@@ -2408,8 +2414,8 @@ public final class MainActivity extends AppCompatActivity {
                 title = "Governor / " + basename(parent) + " / " + basename(d.path);
             } else if (d.path.equals("/dev/cpuset") || d.path.startsWith("/dev/cpuset/"))
                 title = "Cpuset / " + basename(d.path);
-            else if (com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path))
-                title = "Uclamp / "+basename(d.path)+" (v2)";
+            else if (unified)
+                title = (cpuPage==1?"Cpuset / ":"Uclamp / ")+basename(d.path)+" (v2)";
             else if (d.path.equals("/dev/cpuctl") || d.path.startsWith("/dev/cpuctl/"))
                 title = "Uclamp / " + basename(d.path);
             else if (d.path.equals("/dev/stune") || d.path.startsWith("/dev/stune/"))
@@ -2418,9 +2424,9 @@ public final class MainActivity extends AppCompatActivity {
             List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
             if (reuseCard(title,signature)) continue;
             LinearLayout body=boundPanel(title,signature);
-            if (CpusetTransaction.supported(d.path)) {
-                if (!CpusetTransaction.normalize(d.value("cpus")).equals(CpusetTransaction.normalize(d.value("effective_cpus"))))
-                    metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value("effective_cpus")));
+            if (CpusetTransaction.supported(d.path)&&(!unified||cpuPage==1)) {
+                if (!CpusetTransaction.normalize(d.value(CpusetTransaction.node(d.path))).equals(CpusetTransaction.normalize(d.value(CpusetTransaction.effectiveNode(d.path)))))
+                    metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value(CpusetTransaction.effectiveNode(d.path))));
                 addCpusetControl(body,data,d);
             } else if (UclampTransaction.supported(d.path)) {
                 addUclampControls(body,data,d);
@@ -2530,6 +2536,7 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State state=rootController.state().getValue();
         for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
             if (!SchedulingRestoreHistory.supported(d.path,field)) continue;
+            if(CpusetTransaction.unified(d.path)&&((cpuPage==1)!=(field==SchedulingRestoreHistory.Field.CPUSET)))continue;
             CpuRestoreHistory.Entry entry=rootController.originalSchedulingValue(d.path,field);
             if (entry==null) continue;
             String name;
@@ -2673,11 +2680,11 @@ public final class MainActivity extends AppCompatActivity {
 
     private void addCpusetControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device group) {
         List<Integer> allowed = CpusetTransaction.allowed(snapshot,group);
-        String expected = CpusetTransaction.normalize(group.value("cpus"));
+        String expected = CpusetTransaction.normalize(group.value(CpusetTransaction.node(group.path)));
         RootController.State state = rootController.state().getValue();
         MaterialButton edit = choice(body,"Allowed CPUs  •  "+SchedulingPresentation.policyCores(expected),false,
                 () -> selectCpuset(currentSnapshot(),group.path,expected,allowed));
-        bindPending(edit,group.path+"/cpus");
+        bindPending(edit,group.path+"/"+CpusetTransaction.node(group.path));
         edit.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && !allowed.isEmpty());
         if (allowed.isEmpty()) body.addView(label("Read-only or unavailable",13,R.color.hydra_muted,false));
@@ -2692,7 +2699,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void selectCpuset(HardwareSnapshot snapshot,String path,String expected,List<Integer> allowed) {
         if(allowed.isEmpty())return;
-        String pending=pendingValue(path+"/cpus");
+        String pending=pendingValue(path+"/"+CpusetTransaction.node(path));
         String initial=pending!=null && CpusetTransaction.permits(path,allowed,pending)?pending:expected;
         List<Integer> original=SchedulingPresentation.cpuList(initial);
         LinearLayout body=vertical();body.setPadding(dp(20),dp(6),dp(20),dp(8));
@@ -2732,7 +2739,7 @@ public final class MainActivity extends AppCompatActivity {
             String requested=mask.get();
             if(!CpusetTransaction.permits(path,allowed,requested))return;
             if(editingProfile==null && requested.equals(initial)){dialog.dismiss();return;}
-            if(stageOrApply(snapshot,path+"/cpus",expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))dialog.dismiss();
+            if(stageOrApply(snapshot,path+"/"+CpusetTransaction.node(path),expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))dialog.dismiss();
             else Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
         });
         update.run();

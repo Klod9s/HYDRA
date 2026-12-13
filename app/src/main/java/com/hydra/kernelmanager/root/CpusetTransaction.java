@@ -20,8 +20,12 @@ public final class CpusetTransaction {
     }
     private CpusetTransaction() {}
     public static boolean supported(String path) {
-        return path != null && path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)");
+        return unified(path)||(path != null && path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)"));
     }
+    public static boolean unified(String path){return com.hydra.kernelmanager.hardware.CgroupV2.cpusetGroup(path);}
+    public static String node(String path){return unified(path)?"cpuset.cpus":"cpus";}
+    public static String effectiveNode(String path){return unified(path)?"cpuset.cpus.effective":"effective_cpus";}
+    public static String parent(String path){return unified(path)?com.hydra.kernelmanager.hardware.CgroupV2.ROOT:ROOT;}
     public static String canonical(List<Integer> cpus) {
         if (cpus == null || cpus.isEmpty()) return "";
         TreeSet<Integer> sorted = new TreeSet<>();
@@ -63,14 +67,15 @@ public final class CpusetTransaction {
         return Collections.unmodifiableList(result);
     }
     public static List<Integer> allowed(HardwareSnapshot snapshot,HardwareSnapshot.Device group) {
-        if (group == null || !supported(group.path) || !"yes".equals(group.value("cpus_writable"))
+        if (group == null || !supported(group.path) || !"yes".equals(group.value(node(group.path)+"_writable"))
                 || !"yes".equals(group.value("leaf"))) return Collections.emptyList();
-        HardwareSnapshot.Device topology = find(snapshot,TOPOLOGY), parent = find(snapshot,ROOT);
+        if(unified(group.path)&&!"yes".equals(group.value("cpuset2_verified")))return Collections.emptyList();
+        HardwareSnapshot.Device topology = find(snapshot,TOPOLOGY), parent = find(snapshot,parent(group.path));
         if (topology == null || parent == null) return Collections.emptyList();
         List<Integer> allowed = intersection(topology.value("possible"),topology.value("online"),
-                parent.value("cpus"),parent.value("effective_cpus"));
-        String current = normalize(group.value("cpus"));
-        if (current.isEmpty() || !current.equals(normalize(group.value("effective_cpus")))
+                parent.value(unified(group.path)?effectiveNode(group.path):node(group.path)),parent.value(effectiveNode(group.path)));
+        String current = normalize(group.value(node(group.path)));
+        if (current.isEmpty() || !current.equals(normalize(group.value(effectiveNode(group.path))))
                 || !permits(group.path,allowed,current)) return Collections.emptyList();
         return allowed;
     }
@@ -82,8 +87,9 @@ public final class CpusetTransaction {
         final String possible, online, parent, parentEffective, current, effective;
         final List<Integer> allowed;
         Live(Io io,String path) throws IOException {
-            String[] values=io.readMany(TOPOLOGY+"/possible",TOPOLOGY+"/online",ROOT+"/cpus",
-                    ROOT+"/effective_cpus",path+"/cpus",path+"/effective_cpus");
+            String root=parent(path),effectiveNode=effectiveNode(path);
+            String[] values=io.readMany(TOPOLOGY+"/possible",TOPOLOGY+"/online",root+"/"+(unified(path)?effectiveNode:node(path)),
+                    root+"/"+effectiveNode,path+"/"+node(path),path+"/"+effectiveNode);
             possible=normalize(values[0]); online=normalize(values[1]);
             parent=normalize(values[2]); parentEffective=normalize(values[3]);
             current=normalize(values[4]); effective=normalize(values[5]);
@@ -108,16 +114,16 @@ public final class CpusetTransaction {
     }
     static SystemTuningTransaction.Result run(Io io,String path,String expected,String requested,List<Integer> offered,
             boolean automatic,java.util.function.BooleanSupplier stillCurrent){
-        if (!supported(path) || !validMask(expected) || !permits(path,offered,requested))
+        if (!supported(path) || (automatic&&unified(path)) || !validMask(expected) || !permits(path,offered,requested))
             return result(CpuLimitTransaction.Status.REJECTED,"Invalid cpuset request.",null,requested,null);
         String original = null;
         boolean attempted = false;
         try {
             Live first = new Live(io,path); original = first.current;
             if(automatic && !expected.equals(first.current) && first.coherent(path,requested,offered)
-                    && io.leaf(path) && io.writable(path+"/cpus"))
+                    && io.leaf(path) && io.writable(path+"/"+node(path)))
                 return conflict("Cpuset changed before write; fresh review required.",original,requested,first.current);
-            if (!first.ready(expected,path,requested,offered) || !io.leaf(path) || !io.writable(path+"/cpus"))
+            if (!first.ready(expected,path,requested,offered) || !io.leaf(path) || !io.writable(path+"/"+node(path)))
                 return result(CpuLimitTransaction.Status.REJECTED,"Current mask, topology, leaf or node access changed. Rescan.",original,requested,original,
                         !first.current.equals(first.effective));
             if (expected.equals(requested))
@@ -132,7 +138,7 @@ public final class CpusetTransaction {
             if(automatic && !stillCurrent.getAsBoolean())
                 return conflict("Foreground changed before cpuset write; obsolete target cancelled.",original,requested,fresh.current);
             attempted = true;
-            boolean written = io.write(path+"/cpus",requested);
+            boolean written = io.write(path+"/"+node(path),requested);
             Live after = new Live(io,path);
             boolean stable = fresh.matches(after) && io.leaf(path);
             if (written && stable && requested.equals(after.current) && requested.equals(after.effective))

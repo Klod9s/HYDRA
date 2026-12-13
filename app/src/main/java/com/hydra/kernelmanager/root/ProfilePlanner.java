@@ -180,7 +180,7 @@ public final class ProfilePlanner {
         for (HardwareSnapshot.Device d:s.gpu)
             for (String node:new String[]{"min_freq","max_freq","governor"}) capture(s,out,d.path,node);
         for (HardwareSnapshot.Device d:s.scheduling) {
-            if (CpusetTransaction.supported(d.path)) capture(s,out,d.path,"cpus");
+            if (CpusetTransaction.supported(d.path)) capture(s,out,d.path,CpusetTransaction.node(d.path));
             if (UclampTransaction.supported(d.path))
                 for (UclampTransaction.Setting setting:UclampTransaction.Setting.values()) capture(s,out,d.path,setting.node);
             if (GovernorTunableTransaction.supported(d.path))
@@ -226,8 +226,8 @@ public final class ProfilePlanner {
             if(target(snapshot,key,value,opposite,automatic)==null)return null;
             int split=key.lastIndexOf('/');
             String base=key.substring(0,split),node=key.substring(split+1);
-            if (CpusetTransaction.supported(base) && "cpus".equals(node))
-                expected.put(base+"/effective_cpus",value);
+            if (CpusetTransaction.supported(base) && CpusetTransaction.node(base).equals(node))
+                expected.put(base+"/"+CpusetTransaction.effectiveNode(base),value);
             if(SchedutilCatalog.profileKey(key)){
                 String governor=base.substring(0,base.length()-"/schedutil".length())+"/scaling_governor";
                 String explicit=expected.putIfAbsent(governor,"schedutil");

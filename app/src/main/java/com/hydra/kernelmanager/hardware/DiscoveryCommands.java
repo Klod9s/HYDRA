@@ -211,18 +211,23 @@ public final class DiscoveryCommands {
             "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
 
-    private static String unifiedClampDiscovery(String path){
-        return SCHED_HELPERS+"d='"+path+"'; if [ -f \"$d/cpu.uclamp.min\" ] && [ -f \"$d/cpu.uclamp.max\" ]; then "+
-                "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+
-                "if "+CgroupV2.clampGuard(path)+"; then emit SCHED \"$d\" cgroup2_verified yes; emit SCHED \"$d\" leaf yes; "+
+    private static String unifiedGroupDiscovery(String path){
+        String clamp=CgroupV2.clampGroup(path)?"if "+CgroupV2.clampGuard(path)+"; then emit SCHED \"$d\" cgroup2_verified yes; emit SCHED \"$d\" leaf yes; "+
                 "for k in cpu.uclamp.min cpu.uclamp.max; do if [ -w \"$d/$k\" ]; then v=yes; else v=no; fi; "+
-                "emit SCHED \"$d\" \"${k}_writable\" \"$v\"; done; fi; fi; :";
+                "emit SCHED \"$d\" \"${k}_writable\" \"$v\"; done; fi; ":"";
+        return SCHED_HELPERS+"d='"+path+"'; if [ -d \"$d\" ]; then "+
+                "sched_fields /sys/fs/cgroup "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+
+                "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+clamp+
+                "if [ -f \"$d/cpuset.cpus\" ] && "+CgroupV2.cpusetGuard(path)+"; then "+
+                "emit SCHED \"$d\" cpuset2_verified yes; emit SCHED \"$d\" leaf yes; "+
+                "if [ -w \"$d/cpuset.cpus\" ]; then v=yes; else v=no; fi; emit SCHED \"$d\" cpuset.cpus_writable \"$v\"; fi; fi; :";
     }
-    private static String unifiedClamps(){
-        return unifiedClampDiscovery(CgroupV2.ROOT+"/top-app")+"; "+
-                unifiedClampDiscovery(CgroupV2.ROOT+"/foreground")+"; "+
-                unifiedClampDiscovery(CgroupV2.ROOT+"/background")+"; "+
-                unifiedClampDiscovery(CgroupV2.ROOT+"/system-background");
+    private static String unifiedGroups(){
+        return unifiedGroupDiscovery(CgroupV2.ROOT+"/top-app")+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/foreground")+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/background")+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/system-background")+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/restricted");
     }
 
     private static final String VM_REFRESH = HELPERS +
@@ -283,8 +288,8 @@ public final class DiscoveryCommands {
         switch (page) {
             case CPU: return new String[]{CPU};
             case GPU: return new String[]{GPU};
-            case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS};
-            case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS,unifiedClamps()};
+            case CPUSET: return new String[]{TOPOLOGY_REFRESH,editableGroups("/dev/cpuset",true),CPUSET_ACCESS,unifiedGroups()};
+            case UCLAMP: return new String[]{editableGroups("/dev/cpuctl",false),UCLAMP_ACCESS,unifiedGroups()};
             case GOVERNOR: return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES};
             case ADVANCED: return new String[]{SCHED_GLOBAL,advancedGroupBatch("/dev/cpuset"),advancedGroupBatch("/dev/cpuctl"),
                     groupBatch("/dev/stune"),groupBatch("/sys/fs/cgroup"),groupBatch("/sys/fs/cgroup/cpuset"),
@@ -300,7 +305,7 @@ public final class DiscoveryCommands {
     /** Bounded batches for a manual core change, excluding unrelated subsystems. */
     public static String[] coreRefreshBatches() {
         return new String[]{CPU,WALT_POLICIES+"; "+SCHEDUTIL_POLICIES+"; "+CONSERVATIVE_POLICIES,
-                "("+TOPOLOGY_REFRESH+") && ("+editableGroups("/dev/cpuset",true)+") && ("+CPUSET_ACCESS+")"};
+                "("+TOPOLOGY_REFRESH+") && ("+editableGroups("/dev/cpuset",true)+") && ("+CPUSET_ACCESS+") && ("+unifiedGroups()+")"};
     }
 
     /** Only fixed scopes or strictly validated block queue paths are accepted. */
@@ -318,6 +323,7 @@ public final class DiscoveryCommands {
             case "SYSTEM": return new String[]{SYSTEM};
             case "ZRAM": return new String[]{ZRAM+":"};
             case "CPUSET":
+                if(CgroupV2.cpusetGroup(path))return new String[]{TOPOLOGY_REFRESH+"; "+unifiedGroupDiscovery(path)};
                 if (path==null || !path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)"))
                     throw new IllegalArgumentException("Unsupported cpuset");
                 return new String[]{TOPOLOGY_REFRESH+"; "+SCHED_HELPERS+
@@ -325,7 +331,7 @@ public final class DiscoveryCommands {
                         CPUSET_ACCESS.replace("for dir in /dev/cpuset/top-app /dev/cpuset/foreground /dev/cpuset/background /dev/cpuset/system-background /dev/cpuset/restricted; do ",
                                 "for dir in '"+path+"'; do ")};
             case "UCLAMP":
-                if(CgroupV2.clampGroup(path))return new String[]{unifiedClampDiscovery(path)};
+                if(CgroupV2.clampGroup(path))return new String[]{unifiedGroupDiscovery(path)};
                 if (path==null || !path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)"))
                     throw new IllegalArgumentException("Unsupported clamp group");
                 return new String[]{SCHED_HELPERS+

@@ -509,7 +509,7 @@ public final class RootController extends ViewModel {
                 snapshot.cpu,snapshot.gpu,snapshot.memory,snapshot.storage,snapshot.scheduling)) {
             for (HardwareSnapshot.Device d:devices) {
                 if (!path.equals(d.path)) continue;
-                if (CpusetTransaction.supported(path) && "cpus".equals(node))
+                if (CpusetTransaction.supported(path) && CpusetTransaction.node(path).equals(node))
                     return SchedulingRestoreHistory.current(d,SchedulingRestoreHistory.Field.CPUSET);
                 if (UclampTransaction.supported(path))
                     for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
@@ -593,8 +593,8 @@ public final class RootController extends ViewModel {
             expected.put(item.key,item.requested);
             int split=item.key.lastIndexOf('/');
             String base=item.key.substring(0,split),node=item.key.substring(split+1);
-            if (CpusetTransaction.supported(base) && "cpus".equals(node))
-                expected.put(base+"/effective_cpus",item.requested);
+            if (CpusetTransaction.supported(base) && CpusetTransaction.node(base).equals(node))
+                expected.put(base+"/"+CpusetTransaction.effectiveNode(base),item.requested);
             if (UclampTransaction.supported(base)) {
                 for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
                     addBatchCompanion(expected,current.snapshot,base+"/"+setting.node);
@@ -682,7 +682,7 @@ public final class RootController extends ViewModel {
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values())
                 if (setting.node.equals(node)) systemRestoreHistory.invalidateAffected(base,setting);
             for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values())
-                if (field.node.equals(node) && SchedulingRestoreHistory.supported(base,field))
+                if (SchedulingRestoreHistory.node(base,field).equals(node) && SchedulingRestoreHistory.supported(base,field))
                     schedulingRestoreHistory.invalidateAffected(base,field);
         }
     }
@@ -765,7 +765,7 @@ public final class RootController extends ViewModel {
                 if (!SchedulingRestoreHistory.supported(d.path,field)) continue;
                 CpuRestoreHistory.Entry entry=schedulingRestoreHistory.get(d.path,field);
                 if (SchedulingRestoreHistory.eligible(snapshot,d,field,entry))
-                    addRestore(out,d.path+"/"+field.node,entry,(c,f)->c.restoreSchedulingValue(f,d.path,field,entry));
+                    addRestore(out,d.path+"/"+SchedulingRestoreHistory.node(d.path,field),entry,(c,f)->c.restoreSchedulingValue(f,d.path,field,entry));
             }
         out.sort(java.util.Comparator.comparingInt(i->i.key.endsWith("/scaling_governor")?1:0));
         return out.size()>64?new java.util.ArrayList<>(out.subList(0,64)):out;
@@ -1870,7 +1870,7 @@ public final class RootController extends ViewModel {
                 || !CpusetTransaction.validMask(expected) || expected.equals(requested)) return false;
         HardwareSnapshot.Device group = CpusetTransaction.find(snapshot,path);
         java.util.List<Integer> allowed = CpusetTransaction.allowed(snapshot,group);
-        if (group == null || !expected.equals(CpusetTransaction.normalize(group.value("cpus")))
+        if (group == null || !expected.equals(CpusetTransaction.normalize(group.value(CpusetTransaction.node(path))))
                 || !CpusetTransaction.permits(path,allowed,requested)) return false;
         final boolean automatic=automaticMode && batchRunning;
         final java.util.function.BooleanSupplier stillCurrent=automatic?automaticBatchCurrent:()->true;
@@ -1895,8 +1895,8 @@ public final class RootController extends ViewModel {
                 if (next == null) detail += "\nRefresh failed: " + refreshed.detail;
                 if (next != null && result.status == CpuLimitTransaction.Status.APPLIED) {
                     HardwareSnapshot.Device d = CpusetTransaction.find(next,path);
-                    if (d == null || !requested.equals(CpusetTransaction.normalize(d.value("cpus")))
-                            || !requested.equals(CpusetTransaction.normalize(d.value("effective_cpus"))))
+                    if (d == null || !requested.equals(CpusetTransaction.normalize(d.value(CpusetTransaction.node(path))))
+                            || !requested.equals(CpusetTransaction.normalize(d.value(CpusetTransaction.effectiveNode(path)))))
                         detail += "\nCpuset changed after verification.";
                 }
                 if(automatic && result.retryableCpusetConflict && connected && coherentCpusetRefresh(next,path,requested,allowed)){

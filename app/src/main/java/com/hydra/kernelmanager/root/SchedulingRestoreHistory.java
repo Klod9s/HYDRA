@@ -113,11 +113,12 @@ public final class SchedulingRestoreHistory {
         } else entries.computeIfAbsent(path,k->new HashMap<>()).put(f,
                 new CpuRestoreHistory.Entry(original,result.observed,false));
     }
+    public static String node(String path,Field f){return f==Field.CPUSET?CpusetTransaction.node(path):f.node;}
     public static String current(HardwareSnapshot.Device d,Field f) {
         if (d==null || !supported(d.path,f)) return null;
         if (f==Field.CPUSET) {
-            String mask=CpusetTransaction.normalize(d.value("cpus"));
-            return mask.equals(CpusetTransaction.normalize(d.value("effective_cpus"))) && !mask.isEmpty()?mask:null;
+            String mask=CpusetTransaction.normalize(d.value(CpusetTransaction.node(d.path)));
+            return mask.equals(CpusetTransaction.normalize(d.value(CpusetTransaction.effectiveNode(d.path)))) && !mask.isEmpty()?mask:null;
         }
         if (f.clamp!=null) return UclampTransaction.normalize(f.clamp,d.value(f.node));
         return d.value(f.node);

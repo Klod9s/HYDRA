@@ -1275,6 +1275,7 @@ public final class RootSession implements AutoCloseable {
         if (verified.status != Status.CONNECTED)
             return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
                     verified.detail, null, requested, null);
+        final boolean unified=CpusetTransaction.unified(path);
         StringBuilder trace = new StringBuilder();
         SystemTuningTransaction.Result result = CpusetTransaction.run(new CpusetTransaction.Io() {
             @Override public String[] readMany(String... paths) throws IOException {
@@ -1295,6 +1296,7 @@ public final class RootSession implements AutoCloseable {
             }
             @Override public boolean leaf(String group) throws IOException {
                 if (!path.equals(group)) return false;
+                if(unified)return transactionCommand(com.hydra.kernelmanager.hardware.CgroupV2.cpusetGuard(group)).code==0;
                 if(directRoot()){
                     try{
                         java.io.File dir=new java.io.File(group);
@@ -1310,11 +1312,12 @@ public final class RootSession implements AutoCloseable {
                 return reply.code == 0;
             }
             @Override public boolean write(String node,String value) throws IOException {
-                if (!node.equals(path+"/cpus") || !CpusetTransaction.permits(path,allowed,value))
+                if (!node.equals(path+"/"+CpusetTransaction.node(path)) || !CpusetTransaction.permits(path,allowed,value))
                     throw new IOException("Invalid cpuset write.");
                 trace.append("\nWrite ").append(node).append(" = ").append(value);
-                if(tryDirectWrite(node,value,trace))return true;
-                Reply reply = transactionCommand("printf '%s\\n' '" + value + "' > '" + node + "'");
+                if(!unified&&tryDirectWrite(node,value,trace))return true;
+                String guard=unified?com.hydra.kernelmanager.hardware.CgroupV2.cpusetGuard(path)+" && test -w '"+node+"' && ":"";
+                Reply reply = transactionCommand(guard+"printf '%s\\n' '" + value + "' > '" + node + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
             }
@@ -1570,13 +1573,16 @@ public final class RootSession implements AutoCloseable {
                 int split=key.lastIndexOf('/');
                 if(split<=0)continue;
                 String path=key.substring(0,split);
-                if(!com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(path))continue;
-                Result fresh=refresh(snapshot,"UCLAMP",path);
+                String node=key.substring(split+1);
+                boolean cpuset=CpusetTransaction.unified(path)&&(CpusetTransaction.node(path).equals(node)||CpusetTransaction.effectiveNode(path).equals(node));
+                if(!cpuset&&!com.hydra.kernelmanager.profiles.TuningProfile.unifiedClampKey(key))continue;
+                Result fresh=refresh(snapshot,cpuset?"CPUSET":"UCLAMP",path);
                 if(fresh.status!=Status.CONNECTED)return fresh;
                 HardwareSnapshot.Device group=CpusetTransaction.find(fresh.snapshot,path);
                 UclampTransaction.Setting setting=com.hydra.kernelmanager.profiles.TuningProfile.clamp(key.substring(split+1));
-                if(fresh.snapshot==null || UclampTransaction.choices(group,setting).isEmpty()
-                        || !expected.get(key).equals(RootController.batchValue(fresh.snapshot,key)))
+                if(fresh.snapshot==null || (cpuset?CpusetTransaction.allowed(fresh.snapshot,group).isEmpty():UclampTransaction.choices(group,setting).isEmpty())
+                        || !expected.get(key).equals(cpuset&&CpusetTransaction.effectiveNode(path).equals(node)
+                                ?(group==null?null:CpusetTransaction.normalize(group.value(node))):RootController.batchValue(fresh.snapshot,key)))
                     return new Result(Status.CONNECTED,"Final unified clamp identity or value changed; rescan.");
                 snapshot=fresh.snapshot;
             }
@@ -1672,7 +1678,7 @@ public final class RootSession implements AutoCloseable {
         int split=path.lastIndexOf('/');
         if (split<=0) return null;
         String base=path.substring(0,split),node=path.substring(split+1);
-        if (CpusetTransaction.supported(base) && ("cpus".equals(node) || "effective_cpus".equals(node))) {
+        if (CpusetTransaction.supported(base) && (CpusetTransaction.node(base).equals(node) || CpusetTransaction.effectiveNode(base).equals(node))) {
             String mask=CpusetTransaction.normalize(raw);
             return mask.isEmpty()?null:mask;
         }
@@ -1736,7 +1742,7 @@ public final class RootSession implements AutoCloseable {
         if(!validTransactionPath(path) || value==null)return false;
         int split=path.lastIndexOf('/');
         String base=path.substring(0,split),node=path.substring(split+1);
-        if("cpus".equals(node) && CpusetTransaction.supported(base))
+        if(CpusetTransaction.supported(base) && CpusetTransaction.node(base).equals(node))
             return value.length()<=4096 && CpusetTransaction.validMask(value);
         if(UclampTransaction.supported(base)){
             for(UclampTransaction.Setting setting:UclampTransaction.Setting.values())

@@ -68,11 +68,11 @@ public final class HardwareSnapshot {
             sched=replaceMatching(sched,fresh.scheduling,HardwareSnapshot::waltGovernor);
         if (scope.equals("CPUSET")) {
             sched = replace(sched,fresh.scheduling,"/sys/devices/system/cpu",false);
-            sched = replace(sched,fresh.scheduling,"/dev/cpuset",false);
+            sched = replace(sched,fresh.scheduling,CgroupV2.cpusetGroup(path)?CgroupV2.ROOT:"/dev/cpuset",false);
             sched = replace(sched,fresh.scheduling,path,false);
         }
         if (scope.equals("UCLAMP")) {
-            if(!CgroupV2.clampGroup(path))sched = replace(sched,fresh.scheduling,"/dev/cpuctl",false);
+            sched = replace(sched,fresh.scheduling,CgroupV2.clampGroup(path)?CgroupV2.ROOT:"/dev/cpuctl",false);
             sched = replace(sched,fresh.scheduling,path,false);
         }
         scheduling = sched;
@@ -94,11 +94,11 @@ public final class HardwareSnapshot {
     }
 
     private static boolean cpuset(String path) {
-        return path.equals("/sys/devices/system/cpu") || path.equals("/dev/cpuset")
+        return path.equals("/sys/devices/system/cpu") || path.equals("/dev/cpuset") || path.equals(CgroupV2.ROOT) || CgroupV2.cpusetGroup(path)
                 || path.matches("/dev/cpuset/(top-app|foreground|background|system-background|restricted)");
     }
     private static boolean uclamp(String path) {
-        return path.equals("/dev/cpuctl") || CgroupV2.clampGroup(path) ||
+        return path.equals("/dev/cpuctl") || path.equals(CgroupV2.ROOT) || CgroupV2.cpusetGroup(path) ||
                 path.matches("/dev/cpuctl/(top-app|foreground|background|system-background)");
     }
     private static boolean governor(String path) {

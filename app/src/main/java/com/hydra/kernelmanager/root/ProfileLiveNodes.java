@@ -52,7 +52,7 @@ final class ProfileLiveNodes {
                 if(!add(out,snapshot.memory,VM,"swappiness","dirty_ratio","dirty_background_ratio","dirty_bytes","dirty_background_bytes"))return null;
                 break;
             case "PROFILE_CPUSET":
-                if(!CpusetTransaction.supported(path) ||
+                if(!CpusetTransaction.supported(path) || CpusetTransaction.unified(path) ||
                         !add(out,snapshot.scheduling,CpusetTransaction.TOPOLOGY,"possible","online") ||
                         !add(out,snapshot.scheduling,CpusetTransaction.ROOT,"cpus","effective_cpus") ||
                         !add(out,snapshot.scheduling,path,"cpus","effective_cpus"))return null;

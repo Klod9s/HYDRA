@@ -47,7 +47,12 @@ public final class TuningProfile {
         int i=key.lastIndexOf('/');
         return com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(key.substring(0,i))&&clamp(key.substring(i+1))!=null;
     }
-    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key)||unifiedClampKey(key)||(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null&&!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(key));}
+    public static boolean unifiedCpusetKey(String key){
+        if(key==null||key.lastIndexOf('/')<=0)return false;
+        int i=key.lastIndexOf('/');
+        return CpusetTransaction.unified(key.substring(0,i))&&"cpuset.cpus".equals(key.substring(i+1));
+    }
+    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key)||unifiedClampKey(key)||unifiedCpusetKey(key)||(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null&&!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(key));}
     public static HardwareSnapshot.Page page(String key) {
         if (key==null || key.length()>256) return null;
         int i=key.lastIndexOf('/');
@@ -62,7 +67,7 @@ public final class TuningProfile {
         if(standardGpuKey(key))return HardwareSnapshot.Page.GPU;
         if (GpuLimitTransaction.PATH.equals(path) && Arrays.asList("min_freq","max_freq","governor").contains(node))
             return HardwareSnapshot.Page.GPU;
-        if (CpusetTransaction.supported(path) && "cpus".equals(node)) return HardwareSnapshot.Page.CPUSET;
+        if (CpusetTransaction.supported(path) && CpusetTransaction.node(path).equals(node)) return HardwareSnapshot.Page.CPUSET;
         if (UclampTransaction.supported(path) && clamp(node)!=null) return HardwareSnapshot.Page.UCLAMP;
         if (com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key))
             return HardwareSnapshot.Page.GOVERNOR;

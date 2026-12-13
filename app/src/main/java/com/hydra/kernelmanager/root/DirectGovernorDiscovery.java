@@ -96,6 +96,12 @@ final class DirectGovernorDiscovery {
                     }
                 }catch(IOException | RuntimeException ignored){} // Optional capability; fail closed.
                 emit(rows,"CPU",path,field,value);
+                if(!CpuBoost.TABLE.equals(field)){
+                    boolean writable=false;
+                    try{writable=("0".equals(value)||"1".equals(value))&&source.writable(node);}
+                    catch(IOException | RuntimeException ignored){}
+                    emit(rows,"CPU",path,field+"_writable",writable?"yes":"no");
+                }
             }
             if(governor){
                 String dir=path+"/walt";

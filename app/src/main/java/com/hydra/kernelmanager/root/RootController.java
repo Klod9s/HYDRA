@@ -1012,6 +1012,12 @@ public final class RootController extends ViewModel {
         },false);
         return true;
     }
+    public boolean changeCpuBoost(HardwareSnapshot snapshot,String path,String expected,String target){
+        if(!coreControlReady(snapshot)||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(snapshot,path)
+                ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return false;
+        submit("Changing CPU boost…",()->session.changeCpuBoost(snapshot,path,expected,target),false);
+        return true;
+    }
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {

@@ -34,6 +34,49 @@ public final class CpuBoost {
         paths[required.length+2]=policy+"/"+GLOBAL;
         return paths;
     }
+    public static boolean switchPath(String path){
+        return (ROOT+"/boost").equals(path) || (path!=null && path.endsWith("/boost")
+                && modern(path.substring(0,path.length()-6)));
+    }
+    public static String switchValue(HardwareSnapshot snapshot,String path){
+        if(snapshot==null||!switchPath(path))return UNKNOWN;
+        boolean global=(ROOT+"/boost").equals(path);
+        String value=null;
+        for(HardwareSnapshot.Device device:snapshot.cpu){
+            if(!modern(device.path)||(!global&&!path.equals(device.path+"/boost")))continue;
+            String field=device.value(global?GLOBAL:POLICY);
+            if(!"0".equals(field)&&!"1".equals(field))return UNKNOWN;
+            if(value!=null&&!value.equals(field))return UNKNOWN;
+            value=field;
+        }
+        return value==null?UNKNOWN:value;
+    }
+    public static boolean writableSwitch(HardwareSnapshot snapshot,String path){
+        if(!"0".equals(switchValue(snapshot,path))&&!"1".equals(switchValue(snapshot,path)))return false;
+        boolean global=(ROOT+"/boost").equals(path),found=false;
+        for(HardwareSnapshot.Device device:snapshot.cpu){
+            if(!modern(device.path)||(!global&&!path.equals(device.path+"/boost")))continue;
+            if(!"yes".equals(device.value((global?GLOBAL:POLICY)+"_writable")))return false;
+            found=true;
+        }
+        return found;
+    }
+    /** Require ordinary, listed limits before disabling boost. Never adjust limits implicitly. */
+    public static boolean safeDisable(HardwareSnapshot snapshot,String path){
+        if(snapshot==null||!switchPath(path))return false;
+        boolean global=(ROOT+"/boost").equals(path),found=false;
+        for(HardwareSnapshot.Device device:snapshot.cpu){
+            if(!modern(device.path)||(!global&&!path.equals(device.path+"/boost")))continue;
+            Set<Long> ordinary=boostSteps(device.value("scaling_available_frequencies"));
+            try{
+                long min=Long.parseLong(device.value("scaling_min_freq")),max=Long.parseLong(device.value("scaling_max_freq"));
+                if(min>max||!ordinary.contains(min)||!ordinary.contains(max)
+                        ||boostOnlyStep(device,min)||boostOnlyStep(device,max))return false;
+            }catch(NumberFormatException e){return false;}
+            found=true;
+        }
+        return found;
+    }
     private static Set<Long> boostSteps(String raw){
         Set<Long> result=new TreeSet<>();
         if(raw==null || raw.trim().isEmpty())return result;

@@ -23,7 +23,9 @@ public final class DiscoveryCommands {
             "scaling_min_freq scaling_max_freq scaling_cur_freq; " +
             "boost_field \"$p/scaling_boost_frequencies\" scaling_boost_frequencies; " +
             "boost_field \"$p/boost\" boost; " +
-            "boost_field /sys/devices/system/cpu/cpufreq/boost global_boost; done; :";
+            "boost_field /sys/devices/system/cpu/cpufreq/boost global_boost; " +
+            "for k in boost global_boost; do node=\"$p/boost\"; [ \"$k\" = global_boost ] && node=/sys/devices/system/cpu/cpufreq/boost; " +
+            "if [ -f \"$node\" ] && [ -w \"$node\" ]; then v=yes; else v=no; fi; emit CPU \"$p\" \"${k}_writable\" \"$v\"; done; done; :";
     // Legacy discovery is read-only. Do not run it for targeted modern writes.
     private static final String LEGACY_CPU = HELPERS +
             "count=0; for p in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do " +

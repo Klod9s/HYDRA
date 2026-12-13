@@ -360,6 +360,59 @@ public final class RootSession implements AutoCloseable {
         return new Result(scan.status,detail,scanned==null?null:scan.snapshot);
     }
 
+    /** Explicit standard CPUFreq boost toggle, never used by profiles or boot. */
+    public synchronized Result changeCpuBoost(HardwareSnapshot reviewed,String path,String expected,String target){
+        final String prefix="CPU boost / "+path+": ";
+        if(reviewed==null||!com.hydra.kernelmanager.hardware.CpuBoost.switchPath(path)
+                ||!("0".equals(expected)||"1".equals(expected))
+                ||!("0".equals(target)||"1".equals(target))||expected.equals(target)
+                ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(reviewed,path)))
+            return new Result(Status.CONNECTED,prefix+"REJECTED — Invalid request.",reviewed);
+        if(process==null||!process.isAlive()){close();return new Result(Status.DISCONNECTED,prefix+"REJECTED — Connect to root first.");}
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
+        boolean attempted=false;
+        try{
+            Reply before=execute(DiscoveryCommands.CPU,5000);
+            if(before.code!=0)return new Result(Status.CONNECTED,prefix+"REJECTED — CPU discovery failed.");
+            HardwareSnapshot live=HardwareSnapshot.parse(before.output);
+            HardwareSnapshot merged=reviewed.loadedPage(HardwareSnapshot.Page.CPU,live);
+            java.util.Set<String> reviewedPaths=new java.util.TreeSet<>(),livePaths=new java.util.TreeSet<>();
+            for(HardwareSnapshot.Device device:reviewed.cpu)reviewedPaths.add(device.path);
+            for(HardwareSnapshot.Device device:live.cpu)livePaths.add(device.path);
+            if(!reviewedPaths.equals(livePaths)||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(live,path)
+                    ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(live,path)))
+                return new Result(Status.CONNECTED,prefix+"REJECTED — Boost state or policy topology changed. Refresh and review.");
+            if("0".equals(target)&&!com.hydra.kernelmanager.hardware.CpuBoost.safeDisable(live,path))
+                return new Result(Status.CONNECTED,prefix+"REJECTED — Select ordinary supported minimum and maximum frequencies before disabling boost.",merged);
+            StringBuilder guard=new StringBuilder("(test -f '").append(path).append("' && test -w '").append(path)
+                    .append("' && test \"$(/system/bin/cat '").append(path).append("')\" = '").append(expected).append("'");
+            // Recheck reviewed limits at the actual write boundary; do not rewrite them.
+            if("0".equals(target))for(HardwareSnapshot.Device device:live.cpu){
+                if(!com.hydra.kernelmanager.hardware.CpuBoost.modern(device.path)
+                        ||(!path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")&&!path.equals(device.path+"/boost")))continue;
+                for(String field:new String[]{"scaling_min_freq","scaling_max_freq"}){
+                    String value=device.value(field);
+                    if(!value.matches("[0-9]{1,12}"))return new Result(Status.CONNECTED,prefix+"REJECTED — Invalid frequency limit.",merged);
+                    guard.append(" && test \"$(/system/bin/cat '").append(device.path).append('/').append(field)
+                            .append("')\" = '").append(value).append("'");
+                }
+            }
+            guard.append(" && printf '%s\\n' '").append(target).append("' > '").append(path).append("')");
+            attempted=true;
+            Reply write=execute(guard.toString(),5000);
+            Result after=discoverPage(merged,HardwareSnapshot.Page.GOVERNOR);
+            boolean applied=write.code==0&&after.snapshot!=null
+                    &&target.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(after.snapshot,path));
+            String detail=prefix+(applied?"APPLIED — Verified boost state.":"UNCERTAIN — Write or read-back failed; no retry.");
+            android.util.Log.i("HydraCpuBoost",detail);
+            return new Result(after.status,detail+"\n"+after.detail,after.snapshot);
+        }catch(Failure failure){
+            Result failed=fail(failure);
+            return new Result(failed.status,prefix+(attempted?"UNCERTAIN — ":"REJECTED — ")+failed.detail);
+        }
+    }
+
     /** First visit discovery. Successful empty results still count as loaded. */
     public synchronized Result discoverPage(HardwareSnapshot previous,HardwareSnapshot.Page page) {
         if (previous==null || page==null) return new Result(Status.CONNECTED,"Discovery page unavailable.");

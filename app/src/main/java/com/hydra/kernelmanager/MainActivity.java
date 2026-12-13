@@ -686,7 +686,7 @@ public final class MainActivity extends AppCompatActivity {
     private static boolean isWriteDetail(String detail) {
         if (detail==null) return false;
         for (String prefix:new String[]{"CPU policy","GPU KGSL / ","GPU Devfreq / ","Memory / ","Storage / ",
-                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Schedutil / ","CPU hotplug / ","Batch / "})
+                "ZRAM / ","Cpuset / ","Uclamp / ","WALT / ","Schedutil / ","CPU hotplug / ","CPU boost / ","Batch / "})
             if (detail.startsWith(prefix)) return true;
         return false;
     }
@@ -740,8 +740,8 @@ public final class MainActivity extends AppCompatActivity {
                         || state.detail.contains("became unavailable");
                 String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
-                if(state.detail.startsWith("CPU hotplug / ")&&!applied&&!isFinishing()&&!isDestroyed()){
-                    new MaterialAlertDialogBuilder(this).setTitle("CPU core control")
+                if((state.detail.startsWith("CPU hotplug / ")||state.detail.startsWith("CPU boost / "))&&!applied&&!isFinishing()&&!isDestroyed()){
+                    new MaterialAlertDialogBuilder(this).setTitle(state.detail.startsWith("CPU boost / ")?"CPU boost":"CPU core control")
                             .setMessage(state.detail.split("\n",2)[0]).setPositiveButton("OK",null).show();
                 }else Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
@@ -1460,7 +1460,15 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showCpu(HardwareSnapshot data) {
-        if(editingProfile==null)showCoreControl(data);
+        if(editingProfile==null){
+            showCoreControl(data);
+            String path=com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost";
+            String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
+            if("0".equals(value)||"1".equals(value)){
+                LinearLayout boost=panel("CPU boost");
+                addCpuBoostControl(boost,data,path,"Global boost");
+            }
+        }
         List<HardwareSnapshot.Device> devices=data.cpu;
         if (devices.isEmpty()) {
             card("CPU", "Unavailable", "");
@@ -1475,6 +1483,8 @@ public final class MainActivity extends AppCompatActivity {
             dependencies.add(d);dependencies.addAll(governors);
             List<Object> signature=cardSignature(data,dependencies);
             signature.add(rootController.automaticMode());
+            signature.add(rootController.stagedItems().isEmpty());
+            signature.add(AutoProfileService.isActive());
             for(HardwareSnapshot.Device shared:SchedulingPresentation.sharedGovernorCards(data)){
                 signature.add(shared.path);signature.add(shared.fields);
             }
@@ -1738,10 +1748,30 @@ public final class MainActivity extends AppCompatActivity {
         addFrequencyButton(body, state, min, CpuLimitTransaction.Limit.MIN);
         addFrequencyButton(body, state, max, CpuLimitTransaction.Limit.MAX);
         addGovernorButton(body, state, d,data);
+        if(editingProfile==null)addCpuBoostControl(body,data,d.path+"/boost","Policy boost");
         addRestoreControls(body, state, d);
         if (min.values.isEmpty() || max.values.isEmpty())
             body.addView(label("Frequency controls unavailable.",
                     13, R.color.hydra_muted, false));
+    }
+
+    private void addCpuBoostControl(LinearLayout body,HardwareSnapshot data,String path,String name){
+        String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
+        if(!"0".equals(value)&&!"1".equals(value))return;
+        String target="1".equals(value)?"0":"1";
+        boolean writable=com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(data,path);
+        if(!writable){metric(body,name,"1".equals(value)?"Enabled (read-only)":"Disabled (read-only)");return;}
+        MaterialButton button=choice(body,name+"  •  "+("1".equals(value)?"Enabled":"Disabled"),false,()->{
+            HardwareSnapshot snapshot=currentSnapshot();
+            if(!coreUiReady(snapshot)||!value.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return;
+            new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
+                    .setMessage("Uses the kernel's own boost switch. Available frequency steps may change. HYDRA does not override thermal limits or adjust CPU frequencies automatically.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("1".equals(target)?"Enable":"Disable",(dialog,which)->{
+                        if(!coreUiReady(snapshot)||!rootController.changeCpuBoost(snapshot,path,value,target))
+                            Toast.makeText(this,"State changed or pending edits exist. Review and try again.",Toast.LENGTH_LONG).show();
+                    }).show();
+        });
+        button.setEnabled(coreUiReady(currentSnapshot()));
     }
 
     private Long draftFrequency(String key){

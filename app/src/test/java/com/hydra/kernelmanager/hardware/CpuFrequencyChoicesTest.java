@@ -82,4 +82,20 @@ public class CpuFrequencyChoicesTest {
         }
     }
 
+
+    @Test public void boostSwitchesRequireVerifiedWritableStandardNodes(){
+        String path=CpuBoost.ROOT+"/policy7";
+        String raw="CPU\t"+path+"\tboost\t1\nCPU\t"+path+"\tboost_writable\tyes\n"+
+                "CPU\t"+path+"\tglobal_boost\t0\nCPU\t"+path+"\tglobal_boost_writable\tno\n"+
+                "CPU\t"+path+"\tscaling_available_frequencies\t480000 2054400\n"+
+                "CPU\t"+path+"\tscaling_boost_frequencies\t3206400\n"+
+                "CPU\t"+path+"\tscaling_min_freq\t480000\nCPU\t"+path+"\tscaling_max_freq\t2054400\n";
+        HardwareSnapshot d=HardwareSnapshot.parse(raw);
+        assertTrue(CpuBoost.writableSwitch(d,path+"/boost"));
+        assertFalse(CpuBoost.writableSwitch(d,CpuBoost.ROOT+"/boost"));
+        assertFalse(CpuBoost.switchPath(path+"/walt/boost"));
+        assertTrue(CpuBoost.safeDisable(d,path+"/boost"));
+        assertFalse(CpuBoost.safeDisable(HardwareSnapshot.parse(raw.replace("scaling_max_freq\t2054400","scaling_max_freq\t3206400")),path+"/boost"));
+        assertFalse(CpuBoost.writableSwitch(HardwareSnapshot.parse(raw.replace("boost_writable\tyes","boost_writable\tno")),path+"/boost"));
+    }
 }

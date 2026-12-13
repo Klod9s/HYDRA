@@ -120,6 +120,20 @@ public class RootSessionTest {
         }
     }
 
+    @Test public void interruptedInventoryPreservesEarlierEvidence() throws Exception {
+        FakeShell shell=new FakeShell("0",false);
+        shell.failSupportAfter=1;
+        try(RootSession session=new RootSession(()->shell,1000,1000)){
+            assertEquals(RootSession.Status.CONNECTED,session.connect().status);
+            RootSession.Result report=session.supportInventory();
+            assertEquals(RootSession.Status.DENIED_OR_EXITED,report.status);
+            assertTrue(report.detail.contains("ro.soc.model: TestChip"));
+            assertTrue(report.detail.contains("read=yes write=no"));
+            assertTrue(report.detail.contains("[Inventory interrupted]"));
+            assertEquals(RootSession.Status.DISCONNECTED,session.test().status);
+        }
+    }
+
     @Test public void supportInventoryCommandsAreBoundedAndUseAccessProbesOnly(){
         assertEquals(40,SupportInventory.LIMIT);
         for(int i=0;i<SupportInventory.count();i++){
@@ -141,6 +155,7 @@ public class RootSessionTest {
         private final ByteArrayOutputStream commandInput;
         private volatile boolean alive = true;
         int commands;
+        int failSupportAfter=-1,supportSections;
 
         FakeShell(String uid, boolean stall) throws IOException {
             output = new PipedOutputStream(input);
@@ -157,7 +172,10 @@ public class RootSessionTest {
                     if (request.startsWith("id -u\n")) reply = uid;
                     else if (request.startsWith("uname -r\n")) reply = "6.12-test";
                     else if(request.startsWith(SupportInventory.PROPERTIES+"\n"))reply="ro.soc.model: TestChip";
-                    else if(request.startsWith("n=0; for p in "))reply="/sys/example | file | read=yes write=no";
+                    else if(request.startsWith("n=0; for p in ")){
+                        if(supportSections++==failSupportAfter)throw new IOException("support transport interrupted");
+                        reply="/sys/example | file | read=yes write=no";
+                    }
                     else throw new IOException("unexpected command");
                     output.write((reply + "\n\n" + marker.group() + "0\n").getBytes(StandardCharsets.UTF_8));
                     output.flush();

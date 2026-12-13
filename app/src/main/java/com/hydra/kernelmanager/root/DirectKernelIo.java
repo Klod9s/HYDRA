@@ -33,6 +33,9 @@ final class DirectKernelIo {
     }
     /** False means open failed before any write; only then may shell fallback run. */
     static boolean write(String path,String value) throws IOException {
+        // O_CLOEXEC is exposed by the Android SDK only from API 27.
+        // On API 26 use the existing shell fallback before attempting any write.
+        if (android.os.Build.VERSION.SDK_INT < 27) return false;
         java.io.FileDescriptor fd;
         try {fd=Os.open(path,OsConstants.O_WRONLY|OsConstants.O_CLOEXEC,0);}
         catch(ErrnoException | SecurityException denied){return false;}

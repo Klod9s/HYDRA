@@ -67,4 +67,20 @@ public class ExtraControlsTest {
         assertNull(ExtraControls.guardedWrite(spec,node,"0","3"));
         assertEquals("Brightness-based",ExtraControls.display(spec,"2"));
     }
+    @Test public void extraProfileKeysAreBoundedAndRuntimeSecurityIsExcluded(){
+        String base=ExtraControls.BASE+"/";
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"window","1"));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(base+"window"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"selinux","0"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"fsync","0"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"tcp","bbr;reboot"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"charge_end","101"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"unknown","1"));
+    }
+    @Test public void extrasProfileRoundTripAndPlannerUseCatalogValues(){
+        String key=ExtraControls.BASE+"/window";
+        HardwareSnapshot snapshot=HardwareSnapshot.parse("").loadedPage(HardwareSnapshot.Page.EXTRAS,state("window","1",null));
+        assertEquals("1",com.hydra.kernelmanager.root.RootController.batchValue(snapshot,key));
+        assertEquals("1",com.hydra.kernelmanager.root.ProfilePlanner.capture(snapshot).get(key));
+    }
 }

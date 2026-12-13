@@ -4310,12 +4310,12 @@ public final class MainActivity extends AppCompatActivity {
         HardwareSnapshot.Page[] pages={
                 HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.GPU,HardwareSnapshot.Page.CPUSET,
                 HardwareSnapshot.Page.UCLAMP,HardwareSnapshot.Page.GOVERNOR,
-                HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.STORAGE};
-        String[] names={"CPU policies","GPU","Cpuset","Uclamp","Governor settings","Memory","Storage"};
+                HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.STORAGE,HardwareSnapshot.Page.EXTRAS};
+        String[] names={"CPU policies","GPU","Cpuset","Uclamp","Governor settings","Memory","Storage","Extras (manual only)"};
         boolean[] checked=new boolean[pages.length];
         boolean any=false;
         for (int i=0;i<pages.length;i++) {
-            checked[i]=snapshot.loaded(pages[i]);
+            checked[i]=pages[i]!=HardwareSnapshot.Page.EXTRAS&&snapshot.loaded(pages[i]);
             any|=checked[i];
         }
         if (!any) checked[0]=true;

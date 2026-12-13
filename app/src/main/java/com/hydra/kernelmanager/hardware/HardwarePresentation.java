@@ -97,6 +97,26 @@ public final class HardwarePresentation {
         append(out, "STORAGE", snapshot.storage);
         append(out, "SCHEDULING", snapshot.scheduling);
         append(out, "EXTRAS", snapshot.extras);
+        out.append("\n[KNOWN CONTROL ACCESS SUMMARY]\n")
+                .append("Advisory node probes only; unavailable reads and denied writes do not establish their cause.\n");
+        for(java.util.List<HardwareSnapshot.Device> group:java.util.Arrays.asList(
+                snapshot.cpu,snapshot.gpu,snapshot.memory,snapshot.storage,snapshot.scheduling,snapshot.extras)){
+            for(HardwareSnapshot.Device device:group){
+                for(java.util.Map.Entry<String,String> field:device.fields.entrySet()){
+                    String key=field.getKey();
+                    if(!key.endsWith("_writable"))continue;
+                    String name=key.substring(0,key.length()-"_writable".length());
+                    String value=device.fields.get(name);
+                    boolean available=value!=null&&!value.isEmpty()&&!"Unavailable".equalsIgnoreCase(value);
+                    out.append(device.path).append(" / ").append(name).append(": ");
+                    if(!available)out.append("value missing or unreadable; ");
+                    if("yes".equals(field.getValue()))out.append("write probe passed");
+                    else if("no".equals(field.getValue()))out.append("write probe not passed (missing or restricted)");
+                    else out.append("write access unknown: ").append(field.getValue());
+                    out.append('\n');
+                }
+            }
+        }
         return out.toString();
     }
 

@@ -57,10 +57,22 @@ public final class RootController extends ViewModel {
 
     // Main-thread only. Prevent manual staging/batches while the service owns tuning.
     private boolean automaticMode;
+    private final ExclusiveManualControl exclusiveControl=new ExclusiveManualControl();
     public boolean automaticMode() { return automaticMode; }
+    public boolean exclusiveManualMode(){return exclusiveControl.active();}
+    /** Process-local reservation: no kernel writes, persistence, or extra workers. */
+    public boolean setExclusiveManualMode(boolean enabled){
+        State current=state.getValue();
+        if(current==null||worker.isShutdown())return false;
+        if(!exclusiveControl.set(enabled,current.connected&&current.snapshot!=null,
+                current.busy||batchRunning,automaticMode,!stagedItems().isEmpty()))return false;
+        android.util.Log.i("HydraExclusive","Manual reservation "+(enabled?"enabled":"released"));
+        state.setValue(current);
+        return true;
+    }
     public boolean beginAutomaticMode() {
         State current=state.getValue();
-        if (automaticMode || current==null || !current.connected || current.busy ||
+        if (exclusiveManualMode() || automaticMode || current==null || !current.connected || current.busy ||
                 current.snapshot==null || !stagedItems().isEmpty() || worker.isShutdown()) return false;
         automaticMode=true;
         updateManualDiscoveryVisibility();
@@ -71,7 +83,7 @@ public final class RootController extends ViewModel {
      * The root helper still independently connects and validates all live values. */
     public boolean beginAutomaticRecoveryMode(){
         State current=state.getValue();
-        if(automaticMode || current==null || current.busy || batchRunning ||
+        if(exclusiveManualMode() || automaticMode || current==null || current.busy || batchRunning ||
                 !stagedItems().isEmpty() || worker.isShutdown())return false;
         automaticMode=true;updateManualDiscoveryVisibility();state.setValue(current);return true;
     }
@@ -174,7 +186,7 @@ public final class RootController extends ViewModel {
 
     private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion,boolean automatic,boolean allowConstraintSkip,java.util.function.BooleanSupplier stillCurrent) {
-        if (automaticMode!=automatic) return false;
+        if (automaticMode!=automatic || (automatic&&exclusiveManualMode())) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
@@ -2042,6 +2054,7 @@ public final class RootController extends ViewModel {
 
     public void disconnect() {
         if(automaticMode) return;
+        if(exclusiveManualMode()&&!setExclusiveManualMode(false))return;
         submit("Disconnecting…", () -> {
             session.close();
             return new RootSession.Result(RootSession.Status.DISCONNECTED, "Root session closed.");

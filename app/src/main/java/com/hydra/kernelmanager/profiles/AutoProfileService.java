@@ -113,6 +113,10 @@ public final class AutoProfileService extends Service {
             resume=new AutoProfileResume(this);
             if(new BackupStore(this).recoveryPending())throw new IllegalStateException("Backup recovery pending; restart HYDRA");
             root=((HydraApplication)getApplication()).rootController();
+            if(root.exclusiveManualMode()){
+                Log.i("HydraExclusive","Automatic profile start blocked by manual reservation");
+                finish("Off · exclusive manual control enabled",false);return START_NOT_STICKY;
+            }
             sessionDevice=Build.DEVICE+" | "+DeviceInfo.read().kernel;
             AutoProfileResume.Saved saved=restarting?resume.load(sessionDevice):null;
             if(restarting && saved==null){

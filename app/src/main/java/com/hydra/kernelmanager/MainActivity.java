@@ -3876,6 +3876,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void startAutomaticProfiles() {
+        if(rootController.exclusiveManualMode()){
+            Toast.makeText(this,"Release Exclusive manual control in Settings first.",Toast.LENGTH_LONG).show();return;
+        }
         if(new BackupStore(this).recoveryPending()){
             Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
         }
@@ -3897,6 +3900,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void launchAutomaticProfiles() {
+        if(rootController.exclusiveManualMode()){
+            Toast.makeText(this,"Release Exclusive manual control in Settings first.",Toast.LENGTH_LONG).show();return;
+        }
         try { AutoProfileService.start(this); }
         catch(RuntimeException e) { profileError(e); }
     }
@@ -4506,6 +4512,26 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State rootState=rootController.state().getValue();
         LinearLayout advanced=panel("Root & troubleshooting");
         boolean ready=rootState!=null && rootState.connected && !rootState.busy;
+        boolean exclusive=rootController.exclusiveManualMode();
+        MaterialButton exclusiveButton=choice(advanced,exclusive?"Exclusive manual control  •  On":"Exclusive manual control  •  Off",exclusive,()->{
+            if(rootController.exclusiveManualMode()){
+                if(rootController.setExclusiveManualMode(false))renderPreservingPosition();
+                else Toast.makeText(this,"Finish the current operation first.",Toast.LENGTH_SHORT).show();
+                return;
+            }
+            new MaterialAlertDialogBuilder(this).setTitle("Exclusive manual control?")
+                    .setMessage("Reserve HYDRA for manual tuning until released, disconnected or the app process exits. Automatic app profiles, including Quick Settings starts, cannot take over. Android and other root apps can still change kernel settings. No thermal protection is disabled or settings automatically reapplied.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
+                        if(pendingAutomaticStart||AutoProfileService.isActive()||editingProfile!=null
+                                ||!rootController.setExclusiveManualMode(true)){
+                            Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();return;
+                        }
+                        renderPreservingPosition();
+                    }).show();
+        });
+        exclusiveButton.setEnabled(exclusive?(rootState!=null&&!rootState.busy):
+                ready&&rootState.snapshot!=null&&!rootController.automaticMode()&&!AutoProfileService.isActive()
+                &&!pendingAutomaticStart&&editingProfile==null&&rootController.stagedItems().isEmpty());
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
         choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);

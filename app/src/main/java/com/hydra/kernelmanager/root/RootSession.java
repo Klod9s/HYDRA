@@ -174,6 +174,34 @@ public final class RootSession implements AutoCloseable {
         }
     }
 
+    /** Explicit support inventory, isolated from normal hardware discovery.
+     * Keep successful earlier sections if a later shell command fails. */
+    synchronized Result supportInventory(){
+        if(process==null||!process.isAlive()){
+            close();return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
+        StringBuilder report=new StringBuilder("Collected epoch ms: ").append(System.currentTimeMillis())
+                .append("\nRoot identity: UID 0\nAccess flags are advisory. Unknown files are not read.\n");
+        try{
+            Reply props=execute(SupportInventory.PROPERTIES,5000);
+            report.append("\n[PLATFORM PROPERTIES]\n").append(props.output);
+            if(props.code!=0)report.append("[property query failed]\n");
+            for(int i=0;i<SupportInventory.count();i++){
+                report.append("\n[").append(SupportInventory.title(i)).append("]\n");
+                Reply reply=execute(SupportInventory.command(i),5000);
+                report.append(reply.output);
+                if(reply.code!=0)report.append("[section query failed: ").append(reply.code).append("]\n");
+            }
+            return new Result(Status.CONNECTED,report.toString());
+        }catch(Failure e){
+            Result failure=fail(e);
+            report.append("\n[Inventory interrupted] ").append(failure.detail);
+            return new Result(failure.status,report.toString());
+        }
+    }
+
     public synchronized Result scan() {
         if (process == null || !process.isAlive()) {
             close();

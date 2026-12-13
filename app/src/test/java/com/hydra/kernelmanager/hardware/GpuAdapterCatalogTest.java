@@ -51,6 +51,21 @@ public class GpuAdapterCatalogTest {
         assertNull(catalog(valid(MALI,"/sys/devices/platform/gpu-bus/devfreq/mali","mali")).preferred);
         assertNull(catalog(valid(path,real,"panfrost")+row(path,"governor","gpubw_mon")).preferred);
     }
+    @Test public void vendorReportsNeverAuthorizeOrBlockStandardGpu(){
+        String proc=row("/proc/gpufreqv2","interface","mediatek_proc")
+                +row("/proc/gpufreqv2","gpufreq_status_present","yes");
+        GpuAdapterCatalog standalone=catalog(proc);
+        assertEquals(State.UNAVAILABLE,standalone.state);
+        assertNull(standalone.preferred);
+        assertEquals(Adapter.UNKNOWN,standalone.candidates.get(0).adapter);
+        assertEquals(MALI,catalog(proc+valid(MALI,MALI_REAL,"mali")).preferred.path);
+        assertEquals(KGSL,catalog(proc+valid(KGSL,KGSL_REAL,"kgsl")).preferred.path);
+        String scan=DiscoveryCommands.pageBatches(HardwareSnapshot.Page.GPU)[0];
+        assertTrue(scan.contains("/proc/gpufreqv2"));
+        assertTrue(scan.contains("gpu_working_opp_table"));
+        assertTrue(scan.contains("head -c 4096"));
+        assertFalse(DiscoveryCommands.refreshBatches("GPU",null)[0].contains("/proc/gpufreq"));
+    }
     @Test public void unrelatedDomainsDoNotBecomeGpuTargets(){
         String bus=valid("/sys/class/devfreq/gpu-bus","/sys/devices/platform/gpu-bus/devfreq/gpu-bus","mali");
         String memory=valid("/sys/class/devfreq/ddr","/sys/devices/platform/ddr/devfreq/ddr","ddr");

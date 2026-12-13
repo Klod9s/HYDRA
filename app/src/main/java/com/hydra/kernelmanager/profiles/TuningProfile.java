@@ -38,9 +38,8 @@ public final class TuningProfile {
                 && Arrays.asList("scaling_min_freq","scaling_max_freq","scaling_governor").contains(key.substring(i+1));
     }
     public static boolean standardGpuKey(String key){
-        // Keep within the existing bounded transaction read path grammar.
-        return key!=null && key.matches("/sys/class/devfreq/[A-Za-z0-9_.-]{1,128}/(min_freq|max_freq|governor)")
-                && !key.contains("/../") && !key.contains("/./");
+        // Match the same bounded alias grammar as GPU discovery and typed verification.
+        return com.hydra.kernelmanager.hardware.GpuAdapterCatalog.standardProfileNode(key);
     }
     public static boolean unifiedClampKey(String key){
         if(key==null||key.lastIndexOf('/')<=0)return false;

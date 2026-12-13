@@ -98,7 +98,9 @@ public final class GpuAdapterCatalog {
         Unit unit=Unit.UNKNOWN;
         String reason="";
         if(!kgsl){
-            if(!classPath||!"devfreq".equals(d.value("interface"))) {
+            if(vendorReport(d.path)){
+                adapter=Adapter.UNKNOWN;reason="MediaTek vendor report; diagnostic-only, units and write contract unverified";
+            }else if(!classPath||!"devfreq".equals(d.value("interface"))) {
                 adapter=Adapter.UNKNOWN;reason="Not a recognized devfreq endpoint";
             }else if(HardwarePresentation.isGpuBandwidthMonitor(d)||nonGpu(leaf(d.path))||nonGpu(leaf(canonical))||nonGpu(parentDevice(canonical))||nonGpu(d.value("name"))){
                 adapter=Adapter.UNKNOWN;reason="Non-GPU frequency domain";
@@ -125,6 +127,16 @@ public final class GpuAdapterCatalog {
         }
         return new Candidate(adapter,unit,d.path,canonical,driver,reason,steps,min,max,
                 "yes".equals(d.value("min_freq_writable")),"yes".equals(d.value("max_freq_writable")));
+    }
+    public static boolean standardProfileNode(String key){
+        if(key==null||key.length()>256||!key.startsWith(CLASS))return false;
+        int last=key.lastIndexOf('/');
+        if(last<=CLASS.length())return false;
+        String alias=key.substring(CLASS.length(),last),node=key.substring(last+1);
+        return safeSegment(alias)&&Arrays.asList("min_freq","max_freq","governor").contains(node);
+    }
+    public static boolean vendorReport(String path){
+        return "/proc/gpufreq".equals(path)||"/proc/gpufreqv2".equals(path);
     }
     private static boolean safeSegment(String s){
         return s!=null&&s.length()>0&&s.length()<=128&&!s.equals(".")&&!s.equals("..")

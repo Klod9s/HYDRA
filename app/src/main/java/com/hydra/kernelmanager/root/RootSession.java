@@ -1732,7 +1732,8 @@ public final class RootSession implements AutoCloseable {
         return parseReadBatch(reply.output,paths.length);
     }
 
-    private static boolean validTransactionPath(String path){
+    static boolean validTransactionPath(String path){
+        if(com.hydra.kernelmanager.hardware.GpuAdapterCatalog.standardProfileNode(path))return true;
         return path!=null && path.length()<=256 && path.matches("/(?:sys|proc|dev)/[A-Za-z0-9_./-]+")
                 && !path.contains("/../") && !path.endsWith("/..");
     }

@@ -15,6 +15,22 @@ public class AdapterProfileTest {
         assertFalse(TuningProfile.valid("/sys/class/devfreq/../max_freq","600000000"));
         assertFalse(TuningProfile.valid(L+"/scaling_max_freq","0"));
     }
+    @Test public void genericGpuAliasesUseSameStrictProfileAndReadGrammar(){
+        for(String alias:Arrays.asList("soc:gpu","gpu@13000000","soc,gpu","gpu+0")){
+            String key="/sys/class/devfreq/"+alias+"/max_freq";
+            assertTrue(TuningProfile.valid(key,"600000000"));
+            assertTrue(TuningProfile.manualOnlyKey(key));
+            assertTrue(RootSession.validTransactionPath(key));
+            TuningProfile profile=TuningProfile.create("GPU","device",Collections.singletonMap(key,"600000000"));
+            assertEquals(profile.values,TuningProfile.decodeStored(profile.encodeStored()).values);
+        }
+        for(String alias:Arrays.asList(".","..","gpu;id","gpu/other","gpu'","gpu$HOME")){
+            String key="/sys/class/devfreq/"+alias+"/max_freq";
+            assertFalse(TuningProfile.valid(key,"600000000"));
+        }
+        assertFalse(RootSession.validTransactionPath("/proc/sys/gpu:other"));
+        assertFalse(TuningProfile.valid("/proc/gpufreqv2/gpufreq_status","600000000"));
+    }
     @Test public void manualOnlyAdaptersCannotBecomeAutomatic(){
         for(String key:Arrays.asList(L+"/scaling_max_freq",G+"/max_freq")){
             TuningProfile p=TuningProfile.create("Manual","device",Collections.singletonMap(key,"900000"));

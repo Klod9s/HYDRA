@@ -2046,6 +2046,18 @@ public final class MainActivity extends AppCompatActivity {
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
                 HardwarePresentation.group(visible, "/devfreq").entrySet()) {
             List<HardwareSnapshot.Device> list = group.getValue();
+            if(list.size()==1&&GpuAdapterCatalog.vendorReport(list.get(0).path)){
+                HardwareSnapshot.Device vendor=list.get(0);
+                String title="GPU / MediaTek "+(vendor.path.endsWith("v2")?"DVFS v2":"DVFS");
+                List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
+                if(reuseCard(title,signature))continue;
+                LinearLayout body=boundPanel(title,signature);
+                metric(body,"Access","Read-only");
+                metric(body,"Interface",vendor.path);
+                body.addView(label("Vendor status and OPP samples are available in Details. Units and tuning semantics are unverified.",12,R.color.hydra_muted,false));
+                details(body,list);
+                continue;
+            }
             boolean bandwidth = false;
             for (HardwareSnapshot.Device d : list) {
                 if (HardwarePresentation.isGpuBandwidthMonitor(d)) bandwidth = true;

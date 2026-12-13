@@ -1447,7 +1447,7 @@ public final class MainActivity extends AppCompatActivity {
         else showSystem(data);
     }
 
-    private void metric(LinearLayout body, String name, String value) {
+    private LinearLayout metric(LinearLayout body, String name, String value) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(9), 0, dp(9));
@@ -1458,6 +1458,7 @@ public final class MainActivity extends AppCompatActivity {
         val.setPadding(dp(12),0,0,0);
         row.addView(val, new LinearLayout.LayoutParams(0, -2, 1.15f));
         body.addView(row);
+        return row;
     }
 
     /** Match ONYX's compact information affordance: same baseline as the
@@ -2050,7 +2051,8 @@ public final class MainActivity extends AppCompatActivity {
                 List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
                 if (reuseCard(title,signature)) continue;
                 LinearLayout body=boundPanel(title,signature);
-                metric(body,"Access","Read-only");
+                LinearLayout accessRow=metric(body,"Access","Read-only");
+                accessRow.setPadding(0,dp(17),0,dp(9));
                 details(body, list);
                 continue;
             }

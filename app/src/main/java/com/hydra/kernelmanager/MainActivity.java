@@ -1602,7 +1602,7 @@ public final class MainActivity extends AppCompatActivity {
             if(!coreUiReady(live)||!rootController.loadCoreControl(live))
                 Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
         });
-        refresh.setIconSize(dp(22));
+        refresh.setIconSize(dp(17));
         refresh.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
         refresh.setTooltipText("Refresh cores");
         refresh.setEnabled(ready);
@@ -4763,7 +4763,6 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout advanced=panel("Root & troubleshooting");
         boolean ready=rootState!=null && rootState.connected && !rootState.busy;
         choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
-        choice(advanced,"Test connection",false,rootController::test).setEnabled(ready);
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
         LinearLayout about=panel("About HYDRA");
         settingsInfo(about,"Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");

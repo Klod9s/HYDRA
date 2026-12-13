@@ -957,7 +957,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams arrowParams=new LinearLayout.LayoutParams(dp(16),dp(16));
         arrowParams.leftMargin=dp(3);
         header.addView(arrow,arrowParams);
-        String key=pageKey()+":"+String.valueOf(body.getTag())+":"+name.replace(" • Pending","");
+        String key=pageKey()+":"+String.valueOf(body.getTag())+":"+body.getChildCount()+":"+name.replace(" • Pending","");
         java.util.function.Consumer<Boolean> show=expanded->{
             if(expanded && explanation.getText().length()==0)explanation.setText(guide.text());
             explanation.setVisibility(expanded?View.VISIBLE:View.GONE);
@@ -973,7 +973,12 @@ public final class MainActivity extends AppCompatActivity {
             }else expandedKernelGuides.remove(key);
             show.accept(expanded);
         });
-        return header;
+        // Wrap the actual label target at its natural width so the arrow follows the text.
+        LinearLayout slot=new LinearLayout(this);
+        slot.setGravity(Gravity.CENTER_VERTICAL);
+        slot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        slot.addView(header,new LinearLayout.LayoutParams(-2,-2));
+        return slot;
     }
 
     private static final class GovernorGear{

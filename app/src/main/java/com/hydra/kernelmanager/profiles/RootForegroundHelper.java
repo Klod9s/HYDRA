@@ -314,12 +314,17 @@ public final class RootForegroundHelper {
             lastReported=report;
         }
         deliver(pkg);
-        shared(pkg,defaultFullscreen&&screenKnown&&screenInteractive&&keyguardKnown&&!screenLocked
-                &&pkg.equals(structured)&&events.get()==sequence&&ForegroundObservation.packageName(pkg));
+        boolean eligible=defaultFullscreen&&screenKnown&&screenInteractive&&keyguardKnown&&!screenLocked
+                &&pkg.equals(structured)&&ForegroundObservation.packageName(pkg);
+        boolean consistent=events.get()==sequence;
+        shared(pkg,eligible&&consistent,eligible&&!consistent);
     }
 
-    private void shared(String pkg,boolean valid){
-        ForegroundObservation observation=new ForegroundObservation(SystemClock.elapsedRealtime(),valid?0:-1,
+    private void shared(String pkg,boolean valid){shared(pkg,valid,false);}
+    private void shared(String pkg,boolean valid,boolean transientUnknown){
+        // -2 explicitly marks an event race on a verified default-display fullscreen task.
+        // -1 remains hard invalid (lock, unknown display, query failure, etc.).
+        ForegroundObservation observation=new ForegroundObservation(SystemClock.elapsedRealtime(),valid?0:transientUnknown?-2:-1,
                 valid?pkg:"",valid,screenKnown&&screenInteractive,keyguardKnown&&screenLocked);
         // Coalesce on the existing status writer. Never block profile evaluation
         // and never evict baseline/status records to make room for observations.

@@ -1019,12 +1019,15 @@ public final class RootController extends ViewModel {
         HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,spec);
         State current=currentState();
         if(current==null||current.busy||!current.connected||current.snapshot!=snapshot||worker.isShutdown()
-                ||automaticMode||(!batchRunning&&!stagedItems().isEmpty())
+                ||(automaticMode&&(!batchRunning||!dispatching||!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+id)))
+                ||(!batchRunning&&!stagedItems().isEmpty())
                 ||!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.ExtraControls.current(node))
                 ||!com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,requested)||expected.equals(requested))return false;
+        final boolean auto=automaticMode;
         submit("Changing "+spec.label+"…",()->{
             RootSession.Result result=session.changeExtra(snapshot,id,expected,requested);
+            if(auto)return result; // Normal is owned by the durable automatic session, not manual history.
             if(result.detail.startsWith("Extras / "+id+": APPLIED")){
                 CpuRestoreHistory.Entry old=extraHistory.get(id);
                 String original=old!=null&&old.canRestore(expected)?old.original:expected;

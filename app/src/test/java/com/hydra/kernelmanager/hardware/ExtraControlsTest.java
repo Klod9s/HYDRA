@@ -70,7 +70,12 @@ public class ExtraControlsTest {
     @Test public void extraProfileKeysAreBoundedAndRuntimeSecurityIsExcluded(){
         String base=ExtraControls.BASE+"/";
         assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"window","1"));
-        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(base+"window"));
+        assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(base+"window"));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(base+"charge_end"));
+        assertTrue(ExtraControls.automaticKey(base+"tcp"));
+        assertFalse(ExtraControls.automaticKey(base+"selinux"));
+        assertFalse(ExtraControls.automaticKey(base+"doze_light"));
+        assertFalse(ExtraControls.automaticKey(base+"tx_wlan0"));
         assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"selinux","0"));
         assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"fsync","0"));
         assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"tcp","bbr;reboot"));

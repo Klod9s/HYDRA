@@ -116,6 +116,11 @@ public final class ExtraControls {
     public static Spec forKey(String key){
         return key!=null&&key.startsWith(BASE+"/")?find(key.substring(BASE.length()+1)):null;
     }
+    public static boolean automaticKey(String key){
+        Spec spec=forKey(key);
+        return spec!=null&&Arrays.asList("tcp","window","sack","dsack","slowstart","timestamps","ecn","fastopen",
+                "ksm","ksm_sleep","ksm_pages","uksm","workqueue").contains(spec.id);
+    }
     public static boolean profileValue(String key,String value){
         Spec spec=forKey(key);
         if(spec==null||value==null||spec.kind==Kind.READ_ONLY||spec.kind==Kind.SELINUX)return false;
@@ -179,10 +184,13 @@ public final class ExtraControls {
         return "/system/bin/cat "+quote(spec.path);
     }
     /** Fixed read batches, at most 18 nodes per shell reply. Missing capabilities omitted. */
-    public static String[] discovery(){
+    public static String[] discovery(){return discovery(null);}
+    public static String[] discovery(Spec only){
+        if(only!=null&&find(only.id)!=only)throw new IllegalArgumentException("Unknown Extras control");
         List<String> out=new ArrayList<>();
         StringBuilder batch=new StringBuilder();int count=0;
         for(Spec spec:CATALOG){
+            if(only!=null&&only!=spec)continue;
             if(count++==18){out.add(batch.append(":").toString());batch=new StringBuilder();count=1;}
             String tag=BASE+"/"+spec.id;
             batch.append("if v=$(").append(readCommand(spec)).append(" 2>/dev/null) && [ -n \"$v\" ]; then ")

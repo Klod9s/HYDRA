@@ -552,19 +552,31 @@ public final class RootSession implements AutoCloseable {
         }catch(Failure e){Result failed=fail(e);return new Result(failed.status,prefix+"UNCERTAIN — "+failed.detail);}
     }
 
+    /** Refresh one catalog control without scanning unrelated Extras or marking a full page fresh. */
+    private Result refreshExtra(HardwareSnapshot previous,com.hydra.kernelmanager.hardware.ExtraControls.Spec spec){
+        try{
+            String[] commands=com.hydra.kernelmanager.hardware.ExtraControls.discovery(spec);
+            if(commands.length!=1)return new Result(Status.CONNECTED,"Invalid Extras refresh.");
+            Reply reply=execute(commands[0],5000);
+            if(reply.code!=0)return new Result(Status.CONNECTED,"Extras refresh failed.");
+            HardwareSnapshot fresh=HardwareSnapshot.parse(reply.output);
+            return new Result(Status.CONNECTED,"Targeted Extras read",previous.refreshed(fresh,"EXTRA",com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+spec.id));
+        }catch(Failure e){return fail(e);}
+    }
+
     /** Explicit, serial, capability-gated Extras write; no retries or boot persistence. */
     public synchronized Result changeExtra(HardwareSnapshot reviewed,String id,String expected,String requested){
         final String prefix="Extras / "+id+": ";
         com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.find(id);
         if(spec==null||reviewed==null)return new Result(Status.CONNECTED,prefix+"REJECTED — invalid control.",reviewed);
-        Result before=discoverPage(reviewed,HardwareSnapshot.Page.EXTRAS);
+        Result before=refreshExtra(reviewed,spec);
         if(before.snapshot==null)return new Result(before.status,prefix+"REJECTED — discovery failed. "+before.detail);
         HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.ExtraControls.observed(before.snapshot,spec);
         String command=com.hydra.kernelmanager.hardware.ExtraControls.guardedWrite(spec,live,expected,requested);
         if(command==null)return new Result(Status.CONNECTED,prefix+"REJECTED — capability or live value changed.",before.snapshot);
         try{
             Reply write=execute(command,5000);
-            Result after=discoverPage(before.snapshot,HardwareSnapshot.Page.EXTRAS);
+            Result after=refreshExtra(before.snapshot,spec);
             String actual=com.hydra.kernelmanager.hardware.ExtraControls.current(
                     com.hydra.kernelmanager.hardware.ExtraControls.observed(after.snapshot,spec));
             boolean success=write.code==0&&requested.equals(actual);

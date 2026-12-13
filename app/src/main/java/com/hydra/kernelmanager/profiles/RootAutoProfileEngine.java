@@ -271,6 +271,8 @@ final class RootAutoProfileEngine {
                     if(unrestorable!=null)
                         throw new IllegalArgumentException("Normal CPU limit is not a restorable listed step: "+unrestorable+
                                 ". Choose a supported limit manually before starting automatic profiles.");
+                    String unrestorableExtra=ProfilePlanner.unrestorableExtraBaseline(snapshot,awaitingPlan.fallback);
+                    if(unrestorableExtra!=null)throw new IllegalArgumentException("Normal Extras value not restorable: "+unrestorableExtra);
                     if(schedutil && !ProfilePlanner.sameAutomaticScope(snapshot,snapshot,awaitingPlan.fallback))
                         throw new IllegalArgumentException("Schedutil scope unavailable at baseline.");
                     adapterScopeBaseline=schedutil?snapshot:null;
@@ -325,6 +327,8 @@ final class RootAutoProfileEngine {
         if(unrestorable!=null){
             pause(target,"Normal CPU limit is not restorable: "+unrestorable);return;
         }
+        String unrestorableExtra=ProfilePlanner.unrestorableExtraBaseline(snapshot,plan.fallback);
+        if(unrestorableExtra!=null){pause(target,"Normal Extras value not restorable: "+unrestorableExtra);return;}
         for(Map.Entry<String,String> e:target.values.entrySet()){
             String key=e.getKey();
             if((key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq"))

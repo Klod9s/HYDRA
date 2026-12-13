@@ -325,6 +325,15 @@ public final class ProfilePlanner {
         return null;
     }
 
+    /** Check that each automatic Extras baseline can still be explicitly restored. */
+    public static String unrestorableExtraBaseline(HardwareSnapshot snapshot,TuningProfile normal){
+        for(Map.Entry<String,String> entry:normal.values.entrySet()){
+            String key=entry.getKey();
+            if(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null&&target(snapshot,key,entry.getValue(),null,true)==null)return key;
+        }
+        return null;
+    }
+
     /** Session-only schedutil identity. No cached topology is trusted across transitions. */
     public static boolean sameAutomaticScope(HardwareSnapshot baseline,HardwareSnapshot current,TuningProfile profile){
         if(profile==null)return false;

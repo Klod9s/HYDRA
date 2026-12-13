@@ -76,7 +76,7 @@ public final class HardwareSnapshot {
             sched = replace(sched,fresh.scheduling,path,false);
         }
         scheduling = sched;
-        extras = previous.extras;
+        extras = scope.equals("EXTRA") ? replace(previous.extras,fresh.extras,path,false) : previous.extras;
         capturedAtMillis = previous.capturedAtMillis;
         lastRefreshMillis = fresh.lastRefreshMillis;
         partial = true;
@@ -226,7 +226,7 @@ public final class HardwareSnapshot {
 
     /** Merge only actually read scopes. Missing nodes in the refreshed scope disappear. */
     public HardwareSnapshot refreshed(HardwareSnapshot fresh,String scope,String path) {
-        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","WALT_TUNABLE","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM").contains(scope))
+        if (fresh==null || !java.util.Arrays.asList("CPU","WALT","WALT_TUNABLE","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM","EXTRA").contains(scope))
             throw new IllegalArgumentException("Invalid refresh scope");
         return new HardwareSnapshot(this,fresh,scope,path);
     }

@@ -2683,7 +2683,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout refresh=panel("Extras");
         choice(refresh,"Refresh controls",false,()->rootController.refreshExtras(currentSnapshot()))
                 .setEnabled(editingProfile==null&&boostUiReady(currentSnapshot()));
-        refresh.addView(label("Changes are staged until Apply. Saved Extras are manual-profile only; SELinux is runtime only.",13,R.color.hydra_muted,false));
+        refresh.addView(label("Changes are staged until Apply. Supported network and memory/power controls can use automatic profiles. SELinux is runtime only.",13,R.color.hydra_muted,false));
         Map<String,LinearLayout> groups=new java.util.LinkedHashMap<>();
         for(com.hydra.kernelmanager.hardware.ExtraControls.Spec spec:com.hydra.kernelmanager.hardware.ExtraControls.specs()){
             HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(data,spec);
@@ -4312,7 +4312,7 @@ public final class MainActivity extends AppCompatActivity {
                 HardwareSnapshot.Page.CPU,HardwareSnapshot.Page.GPU,HardwareSnapshot.Page.CPUSET,
                 HardwareSnapshot.Page.UCLAMP,HardwareSnapshot.Page.GOVERNOR,
                 HardwareSnapshot.Page.MEMORY,HardwareSnapshot.Page.STORAGE,HardwareSnapshot.Page.EXTRAS};
-        String[] names={"CPU policies","GPU","Cpuset","Uclamp","Governor settings","Memory","Storage","Extras (manual only)"};
+        String[] names={"CPU policies","GPU","Cpuset","Uclamp","Governor settings","Memory","Storage","Extras"};
         boolean[] checked=new boolean[pages.length];
         boolean any=false;
         for (int i=0;i<pages.length;i++) {

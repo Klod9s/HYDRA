@@ -60,7 +60,7 @@ public final class AutoProfilePlan {
 
     private static void validateAutomaticKeys(Set<String> keys){
         if(keys.stream().anyMatch(TuningProfile::manualOnlyKey))
-            throw new IllegalArgumentException("Legacy CPU and generic GPU settings currently require manual profiles.");
+            throw new IllegalArgumentException("Legacy CPU, generic GPU and unsupported Extras settings require manual profiles.");
         if(keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)
                 && keys.stream().anyMatch(k->k.endsWith("/scaling_governor")))
             throw new IllegalArgumentException("Schedutil automatic profiles cannot change CPU governors in the same session.");

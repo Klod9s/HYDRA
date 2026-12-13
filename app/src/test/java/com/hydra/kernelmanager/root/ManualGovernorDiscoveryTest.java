@@ -90,4 +90,24 @@ public class ManualGovernorDiscoveryTest {
         try{ManualGovernorDiscovery.decode(ManualGovernorDiscovery.Mode.GOVERNOR,encoded);fail();}
         catch(IOException expected){}
     }
+
+    @Test public void largerBoostMetadataFrameRoundTrips()throws IOException{
+        StringBuilder rows=new StringBuilder();
+        for(int i=0;i<16;i++){
+            String p=ROOT+"policy"+i;
+            rows.append("CPU\t").append(p).append("\tinterface\tcpufreq\n");
+            rows.append("CPU\t").append(p).append("\tscaling_governor\twalt\n");
+            rows.append("CPU\t").append(p).append("\tglobal_boost\t1\n");
+            rows.append("CPU\t").append(p).append("\tglobal_boost_writable\tyes\n");
+            rows.append("CPU\t").append(p).append("\tboost\tAbsent\n");
+            rows.append("CPU\t").append(p).append("\tboost_writable\tno\n");
+            rows.append("CPU\t").append(p).append("\tscaling_boost_frequencies\t");
+            for(int j=0;j<80;j++)rows.append(1000000+j*10000).append(' ');
+            rows.append('\n');
+        }
+        String frame=ManualGovernorDiscovery.encode(ManualGovernorDiscovery.Mode.GOVERNOR,HardwareSnapshot.parse(rows.toString()));
+        assertTrue(frame.length()>12000);
+        assertEquals(16,ManualGovernorDiscovery.decode(ManualGovernorDiscovery.Mode.GOVERNOR,frame).cpu.size());
+        assertEquals("1",ManualGovernorDiscovery.decode(ManualGovernorDiscovery.Mode.GOVERNOR,frame).cpu.get(0).value("global_boost"));
+    }
 }

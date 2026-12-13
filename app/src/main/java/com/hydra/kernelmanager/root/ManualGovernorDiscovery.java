@@ -12,7 +12,9 @@ import java.util.Map;
 public final class ManualGovernorDiscovery {
     enum Mode { CPU, GOVERNOR, SWITCH }
     private static final String PREFIX="HYDRA_DISCOVERY_V1 ";
-    private static final int MAX_OUTPUT=12000;
+    // Direct discovery already bounds its rows to 64 KiB. Allow space
+    // for the framing header/footer and use the same bound on both ends.
+    static final int MAX_OUTPUT=65536+256;
     private static final String ROOT="/sys/devices/system/cpu/cpufreq/";
     private ManualGovernorDiscovery(){}
 
@@ -99,7 +101,13 @@ public final class ManualGovernorDiscovery {
                     try{mode=Mode.valueOf(request);}
                     catch(IllegalArgumentException invalid){throw new IOException("Invalid discovery request");}
                     try{response=encode(mode,scanner.scan(mode));}
-                    catch(IOException | RuntimeException unavailable){response=UNSUPPORTED+"\n";}
+                    catch(IOException | RuntimeException unavailable){
+                        // Logcat only: stdout/stderr are reserved for the framed protocol.
+                        try{android.util.Log.i("HydraPerf","Manual "+mode+" discovery rejected: "+
+                                unavailable.getClass().getSimpleName()+" / "+unavailable.getMessage());}
+                        catch(RuntimeException ignored){} // Host JVM unit tests.
+                        response=UNSUPPORTED+"\n";
+                    }
                 }
                 output.write(response);
                 output.flush();

@@ -961,6 +961,19 @@ public final class RootController extends ViewModel {
     public void test() { submit("Testing…", session::test); }
     public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
 
+    /** Explicit, read-only verification. Reuse the normal governor discovery
+     * and reconciliation paths; never start background monitoring or reapply. */
+    public boolean checkCpuOverrides(HardwareSnapshot snapshot){
+        if(!coreControlReady(snapshot))return false;
+        submit("Checking CPU settings…",()->{
+            RootSession.Result fresh=session.discoverPage(snapshot,HardwareSnapshot.Page.GOVERNOR);
+            String report=restoreHistory.verificationReport(fresh.snapshot);
+            android.util.Log.i("HydraCpuOverride",report);
+            return new RootSession.Result(fresh.status,report+"\n"+fresh.detail,fresh.snapshot);
+        });
+        return true;
+    }
+
     private boolean coreControlReady(HardwareSnapshot snapshot){
         State current=state.getValue();
         return current!=null&&current.connected&&!current.busy&&snapshot!=null&&current.snapshot==snapshot

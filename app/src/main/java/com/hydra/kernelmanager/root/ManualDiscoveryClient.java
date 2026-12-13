@@ -13,7 +13,7 @@ final class ManualDiscoveryClient implements AutoCloseable {
     private final BufferedWriter input;
     private final ArrayBlockingQueue<Reply> replies=new ArrayBlockingQueue<>(2);
     private final Thread reader;
-    private static final int MAX_REPLY=12002;
+    private static final int MAX_REPLY=ManualGovernorDiscovery.MAX_OUTPUT+2;
     private static final class Reply {
         final String frame;
         Reply(String frame){this.frame=frame;}

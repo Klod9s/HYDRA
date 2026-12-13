@@ -76,4 +76,22 @@ public class CpuRestoreHistoryTest {
         h.invalidate(0, GOVERNOR);
         assertFalse(h.get(0, GOVERNOR).canRestore("powersave"));
     }
+
+    private static com.hydra.kernelmanager.hardware.HardwareSnapshot snapshot(String max){
+        return com.hydra.kernelmanager.hardware.HardwareSnapshot.parse("CPU\t/sys/devices/system/cpu/cpufreq/policy0\tscaling_max_freq\t"+max+"\n");
+    }
+    @Test public void verificationDistinguishesDriftFromMissingAndUncertain(){
+        CpuRestoreHistory h=new CpuRestoreHistory();
+        assertTrue(h.verificationReport(snapshot("100")).contains("no tracked settings"));
+        h.record(0,MAX,APPLIED,"100","200","200");
+        assertTrue(h.verificationReport(snapshot("200")).contains("1 matched, 0 changed, 0 unavailable"));
+        assertTrue(h.verificationReport(snapshot("150")).contains("0 matched, 1 changed, 0 unavailable"));
+        h.observe(0,MAX,"150");
+        assertTrue(h.verificationReport(snapshot("200")).contains("Changed earlier; now matches"));
+        assertFalse(h.get(0,MAX).canRestore("200"));
+        assertTrue(h.verificationReport(snapshot("Unavailable")).contains("0 matched, 0 changed, 1 unavailable"));
+        h.record(0,MAX,APPLIED,"200","300","300");
+        h.invalidateTopology();
+        assertTrue(h.verificationReport(snapshot("250")).contains("Uncertain ownership"));
+    }
 }

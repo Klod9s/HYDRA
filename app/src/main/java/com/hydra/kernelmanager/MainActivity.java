@@ -724,6 +724,13 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State previous=previousState;
         previousState=state;
         reconcileCoreDraft(state);
+        if(!state.busy&&previous!=null&&previous.busy&&state.detail.startsWith("CPU verification")
+                &&!isFinishing()&&!isDestroyed()){
+            androidx.appcompat.app.AlertDialog verification=new MaterialAlertDialogBuilder(this)
+                    .setTitle("CPU setting verification").setMessage(state.detail)
+                    .setPositiveButton("OK",null).create();
+            verification.show();minimalDialogSurface(verification);styleDialogActions(verification);
+        }
         // Disconnect or uncertain outcomes invalidate every detached control.
         // Otherwise verify each page against its current dependencies when opened.
         if (!state.connected || state.snapshot==null) cachedTabs.clear();
@@ -1462,6 +1469,12 @@ public final class MainActivity extends AppCompatActivity {
     private void showCpu(HardwareSnapshot data) {
         if(editingProfile==null){
             showCoreControl(data);
+            LinearLayout verify=panel("CPU setting verification");
+            choice(verify,"Check applied settings",false,()->{
+                HardwareSnapshot live=currentSnapshot();
+                if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
+                    Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+            }).setEnabled(coreUiReady(currentSnapshot()));
             String path=com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost";
             String value=com.hydra.kernelmanager.hardware.CpuBoost.switchValue(data,path);
             if("0".equals(value)||"1".equals(value)){

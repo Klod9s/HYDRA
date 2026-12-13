@@ -11,6 +11,7 @@ import java.util.Set;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.util.Log;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -47,23 +48,37 @@ public final class OnyxSessionSource {
         catch(PackageManager.NameNotFoundException e){return Availability.ONYX_NOT_INSTALLED;}
         if(!CompanionTrust.trusted(context,PACKAGE))
             return Availability.SIGNATURE_MISMATCH;
-        ProviderInfo provider=pm.resolveContentProvider(AUTHORITY,0);
+        ProviderInfo provider=pm.resolveContentProvider(AUTHORITY,PackageManager.GET_URI_PERMISSION_PATTERNS);
         if(provider==null)return Availability.UPDATE_ONYX;
-        if(!PACKAGE.equals(provider.packageName) || !provider.exported ||
-                !AUTHORITY.equals(provider.authority) || !provider.enabled ||
-                !PERMISSION.equals(provider.readPermission) || !PERMISSION.equals(provider.writePermission)
-                || provider.grantUriPermissions || provider.uriPermissionPatterns!=null
-                || provider.pathPermissions!=null)
-            return Availability.PERMISSION_DENIED;
+        String problem=providerProblem(provider);
+        if(problem!=null)return denied(problem);
         try{
             PermissionInfo permission=pm.getPermissionInfo(PERMISSION,0);
-            if(!PACKAGE.equals(permission.packageName) ||
-                    (permission.protectionLevel & PermissionInfo.PROTECTION_MASK_BASE)!=PermissionInfo.PROTECTION_SIGNATURE)
-                return Availability.PERMISSION_DENIED;
-        }catch(PackageManager.NameNotFoundException e){return Availability.PERMISSION_DENIED;}
+            if(!PACKAGE.equals(permission.packageName))
+                return denied("Permission owner: "+permission.packageName);
+            if((permission.protectionLevel & PermissionInfo.PROTECTION_MASK_BASE)!=PermissionInfo.PROTECTION_SIGNATURE)
+                return denied("Permission protection: 0x"+Integer.toHexString(permission.protectionLevel));
+        }catch(PackageManager.NameNotFoundException e){return denied("Permission metadata not found");}
         if(context.checkSelfPermission(PERMISSION)!=PackageManager.PERMISSION_GRANTED)
-            return Availability.PERMISSION_DENIED;
+            return denied("Android permission not granted");
         return Availability.AVAILABLE;
+    }
+    private static Availability denied(String reason){
+        Log.w("HydraOnyx","Session access rejected: "+reason);
+        return Availability.PERMISSION_DENIED;
+    }
+    // Android may return either null or an empty array for undeclared URI rules.
+    // Only actual grant or path rules weaken the expected provider contract.
+    static String providerProblem(ProviderInfo provider){
+        if(!PACKAGE.equals(provider.packageName))return "Provider package: "+provider.packageName;
+        if(!AUTHORITY.equals(provider.authority))return "Provider authority: "+provider.authority;
+        if(!provider.exported || !provider.enabled)return "Provider exported="+provider.exported+", enabled="+provider.enabled;
+        if(!PERMISSION.equals(provider.readPermission))return "Provider read permission: "+provider.readPermission;
+        if(!PERMISSION.equals(provider.writePermission))return "Provider write permission: "+provider.writePermission;
+        if(provider.grantUriPermissions)return "Provider permits URI grants";
+        if(provider.uriPermissionPatterns!=null && provider.uriPermissionPatterns.length>0)return "Provider has URI grant patterns";
+        if(provider.pathPermissions!=null && provider.pathPermissions.length>0)return "Provider has path permissions";
+        return null;
     }
     private void requireAvailable()throws IOException{
         Availability state=availability();

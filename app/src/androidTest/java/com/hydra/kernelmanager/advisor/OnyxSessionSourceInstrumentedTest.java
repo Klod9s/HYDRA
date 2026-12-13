@@ -28,6 +28,28 @@ public class OnyxSessionSourceInstrumentedTest {
             assertTrue("Original session stream should contain data",in.read()!=-1);
         }
     }
+    @Test public void acceptsEmptyProviderRuleArraysButRejectsActualRules(){
+        android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();
+        info.packageName=OnyxSessionSource.PACKAGE;
+        info.authority=OnyxSessionSource.AUTHORITY;
+        info.exported=true;info.enabled=true;
+        info.readPermission=OnyxSessionSource.PERMISSION;
+        info.writePermission=OnyxSessionSource.PERMISSION;
+        assertNull(OnyxSessionSource.providerProblem(info));
+        info.uriPermissionPatterns=new android.os.PatternMatcher[0];
+        info.pathPermissions=new android.content.pm.PathPermission[0];
+        assertNull(OnyxSessionSource.providerProblem(info));
+        info.uriPermissionPatterns=new android.os.PatternMatcher[]{
+                new android.os.PatternMatcher("/",android.os.PatternMatcher.PATTERN_PREFIX)};
+        assertNotNull(OnyxSessionSource.providerProblem(info));
+        info.uriPermissionPatterns=null;
+        info.pathPermissions=new android.content.pm.PathPermission[]{
+                new android.content.pm.PathPermission("/",android.os.PatternMatcher.PATTERN_PREFIX,null,null)};
+        assertNotNull(OnyxSessionSource.providerProblem(info));
+        info.pathPermissions=null;
+        info.grantUriPermissions=true;
+        assertNotNull(OnyxSessionSource.providerProblem(info));
+    }
     @Test public void rejectsUnknownQueryArgumentsAndInvalidPaging()throws Exception{
         assertEquals(OnyxSessionSource.Availability.AVAILABLE,new OnyxSessionSource(context()).availability());
         for(Uri uri:new Uri[]{

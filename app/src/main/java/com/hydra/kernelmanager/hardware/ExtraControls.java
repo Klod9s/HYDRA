@@ -3,7 +3,7 @@ package com.hydra.kernelmanager.hardware;
 
 import java.util.*;
 
-/** Manual, capability-gated controls. Never used by the profile engine or boot restoration. */
+/** Capability-gated controls. Persistent profile eligibility is explicitly restricted. */
 public final class ExtraControls {
     private ExtraControls(){}
     public static final String BASE="/hydra/extras";
@@ -112,6 +112,23 @@ public final class ExtraControls {
     public static Spec find(String id){
         for(Spec spec:CATALOG)if(spec.id.equals(id))return spec;
         return null;
+    }
+    public static Spec forKey(String key){
+        return key!=null&&key.startsWith(BASE+"/")?find(key.substring(BASE.length()+1)):null;
+    }
+    public static boolean profileValue(String key,String value){
+        Spec spec=forKey(key);
+        if(spec==null||value==null||spec.kind==Kind.READ_ONLY||spec.kind==Kind.SELINUX)return false;
+        switch(spec.kind){
+            case BOOLEAN:return validBinary(value);
+            case DOZE:return "0".equals(value)||"1".equals(value);
+            case TCP:return value.matches("[a-zA-Z0-9_-]{1,32}")&&!"Unavailable".equals(value);
+            case CHOICE:return spec.choices.contains(value);
+            case INTEGER:
+                try{return value.matches("-?[0-9]{1,9}")&&Integer.parseInt(value)>=spec.min&&Integer.parseInt(value)<=spec.max;}
+                catch(NumberFormatException e){return false;}
+            default:return false;
+        }
     }
     public static HardwareSnapshot.Device observed(HardwareSnapshot snapshot,Spec spec){
         if(snapshot!=null&&spec!=null)for(HardwareSnapshot.Device device:snapshot.extras)

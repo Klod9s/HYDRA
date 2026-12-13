@@ -501,6 +501,8 @@ public final class RootController extends ViewModel {
     }
     public static String batchValue(HardwareSnapshot snapshot,String key) {
         if (snapshot==null || key==null || key.lastIndexOf('/')<=0) return null;
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
+        if(extra!=null)return com.hydra.kernelmanager.hardware.ExtraControls.current(com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,extra));
         int split=key.lastIndexOf('/');
         String path=key.substring(0,split),node=key.substring(split+1);
         for (java.util.List<HardwareSnapshot.Device> devices:java.util.Arrays.asList(
@@ -662,6 +664,8 @@ public final class RootController extends ViewModel {
     }
 
     private void invalidateBatchHistory(String key) {
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
+        if(extra!=null){extraHistory.remove(extra.id);return;}
         int split=key.lastIndexOf('/');
         if (split<=0) return;
         String base=key.substring(0,split),node=key.substring(split+1);
@@ -711,6 +715,17 @@ public final class RootController extends ViewModel {
         java.util.List<BatchItem> out=new java.util.ArrayList<>();
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || snapshot==null || current.snapshot!=snapshot) return out;
+        for(com.hydra.kernelmanager.hardware.ExtraControls.Spec extra:com.hydra.kernelmanager.hardware.ExtraControls.specs()){
+            HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,extra);
+            String value=com.hydra.kernelmanager.hardware.ExtraControls.current(node);
+            CpuRestoreHistory.Entry entry=extraHistory.get(extra.id);
+            if(entry!=null&&entry.canRestore(value)&&com.hydra.kernelmanager.hardware.ExtraControls.editable(extra,node)
+                    &&com.hydra.kernelmanager.hardware.ExtraControls.valid(extra,node,entry.original)){
+                String key=com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+extra.id;
+                out.add(new BatchItem(key,extra.label+" restore",entry.original,
+                    (c,fresh)->c.changeExtra(fresh,extra.id,value,entry.original)));
+            }
+        }
         for (HardwareSnapshot.Device d:snapshot.cpu) {
             if (!d.path.matches(".*/cpufreq/policy[0-9]+")) continue;
             int policy;
@@ -878,7 +893,7 @@ public final class RootController extends ViewModel {
             com.hydra.kernelmanager.profiles.TuningProfile profile,java.util.function.Consumer<HardwareSnapshot> completed){
         if (requested==null || requested.isEmpty() || requested.contains(null)) return false;
         final java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.copyOf(requested);
-        if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM) || pages.contains(HardwareSnapshot.Page.EXTRAS))
+        if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM))
             return false;
         if (pages.contains(HardwareSnapshot.Page.GOVERNOR)) pages.remove(HardwareSnapshot.Page.CPU);
         State before=state.getValue();
@@ -1002,7 +1017,10 @@ public final class RootController extends ViewModel {
     public boolean changeExtra(HardwareSnapshot snapshot,String id,String expected,String requested){
         com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.find(id);
         HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,spec);
-        if(!coreControlReady(snapshot)||!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node)
+        State current=currentState();
+        if(current==null||current.busy||!current.connected||current.snapshot!=snapshot||worker.isShutdown()
+                ||automaticMode||(!batchRunning&&!stagedItems().isEmpty())
+                ||!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.ExtraControls.current(node))
                 ||!com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,requested)||expected.equals(requested))return false;
         submit("Changing "+spec.label+"…",()->{

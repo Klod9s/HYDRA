@@ -935,6 +935,8 @@ public final class MainActivity extends AppCompatActivity {
             String shown=editingProfile!=null?
                     (value==null?binding.original+"  ×":formatBatchValue(binding.key,value)+(state.equals("saved")?"  ✓":"  –")):
                     value==null?binding.original:(binding.original.isEmpty()?"":binding.original+" → ")+formatBatchValue(binding.key,value)+"  –";
+            com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(binding.key);
+            if(extra!=null&&editingProfile==null)shown=value==null?binding.original:formatBatchValue(binding.key,value);
             binding.value.setText(shown);
             button.setContentDescription(binding.name+(shown.isEmpty()?"":", "+shown)+(state.isEmpty()?"":", "+state));
         }
@@ -956,6 +958,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private static String formatBatchValue(String key,String value) {
         if (value==null) return "Unavailable";
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
+        if(extra!=null)return com.hydra.kernelmanager.hardware.ExtraControls.display(extra,value);
         String node=key.substring(key.lastIndexOf('/')+1);
         if(SchedutilCatalog.rateKey(key))return value+" µs";
         GovernorTunableTransaction.Setting governorSetting=GovernorTunableTransaction.fromNode(node);
@@ -976,6 +980,8 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private static String batchTitle(String key) {
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
+        if(extra!=null)return "Extras / "+extra.label;
         int split=key.lastIndexOf('/');
         String path=key.substring(0,split),node=key.substring(split+1),group;
         if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(path)){
@@ -1344,6 +1350,10 @@ public final class MainActivity extends AppCompatActivity {
                     warning+=(warning.isEmpty()?"":"\n")+"Legacy CPU settings are manual only; no saved profile or restore history.";
                     break;
                 }
+            }
+            for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()){
+                com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(items.get(i).key);
+                if(extra!=null&&!extra.warning.isEmpty())warning+=(warning.isEmpty()?"":"\n")+extra.label+": "+extra.warning;
             }
             if (cpuset) warning+=(warning.isEmpty()?"":"\n")+"CPU masks affect the whole group.";
             if ((!restore && count<checks.size()) || (restore && !rootController.stagedItems().isEmpty()))
@@ -2662,78 +2672,65 @@ public final class MainActivity extends AppCompatActivity {
         update.run();
     }
 
+    private boolean extrasReady(HardwareSnapshot snapshot){
+        RootController.State state=rootController.state().getValue();
+        return state!=null&&state.connected&&!state.busy&&state.snapshot==snapshot
+                &&!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart
+                &&!hasPendingCoreChanges(snapshot);
+    }
+
     private void showExtras(HardwareSnapshot data){
-        if(editingProfile!=null){card("Extras","Manual only","These controls are not part of app profiles.");return;}
         LinearLayout refresh=panel("Extras");
-        choice(refresh,"Refresh controls",false,()->{
-            HardwareSnapshot live=currentSnapshot();
-            if(!boostUiReady(live))return;
-            rootController.refreshExtras(live);
-        }).setEnabled(boostUiReady(currentSnapshot()));
-        refresh.addView(label("Only detected interfaces are shown. Manual changes are verified; no background enforcement.",13,R.color.hydra_muted,false));
-        java.util.Map<String,LinearLayout> groups=new java.util.LinkedHashMap<>();
+        choice(refresh,"Refresh controls",false,()->rootController.refreshExtras(currentSnapshot()))
+                .setEnabled(editingProfile==null&&boostUiReady(currentSnapshot()));
+        refresh.addView(label("Changes are staged until Apply. Saved Extras are manual-profile only; SELinux is runtime only.",13,R.color.hydra_muted,false));
+        Map<String,LinearLayout> groups=new java.util.LinkedHashMap<>();
         for(com.hydra.kernelmanager.hardware.ExtraControls.Spec spec:com.hydra.kernelmanager.hardware.ExtraControls.specs()){
             HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(data,spec);
             if(node==null)continue;
+            if(editingProfile!=null&&(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.SELINUX||spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.READ_ONLY))continue;
             LinearLayout body=groups.get(spec.group);
             if(body==null){body=panel(spec.group);groups.put(spec.group,body);}
+            String key=com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+spec.id;
             String value=com.hydra.kernelmanager.hardware.ExtraControls.current(node);
-            boolean editable=com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node);
-            if(!editable){metric(body,spec.label,com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value)+" (read-only)");continue;}
-            boolean ready=boostUiReady(currentSnapshot());
-            if(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.SELINUX){
-                MaterialButton control=choice(body,spec.label,false,()->confirmExtra(data,spec,value,"1".equals(value)?"0":"1"));
-                splitControl(control,spec.label,com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value),false);
-                control.setEnabled(ready);
-                if("0".equals(value))body.addView(label("Permissive — SELinux policy is not enforced.",12,R.color.hydra_muted,false));
-            }else if(com.hydra.kernelmanager.hardware.ExtraControls.isBinary(spec)){
-                binaryToggle(body,spec.label,com.hydra.kernelmanager.hardware.ExtraControls.on(value),ready,
-                        enabled->confirmExtra(data,spec,value,com.hydra.kernelmanager.hardware.ExtraControls.toggled(spec,value,enabled)));
-            }else{
-                MaterialButton control=choice(body,spec.label,false,()->{
-                    if(!boostUiReady(data))return;
-                    if(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER)
-                        showLinearPicker(spec.label,spec.min,spec.max,Integer.parseInt(value),1,"",n->{
-                            String next=Integer.toString(n);
-                            if(next.equals(value))return false;
-                            confirmExtra(data,spec,value,next);return true;
-                        });
-                    else{
-                        List<String> options=com.hydra.kernelmanager.hardware.ExtraControls.choices(spec,node);
-                        String[] names=new String[options.size()];
-                        for(int index=0;index<names.length;index++)names[index]=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,options.get(index));
-                        new MaterialAlertDialogBuilder(this).setTitle(spec.label)
-                                .setSingleChoiceItems(names,options.indexOf(value),(dialog,which)->{
-                                    dialog.dismiss();String requested=options.get(which);
-                                    if(!value.equals(requested))confirmExtra(data,spec,value,requested);
-                                }).setNegativeButton("Cancel",null).show();
-                    }
-                });
-                splitControl(control,spec.label,com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value),
-                        spec.kind!=com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER);
-                control.setEnabled(ready);
+            if(!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node)){
+                metric(body,spec.label,com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value)+" (read-only)");continue;
             }
-            CpuRestoreHistory.Entry previous=rootController.extraOriginal(spec.id);
-            if(previous!=null&&previous.canRestore(value)&&com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,previous.original)){
-                MaterialButton restore=choice(body,"Restore "+spec.label+" · "+com.hydra.kernelmanager.hardware.ExtraControls.display(spec,previous.original),
-                        false,()->confirmExtra(data,spec,value,previous.original));
-                restore.setEnabled(ready);
-            }
+            MaterialButton control=choice(body,spec.label,false,()->{
+                if(!extrasReady(data))return;
+                String pending=pendingValue(key);
+                String initial=pending!=null&&com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,pending)?pending:value;
+                if(com.hydra.kernelmanager.hardware.ExtraControls.isBinary(spec)){
+                    String next=com.hydra.kernelmanager.hardware.ExtraControls.toggled(spec,initial,!com.hydra.kernelmanager.hardware.ExtraControls.on(initial));
+                    stageExtra(data,spec,value,next);
+                }else if(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER){
+                    showLinearPicker(spec.label,spec.min,spec.max,Integer.parseInt(initial),1,"",
+                        n->stageExtra(data,spec,value,Integer.toString(n)));
+                }else{
+                    List<String> options=com.hydra.kernelmanager.hardware.ExtraControls.choices(spec,node);
+                    String[] names=new String[options.size()];
+                    for(int i=0;i<names.length;i++)names[i]=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,options.get(i));
+                    new MaterialAlertDialogBuilder(this).setTitle(spec.label)
+                        .setSingleChoiceItems(names,options.indexOf(initial),(dialog,which)->{
+                            dialog.dismiss();stageExtra(data,spec,value,options.get(which));
+                        }).setNegativeButton("Cancel",null).show();
+                }
+            });
+            String shown=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,value);
+            TextView display=splitControl(control,spec.label,shown,
+                !com.hydra.kernelmanager.hardware.ExtraControls.isBinary(spec)&&spec.kind!=com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER);
+            control.setTag(new PendingLabel(key,spec.label,shown,display));
+            control.setEnabled(extrasReady(data));
+            if(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.SELINUX&&"0".equals(value))
+                body.addView(label("Permissive — SELinux policy is not enforced.",12,R.color.hydra_muted,false));
         }
         if(groups.isEmpty())refresh.addView(label("No supported Extras interfaces detected.",13,R.color.hydra_muted,false));
     }
 
-    private void confirmExtra(HardwareSnapshot snapshot,com.hydra.kernelmanager.hardware.ExtraControls.Spec spec,String expected,String requested){
-        if(!boostUiReady(snapshot)||expected.equals(requested))return;
-        String message=com.hydra.kernelmanager.hardware.ExtraControls.display(spec,expected)+" → "+
-                com.hydra.kernelmanager.hardware.ExtraControls.display(spec,requested)+"\n\n"+spec.warning+
-                "\n\nManual runtime change. Verify the result before continuing.";
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(spec.label)
-                .setMessage(message).setNegativeButton("Cancel",null).setPositiveButton("Apply",(which,button)->{
-                    if(!boostUiReady(snapshot)||!rootController.changeExtra(snapshot,spec.id,expected,requested))
-                        Toast.makeText(this,"State changed. Refresh controls and try again.",Toast.LENGTH_LONG).show();
-                }).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+    private boolean stageExtra(HardwareSnapshot snapshot,com.hydra.kernelmanager.hardware.ExtraControls.Spec spec,String expected,String requested){
+        if(!extrasReady(snapshot)||!com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,spec),requested))return false;
+        return stageOrApply(snapshot,com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+spec.id,expected,requested,
+                (c,fresh)->c.changeExtra(fresh,spec.id,expected,requested));
     }
 
     private void showSystem(HardwareSnapshot data) {

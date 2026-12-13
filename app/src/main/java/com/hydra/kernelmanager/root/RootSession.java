@@ -1485,6 +1485,19 @@ public final class RootSession implements AutoCloseable {
         boolean cpuOnly=true;
         java.util.Map<String,String> observed=new java.util.LinkedHashMap<>();
         try {
+            // Extras use catalog IDs, not raw kernel paths (Doze uses a command).
+            if(keys.stream().anyMatch(key->com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null)){
+                Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.EXTRAS);
+                if(fresh.status!=Status.CONNECTED||fresh.snapshot==null)return new Result(fresh.status,"Final Extras discovery failed.");
+                for(String key:keys)if(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null){
+                    String actual=RootController.batchValue(fresh.snapshot,key);
+                    if(!java.util.Objects.equals(expected.get(key),actual))
+                        return new Result(Status.CONNECTED,"Final Extras verification mismatch: "+key+" expected="+expected.get(key)+" observed="+actual);
+                }
+                snapshot=fresh.snapshot;
+            }
+            int verifiedCount=keys.size();
+            keys.removeIf(key->com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null);
             for (int i=0;i<keys.size();i+=16) {
                 String[] paths=keys.subList(i,Math.min(i+16,keys.size())).toArray(new String[0]);
                 String[] values=readTransactionNodes(paths);
@@ -1548,7 +1561,7 @@ public final class RootSession implements AutoCloseable {
                 }
                 snapshot=fresh.snapshot;
             }
-            return new Result(Status.CONNECTED,"Final batch read-back: "+keys.size()+" nodes, "
+            return new Result(Status.CONNECTED,"Final batch read-back: "+verifiedCount+" nodes, "
                     +TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms; "+(commandCount-commands)+" shell requests.",snapshot);
         } catch (IOException | RuntimeException e) {
             boolean connected=process!=null && process.isAlive();

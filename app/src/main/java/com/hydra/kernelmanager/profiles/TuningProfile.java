@@ -42,7 +42,7 @@ public final class TuningProfile {
         return key!=null && key.matches("/sys/class/devfreq/[A-Za-z0-9_.-]{1,128}/(min_freq|max_freq|governor)")
                 && !key.contains("/../") && !key.contains("/./");
     }
-    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key);}
+    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key)||com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null;}
     public static HardwareSnapshot.Page page(String key) {
         if (key==null || key.length()>256) return null;
         int i=key.lastIndexOf('/');
@@ -51,6 +51,8 @@ public final class TuningProfile {
         if (path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})") &&
                 Arrays.asList("scaling_min_freq","scaling_max_freq","scaling_governor").contains(node))
             return HardwareSnapshot.Page.CPU;
+        com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
+        if(extra!=null&&extra.kind!=com.hydra.kernelmanager.hardware.ExtraControls.Kind.READ_ONLY&&extra.kind!=com.hydra.kernelmanager.hardware.ExtraControls.Kind.SELINUX)return HardwareSnapshot.Page.EXTRAS;
         if(legacyCpuKey(key))return HardwareSnapshot.Page.CPU;
         if(standardGpuKey(key))return HardwareSnapshot.Page.GPU;
         if (GpuLimitTransaction.PATH.equals(path) && Arrays.asList("min_freq","max_freq","governor").contains(node))
@@ -87,6 +89,7 @@ public final class TuningProfile {
                     return n>0 && n<=(page==HardwareSnapshot.Page.CPU?10000000L:10000000000L)
                             && Long.toString(n).equals(value);
                 } catch(NumberFormatException e) { return false; }
+            case EXTRAS: return com.hydra.kernelmanager.hardware.ExtraControls.profileValue(key,value);
             case CPUSET: return CpusetTransaction.validMask(value);
             case UCLAMP: return UclampTransaction.valid(clamp(node),value);
             case GOVERNOR:

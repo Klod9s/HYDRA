@@ -43,6 +43,13 @@ public final class ProfilePlanner {
         if (s==null || !TuningProfile.valid(key,desired) || (automatic&&TuningProfile.manualOnlyKey(key))) return null;
         HardwareSnapshot.Page page=TuningProfile.page(key);
         if (!s.loaded(page)) return null;
+        if(page==HardwareSnapshot.Page.EXTRAS){
+            com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
+            HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.ExtraControls.observed(s,spec);
+            String current=com.hydra.kernelmanager.hardware.ExtraControls.current(live);
+            if(!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,live)||!com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,live,desired))return null;
+            return new Target(key,current,desired,(c,f)->c.changeExtra(f,spec.id,current,desired));
+        }
         int split=key.lastIndexOf('/');
         String path=key.substring(0,split),node=key.substring(split+1);
         HardwareSnapshot.Device d=find(s,page,path);
@@ -184,6 +191,10 @@ public final class ProfilePlanner {
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) capture(s,out,d.path,setting.node);
         for (HardwareSnapshot.Device d:s.storage)
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) capture(s,out,d.path,setting.node);
+        for(com.hydra.kernelmanager.hardware.ExtraControls.Spec spec:com.hydra.kernelmanager.hardware.ExtraControls.specs()){
+            String key=com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+spec.id,value=RootController.batchValue(s,key);
+            if(target(s,key,value)!=null)out.put(key,value);
+        }
         return out;
     }
 

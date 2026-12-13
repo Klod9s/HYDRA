@@ -76,6 +76,8 @@ public final class AutoProfileService extends Service {
             }
             if(!stopping){
                 stopping=true;
+                ForegroundBridgeService.invalidate();
+                stopService(new Intent(this,ForegroundBridgeService.class));
                 if(resume!=null && !resume.disable()){
                     finish("Error · could not revoke restart authorization",true);return START_NOT_STICKY;
                 }
@@ -114,7 +116,9 @@ public final class AutoProfileService extends Service {
             // Reserve the same manual-tuning lock; the helper connects to root itself.
             if(!((restarting || fromTile)?root.beginAutomaticRecoveryMode():root.beginAutomaticMode()))
                 throw new IllegalStateException("Root busy or pending edits");
-            owned=true;active=true;update(restarting?"Recovering root profile session":"Starting root profile engine");
+            owned=true;active=true;
+            try{startService(new Intent(this,ForegroundBridgeService.class));}catch(RuntimeException e){Log.w("HydraForegroundShare","Bridge unavailable",e);}
+            update(restarting?"Recovering root profile session":"Starting root profile engine");
             profiles=getSharedPreferences("tuning_profiles_v1",MODE_PRIVATE);
             assignments=getSharedPreferences("app_profiles_v1",MODE_PRIVATE);
             profiles.registerOnSharedPreferenceChangeListener(changed);
@@ -167,6 +171,11 @@ public final class AutoProfileService extends Service {
     }
     private void receive(String message){
         if(closing)return;
+        if(message.startsWith("FOREGROUND ")){
+            if(!stopping)try{ForegroundBridgeService.observation(ForegroundObservation.parse(message.substring(11)));}
+            catch(RuntimeException e){Log.w("HydraForegroundShare","Invalid helper observation",e);}
+            return;
+        }
         if(message.startsWith("BASELINE ")){
             try{
                 String[] parts=message.split(" ",4);
@@ -254,7 +263,10 @@ public final class AutoProfileService extends Service {
         stopSelf();
     }
     private void release(){
-        if(closing)return;closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
+        if(closing)return;
+        ForegroundBridgeService.invalidate();
+        stopService(new Intent(this,ForegroundBridgeService.class));
+        closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
         if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
         if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
         if(delaySettings!=null)delaySettings.unregisterOnSharedPreferenceChangeListener(delayChanged);

@@ -28,6 +28,7 @@ android {
     compileSdk { version = release(37) }
     defaultConfig {
         resValue("string", "companion_cert_sha256", companionPin.ifEmpty { "UNCONFIGURED" })
+        manifestPlaceholders["foregroundProtection"] = if (companionPin.isEmpty()) "signature" else "signature|knownSigner"
         applicationId = "com.hydra.kernelmanager"
         minSdk = 26
         targetSdk = 37
@@ -52,6 +53,7 @@ android {
     }
     buildFeatures {
         resValues = true
+        aidl = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

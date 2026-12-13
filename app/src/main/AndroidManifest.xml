@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="com.onyx.perfmonitor.permission.READ_SESSIONS" />
+    <permission android:name="com.hydra.kernelmanager.permission.READ_FOREGROUND"
+        android:protectionLevel="${foregroundProtection}" android:knownCerts="@string/companion_cert_sha256" />
     <queries>
         <package android:name="com.onyx.perfmonitor" />
         <provider android:authorities="com.onyx.perfmonitor.sessions" />
@@ -27,6 +29,8 @@
         <service android:name=".profiles.AutoProfileService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled foreground app detection for switching root kernel tuning profiles" />
         </service>
+        <service android:name=".profiles.ForegroundBridgeService" android:exported="true"
+            android:permission="com.hydra.kernelmanager.permission.READ_FOREGROUND" />
         <service android:name=".profiles.AutoProfileTileService" android:exported="true"
             android:icon="@drawable/ic_hydra_tile" android:label="@string/hydra_profiles_tile"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

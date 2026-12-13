@@ -10,9 +10,9 @@ import com.hydra.kernelmanager.R;
 
 /** Authenticate the installed companion. Separate-key trust is pinned to its
  * current APK signer, not an arbitrary package name or a runtime-supplied hash. */
-final class CompanionTrust {
+public final class CompanionTrust {
     private CompanionTrust(){}
-    static boolean trusted(Context context,String peer){
+    public static boolean trusted(Context context,String peer){
         PackageManager pm=context.getPackageManager();
         if(pm.checkSignatures(context.getPackageName(),peer)==PackageManager.SIGNATURE_MATCH)
             return true;

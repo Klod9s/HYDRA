@@ -28,6 +28,9 @@ public final class RootForegroundHelper {
     private final ForegroundQueryGate gate=new ForegroundQueryGate();
     private final PrintStream out=new PrintStream(new FileOutputStream(FileDescriptor.out),true);
     private final ArrayBlockingQueue<String> statuses=new ArrayBlockingQueue<>(16);
+    private final java.util.concurrent.atomic.AtomicReference<String> sharedObservation=new java.util.concurrent.atomic.AtomicReference<>();
+    private final Semaphore statusWake=new Semaphore(0);
+    private boolean screenKnown,screenInteractive,keyguardKnown,screenLocked;
     private RootAutoProfileEngine engine;
     private android.os.Handler main;
     private final java.util.concurrent.atomic.AtomicReference<String> latest=new java.util.concurrent.atomic.AtomicReference<>();
@@ -72,7 +75,10 @@ public final class RootForegroundHelper {
             },"HydraOwnerWatch");watchdog.setDaemon(true);watchdog.start();
             Thread writer=new Thread(()->{
                 try{while(true){
-                    String message=helper.statuses.take();
+                    helper.statusWake.acquire();
+                    String message=helper.statuses.poll();
+                    if(message==null)message=helper.sharedObservation.getAndSet(null);
+                    if(message==null)continue;
                     boolean baseline=message.startsWith("BASELINE ");
                     if(baseline)android.util.Log.i("HydraRootProfiles","Baseline pipe write started; chars="+message.length());
                     helper.out.println("HYDRA_STATUS\t"+message);helper.out.flush();
@@ -122,6 +128,7 @@ public final class RootForegroundHelper {
     private void status(String message) {
         String safe=message.replace('\n',' ').replace('\r',' ');
         if(!statuses.offer(safe)){statuses.poll();statuses.offer(safe);}
+        statusWake.release();
     }
     // Worker-only publication; empty string is reserved for confirmed screen/keyguard lock.
     private void deliver(String pkg) {
@@ -160,6 +167,7 @@ public final class RootForegroundHelper {
     // screen-off/keyguard state uses normal values; failure to read it does not
     // manufacture a foreground package.
     private boolean locked() {
+        screenKnown=false;keyguardKnown=false;screenInteractive=false;screenLocked=false;
         try {
             if(powerManager==null) {
                 IBinder service=(IBinder)Class.forName("android.os.ServiceManager")
@@ -169,7 +177,9 @@ public final class RootForegroundHelper {
                         .getMethod("asInterface",IBinder.class).invoke(null,service);
                 interactive=type.getMethod("isInteractive");
             }
-            if(Boolean.FALSE.equals(interactive.invoke(powerManager)))return true;
+            Object state=interactive.invoke(powerManager);
+            screenKnown=state instanceof Boolean;screenInteractive=Boolean.TRUE.equals(state);
+            if(Boolean.FALSE.equals(state))return true;
         }catch(Throwable ignored){powerManager=null;}
         try {
             if(windowManager==null) {
@@ -180,7 +190,9 @@ public final class RootForegroundHelper {
                         .getMethod("asInterface",IBinder.class).invoke(null,service);
                 keyguardLocked=type.getMethod("isKeyguardLocked");
             }
-            return Boolean.TRUE.equals(keyguardLocked.invoke(windowManager));
+            Object state=keyguardLocked.invoke(windowManager);
+            keyguardKnown=state instanceof Boolean;screenLocked=Boolean.TRUE.equals(state);
+            return screenLocked;
         }catch(Throwable ignored){windowManager=null;return false;}
     }
 
@@ -212,7 +224,7 @@ public final class RootForegroundHelper {
         if(read.event){eventQueries++;maxEventWaitMs=Math.max(maxEventWaitMs,read.eventWaitMs);}
         if(read.safety){safetyQueries++;lastSafety=started;}
         try{query(read.safety);}
-        catch(RuntimeException e){android.util.Log.w("HydraRootProfiles","Foreground query failed",e);}
+        catch(RuntimeException e){shared("",false);android.util.Log.w("HydraRootProfiles","Foreground query failed",e);}
         finally{
             long now=SystemClock.elapsedRealtime();
             maxQueryMs=Math.max(maxQueryMs,now-started);
@@ -253,18 +265,29 @@ public final class RootForegroundHelper {
     private void query(boolean safety) {
         long sequence=events.get();
         if(locked()){
+            shared("",false);
             publish("");
             return;
         }
         String pkg="";
+        boolean defaultFullscreen=false;
         try {
             connect();register();
             Object task=focused.invoke(manager);
             if(task!=null) {
                 Object top=task.getClass().getField("topActivity").get(task);
                 if(top instanceof ComponentName) pkg=((ComponentName)top).getPackageName();
+                // Only a positively identified default-display fullscreen task is shareable.
+                try{
+                    int display=task.getClass().getField("displayId").getInt(task);
+                    Object configuration=task.getClass().getField("configuration").get(task);
+                    Object window=configuration.getClass().getField("windowConfiguration").get(configuration);
+                    int mode=(Integer)window.getClass().getMethod("getWindowingMode").invoke(window);
+                    defaultFullscreen=display==0&&mode==1;
+                }catch(Throwable ignored){}
             }
         } catch(Throwable e) {System.err.println("HYDRA_HELPER structured query: "+e.getClass().getSimpleName());}
+        String structured=pkg;
         String transport=registered?"EVENT":"STRUCTURED";
         long now=SystemClock.elapsedRealtime();
         boolean stable=valid(pkg) && pkg.equals(lastStructured);
@@ -291,6 +314,16 @@ public final class RootForegroundHelper {
             lastReported=report;
         }
         deliver(pkg);
+        shared(pkg,defaultFullscreen&&screenKnown&&screenInteractive&&keyguardKnown&&!screenLocked
+                &&pkg.equals(structured)&&events.get()==sequence&&ForegroundObservation.packageName(pkg));
+    }
+
+    private void shared(String pkg,boolean valid){
+        ForegroundObservation observation=new ForegroundObservation(SystemClock.elapsedRealtime(),valid?0:-1,
+                valid?pkg:"",valid,screenKnown&&screenInteractive,keyguardKnown&&screenLocked);
+        // Coalesce on the existing status writer. Never block profile evaluation
+        // and never evict baseline/status records to make room for observations.
+        if(sharedObservation.getAndSet("FOREGROUND "+observation.encode())==null)statusWake.release();
     }
 
     private static boolean valid(String pkg) {

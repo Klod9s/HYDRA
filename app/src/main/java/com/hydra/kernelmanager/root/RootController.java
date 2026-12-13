@@ -1057,8 +1057,7 @@ public final class RootController extends ViewModel {
         return true;
     }
     public boolean changeCpuBoost(HardwareSnapshot snapshot,String path,String expected,String target){
-        if(!coreControlReady(snapshot)||path==null||path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
-                ||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(snapshot,path)
+        if(!coreControlReady(snapshot)||!com.hydra.kernelmanager.hardware.CpuBoost.writableSwitch(snapshot,path)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return false;
         submit("Changing CPU boost…",()->session.changeCpuBoost(snapshot,path,expected,target),false);
         return true;

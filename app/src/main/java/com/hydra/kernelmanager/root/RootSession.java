@@ -363,8 +363,7 @@ public final class RootSession implements AutoCloseable {
     /** Explicit standard CPUFreq boost toggle, never used by profiles or boot. */
     public synchronized Result changeCpuBoost(HardwareSnapshot reviewed,String path,String expected,String target){
         final String prefix="CPU boost / "+path+": ";
-        if(reviewed==null||path==null||path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
-                ||!com.hydra.kernelmanager.hardware.CpuBoost.switchPath(path)
+        if(reviewed==null||!com.hydra.kernelmanager.hardware.CpuBoost.switchPath(path)
                 ||!("0".equals(expected)||"1".equals(expected))
                 ||!("0".equals(target)||"1".equals(target))||expected.equals(target)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(reviewed,path)))

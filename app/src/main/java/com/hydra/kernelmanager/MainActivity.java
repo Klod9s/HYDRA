@@ -1566,6 +1566,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
         if(topology==null){
             body.addView(label("Tap refresh to load core controls.",12,R.color.hydra_muted,false));
+            addGlobalBoostControl(body,data);
             return;
         }
         java.util.Set<Integer> desired=coreDraft!=null&&topology.sameTopology(coreDraftBase)
@@ -1611,7 +1612,15 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton apply=choice(actions,"Apply",false,()->confirmCoreMask(topology,desired,false));
         LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,dp(44),1f);ap.leftMargin=dp(6);apply.setLayoutParams(ap);
         apply.setGravity(Gravity.CENTER);apply.setEnabled(ready&&pending);
+        addGlobalBoostControl(body,data);
     }
+
+    // Global boost is a separate, verified operation within the core card.
+    // It does not require the optional hotplug topology to be available.
+    private void addGlobalBoostControl(LinearLayout body,HardwareSnapshot data){
+        addCpuBoostControl(body,data,com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost","Global boost");
+    }
+
     private void confirmCoreMask(CpuHotplugTransaction.Topology reviewed,java.util.Set<Integer> desired,boolean restore){
         HardwareSnapshot snapshot=currentSnapshot();
         CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);

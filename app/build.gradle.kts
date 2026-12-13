@@ -32,8 +32,8 @@ android {
         applicationId = "com.hydra.kernelmanager"
         minSdk = 26
         targetSdk = 37
-        versionCode = 46
-        versionName = "0.7.0-dev"
+        versionCode = 47
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

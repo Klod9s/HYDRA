@@ -3415,31 +3415,40 @@ public final class MainActivity extends AppCompatActivity {
 
     private void renderDiagnostic() {
         RootController.State state=rootController.state().getValue();
-        if (state==null || !state.connected) return;
         LinearLayout body=panel("Hardware diagnostics");
-        choice(body,"Collect full diagnostics",false,this::scanWithPendingWarning).setEnabled(!state.busy);
-        boolean full=state.snapshot!=null && !state.snapshot.partial && state.snapshot.capturedAtMillis>0;
+        boolean ready=state!=null&&state.connected&&!state.busy&&!rootController.automaticMode();
+        choice(body,"Collect full diagnostics",false,()->confirmPendingDiscard(
+                "Collect full diagnostics?",rootController::collectSupportDiagnostics)).setEnabled(ready);
+        if(!ready)body.addView(label("Connect root and stop automatic profiles for a full scan. Basic reports are available without root.",12,R.color.hydra_muted,false));
         MaterialButton export=choice(body,"Export TXT",false,()->{
             RootController.State latest=rootController.state().getValue();
-            if (latest==null || latest.busy || latest.snapshot==null || latest.snapshot.partial) return;
-            pendingDiagnostic=diagnostic(latest.snapshot);
-            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType("text/plain");
-            intent.putExtra(Intent.EXTRA_TITLE,"hydra-diagnostics.txt");
-            try { startActivityForResult(intent,SAVE_DIAGNOSTIC); }
-            catch (android.content.ActivityNotFoundException e) {
-                pendingDiagnostic=null;
-                Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
-            }
+            if(latest!=null&&latest.busy)return;
+            new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
+                    .setMessage("Includes device and ROM details, detected kernel paths, access checks and recent operation logs. Review the file before sharing; profile or app names may appear in logs. No serial number or account information is intentionally collected.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Export",(d,w)->exportSupportReport()).show();
         });
-        export.setEnabled(full && !state.busy);
-        if (!full) export.setTooltipText("Collect full diagnostics first");
+        export.setEnabled(state==null||!state.busy);
         choice(body,"View log",false,this::showDiagnosticLog);
         choice(body,"Thermal profiles",false,()->{
             if(!rootController.inspectThermalProfiles(currentSnapshot()))
                 Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
         }).setEnabled(coreUiReady(currentSnapshot()));
+    }
+
+    private void exportSupportReport(){
+        RootController.State latest=rootController.state().getValue();
+        if(latest!=null&&latest.busy)return;
+        pendingDiagnostic=diagnostic(latest);
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE,"hydra-diagnostics.txt");
+        try{startActivityForResult(intent,SAVE_DIAGNOSTIC);}
+        catch(android.content.ActivityNotFoundException e){
+            pendingDiagnostic=null;
+            Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showThermalProfiles(String report){
@@ -3483,11 +3492,50 @@ public final class MainActivity extends AppCompatActivity {
         scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    private String diagnostic(HardwareSnapshot snapshot) {
-        return "HYDRA 0.7.0-dev\nDevice: " + device.device + "\nAndroid: " + device.android
-                + "\nKernel: " + device.kernel + "\nABI: " + device.architecture + "\n"
-                + HardwarePresentation.diagnostic(snapshot)
-                +"\n\n=== HYDRA SESSION LOG ===\n"+rootController.diagnosticLog();
+    private String diagnostic(RootController.State state) {
+        String version="Unavailable";
+        try{version=getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        StringBuilder out=new StringBuilder("HYDRA ").append(version)
+                .append("\nReport epoch ms: ").append(System.currentTimeMillis())
+                .append("\nDevice: ").append(device.device)
+                .append("\nCodename: ").append(android.os.Build.DEVICE)
+                .append("\nBoard: ").append(android.os.Build.BOARD)
+                .append("\nHardware: ").append(android.os.Build.HARDWARE)
+                .append("\nProduct: ").append(android.os.Build.PRODUCT)
+                .append("\nAndroid: ").append(device.android)
+                .append("\nROM: ").append(android.os.Build.DISPLAY)
+                .append("\nBuild fingerprint: ").append(android.os.Build.FINGERPRINT)
+                .append("\nKernel: ").append(device.kernel)
+                .append("\nABI: ").append(device.architecture);
+        if(android.os.Build.VERSION.SDK_INT>=31){
+            out.append("\nSoC manufacturer: ").append(android.os.Build.SOC_MANUFACTURER)
+                    .append("\nSoC model: ").append(android.os.Build.SOC_MODEL);
+        }else out.append("\nSoC: Android Build SoC fields unavailable; see root platform properties if collected.");
+        out.append("\n\n[ROOT STATE]\n").append(state==null?"Not initialized":state.title+"; connected="+state.connected)
+                .append("\n").append(state==null?"":state.detail);
+        out.append("\n\n[AUTOMATION AND COMPANION]\nAutomatic profiles: ")
+                .append(com.hydra.kernelmanager.profiles.AutoProfileService.isActive())
+                .append(" / ").append(com.hydra.kernelmanager.profiles.AutoProfileService.status());
+        com.hydra.kernelmanager.profiles.BootProfileSettings boot=new com.hydra.kernelmanager.profiles.BootProfileSettings(this);
+        out.append("\nApply on boot: ").append(boot.enabled()).append(" / ").append(boot.status());
+        out.append("\nForeground bridge: ").append(com.hydra.kernelmanager.profiles.ForegroundBridgeService.diagnosticStatus());
+        try{out.append("\nONYX session access: ").append(new com.hydra.kernelmanager.advisor.OnyxSessionSource(this).availability());}
+        catch(RuntimeException e){out.append("\nONYX session access: query failed (").append(e.getClass().getSimpleName()).append(")");}
+        appendSupportSection(out,"HYDRA SESSION LOG",rootController.diagnosticLog(),32768);
+        appendSupportSection(out,"LIFECYCLE LOG",com.hydra.kernelmanager.root.SupportDiagnostics.report(),32768);
+        HardwareSnapshot snapshot=state==null?null:state.snapshot;
+        appendSupportSection(out,"KNOWN HARDWARE AND COMPATIBILITY",
+                snapshot==null?"No hardware snapshot available. Root may be unavailable or discovery failed."
+                        :HardwarePresentation.diagnostic(snapshot),60000);
+        appendSupportSection(out,"ADVANCED PATH INVENTORY",rootController.supportInventory(),60000);
+        return out.toString();
+    }
+
+    private static void appendSupportSection(StringBuilder out,String title,String value,int limit){
+        out.append("\n\n=== ").append(title).append(" ===\n");
+        if(value.length()>limit)out.append(value,0,limit).append("\n[Section truncated at report limit]");
+        else out.append(value);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

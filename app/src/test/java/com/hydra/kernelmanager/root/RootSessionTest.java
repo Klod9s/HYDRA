@@ -97,6 +97,43 @@ public class RootSessionTest {
         assertFalse(RootSession.validDirectWriteValue("/sys/../etc/other","1"));
     }
 
+    @Test public void supportInventoryNeverStartsRootImplicitly(){
+        AtomicInteger starts=new AtomicInteger();
+        try(RootSession session=new RootSession(()->{starts.incrementAndGet();throw new IOException("unexpected start");},1000,1000)){
+            assertEquals(RootSession.Status.DISCONNECTED,session.supportInventory().status);
+            assertEquals(0,starts.get());
+        }
+    }
+
+    @Test public void supportInventoryReusesRootAndReportsAllSections() throws Exception {
+        FakeShell shell=new FakeShell("0",false);
+        try(RootSession session=new RootSession(()->shell,1000,1000)){
+            assertEquals(RootSession.Status.CONNECTED,session.connect().status);
+            RootSession.Result report=session.supportInventory();
+            assertEquals(RootSession.Status.CONNECTED,report.status);
+            assertTrue(report.detail.contains("UID 0"));
+            assertTrue(report.detail.contains("ro.soc.model: TestChip"));
+            for(int i=0;i<SupportInventory.count();i++)
+                assertTrue(report.detail.contains("["+SupportInventory.title(i)+"]"));
+            assertTrue(report.detail.contains("read=yes write=no"));
+            assertEquals(RootSession.Status.CONNECTED,session.test().status);
+        }
+    }
+
+    @Test public void supportInventoryCommandsAreBoundedAndUseAccessProbesOnly(){
+        assertEquals(40,SupportInventory.LIMIT);
+        for(int i=0;i<SupportInventory.count();i++){
+            String command=SupportInventory.command(i);
+            assertTrue(command.contains("[entry limit reached]"));
+            assertTrue(command.contains("[long path omitted]"));
+            assertTrue(command.contains("[ -r "));
+            assertTrue(command.contains("[ -w "));
+            assertFalse(command.contains("cat "));
+            assertFalse(command.contains(" > "));
+            assertFalse(command.contains("setenforce"));
+        }
+    }
+
     private static final class FakeShell extends Process {
         private static final Pattern MARKER = Pattern.compile("__HYDRA_[a-f0-9]+__:");
         private final PipedInputStream input = new PipedInputStream(8192);
@@ -119,6 +156,8 @@ public class RootSessionTest {
                     String reply;
                     if (request.startsWith("id -u\n")) reply = uid;
                     else if (request.startsWith("uname -r\n")) reply = "6.12-test";
+                    else if(request.startsWith(SupportInventory.PROPERTIES+"\n"))reply="ro.soc.model: TestChip";
+                    else if(request.startsWith("n=0; for p in "))reply="/sys/example | file | read=yes write=no";
                     else throw new IOException("unexpected command");
                     output.write((reply + "\n\n" + marker.group() + "0\n").getBytes(StandardCharsets.UTF_8));
                     output.flush();

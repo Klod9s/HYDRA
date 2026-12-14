@@ -22,9 +22,15 @@ final class CpuWorkload {
     static final class Collector {
         final int[] ids;
         final double[] busy,clockBusy,clockIntegral,clockTime;
+        final String[] usageKeys,frequencyKeys;
         double seconds;
         Collector(int[] ids){
             this.ids=ids.clone();
+            usageKeys=new String[ids.length];frequencyKeys=new String[ids.length];
+            for(int i=0;i<ids.length;i++){
+                usageKeys[i]="cpu "+ids[i]+" (%)";
+                frequencyKeys[i]="cpu "+ids[i]+" frequency (mhz)";
+            }
             busy=new double[ids.length];clockBusy=new double[ids.length];
             clockIntegral=new double[ids.length];clockTime=new double[ids.length];
         }
@@ -32,13 +38,12 @@ final class CpuWorkload {
             if(ids.length==0||!(dt>0&&dt<=2))return;
             // All recorded cores must be observed on the same intervals. Missing
             // values are never treated as idle or given a separate denominator.
-            for(int id:ids){
-                String name="CPU "+id+" (%)";
+            for(String name:usageKeys){
                 if(!Double.isFinite(a.percent(name))||!Double.isFinite(b.percent(name)))return;
             }
             seconds+=dt;
             for(int i=0;i<ids.length;i++){
-                String name="CPU "+ids[i]+" (%)",freq="CPU "+ids[i]+" Frequency (MHz)";
+                String name=usageKeys[i],freq=frequencyKeys[i];
                 double u0=a.percent(name)/100,u1=b.percent(name)/100;
                 double weight=(u0+u1)*.5*dt;
                 busy[i]+=weight;

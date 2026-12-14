@@ -49,7 +49,7 @@ final class StandaloneInspection {
         if(ms<MIN_DURATION_MS||ms>MAX_DURATION_MS)
             return unavailable("Use a workload lasting 30 seconds to one hour.");
         KernelRecord r=new KernelRecord(first.encoded(),last.encoded(),last.encoded(),ms/1000.0);
-        if(!r.comparable())return unavailable("Incomplete kernel settings. Repeat the test.");
+        if(!r.paired)return unavailable("Counter timestamps are incomplete. Repeat the test.");
         List<String> readings=new ArrayList<>(),advice=new ArrayList<>();
         readings.add(String.format(Locale.US,"Duration · %.1f s",ms/1000.0));
         for(int i=0;i<128;i++){
@@ -67,6 +67,10 @@ final class StandaloneInspection {
         int differences=0;
         for(String key:r.keys())if(r.boundaryDiffers(key))differences++;
         readings.add("Settings different at endpoints · "+differences);
+        if(!r.comparable()){
+            advice.add("Kernel settings unavailable at one or both endpoints. The readable counters remain useful, but no setting trial is justified.");
+            return new Report(readings,advice,"");
+        }
         if(differences>0){
             advice.add("Repeat with a fixed configuration before considering setting changes. Endpoint equality cannot detect temporary changes.");
             return new Report(readings,advice,"");

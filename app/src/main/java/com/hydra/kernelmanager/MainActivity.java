@@ -889,7 +889,7 @@ public final class MainActivity extends AppCompatActivity {
         int index=parent.indexOfChild(button);
         parent.removeView(button);
         android.widget.FrameLayout frame=new android.widget.FrameLayout(this);
-        LinearLayout visual=new LinearLayout(this);
+        GuideValueRow visual=new GuideValueRow();
         visual.setGravity(Gravity.CENTER_VERTICAL);
         visual.setPadding(dp(12),dp(12),dp(12),dp(12));
         visual.setMinimumHeight(dp(52));
@@ -905,7 +905,8 @@ public final class MainActivity extends AppCompatActivity {
         TextView right=label(value,14,R.color.hydra_on_surface,true);
         right.setGravity(Gravity.END);
         right.setPadding(dp(8),0,showChevron?dp(8):0,0);
-        visual.addView(right,new LinearLayout.LayoutParams(0,-2,0.85f));
+        visual.value=right;
+        visual.addView(right,new LinearLayout.LayoutParams(-2,-2));
         android.widget.ImageView arrow=new android.widget.ImageView(this);
         arrow.setImageResource(R.drawable.ic_dropdown);
         arrow.setColorFilter(color(R.color.hydra_muted));
@@ -929,6 +930,57 @@ public final class MainActivity extends AppCompatActivity {
         return right;
     }
 
+    /** Give the label the remaining width, rather than reserving half the row
+     * for short values such as On/Off. Bound long values on narrow screens. */
+    private final class GuideValueRow extends LinearLayout {
+        TextView value;
+        MaterialButton gear;
+        GuideValueRow(){super(MainActivity.this);}
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            if(value!=null&&View.MeasureSpec.getMode(widthSpec)!=View.MeasureSpec.UNSPECIFIED){
+                int available=Math.max(0,View.MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight());
+                int reserved=gear!=null&&gear.getVisibility()!=View.GONE?dp(40):0;
+                int arrow=0;
+                for(int i=0;i<getChildCount();i++)
+                    if(getChildAt(i) instanceof android.widget.ImageView&&getChildAt(i).getVisibility()!=View.GONE)
+                        arrow+=dp(20);
+                int cap=Math.max(dp(56),(int)(available*(reserved>0?.55f:.48f))-reserved-arrow);
+                if(value.getMaxWidth()!=cap)value.setMaxWidth(cap);
+            }
+            super.onMeasure(widthSpec,heightSpec);
+        }
+    }
+
+    /** Inline span: the chevron travels with the last line of the label. */
+    private final class GuideChevron extends android.text.style.ReplacementSpan {
+        private final boolean expanded;
+        private final android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        GuideChevron(boolean expanded){
+            this.expanded=expanded;
+            ink.setColor(color(R.color.hydra_muted));
+            ink.setStyle(android.graphics.Paint.Style.STROKE);
+            ink.setStrokeWidth(dp(2));
+            ink.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            ink.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        }
+        @Override public int getSize(android.graphics.Paint paint,CharSequence text,int start,int end,android.graphics.Paint.FontMetricsInt fm){
+            return dp(17);
+        }
+        @Override public void draw(android.graphics.Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,android.graphics.Paint paint){
+            float cx=x+dp(9),cy=y+(paint.ascent()+paint.descent())/2f;
+            float dx=dp(3),dy=dp(2)*(expanded?-1f:1f);
+            canvas.drawLine(cx-dx,cy-dy,cx,cy+dy,ink);
+            canvas.drawLine(cx,cy+dy,cx+dx,cy-dy,ink);
+        }
+    }
+
+    private void setGuideLabelText(TextView title,String name,boolean expanded){
+        // A word joiner keeps the inline icon attached to the final word.
+        android.text.SpannableString text=new android.text.SpannableString(name+"\u2060\uFFFC");
+        text.setSpan(new GuideChevron(expanded),text.length()-1,text.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        title.setText(text);
+    }
+
     private com.hydra.kernelmanager.hardware.KernelGuide.Entry kernelGuide(String name){
         return com.hydra.kernelmanager.hardware.KernelGuide.find(name,selected==GPU);
     }
@@ -949,19 +1001,12 @@ public final class MainActivity extends AppCompatActivity {
         header.setFocusable(true);
         header.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(title,new LinearLayout.LayoutParams(-2,-2,1f));
-        android.widget.ImageView arrow=new android.widget.ImageView(this);
-        arrow.setImageResource(R.drawable.ic_dropdown);
-        arrow.setColorFilter(color(R.color.hydra_muted));
-        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams arrowParams=new LinearLayout.LayoutParams(dp(16),dp(16));
-        arrowParams.leftMargin=dp(3);
-        header.addView(arrow,arrowParams);
+        header.addView(title,new LinearLayout.LayoutParams(-2,-2));
         String key=pageKey()+":"+String.valueOf(body.getTag())+":"+body.getChildCount()+":"+name.replace(" • Pending","");
         java.util.function.Consumer<Boolean> show=expanded->{
             if(expanded && explanation.getText().length()==0)explanation.setText(guide.text());
             explanation.setVisibility(expanded?View.VISIBLE:View.GONE);
-            arrow.setRotation(expanded?180f:0f);
+            setGuideLabelText(title,name,expanded);
             header.setContentDescription(name+(expanded?", collapse explanation":", expand explanation"));
         };
         show.accept(expandedKernelGuides.contains(key));
@@ -979,6 +1024,21 @@ public final class MainActivity extends AppCompatActivity {
         slot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         slot.addView(header,new LinearLayout.LayoutParams(-2,-2));
         return slot;
+    }
+
+    /** Gear sits immediately before the selected value, not after the label. */
+    private void addControlGear(MaterialButton button,String key,String current,String description,Runnable action,boolean enabled){
+        GuideValueRow visual=(GuideValueRow)((ControlButton)button).visual;
+        visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        MaterialButton gear=compactIcon(visual,R.drawable.ic_settings,description,action);
+        visual.removeView(gear);
+        visual.addView(gear,visual.indexOfChild(visual.value),new LinearLayout.LayoutParams(dp(40),dp(48)));
+        visual.gear=gear;
+        visual.setPadding(dp(12),dp(2),dp(12),dp(2));
+        gear.setIconSize(dp(20));
+        gear.setTag(new GovernorGear(key,current));
+        gear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        gear.setEnabled(enabled);
     }
 
     private static final class GovernorGear{
@@ -1514,7 +1574,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private LinearLayout metric(LinearLayout body, String name, String value) {
-        LinearLayout row = new LinearLayout(this);
+        GuideValueRow row = new GuideValueRow();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(9), 0, dp(9));
         TextView key = label(name, 13, R.color.hydra_muted, false);
@@ -1524,7 +1584,9 @@ public final class MainActivity extends AppCompatActivity {
         TextView explanation=guide==null?null:guideText();
         row.addView(guide==null?key:guideLabel(body,key,name,guide,explanation),new LinearLayout.LayoutParams(0,-2,1f));
         val.setPadding(dp(12),0,0,0);
-        row.addView(val, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        row.value=val;
+        row.addView(val, new LinearLayout.LayoutParams(-2, -2));
+        if(guide!=null)row.setPadding(0,dp(3),0,dp(3));
         body.addView(row);
         if(explanation!=null)body.addView(explanation,new LinearLayout.LayoutParams(-1,-2));
         return row;
@@ -1993,30 +2055,9 @@ public final class MainActivity extends AppCompatActivity {
         button.setEnabled(state.connected && !state.busy && policyId >= 0 &&
                 choices.contains(current) && choices.size() > 1);
         if(!SchedulingPresentation.activeGovernorCards(data,d.path,current).isEmpty()){
-            // Place the gear alongside the left-hand label, inside the picker.
-            // Keep it an independent touch/accessibility target above the selector.
-            LinearLayout visual=(LinearLayout)((ControlButton)button).visual;
-            visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            for(int i=0;i<visual.getChildCount();i++)
-                visual.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            View name=visual.getChildAt(0);
-            visual.removeViewAt(0);
-            LinearLayout labelGroup=new LinearLayout(this);
-            labelGroup.setGravity(Gravity.CENTER_VERTICAL);
-            labelGroup.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            labelGroup.addView(name,new LinearLayout.LayoutParams(0,-2,1f));
-            name.setImportantForAccessibility(name.isClickable()?View.IMPORTANT_FOR_ACCESSIBILITY_YES:View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            MaterialButton gear=compactIcon(labelGroup,R.drawable.ic_settings,"Open "+current+" settings for policy "+policyId,
-                    ()->openGovernorSettings(d.path,current));
-            // Normal picker height: 48dp touch target + 2dp padding each side.
-            visual.setPadding(dp(12),dp(2),dp(12),dp(2));
-            gear.setIconSize(dp(22));
-            gear.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(48)));
-            gear.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
-            gear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            gear.setTag(new GovernorGear(d.path+"/scaling_governor",current));
-            gear.setEnabled(state.connected&&!state.busy);
-            visual.addView(labelGroup,0,new LinearLayout.LayoutParams(0,-2,1f));
+            addControlGear(button,d.path+"/scaling_governor",current,
+                    "Open "+current+" settings for policy "+policyId,
+                    ()->openGovernorSettings(d.path,current),state.connected&&!state.busy);
         }
     }
 
@@ -3181,20 +3222,9 @@ public final class MainActivity extends AppCompatActivity {
         button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
                 && choices.size() > 1 && choices.contains(current));
         if(setting==SystemTuningTransaction.Setting.SCHEDULER && editingProfile==null && ioHasSettings(device,current)){
-            LinearLayout visual=(LinearLayout)((ControlButton)button).visual;
-            visual.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            for(int i=0;i<visual.getChildCount();i++)visual.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            View nameView=visual.getChildAt(0);visual.removeViewAt(0);
-            LinearLayout group=new LinearLayout(this);group.setGravity(Gravity.CENTER_VERTICAL);
-            group.addView(nameView,new LinearLayout.LayoutParams(0,-2,1f));
-            nameView.setImportantForAccessibility(nameView.isClickable()?View.IMPORTANT_FOR_ACCESSIBILITY_YES:View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            MaterialButton gear=compactIcon(group,R.drawable.ic_settings,"Open "+current+" scheduler settings",
-                    ()->openIoSettings(device.path,current));
-            visual.setPadding(dp(12),dp(2),dp(12),dp(2));gear.setIconSize(dp(22));
-            gear.setTag(new GovernorGear(device.path+"/scheduler",current));
-            gear.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            gear.setEnabled(state!=null&&state.connected&&!state.busy);
-            visual.addView(group,0,new LinearLayout.LayoutParams(0,-2,1f));
+            addControlGear(button,device.path+"/scheduler",current,
+                    "Open "+current+" scheduler settings",
+                    ()->openIoSettings(device.path,current),state!=null&&state.connected&&!state.busy);
         }
     }
 

@@ -133,6 +133,11 @@ public final class RootController extends ViewModel {
         if(!value.connected)extraHistory.clear();
         diagnosticLog.add(value.detail);
         if (batchRunning) mainHandler.post(()->advanceBatch(value));
+        else if(!value.connected||value.detail.startsWith("CPU hotplug / cores:"))
+            mainHandler.post(()->{
+                // Finish hotplug ownership even if the Activity is paused or recreated.
+                reconcileCoreEdits(value);state.setValue(value);
+            });
         else state.postValue(value);
     }
     public java.util.List<BatchItem> stagedItems() {

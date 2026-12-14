@@ -876,8 +876,9 @@ public final class MainActivity extends AppCompatActivity {
                 ?rootController.removePending(snapshot,key)
                 :rootController.stage(snapshot,new RootController.BatchItem(key,key+"\n"+from+" → "+to,to,action));
         if (accepted) {
-            if(wasEmpty!=rootController.stagedItems().isEmpty()&&pageKey()==20)renderPreservingPosition();
-            else updateHeader(rootController.state().getValue());
+            if(wasEmpty!=rootController.stagedItems().isEmpty()&&pageKey()==20){
+                renderPreservingPosition();requestActivePage();
+            }else updateHeader(rootController.state().getValue());
             Toast.makeText(this,java.util.Objects.equals(from,to)?"Pending edit removed":"Pending — tap Apply to write",Toast.LENGTH_SHORT).show();
         }
         return accepted;
@@ -1821,7 +1822,9 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(coreExplanation,1,new LinearLayout.LayoutParams(-1,-2));
         if(topology==null){
             body.addView(label(CpusetTransaction.find(data,CpuHotplugTransaction.INFO)==null
-                    ?"Discovering core controls…":"Core controls unavailable or read-only.",12,R.color.hydra_muted,false));
+                    ?(!rootController.stagedItems().isEmpty()?"Finish pending edits to load core controls.":
+                            AutoProfileService.isActive()||rootController.automaticMode()?"Stop automatic profiles to load core controls.":"Discovering core controls…")
+                    :"Core controls unavailable or read-only.",12,R.color.hydra_muted,false));
             addGlobalBoostControl(body,data);
             return;
         }

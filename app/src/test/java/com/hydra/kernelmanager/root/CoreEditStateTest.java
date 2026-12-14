@@ -56,6 +56,17 @@ public class CoreEditStateTest {
         draft.reconcile(original,true,false,true,"Automatic mode");
         assertFalse(draft.hasDraft());
     }
+    @Test public void lostWriteSupportCannotLeaveAnInvisiblePendingDraft(){
+        CoreEditState draft=new CoreEditState();
+        HardwareSnapshot original=snapshot(true);
+        assertTrue(draft.stage(original,REDUCED));
+        HardwareSnapshot readOnly=original.withCoreProbe(HardwareSnapshot.parse(
+                "SCHED\t"+CpuHotplugTransaction.INFO+"\tpossible\t0-3\n"
+                +"SCHED\t"+CpuHotplugTransaction.INFO+"\tpresent\t0-3\n"
+                +"SCHED\t"+CpuHotplugTransaction.INFO+"\tonline\t0-3\n"));
+        draft.reconcile(readOnly,true,false,false,"Access changed");
+        assertFalse(draft.hasDraft());assertEquals(0,draft.pendingCount(readOnly));
+    }
     @Test public void optionalProbePreservesLoadedPagesAndOtherHardware(){
         HardwareSnapshot original=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,
                 HardwareSnapshot.parse("CPU\t/sys/devices/system/cpu/cpufreq/policy0\tscaling_governor\tschedutil\n"));

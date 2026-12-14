@@ -71,5 +71,9 @@ public final class CoreEditState {
             restoreMask=null;restoreExpected=null;
         }
         if(!connected||live==null||!live.sameTopology(base)||automatic)discard();
+        else if(draft!=null){
+            Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(live,draft);
+            if(plan==null||plan.isEmpty())discard();
+        }
     }
 }

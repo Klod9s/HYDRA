@@ -53,7 +53,7 @@ public final class AutoProfilePlan {
             }
         }
         if(keys.isEmpty() || keys.size()>TuningProfile.MAX_SETTINGS)
-            throw new IllegalArgumentException("Assign apps with at most 64 distinct settings.");
+            throw new IllegalArgumentException("Assign apps with at most "+TuningProfile.MAX_SETTINGS+" distinct settings.");
         validateAutomaticKeys(keys);
         return keys;
     }

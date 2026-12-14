@@ -27,7 +27,7 @@ final class KernelRecord {
         Map<String,String> map=new TreeMap<>();
         for(String line:raw.split("\n")){
             String[] pair=line.split("\t",2);
-            if(pair.length!=2||!pair[0].matches("[/@][a-zA-Z0-9_./:@-]{1,190}"))continue;
+            if(pair.length!=2||!pair[0].matches("[/@][a-zA-Z0-9_./,:@+-]{1,255}"))continue;
             String value=pair[1].trim();
             if(!value.isEmpty()&&value.length()<=256)map.put(pair[0],value);
         }

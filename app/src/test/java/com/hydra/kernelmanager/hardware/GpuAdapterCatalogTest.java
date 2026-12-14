@@ -143,7 +143,8 @@ public class GpuAdapterCatalogTest {
         assertTrue(full.contains("device/driver"));
         assertTrue(full.contains("gpu_name"));
         assertTrue(full.contains("[gG][pP][uU]"));
-        assertTrue(full.contains("pvrsrvkm"));
+        assertTrue(full.contains("[pP][vV][rR][sS][rR][vV][kK][mM]"));
+        assertTrue(full.contains(DiscoveryCommands.GPU_SCAN_PATTERN));
         assertTrue(full.contains("scan_status truncated"));
         assertTrue(full.contains("ga_node}_writable"));
         String refresh=DiscoveryCommands.refreshBatches("GPU",null)[0];

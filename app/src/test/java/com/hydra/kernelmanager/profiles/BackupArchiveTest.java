@@ -26,7 +26,7 @@ public class BackupArchiveTest {
     @Test public void corruptAndTruncatedBackupsRejected()throws Exception{
         byte[] bytes=archive(Collections.emptyList(),Collections.emptyMap()).encode();
         byte[] damaged=bytes.clone();damaged[3]^=1;
-        for(byte[] invalid:new byte[][]{damaged,Arrays.copyOf(bytes,bytes.length-1),new byte[BackupArchive.MAX_BYTES+1]}){
+        for(byte[] invalid:new byte[][]{damaged,Arrays.copyOf(bytes,bytes.length-1),Arrays.copyOf(bytes,bytes.length+1)}){
             try{BackupArchive.read(new ByteArrayInputStream(invalid));fail("Accepted damaged backup");}catch(IOException expected){}
         }
     }
@@ -91,4 +91,21 @@ public class BackupArchiveTest {
         assertEquals(2,decoded.nightMode);
     }
 
+
+    @Test public void expandedLibraryRoundTripAndOverflow()throws Exception{
+        List<TuningProfile> profiles=new ArrayList<>();
+        Map<String,String> settings=new LinkedHashMap<>();
+        for(int i=0;i<TuningProfile.MAX_SETTINGS;i++)
+            settings.put("/sys/devices/system/cpu/cpufreq/policy"+i+"/scaling_max_freq","2000000");
+        for(int i=0;i<TuningProfile.MAX_PROFILES;i++)
+            profiles.add(TuningProfile.create("Profile "+i,"phone",settings));
+        BackupArchive source=archive(profiles,Collections.emptyMap());
+        BackupArchive copy=BackupArchive.read(new ByteArrayInputStream(source.encode()));
+        assertEquals(128,copy.profiles.size());
+        assertEquals(256,copy.profiles.get(0).values.size());
+        assertArrayEquals(source.encode(),copy.encode());
+        profiles.add(profile("Overflow","phone","100"));
+        try{archive(profiles,Collections.emptyMap());fail("Accepted too many profiles");}
+        catch(IllegalArgumentException expected){}
+    }
 }

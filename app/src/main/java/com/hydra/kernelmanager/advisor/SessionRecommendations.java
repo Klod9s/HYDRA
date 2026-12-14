@@ -93,6 +93,19 @@ public final class SessionRecommendations {
         this.trials=Collections.unmodifiableList(sorted);
         this.trial=sorted.isEmpty()?null:sorted.get(0);
     }
+    SessionRecommendations forRecord(KernelRecord record){
+        if(!record.present()||trials.isEmpty())return this;
+        List<Trial> kept=new ArrayList<>();
+        List<String> reasons=new ArrayList<>(skipped);
+        for(Trial item:trials){
+            if(record.allows(item.key)&&record.matches(item.key,item.encoded(item.expected)))kept.add(item);
+            else reasons.add(item.targetLabel+" · Related settings changed or were unavailable.");
+        }
+        if(kept.size()==trials.size())return this;
+        return new SessionRecommendations(kept.isEmpty()?Status.NO_SUPPORTED_TRIAL:status,
+                kept.isEmpty()?"Frequency trials skipped because related settings changed or were unavailable.":message,kept,reasons);
+    }
+
     /** Hardware order for display, separate from evidence ranking. */
     public List<Trial> displayTrials(){
         List<Trial> ordered=new ArrayList<>(trials);

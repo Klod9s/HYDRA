@@ -6,7 +6,9 @@ final class AdvisorRead {
     private AdvisorRead() {}
     static final String COMMAND =
         "( sample() { for file in \"$@\"; do [ -r \"$file\" ] || continue; " +
-        "v=; IFS= read -r v < \"$file\"; [ -n \"$v\" ] && printf '%s\\t%s\\n' \"$file\" \"$v\"; done; }; " +
+        // A byte-at-a-time shell read can return only the first digit of a proc sysctl.
+        "case \"$file\" in /proc/sys/*) v=$(/system/bin/cat \"$file\") || continue;; " +
+        "*) v=; IFS= read -r v < \"$file\";; esac; [ -n \"$v\" ] && printf '%s\\t%s\\n' \"$file\" \"$v\"; done; }; " +
         "base=/sys/devices/system/cpu/cpufreq; sample \"$base/boost\" /proc/sys/walt/sched_boost; " +
         "set -- \"$base\"/policy[0-9]*; [ -d \"$1\" ] || set -- /sys/devices/system/cpu/cpu[0-9]*/cpufreq; " +
         "for d in \"$@\"; do [ -w \"$d/scaling_governor\" ] && printf '@%s/governor_writable\\tyes\\n' \"$d\"; sample \"$d/scaling_min_freq\" \"$d/scaling_max_freq\" \"$d/scaling_governor\" \"$d/related_cpus\" \"$d/boost\"; done; " +

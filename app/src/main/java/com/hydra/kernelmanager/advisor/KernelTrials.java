@@ -62,7 +62,7 @@ final class KernelTrials {
         String before=RootController.batchValue(hw,key);
         if(before==null||before.equals(target))return;
         String recorded=r.start.get(key);
-        if(!r.matches(key,recorded))return;
+        if(!r.allows(key))return;
         if(key.endsWith("/scheduler"))recorded=SystemTuningTransaction.scheduler(recorded).current;
         if(!before.equals(recorded))return;
         Option option=new Option(key,before,target,label,reason);

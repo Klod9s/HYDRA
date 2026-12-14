@@ -546,7 +546,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     description(rows,"Start → Stop → Current · Raw kernel units");
                     LinkedHashSet<String> keys=new LinkedHashSet<>(record.changes);
                     keys.addAll(record.keys());
-                    for(String key:keys)description(rows,(record.changes.contains(key)?"Changed · ":"")+record.row(key));
+                    for(String key:keys)description(rows,(record.changes.contains(key)?(record.boundaryDiffers(key)?"Start / stop differ · ":"Current differs · "):"")+record.row(key));
                 }
                 rows.setVisibility(open?View.VISIBLE:View.GONE);
                 toggle.setText(open?"Hide kernel readings":"Show kernel readings");
@@ -732,7 +732,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void showResult(){
             result.removeAllViews();
-            SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective);
+            SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective).forRecord(record);
             KernelTrials extra=KernelTrials.assess(stats,identity,record,advisorObjective,checked);
             for(String note:extra.notes)description(result,note);
             if(!extra.options.isEmpty()){
@@ -747,6 +747,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             }
             SchedulingAdvice advice=SchedulingAdvice.assess(stats,identity,checked,advisorObjective);
             for(String check:advice.checks)description(result,check);
+            if(advice.clamp!=null&&!record.allows(advice.clamp.key))advice.clamp=null;
             if(advice.clamp!=null){
                 SessionRecommendations.Trial trial=advice.clamp;
                 result.addView(text(trial.targetLabel+" · "+trial.display(trial.expected)+" → "+trial.display(trial.requested),
@@ -1046,7 +1047,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 try{
                     for(SessionRecommendations.Trial item:reviewed){
                         String live=RootController.batchValue(snapshot,item.key);
-                        if(record.present()&&!item.encoded(item.expected).equals(live))
+                        if(!record.allows(item.key)||record.present()&&!item.encoded(item.expected).equals(live))
                             throw new IllegalArgumentException("Live setting changed. Reopen the session before saving.");
                         if(!item.encoded(item.expected).equals(live))
                             android.util.Log.i("HydraAdvisor","Save-time limit drift: "+item.targetLabel

@@ -398,8 +398,8 @@ public class CpuRecommendationTest {
         assertEquals(2.0,valid.pressure("io"),.001);
         assertTrue(Double.isNaN(valid.pressure("memory")));
         assertFalse(new KernelRecord(field+"@elapsed\t1000",field+"@elapsed\t13000",field,180).paired);
-        assertFalse(boundaries(field,"/sys/block/zram0/disksize\t1000\n","").comparable());
-        assertFalse(new KernelRecord(field+"@elapsed\t1000",field+"@elapsed\t181000",field.replace("120","100"),180).comparable());
+        assertFalse(boundaries(field,"/sys/block/zram0/disksize\t1000\n","").allows("/proc/sys/vm/swappiness"));
+        assertFalse(new KernelRecord(field+"@elapsed\t1000",field+"@elapsed\t181000",field.replace("120","100"),180).allows("/proc/sys/vm/swappiness"));
         assertTrue(KernelRecord.validId(java.util.UUID.randomUUID().toString()));
         assertFalse(KernelRecord.validId("../not-a-record"));
     }
@@ -448,5 +448,37 @@ public class CpuRecommendationTest {
             trials.options.get(0).validate(HardwareSnapshot.parse(nodes.replace("120","100")),"Test","device");
             fail();
         }catch(IllegalArgumentException expected){}
+    }
+    @Test public void postGameWaltChangeKeepsFrequencyTrials()throws Exception{
+        SessionRecommendations base=SessionRecommendations.assess(allHeadroom("-4"),LOCAL,allHardware(true),BALANCED);
+        assertEquals(3,base.trials.size());
+        String boost="/proc/sys/walt/sched_boost\t";
+        String settings=ROOT+"0/scaling_max_freq\t2000000\n"+ROOT+"2/scaling_max_freq\t2000000\n"
+                +GpuLimitTransaction.PATH+"/max_freq\t600000000\n"+ROOT+"0/walt/boost\t25\n";
+        String start=settings+boost+"2\n@elapsed\t1000",stop=settings+boost+"2\n@elapsed\t181000";
+        KernelRecord record=new KernelRecord(start,stop,settings+boost+"1",180);
+        assertTrue(record.summary().contains("2 → 2 → 1"));
+        assertTrue(record.summary().contains("1 setting differs only"));
+        assertEquals(3,base.forRecord(record).trials.size());
+        KernelRecord corrected=new KernelRecord(start+"\n/proc/sys/vm/swappiness\t1",stop+"\n/proc/sys/vm/swappiness\t1",
+                settings+boost+"1\n/proc/sys/vm/swappiness\t151",180);
+        assertEquals(3,base.forRecord(corrected).trials.size());
+        assertFalse(corrected.allows("/proc/sys/vm/swappiness"));
+        assertFalse(record.allows(ROOT+"0/walt/boost"));
+        KernelRecord changed=new KernelRecord(start,stop.replace(boost+"2",boost+"1"),settings+boost+"1",180);
+        assertEquals(1,base.forRecord(changed).trials.size());
+        assertEquals(GpuLimitTransaction.PATH+"/max_freq",base.forRecord(changed).trial.key);
+        assertEquals(3,base.forRecord(KernelRecord.EMPTY).trials.size());
+    }
+    @Test public void changedSettingsAffectOnlyRelatedTrials(){
+        String cpu=ROOT+"0/scaling_max_freq",other=ROOT+"2/scaling_max_freq",gpu=GpuLimitTransaction.PATH+"/max_freq";
+        String vm="/proc/sys/vm/swappiness",disk="/sys/block/sda/queue/scheduler",disk2="/sys/block/sdb/queue/scheduler";
+        String settings=cpu+"\t1000\n"+other+"\t1000\n"+gpu+"\t600000000\n"+vm+"\t120\n"+disk+"\t[none]\n"+disk2+"\t[none]\n";
+        for(String target:Arrays.asList(cpu,other,gpu,vm,disk,disk2)){
+            KernelRecord r=new KernelRecord(settings+"@elapsed\t0",settings+"@elapsed\t180000",settings.replace(target+"\t",target+"\t9"),180);
+            for(String key:Arrays.asList(cpu,other,gpu,vm,disk,disk2))assertEquals(!target.equals(key),r.allows(key));
+        }
+        KernelRecord partial=new KernelRecord(settings+"@elapsed\t0","",settings,180);
+        assertFalse(partial.allows(gpu));
     }
 }

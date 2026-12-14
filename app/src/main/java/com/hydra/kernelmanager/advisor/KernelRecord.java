@@ -40,10 +40,53 @@ final class KernelRecord {
         return keys;
     }
     boolean present(){return !start.isEmpty()||!stop.isEmpty();}
-    boolean comparable(){return paired&&!live.isEmpty()&&changes.isEmpty()&&!keys().isEmpty();}
+    private static final String WALT="/proc/sys/walt/sched_boost";
+    private static final String CPU="/sys/devices/system/cpu/";
+    private static boolean hasSettings(Map<String,String> values){
+        for(String key:values.keySet())if(key.startsWith("/"))return true;
+        return false;
+    }
+    boolean comparable(){return paired&&hasSettings(start)&&hasSettings(stop)&&hasSettings(live);}
+    boolean boundaryDiffers(String key){return !Objects.equals(start.get(key),stop.get(key));}
+
+    // Global scheduler controls can return to an idle value after the game closes.
+    // A different live value alone does not invalidate measured frequency demand.
+    private static String scope(String key){
+        if(key.startsWith("/sys/class/kgsl/")||key.startsWith("/sys/class/devfreq/"))return "gpu";
+        if(key.startsWith("/proc/sys/vm/")||key.startsWith("/sys/block/zram"))return "memory";
+        if(key.startsWith("/sys/block/")&&key.contains("/queue/"))return key.substring(0,key.indexOf("/queue/"));
+        if(key.startsWith("/dev/cpuset/")||key.startsWith("/dev/cpuctl/")||key.startsWith("/sys/fs/cgroup/"))return "groups";
+        if(key.equals(WALT))return "walt";
+        if(key.startsWith(CPU)){
+            String path=key.substring(CPU.length());
+            if(path.startsWith("cpufreq/policy"))return path.split("/",3)[1];
+            if(path.matches("cpu[0-9]+/cpufreq/.*"))return path.substring(0,path.indexOf('/'));
+            return "cpu";
+        }
+        return "unknown";
+    }
+    boolean allows(String target){
+        if(!present())return true;
+        if(!comparable()||!matches(target,start.get(target)))return false;
+        String area=scope(target);
+        boolean policy=area.startsWith("policy")||area.startsWith("cpu");
+        for(String changed:changes){
+            String affected=scope(changed);
+            if(affected.equals("unknown")||area.equals(affected))return false;
+            if(policy||area.equals("groups")){
+                if(affected.equals("cpu")||affected.equals("groups")||changed.endsWith("/related_cpus"))return false;
+                if(affected.equals("walt")&&(boundaryDiffers(changed)||!start.containsKey(changed)||!live.containsKey(changed)||!target.endsWith("/scaling_max_freq")))return false;
+                if(area.equals("groups")&&(affected.startsWith("policy")||affected.startsWith("cpu")))return false;
+            }
+        }
+        return true;
+    }
     boolean matches(String key,String value){return value!=null&&value.equals(start.get(key))&&value.equals(stop.get(key))&&value.equals(live.get(key));}
     String row(String key){
-        return key+"\n"+start.getOrDefault(key,"—")+" → "+stop.getOrDefault(key,"—")+" → "+live.getOrDefault(key,"—");
+        return key+"\n"+values(key);
+    }
+    private String values(String key){
+        return start.getOrDefault(key,"—")+" → "+stop.getOrDefault(key,"—")+" → "+live.getOrDefault(key,"—");
     }
     long delta(String key){
         try{
@@ -62,7 +105,20 @@ final class KernelRecord {
     String summary(){
         if(!present())return "No local kernel snapshots. Live settings only. Connect HYDRA to root before starting and keep it connected until recording stops.";
         if(!paired)return "Incomplete or mismatched snapshots. Record again with HYDRA connected.";
-        if(!changes.isEmpty())return changes.size()+" settings differ across available readings. Repeat with a consistent configuration.";
+        if(!hasSettings(start)||!hasSettings(stop))return "Kernel settings missing at a recording boundary. Record again with HYDRA connected.";
+        if(!hasSettings(live))return "Current settings unavailable. Connect to root and reopen the session.";
+        if(!changes.isEmpty()){
+            int during=0;
+            for(String key:changes)if(boundaryDiffers(key))during++;
+            int later=changes.size()-during;
+            String message=during==0?"Start and stop match.":during+(during==1?" setting differs":" settings differ")+" between start and stop.";
+            if(later>0)message+=" "+later+(later==1?" setting differs":" settings differ")+" only in the current reading.";
+            if(changes.size()==1&&changes.contains(WALT)&&start.containsKey(WALT)&&stop.containsKey(WALT)&&live.containsKey(WALT))
+                message+="\nWALT sched_boost · "+values(WALT)
+                        +(during==0?"\nCPU and GPU limits can still be evaluated.":"\nCPU trials paused. GPU trials remain eligible.");
+            else message+=" Only affected trials are skipped.";
+            return message;
+        }
         if(live.isEmpty())return "Start and stop match. Connect to root and reopen the session to compare current settings.";
         return "Start, stop and current readings match. Changes during gameplay may go undetected.";
     }

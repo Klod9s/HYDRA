@@ -275,6 +275,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(!error.isEmpty())description(shared,error);
         if(remote.isEmpty() && availability==OnyxSessionSource.Availability.AVAILABLE && error.isEmpty())description(shared,"No saved sessions.");
         for(OnyxSessionSource.Entry e:remote){
+            if(batchMode&&e.id.startsWith("session_imported_"))continue;
             SessionChoice choice=remoteChoice(e);
             sessionRow(shared,choice,date(e.modifiedMs)+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
         }
@@ -383,7 +384,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private void toggleBatch(SessionChoice choice){
-        if(busy||!batchMode||!choice.key.startsWith("onyx:"))return;
+        if(busy||!batchMode||!choice.key.startsWith("onyx:")||choice.key.startsWith("onyx:session_imported_"))return;
         if(batchSelected.containsKey(choice.key))batchSelected.remove(choice.key);
         else if(batchSelected.size()<BatchAnalysis.MAX)batchSelected.put(choice.key,choice);
         else Toast.makeText(this,"Select at most "+BatchAnalysis.MAX+" recordings.",Toast.LENGTH_SHORT).show();
@@ -918,7 +919,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 if(plan.items.isEmpty())description(result,"Keep current settings. No identical combined change passed every recording.");
                 else{
                     description(result,"One plan validated against all "+batch.sessions.size()+" recordings. No majority voting or averaged-away demand.");
-                    checklist(plan.items);
+                    checklist(plan.items,plan);
                 }
                 showSection("Evidence and withheld changes",plan.notes);
                 return;
@@ -939,7 +940,8 @@ public final class AdvisorActivity extends AppCompatActivity {
         void unavailableResults(String message){
             description(result,message);
         }
-        void checklist(List<AdvisorPlan.Item> items){
+        void checklist(List<AdvisorPlan.Item> items){checklist(items,null);}
+        void checklist(List<AdvisorPlan.Item> items,BatchAnalysis.Plan combined){
             List<AdvisorPlan.Item> selected=new ArrayList<>();
             List<CheckBox> boxes=new ArrayList<>();
             LinearLayout header=new LinearLayout(AdvisorActivity.this);
@@ -967,7 +969,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 ImageButton info=headerIcon(R.drawable.ic_dropdown,"Details for "+item.label,()->{});
                 info.setOnClickListener(v->{
                     boolean open=detail.getVisibility()!=View.VISIBLE;
-                    if(open&&detail.getChildCount()==0)description(detail,item.details()+(batch==null?"":"\n\nThe identical target passed the complete plan for every selected recording."));
+                    if(open&&detail.getChildCount()==0)description(detail,combined==null?item.details():combined.details(item));
                     detail.setVisibility(open?View.VISIBLE:View.GONE);
                     info.setImageResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
                 });

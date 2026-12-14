@@ -49,6 +49,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private ImageButton refreshButton;
     private boolean busy;
     private boolean detail;
+    private StandaloneInspection.Sample standaloneStart;
     private int offset;
     private final List<OnyxSessionSource.Entry> remote=new ArrayList<>();
     private List<ImportedSessionStore.Entry> local=Collections.emptyList();
@@ -206,7 +207,80 @@ public final class AdvisorActivity extends AppCompatActivity {
             });
         });
     }
+    /** User starts and ends a bounded observation. The app does not keep a
+     * sampler running while the user is in another app. */
+    private StandaloneInspection.Sample standaloneSample(){
+        RootController controller=((HydraApplication)getApplication()).rootController();
+        long requested=android.os.SystemClock.elapsedRealtime();
+        String raw=controller.advisorRead(requested);
+        long completed=android.os.SystemClock.elapsedRealtime();
+        return new StandaloneInspection.Sample(completed,completed-requested<=3000?raw:"");
+    }
+
+    private void startStandalone(){
+        if(busy)return;
+        detail=true;standaloneStart=null;
+        begin("Reading baseline counters…");
+        worker.execute(()->{
+            StandaloneInspection.Sample sample;
+            try{sample=standaloneSample();}
+            catch(RuntimeException unavailable){sample=new StandaloneInspection.Sample(-1,"");}
+            final StandaloneInspection.Sample first=sample;
+            post(()->{
+                if(!first.available()){
+                    renderHistory();showError("Baseline unavailable. Connect HYDRA to root and finish any root operation before retrying.");
+                    return;
+                }
+                standaloneStart=first;renderStandaloneRunning();
+            });
+        });
+    }
+
+    private void renderStandaloneRunning(){
+        detail=true;content.removeAllViews();scroll.scrollTo(0,0);
+        refreshButton.setEnabled(false);
+        LinearLayout p=panel("Standalone workload check");
+        description(p,"Baseline captured. Open the app or workload you want to inspect, then return here and finish the check after at least 30 seconds.");
+        description(p,"Keep the device connected to root. This uses whole-device counters, not per-app power or FPS. No background sampling is running. Leaving this page or recreating the Activity cancels the test.");
+        p.addView(button("Finish check",this::finishStandalone));
+        p.addView(button("Cancel",this::renderHistory));
+    }
+
+    private void finishStandalone(){
+        final StandaloneInspection.Sample first=standaloneStart;
+        if(busy||first==null)return;
+        if(android.os.SystemClock.elapsedRealtime()-first.time<StandaloneInspection.MIN_DURATION_MS){
+            Toast.makeText(this,"Run the workload for at least 30 seconds.",Toast.LENGTH_SHORT).show();return;
+        }
+        begin("Reading final counters…");
+        worker.execute(()->{
+            StandaloneInspection.Report report;
+            try{report=StandaloneInspection.assess(first,standaloneSample());}
+            catch(RuntimeException failure){report=StandaloneInspection.assess(first,null);}
+            final StandaloneInspection.Report result=report;
+            post(()->renderStandaloneReport(result));
+        });
+    }
+
+    private void renderStandaloneReport(StandaloneInspection.Report report){
+        standaloneStart=null;detail=true;content.removeAllViews();scroll.scrollTo(0,0);
+        LinearLayout p=panel("Standalone workload check");
+        if(!report.problem.isEmpty())description(p,report.problem);
+        else{
+            description(p,"Whole-device observations. Other apps and time spent switching screens contribute to these counters.");
+            for(String reading:report.readings)description(p,reading);
+            LinearLayout guidance=panel("Suggested investigations");
+            for(String advice:report.advice)description(guidance,advice);
+            description(guidance,"Manual guidance only. Use HYDRA's normal controls to verify support and review a change. ONYX recordings remain useful for frame-rate-based tuning.");
+        }
+        LinearLayout actions=panel("Next");
+        actions.addView(button("Run another check",this::startStandalone));
+        actions.addView(button("Back to sessions",this::renderHistory));
+    }
+
     private void renderHistory(){
+        standaloneStart=null;
+        refreshButton.setEnabled(true);
         detail=false;
         // Returning from a comparison (or a failed read) retains the baseline and
         // lets the next distinct session launch a new comparison immediately.
@@ -230,6 +304,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             compare.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
             compare.setIconSize(dp(20));compare.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
             intro.addView(compare);
+            intro.addView(button("Standalone workload check",this::startStandalone));
+            description(intro,"Inspect CPU activity, memory and I/O pressure using two root snapshots. No ONYX required.");
         }
         LinearLayout shared=panel("ONYX history");description(shared,status());
         if(!error.isEmpty())description(shared,error);

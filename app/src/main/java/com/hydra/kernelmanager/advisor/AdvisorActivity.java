@@ -503,6 +503,19 @@ public final class AdvisorActivity extends AppCompatActivity {
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
     }
+    private void foldDetails(String title,LinearLayout body){
+        body.setVisibility(View.GONE);
+        MaterialButton toggle=button(title,()->{});
+        toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        toggle.setIconResource(R.drawable.ic_dropdown);
+        toggle.setOnClickListener(v->{
+            boolean open=body.getVisibility()!=View.VISIBLE;
+            body.setVisibility(open?View.VISIBLE:View.GONE);
+            toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+        });
+        content.addView(toggle);
+        body.setPadding(dp(12),0,dp(12),dp(10));content.addView(body);
+    }
     private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry,KernelRecord record){
         OnyxCsv.Summary s=stats.session;
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
@@ -522,7 +535,8 @@ public final class AdvisorActivity extends AppCompatActivity {
         SessionStatistics.Metric batteryTemp=stats.metrics.get("Temperature (°C)");
         summaryMetric(summary,"Battery temp",batteryTemp==null?Double.NaN:batteryTemp.average,"°C");
         p.addView(summary);
-        LinearLayout findings=panel("Findings");
+        new RecommendationView(panel("Recommendations"),stats,record).start();
+        LinearLayout findings=column();
         for(int i=0;i<stats.findings.findings.size();i++){
             SessionFindings.Finding finding=stats.findings.findings.get(i);
             if(i>0)line(findings);
@@ -530,7 +544,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             title.setPadding(0,dp(8),0,0);findings.addView(title);
             description(findings,finding.detail);
         }
-        LinearLayout kernel=panel("Kernel configuration");
+        foldDetails("Findings",findings);
+        LinearLayout kernel=column();
         description(kernel,localEntry==null?record.summary():"Imported session · Live settings only.");
         if(record.present()){
             if(!record.diagnostics().isEmpty()){
@@ -553,7 +568,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             });
             kernel.addView(toggle);kernel.addView(rows);
         }
-        new RecommendationView(panel("Recommendations"),stats,record).start();
+        foldDetails("Kernel configuration",kernel);
         LinearLayout advanced=column();advanced.setVisibility(View.GONE);
         MaterialButton expand=button("Advanced statistics",()->{});
         expand.setIconResource(R.drawable.ic_dropdown);
@@ -739,167 +754,89 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void showResult(){
             result.removeAllViews();
-            SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective).forRecord(record);
-            KernelTrials extra=KernelTrials.assess(stats,identity,record,advisorObjective,checked);
-            SchedulingAdvice advice=SchedulingAdvice.assess(stats,identity,checked,advisorObjective);
-            if(advice.clamp!=null&&!record.allows(advice.clamp.key))advice.clamp=null;
-            int count=recommendation.trials.size()+extra.options.size()+(advice.clamp==null?0:1);
-            result.addView(text("Recommended ("+count+")",16,R.color.hydra_on_surface,true));
-            renderTrials(recommendation,extra,advice);
-            KernelReview review=new KernelReview(record,advisorObjective,recommendation,extra,advice.clamp,checked);
+            AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked);
+            if(plan.items.isEmpty())description(result,plan.frequencies.message);
+            else checklist(plan.items);
+            KernelReview review=new KernelReview(record,advisorObjective,plan.frequencies,plan.extra,plan.scheduling.clamp,checked);
             showSection("Keep current",review.keep);
             showSection("Insufficient evidence",review.missing);
+            List<String> notes=new ArrayList<>(plan.extra.notes);
+            notes.addAll(plan.scheduling.checks);
+            if(!SessionRecommendations.canEvaluateDischarge(stats))notes.add(SessionRecommendations.powerCaveat(stats));
+            showSection("Session notes",notes);
         }
         void unavailableResults(String message){
-            result.addView(text("Recommended (0)",16,R.color.hydra_on_surface,true));
             description(result,message);
-            showSection("Keep current",Collections.emptyList());
-            showSection("Insufficient evidence",Collections.singletonList("Hardware trials: "+message));
         }
-        void renderTrials(SessionRecommendations recommendation,KernelTrials extra,SchedulingAdvice advice){
-            for(String note:extra.notes)description(result,note);
-            if(!extra.options.isEmpty()){
-                description(result,"Experimental · Test one change at a time. Compare the same scene before keeping a profile.");
-                for(KernelTrials.Option option:extra.options){
-                    line(result);
-                    result.addView(text(option.label,15,R.color.hydra_on_surface,true));
-                    description(result,option.transition()+"\n"+option.reason);
-                    result.addView(button("Review separate trial",()->reviewOption(option)));
-                }
-                line(result);
-            }
-            for(String check:advice.checks)if(extra.options.isEmpty()||check.startsWith("Top-app"))description(result,check);
-            if(advice.clamp!=null){
-                SessionRecommendations.Trial trial=advice.clamp;
-                result.addView(text(trial.targetLabel+" · "+trial.display(trial.expected)+" → "+trial.display(trial.requested),
-                        15,R.color.hydra_on_surface,true));
-                description(result,trial.reason+" "+trial.risk);
-                description(result,"Test separately with the same scene and compare FPS, temperature and discharge unplugged.");
-                result.addView(button("Review separate trial",()->review(Collections.singletonList(trial),advisorObjective,null)));
-                line(result);
-            }
-            if(!recommendation.trials.isEmpty()&&(advice.clamp!=null||!extra.options.isEmpty()))
-                result.addView(text("Frequency limits",15,R.color.hydra_on_surface,true));
-            if(recommendation.trials.isEmpty()){
-                if(!extra.options.isEmpty()||advice.clamp!=null)return;
-                description(result,recommendation.message);
-                return;
-            }
-            final List<SessionRecommendations.Trial> ordered=new ArrayList<>();
-            if(!SessionRecommendations.canEvaluateDischarge(stats))
-                description(result,stats.sustainedPositivePower?"Possible charging · Battery savings unverified.":"Insufficient discharge data · Battery savings unverified.");
-            final List<SessionRecommendations.Trial> selected=new ArrayList<>();
-            final List<CheckBox> boxes=new ArrayList<>();
-            final MaterialButton selectAll=button("Select all",()->{});
-            final MaterialButton create=button("Create new profile",()->{
-                if(!selected.isEmpty())review(new ArrayList<>(selected),advisorObjective,null);
-            });
-            final MaterialButton updateProfile=button("Update existing profile",()->{
-                if(!selected.isEmpty())chooseExisting(new ArrayList<>(selected),advisorObjective);
-            });
-            Runnable updateSelection=()->{
-                selected.clear();
-                for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(ordered.get(i));
-                boolean eligible=!selected.isEmpty()&&selected.size()<=TuningProfile.MAX_SETTINGS;
-                create.setEnabled(eligible);updateProfile.setEnabled(eligible);
-                selectAll.setText(selected.size()==boxes.size()?"Deselect limits":"Select all limits");
-            };
-            if(recommendation.trials.size()>1){
-                result.addView(selectAll);
-                selectAll.setOnClickListener(v->{
-                    if(checking)return;
-                    boolean select=selected.size()!=boxes.size();
-                    for(CheckBox box:boxes)box.setChecked(select);
-                    updateSelection.run();
-                });
-            }
-            for(List<SessionRecommendations.Trial> group:recommendation.displayGroups()){
-                SessionRecommendations.Trial explanation=group.get(0);
-                line(result);
-                result.addView(recommendationHeader(explanation));
-                for(SessionRecommendations.Trial trial:group){
-                    LinearLayout row=new LinearLayout(AdvisorActivity.this);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    CheckBox target=new CheckBox(AdvisorActivity.this);
-                    target.setText(trial.targetLabel.replace(" (","\n").replace(")",""));
-                    target.setTextSize(13);
-                    target.setTextColor(color(R.color.hydra_on_surface));
-                    target.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-                    target.setMinHeight(dp(48));
-                    ordered.add(trial);boxes.add(target);
-                    row.addView(target,new LinearLayout.LayoutParams(0,-2,1f));
-                    target.setOnCheckedChangeListener((view,checkedValue)->updateSelection.run());
-                    TextView frequency=text(frequencyLabel(trial.mhz(trial.expected))+" → "+frequencyLabel(trial.mhz(trial.requested))+" MHz",
-                            13,R.color.hydra_on_surface,true);
-                    frequency.setGravity(Gravity.END);frequency.setPadding(dp(4),0,0,0);
-                    frequency.setMaxWidth(dp(144));
-                    row.addView(frequency,new LinearLayout.LayoutParams(-2,-2));
-                    result.addView(row);
-                }
-                description(result,explanation.shortReason());
-            }
-            result.addView(create);result.addView(updateProfile);
-            if(boxes.size()==1)boxes.get(0).setChecked(true);
-            updateSelection.run();
-            boolean lowering=ordered.get(0).direction==SessionRecommendations.Direction.LOWER;
-            description(result,lowering?"Retest FPS and frame pacing; restore limits if performance worsens.":
-                    "Retest FPS, power and temperatures; restore limits if heat rises. Keep thermal protection enabled.");
-        }
-        String frequencyLabel(double mhz){
-            return new java.text.DecimalFormat("#,##0.##",java.text.DecimalFormatSymbols.getInstance(Locale.US)).format(mhz);
-        }
-        LinearLayout recommendationHeader(SessionRecommendations.Trial trial){
-            boolean strong=trial.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE;
-            boolean cpu=TuningProfile.page(trial.key)==HardwareSnapshot.Page.CPU;
-            boolean lowering=trial.direction==SessionRecommendations.Direction.LOWER;
+        void checklist(List<AdvisorPlan.Item> items){
+            List<AdvisorPlan.Item> defaults=AdvisorPlan.compatible(items);
+            List<AdvisorPlan.Item> selected=new ArrayList<>();
+            List<CheckBox> boxes=new ArrayList<>();
             LinearLayout header=new LinearLayout(AdvisorActivity.this);
             header.setGravity(Gravity.CENTER_VERTICAL);
-            header.setPadding(0,dp(12),0,dp(6));
-            TextView heading=text(cpu?"CPU":"GPU",16,R.color.hydra_on_surface,true);
-            header.addView(heading,new LinearLayout.LayoutParams(-2,-2));
-            TextView objective=text(lowering?"Potential efficiency improvement":"Potential performance improvement",11,R.color.hydra_muted,false);
-            objective.setPadding(dp(8),0,dp(6),0);
-            header.addView(objective,new LinearLayout.LayoutParams(0,-2,1f));
-            LinearLayout evidence=new LinearLayout(AdvisorActivity.this);
-            evidence.setGravity(Gravity.CENTER_VERTICAL);
-            evidence.setMinimumHeight(dp(48));
-            evidence.setPadding(dp(4),0,0,0);
-            View dot=new View(AdvisorActivity.this);
-            boolean dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                    ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
-            int dotColor=strong?(dark?0xff66bb6a:0xff2e7d32):(dark?0xffffca58:0xffb77900);
-            android.graphics.drawable.GradientDrawable circle=new android.graphics.drawable.GradientDrawable();
-            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);circle.setColor(dotColor);
-            dot.setBackground(circle);
-            LinearLayout.LayoutParams dotParams=new LinearLayout.LayoutParams(dp(8),dp(8));dotParams.rightMargin=dp(5);
-            evidence.addView(dot,dotParams);
-            String label=strong?"Strong":"Moderate";
-            evidence.addView(text(label,11,R.color.hydra_on_surface,true));
-            evidence.setContentDescription(label+" evidence. Show explanation and risk.");
-            evidence.setTooltipText(label+" evidence · tap for details");
-            evidence.setFocusable(true);
-            android.util.TypedValue ripple=new android.util.TypedValue();
-            if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,ripple,true))
-                evidence.setBackgroundResource(ripple.resourceId);
-            evidence.setOnClickListener(v->{
-                if(checking||!alive())return;
-                LinearLayout body=column();body.setPadding(dp(20),dp(8),dp(20),dp(12));
-                description(body,label+" evidence · "+(cpu?"CPU":"GPU"));
-                description(body,trial.reason);description(body,trial.risk);
-                String caveat=SessionRecommendations.powerCaveat(stats);
-                if(!caveat.isEmpty())description(body,caveat);
-                androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                        .setTitle("Recommendation details").setView(body).setPositiveButton("Close",null).create();
-                dialog.show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
+            TextView count=text("",14,R.color.hydra_on_surface,true);
+            header.addView(count,new LinearLayout.LayoutParams(0,-2,1f));
+            MaterialButton toggle=textAction("",()->{});
+            header.addView(toggle);result.addView(header);
+            for(AdvisorPlan.Item item:items){
+                line(result);
+                LinearLayout row=new LinearLayout(AdvisorActivity.this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                CheckBox box=new CheckBox(AdvisorActivity.this);
+                box.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+                box.setContentDescription(item.label+", "+item.transition());
+                box.setChecked(defaults.contains(item));boxes.add(box);
+                row.addView(box,new LinearLayout.LayoutParams(dp(44),dp(52)));
+                LinearLayout label=column();
+                label.setPadding(0,dp(8),0,dp(8));
+                label.addView(text(item.label,14,R.color.hydra_on_surface,true));
+                label.addView(text(item.transition(),13,R.color.hydra_muted,false));
+                label.setOnClickListener(v->box.toggle());
+                row.addView(label,new LinearLayout.LayoutParams(0,-2,1f));
+                LinearLayout detail=column();detail.setVisibility(View.GONE);
+                ImageButton info=headerIcon(R.drawable.ic_dropdown,"Details for "+item.label,()->{});
+                info.setOnClickListener(v->{
+                    boolean open=detail.getVisibility()!=View.VISIBLE;
+                    if(open&&detail.getChildCount()==0)description(detail,item.details());
+                    detail.setVisibility(open?View.VISIBLE:View.GONE);
+                    info.setImageResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+                });
+                row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));
+                result.addView(row);result.addView(detail);
+            }
+            TextView warning=text("",13,R.color.hydra_muted,false);
+            warning.setPadding(dp(4),dp(5),dp(4),dp(8));result.addView(warning);
+            MaterialButton next=button("Review changes",()->review(new ArrayList<>(selected),advisorObjective,null));
+            result.addView(next);
+            boolean[] editing={false};
+            Runnable update=()->{
+                if(editing[0])return;
+                selected.clear();
+                for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(items.get(i));
+                String issue=AdvisorPlan.conflict(selected,null);
+                count.setText(selected.size()+" of "+items.size()+" selected");
+                toggle.setText(selected.equals(defaults)?"Clear":defaults.size()==items.size()?"Select all":"Select compatible");
+                next.setEnabled(!selected.isEmpty()&&issue==null);
+                String hint=issue==null?null:issue+" Adjust your selection.";
+                if(hint==null&&selected.equals(defaults)&&defaults.size()<items.size()){
+                    hint="Alternative left unchecked. "+AdvisorPlan.conflict(items,null);
+                }
+                warning.setText(hint);warning.setVisibility(hint==null?View.GONE:View.VISIBLE);
+            };
+            toggle.setOnClickListener(v->{
+                boolean clear=selected.equals(defaults);
+                editing[0]=true;
+                for(int i=0;i<boxes.size();i++)boxes.get(i).setChecked(!clear&&defaults.contains(items.get(i)));
+                editing[0]=false;update.run();
             });
-            header.addView(evidence,new LinearLayout.LayoutParams(-2,-2));
-            return header;
+            for(CheckBox box:boxes)box.setOnCheckedChangeListener((b,on)->update.run());
+            update.run();
         }
         void showSection(String title,List<String> entries){
+            if(entries.isEmpty())return;
             line(result);
             LinearLayout details=column();details.setVisibility(View.GONE);
             MaterialButton toggle=button(title+" ("+entries.size()+")",()->{});
-            if(entries.isEmpty()){toggle.setEnabled(false);result.addView(toggle);return;}
             toggle.setIconResource(R.drawable.ic_dropdown);
             toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
             toggle.setOnClickListener(v->{
@@ -921,7 +858,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 }else description(details,reason);
             }
         }
-        void chooseExisting(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective){
+        void chooseExisting(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective){
             if(checking||!alive()||trials.isEmpty())return;
             String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
             List<TuningProfile> compatible=new ArrayList<>();
@@ -941,50 +878,42 @@ public final class AdvisorActivity extends AppCompatActivity {
                     .setNegativeButton("Cancel",null).create();
             chooser.show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
         }
-        void review(List<SessionRecommendations.Trial> trials,SessionRecommendations.Objective objective,TuningProfile existing){
+        void review(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective,TuningProfile existing){
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
-            final List<SessionRecommendations.Trial> reviewed=Collections.unmodifiableList(new ArrayList<>(trials));
+            final List<AdvisorPlan.Item> reviewed=Collections.unmodifiableList(new ArrayList<>(trials));
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
             EditText name=ProfileDialogStyle.nameField(AdvisorActivity.this,"");
-            String targetName=reviewed.size()==1?reviewed.get(0).targetLabel.split(" \\(",2)[0]:"Combined";
+            String issue=AdvisorPlan.conflict(reviewed,existing);
+            if(issue!=null){new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show();return;}
+            String targetName=reviewed.size()==1?reviewed.get(0).label:"Combined";
             String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
             if(existing==null){
-                name.setText(availableProfileName(base));body.addView(name);
+                name.setText(availableProfileName(base.substring(0,Math.min(48,base.length())).trim()));body.addView(name);
             }else{
                 body.addView(text(existing.name,17,R.color.hydra_on_surface,true));
                 description(body,"Only selected settings will be replaced or added. Other settings and app assignments are preserved.");
             }
             TextView heading=text("Selected settings · "+reviewed.size(),13,R.color.hydra_muted,true);
             heading.setPadding(0,dp(16),0,dp(6));body.addView(heading);
-            for(SessionRecommendations.Trial trial:reviewed){
+            for(AdvisorPlan.Item item:reviewed){
                 line(body);
-                LinearLayout row=new LinearLayout(AdvisorActivity.this);
-                row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(12),0,dp(12));
-                LinearLayout labels=column();
-                String shortLabel=trial.targetLabel.split(" \\(",2)[0];
-                labels.addView(text(shortLabel,14,R.color.hydra_on_surface,true));
-                if(!shortLabel.equals(trial.targetLabel))
-                    labels.addView(text(trial.targetLabel.substring(shortLabel.length()+2,trial.targetLabel.length()-1),12,R.color.hydra_muted,false));
-                row.addView(labels,new LinearLayout.LayoutParams(0,-2,1f));
-                LinearLayout values=column();values.setGravity(Gravity.END);
-                values.addView(text(trial.display(trial.requested),15,R.color.hydra_on_surface,true));
-                String previous=existing==null?"from "+trial.display(trial.expected):
-                        existing.values.containsKey(trial.key)?"Saved: "+trial.display(Long.parseLong(existing.values.get(trial.key))):
-                                "New setting";
-                values.addView(text(previous,12,R.color.hydra_muted,false));
-                row.addView(values,new LinearLayout.LayoutParams(-2,-2));
-                body.addView(row);
+                TextView label=text(item.label,14,R.color.hydra_on_surface,true);
+                label.setPadding(0,dp(8),0,0);body.addView(label);
+                String saved=existing==null?null:existing.values.get(item.key);
+                description(body,saved==null?item.transition():item.format(saved)+" → "+item.format(item.after));
             }
-            description(body,"Save only. No settings are applied.");
+            description(body,reviewed.size()>1?"Save only. Retest the combined profile in the same scene.":"Save only. No settings are applied.");
             TextView saveStatus=text("",13,R.color.hydra_muted,false);
             body.addView(saveStatus);
             body.setFocusableInTouchMode(true);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
-            TextView dialogTitle=text(existing==null?"Create profile":"Update profile",22,R.color.hydra_on_surface,true);
+            TextView dialogTitle=text(existing==null?"Review changes":"Update profile",22,R.color.hydra_on_surface,true);
             dialogTitle.setPadding(dp(20),dp(18),dp(20),dp(10));
-            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)
-                    .setPositiveButton(existing==null?"Save":"Save changes",null).create();
+            MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(AdvisorActivity.this);
+            builder.setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)
+                    .setPositiveButton(existing==null?"Save new":"Save changes",null);
+            if(existing==null)builder.setNeutralButton("Update existing",(d,which)->chooseExisting(reviewed,objective));
+            androidx.appcompat.app.AlertDialog dialog=builder.create();
             dialog.show();
             ProfileDialogStyle.surface(dialog);
             ProfileDialogStyle.actions(dialog);
@@ -994,28 +923,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
                 String title=existing==null?name.getText().toString().trim():existing.name;
                 if(title.isEmpty()){name.setError("Enter a profile name");return;}
-                save(reviewed,objective,title,existing,dialog,saveStatus,null);
-            });
-        }
-        void reviewOption(KernelTrials.Option option){
-            if(checking||!alive())return;
-            LinearLayout body=column();
-            body.setPadding(dp(20),dp(8),dp(20),dp(12));
-            EditText name=ProfileDialogStyle.nameField(AdvisorActivity.this,"");
-            name.setText(availableProfileName("Advisor "+option.label));
-            body.addView(name);
-            description(body,option.key+"\n"+option.transition());
-            description(body,option.reason+" Save only. No settings are applied.");
-            TextView status=text("",13,R.color.hydra_muted,false);
-            body.addView(status);
-            ScrollView scroll=new ScrollView(AdvisorActivity.this);scroll.addView(body);
-            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setTitle("Review trial").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
-            dialog.show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-                String title=name.getText().toString().trim();
-                if(title.isEmpty()){name.setError("Enter a profile name");return;}
-                save(Collections.emptyList(),advisorObjective,title,null,dialog,status,option);
+                save(reviewed,objective,title,existing,dialog,saveStatus);
             });
         }
         String availableProfileName(String base){
@@ -1039,26 +947,24 @@ public final class AdvisorActivity extends AppCompatActivity {
             dialog.setCancelable(true);
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(true);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(!stale);
+            if(dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)!=null)
+                dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setEnabled(!stale);
             Toast.makeText(AdvisorActivity.this,reason,Toast.LENGTH_LONG).show();
         }
-        void save(List<SessionRecommendations.Trial> reviewed,SessionRecommendations.Objective objective,String title,
-                TuningProfile existing,androidx.appcompat.app.AlertDialog dialog,TextView status,KernelTrials.Option option){
+        void save(List<AdvisorPlan.Item> reviewed,SessionRecommendations.Objective objective,String title,
+                TuningProfile existing,androidx.appcompat.app.AlertDialog dialog,TextView status){
             if(!alive()||checking)return;
             String unavailable=blocker();
             if(unavailable!=null){saveError(dialog,status,unavailable,false);return;}
-            EnumSet<HardwareSnapshot.Page> selectedPages=EnumSet.noneOf(HardwareSnapshot.Page.class);
-            for(SessionRecommendations.Trial item:reviewed)selectedPages.add(TuningProfile.page(item.key));
-            if(option!=null){
-                selectedPages.add(TuningProfile.page(option.key));
-                if(selectedPages.contains(HardwareSnapshot.Page.CPUSET))selectedPages.add(HardwareSnapshot.Page.CPU);
-            }
+            EnumSet<HardwareSnapshot.Page> selectedPages=AdvisorPlan.pages(reviewed,existing);
             setChecking(true);
             dialog.setCancelable(false);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
-            status.setText("Revalidating selected settings…");
-            // Refresh selected hardware only. Other cached pages cannot block a
-            // valid selected setting merely because an unrelated read failed.
+            if(dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)!=null)
+                dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setEnabled(false);
+            status.setText("Checking profile…");
+            // Include retained profile settings when checking interactions.
             boolean accepted=controller.prepareProfilePages(selectedPages,snapshot->{
                 if(!alive()||!dialog.isShowing())return;
                 if(!current(snapshot)){
@@ -1070,23 +976,9 @@ public final class AdvisorActivity extends AppCompatActivity {
                 checked=snapshot;
                 final TuningProfile profile;
                 try{
-                    for(SessionRecommendations.Trial item:reviewed){
-                        String live=RootController.batchValue(snapshot,item.key);
-                        if(!record.allows(item.key)||record.present()&&!item.encoded(item.expected).equals(live))
-                            throw new IllegalArgumentException("Live setting changed. Reopen the session before saving.");
-                        if(!item.encoded(item.expected).equals(live))
-                            android.util.Log.i("HydraAdvisor","Save-time limit drift: "+item.targetLabel
-                                    +" reviewed="+item.expected+" live="+live+" target="+item.requested);
-                    }
                     String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-                    if(option!=null){
-                        boolean supported=false;
-                        for(KernelTrials.Option fresh:KernelTrials.assess(stats,identity,record,objective,snapshot).options)
-                            if(fresh.key.equals(option.key)&&fresh.before.equals(option.before)&&fresh.after.equals(option.after))supported=true;
-                        if(!supported)throw new IllegalArgumentException("Trial no longer supported. Review the session again.");
-                        profile=option.validate(snapshot,title,device);
-                    }else profile=existing==null?AdvisorTrialProfile.createSelected(title,device,reviewed,snapshot):
-                            AdvisorTrialProfile.updateSelected(existing,device,reviewed,snapshot);
+                    AdvisorPlan fresh=new AdvisorPlan(stats,identity,record,objective,snapshot);
+                    profile=fresh.profile(reviewed,existing,title,device,snapshot);
                 }catch(RuntimeException e){
                     // Never silently change a reviewed target. Leave the reason
                     // visible in the dialog; closing it permits a fresh selection.

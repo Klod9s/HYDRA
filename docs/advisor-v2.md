@@ -7,7 +7,7 @@ Use the experimental/advisor-v2 branch in both projects. Build the two APKs with
 3. In HYDRA Advisor, open the shared ONYX entry. Expand **Kernel configuration** and check start, stop and current settings. Changed values appear first. Matching endpoints cannot rule out mid-session changes. A profile switch as the game opens or closes can legitimately produce different settings.
 4. Check an older session or an imported CSV. Live-only frequency and scheduling analysis should remain available. No local snapshot should be inferred from a filename or an imported token.
 5. Disconnect HYDRA before a new recording. ONYX should still save the session. With only one boundary present, expect a partial record and paused trials. Reconnect before repeating.
-6. On a supported device, review a single suggested change. Saving creates a separate profile without applying it. Change the target through normal controls before saving and verify the stale target is rejected. Apply manually only after review. Compare the same scene with the same brightness, frame cap, charger state and starting temperature. Restore the baseline between trials.
+6. On a supported device, review the selected changes. Save a new profile or update an existing one. Neither action applies the settings. Change the target through normal controls before saving and verify the stale target is rejected. Apply manually only after review. Compare the same scene with the same brightness, frame cap, charger state and starting temperature. Restore the baseline between trials.
 
 ## Evidence and limits
 
@@ -23,9 +23,13 @@ Check a saved session where WALT sched_boost was 2 at both endpoints and is now 
 
 Older snapshots may contain only the first digit for multi-digit proc sysctls. A fresh recording is needed to recover trustworthy history for those specific settings. Compare new VM readings with the Memory page.
 
-## Reviewing individual settings
+## Reviewing a combined profile
 
-Reopen a paired ONYX recording in HYDRA and switch between Battery, Balanced and Performance. Recommended contains reviewed changes. Expand Keep current and Insufficient evidence for retained settings, missing counters or differences. Frequency limits can still be selected together. Every other proposal creates its own profile so it can be tested separately.
+Reopen a paired ONYX recording in HYDRA and switch between Battery, Balanced and Performance. Expand a row for evidence and risks. The checklist selects compatible changes by default, with frequency limits first. Expand Keep current and Insufficient evidence for retained settings, missing counters or differences.
+
+For example, a 1,056 MHz WALT hispeed target stays unchecked when the same policy has a proposed 940.8 MHz maximum. Deselect the cap to try hispeed instead. Selecting both blocks review. Test top-app cpuset changes separately from CPU tuning because moving work between cores changes the load estimates.
+
+Choose Review changes to save a new profile or update an existing one. HYDRA rechecks the selected targets against fresh hardware readings and validates the merged profile, including retained settings. Recommendations use the original session independently. Compatibility checks cannot predict the combined effect on FPS or power. Retest the same scene after manually applying the profile. Select just one change when you need to isolate its effect.
 
 For stable light workloads, compare WALT hispeed and RTG steps against each policy’s measured demand. Battery can additionally test a higher hispeed load, a slightly longer up or schedutil interval, a lower GPU minimum or a narrower top-app mask. The mask trial requires a unique highest-clock singleton policy, light load on every core, at least four CPUs and low peak and average usage on the removed core. Core frequency alone cannot establish energy savings. Restore the baseline if touch response, frame pacing or temperature worsens.
 

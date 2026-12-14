@@ -9,6 +9,8 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Arrays;
 import java.util.Set;
+import java.util.List;
+import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import static org.junit.Assert.*;
 import static com.hydra.kernelmanager.advisor.SessionRecommendations.Objective.*;
@@ -482,6 +484,23 @@ public class CpuRecommendationTest {
         KernelRecord partial=new KernelRecord(settings+"@elapsed\t0","",settings,180);
         assertFalse(partial.allows(gpu));
     }
+    @Test public void policyFiveCapExcludesOnlyConflictingHispeed(){
+        String policy=ROOT+"5/";
+        AdvisorPlan.Item speed=new AdvisorPlan.Item(new KernelTrials.Option(policy+"walt/hispeed_freq","1190400","1056000","hispeed",""));
+        AdvisorPlan.Item rate=new AdvisorPlan.Item(new KernelTrials.Option(policy+"walt/up_rate_limit_us","0","100","rate",""));
+        AdvisorPlan.Item other=new AdvisorPlan.Item(new KernelTrials.Option(ROOT+"2/scaling_max_freq","2073600","1824000","cap",""));
+        for(String target:Arrays.asList("940800","787200")){
+            AdvisorPlan.Item cap=new AdvisorPlan.Item(new KernelTrials.Option(policy+"scaling_max_freq","1056000",target,"cap",""));
+            List<AdvisorPlan.Item> all=Arrays.asList(other,cap,rate,speed);
+            assertEquals(Arrays.asList(other,cap,rate),AdvisorPlan.compatible(all));
+            assertTrue(AdvisorPlan.conflict(all,null).contains("Policy 5"));
+            assertNull(AdvisorPlan.conflict(Arrays.asList(other,rate,speed),null));
+            TuningProfile old=TuningProfile.create("Old","test",java.util.Collections.singletonMap(speed.key,speed.after));
+            assertNotNull(AdvisorPlan.conflict(Arrays.asList(cap),old));
+        }
+        assertNotNull(AdvisorPlan.conflict(Arrays.asList(rate,rate),null));
+    }
+
     @Test public void stablePolicyOffersIndependentWaltStepsWithPostGameBoostDrift()throws Exception{
         String path=ROOT+"0",gov=path+"/walt";
         String nodes=policy(0,"0 1 2","1000000","2000000","1000000 1400000 1600000 1800000 2000000 2200000")
@@ -496,6 +515,23 @@ public class CpuRecommendationTest {
         KernelRecord r=new KernelRecord(raw+boost+"2\n@elapsed\t0",raw+boost+"2\n@elapsed\t180000",raw+boost+"1",180);
         HardwareSnapshot hw=HardwareSnapshot.parse(nodes);
         SessionStatistics s=allHeadroom("-4");
+        AdvisorPlan plan=new AdvisorPlan(s,LOCAL,r,BATTERY,hw);
+        List<AdvisorPlan.Item> picked=AdvisorPlan.compatible(plan.items);
+        TuningProfile saved=plan.profile(picked,null,"Mixed","test",hw);
+        assertTrue(saved.values.containsKey(path+"/scaling_max_freq"));
+        assertEquals("100",saved.values.get(gov+"/up_rate_limit_us"));
+        assertEquals(picked.size(),saved.values.size());
+        TuningProfile old=TuningProfile.create("Old","test",java.util.Collections.singletonMap(path+"/scaling_min_freq","1000000"));
+        TuningProfile merged=plan.profile(picked,old,"Ignored","test",hw);
+        assertEquals(old.id,merged.id);
+        assertEquals(old.name,merged.name);
+        assertEquals("1000000",merged.values.get(path+"/scaling_min_freq"));
+        assertEquals(picked.size()+1,merged.values.size());
+        HardwareSnapshot changed=HardwareSnapshot.parse(nodes.replace("up_rate_limit_us\t0","up_rate_limit_us\t200"));
+        try{
+            new AdvisorPlan(s,LOCAL,r,BATTERY,changed).profile(picked,null,"Stale","test",changed);
+            fail("Expected stale rate rejection");
+        }catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("changed"));}
         KernelTrials trials=KernelTrials.assess(s,LOCAL,r,BATTERY,hw);
         Set<String> targets=new HashSet<>();
         for(KernelTrials.Option item:trials.options){

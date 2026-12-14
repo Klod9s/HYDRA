@@ -42,7 +42,10 @@ public final class OnyxCsv {
         }
         public boolean hasColumn(String name){return columns.containsKey(name.toLowerCase(Locale.ROOT));}
         public double number(String name){
-            try{double d=Double.parseDouble(text(name));return Double.isFinite(d)?d:Double.NaN;}
+            String value=text(name);
+            // Absent or common unavailable cells need no exception allocation.
+            if(value.isEmpty()||"Unavailable".equalsIgnoreCase(value)||"N/A".equalsIgnoreCase(value)||"-".equals(value))return Double.NaN;
+            try{double d=Double.parseDouble(value);return Double.isFinite(d)?d:Double.NaN;}
             catch(NumberFormatException e){return Double.NaN;}
         }
         public double nonnegative(String name){

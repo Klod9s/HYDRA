@@ -250,7 +250,12 @@ final class KernelTrials {
             if(!pressure&&goal==Objective.BATTERY)gpuFloor(s,r,hw,gpu);
             if(!(pressure?"powersave":"performance").equals(d.value("governor")))return;
             List<String> choices=CpuGovernorTransaction.available(d.value("available_governors"));
-            for(String target:new String[]{"msm-adreno-tz","simple_ondemand"})if(choices.contains(target)){
+            // The Qualcomm-specific governor is not a generic devfreq option.
+            // Only explicitly offered, understood dynamic governors are candidates.
+            String[] dynamic=gpu.adapter==GpuAdapterCatalog.Adapter.KGSL
+                    ?new String[]{"msm-adreno-tz","simple_ondemand"}
+                    :new String[]{"simple_ondemand"};
+            for(String target:dynamic)if(choices.contains(target)){
                 offer(r,hw,d.path+"/governor",target,"GPU governor",
                         pressure?"GPU saturation under powersave. Compare dynamic scaling and monitor heat."
                                 :"GPU headroom under performance. Compare dynamic scaling and watch for frame drops.");

@@ -1565,8 +1565,13 @@ public final class MainActivity extends AppCompatActivity {
             java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
             for (int k=0;k<items.size();k++) if (checks.get(k).isChecked()) selectedItems.add(items.get(k));
             if (selectedItems.isEmpty()) return;
+            if (restore && !RootController.restoreSelectionCompatible(snapshot,selectedItems)) {
+                Toast.makeText(this,"Select the required paired setting or clear its dependent setting.",Toast.LENGTH_SHORT).show();
+                return;
+            }
             dialog.dismiss();
-            if (!rootController.runBatch(snapshot,selectedItems))
+            boolean accepted=restore?rootController.runRestoreBatch(snapshot,selectedItems):rootController.runBatch(snapshot,selectedItems);
+            if (!accepted)
                 Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show();
         });
         final MaterialButton saveButton=save;
@@ -1586,10 +1591,12 @@ public final class MainActivity extends AppCompatActivity {
         }
         Runnable update=()->{
             int count=0;
+            List<RootController.BatchItem> restoreSelection=restore?new ArrayList<>():Collections.emptyList();
             boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false;
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;
                 RootController.BatchItem item=items.get(i);
+                if(restore)restoreSelection.add(item);
                 cpuset|=item.key.startsWith("/dev/cpuset/")||TuningProfile.unifiedCpusetKey(item.key);
                 profileEligible|=TuningProfile.valid(item.key,item.requested);
                 sharedSchedutil|=item.key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
@@ -1601,11 +1608,13 @@ public final class MainActivity extends AppCompatActivity {
                 }
             }
             selectedCount.setText(count+" of "+items.size()+" selected");
-            confirm.setEnabled(count>0&&!(schedutil&&governorChange));
+            boolean missingRestorePrerequisite=restore&&!RootController.restoreSelectionCompatible(snapshot,restoreSelection);
+            confirm.setEnabled(count>0&&!(schedutil&&governorChange)&&!missingRestorePrerequisite);
             for (int k=0;k<checks.size();k++) rows.get(k).setBackground(minimalSelection(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
             if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
+            if(missingRestorePrerequisite)warning+=(warning.isEmpty()?"":"\n")+"Select the required paired setting or clear its dependent setting.";
             if(schedutil&&governorChange)warning+=(warning.isEmpty()?"":"\n")+"Apply governor changes separately from schedutil rates; the active scope must remain stable.";
             if(sharedSchedutil)warning+=(warning.isEmpty()?"":"\n")+"Shared schedutil affects all active policies and cannot be saved in a profile.";
             if(advancedVm)warning+=(warning.isEmpty()?"":"\n")+"Advanced VM changes affect system-wide memory behavior and are manual only. Use small adjustments; review before applying.";

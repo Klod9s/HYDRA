@@ -257,4 +257,57 @@ public class ProfilePlannerTest {
         assertEquals(lo,lower.changes.get(0).key);
         assertEquals(hi,lower.changes.get(1).key);
     }
+
+    private static RootController.BatchItem restoreItem(String key,String value){
+        return new RootController.BatchItem(key,key,value,(controller,snapshot)->{
+            throw new AssertionError("Selection validation must never dispatch writes");
+        });
+    }
+    private static void assertRestoreDependency(HardwareSnapshot s,RootController.BatchItem prerequisite,RootController.BatchItem dependent){
+        assertTrue(RootController.restoreSelectionCompatible(s,Arrays.asList(prerequisite,dependent)));
+        assertTrue(RootController.restoreSelectionCompatible(s,Collections.singletonList(prerequisite)));
+        assertFalse(RootController.restoreSelectionCompatible(s,Collections.singletonList(dependent)));
+        assertFalse(RootController.restoreSelectionCompatible(s,Arrays.asList(dependent,prerequisite)));
+    }
+    @Test public void restoreSelectionRequiresCpuPrerequisiteInBothDirections(){
+        assertRestoreDependency(cpu(480000,633600),
+                restoreItem(CPU+"/scaling_max_freq","2956800"),restoreItem(CPU+"/scaling_min_freq","2054400"));
+        assertRestoreDependency(cpu(2054400,2956800),
+                restoreItem(CPU+"/scaling_min_freq","480000"),restoreItem(CPU+"/scaling_max_freq","633600"));
+    }
+    @Test public void restoreSelectionRequiresGpuPrerequisiteInBothDirections(){
+        String lo=GpuLimitTransaction.PATH+"/min_freq",hi=GpuLimitTransaction.PATH+"/max_freq";
+        String steps="264000000 400000000 600000000 800000000";
+        assertRestoreDependency(gpu("264000000","400000000",steps,true),
+                restoreItem(hi,"800000000"),restoreItem(lo,"600000000"));
+        assertRestoreDependency(gpu("600000000","800000000",steps,true),
+                restoreItem(lo,"264000000"),restoreItem(hi,"400000000"));
+    }
+    @Test public void restoreSelectionRequiresDirtyRatioPrerequisiteAndStrictBound(){
+        String lo=VM+"/dirty_background_ratio",hi=VM+"/dirty_ratio";
+        assertRestoreDependency(memory(),restoreItem(hi,"40"),restoreItem(lo,"30"));
+        assertRestoreDependency(memory(),restoreItem(lo,"4"),restoreItem(hi,"8"));
+        assertFalse(RootController.restoreSelectionCompatible(memory(),Collections.singletonList(restoreItem(lo,"20"))));
+        assertTrue(RootController.restoreSelectionCompatible(memory(),Collections.singletonList(restoreItem(SWAP,"100"))));
+    }
+    @Test public void restoreSelectionUnderstandsUnlimitedClampAndRejectsMissingCompanion(){
+        String p="/dev/cpuctl/top-app",lo=p+"/cpu.uclamp.min",hi=p+"/cpu.uclamp.max";
+        HardwareSnapshot limited=HardwareSnapshot.parse("SCHED\t"+p+"\tcpu.uclamp.min\t10.00\n"
+                +"SCHED\t"+p+"\tcpu.uclamp.max\t20.00\n");
+        assertRestoreDependency(limited,restoreItem(hi,"max"),restoreItem(lo,"60.00"));
+        HardwareSnapshot raised=HardwareSnapshot.parse("SCHED\t"+p+"\tcpu.uclamp.min\t60.00\n"
+                +"SCHED\t"+p+"\tcpu.uclamp.max\tmax\n");
+        assertRestoreDependency(raised,restoreItem(lo,"10.00"),restoreItem(hi,"20.00"));
+        assertFalse(RootController.restoreSelectionCompatible(HardwareSnapshot.empty(),Collections.singletonList(restoreItem(lo,"10.00"))));
+    }
+    @Test public void restoreSelectionAllowsIndependentAndEmptySelectionsButRejectsDuplicateSteps(){
+        RootController.BatchItem a=restoreItem(CPU+"/scaling_min_freq","633600");
+        RootController.BatchItem b=restoreItem(CPU+"/scaling_max_freq","2054400");
+        HardwareSnapshot s=cpu(480000,2956800);
+        assertTrue(RootController.restoreSelectionCompatible(s,Collections.emptyList()));
+        assertTrue(RootController.restoreSelectionCompatible(s,Collections.singletonList(a)));
+        assertTrue(RootController.restoreSelectionCompatible(s,Collections.singletonList(b)));
+        assertTrue(RootController.restoreSelectionCompatible(s,Arrays.asList(b,a)));
+        assertFalse(RootController.restoreSelectionCompatible(s,Arrays.asList(a,a)));
+    }
 }

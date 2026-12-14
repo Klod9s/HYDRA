@@ -323,6 +323,27 @@ public final class ProfilePlanner {
         if((SystemTuningTransaction.VM+"/dirty_background_ratio").equals(lowerKey))return lo>=hi;
         return lo>hi;
     }
+    /**
+     * Validate the selected restore steps in their actual execution order.
+     * A previously planned opposite bound only counts if that step is still
+     * selected and precedes the dependent step. No kernel access or writes.
+     */
+    static boolean restoreSelectionCompatible(HardwareSnapshot snapshot,List<RootController.BatchItem> selected) {
+        if(snapshot==null || selected==null)return false;
+        Map<String,String> planned=new HashMap<>();
+        Set<String> seen=new HashSet<>();
+        for(RootController.BatchItem item:selected){
+            if(item==null || item.key==null || item.requested==null || !seen.add(item.key))return false;
+            if(!pairedKey(item.key))continue;
+            String opposite=pairedOpposite(item.key);
+            String bound=planned.containsKey(opposite)?planned.get(opposite):RootController.batchValue(snapshot,opposite);
+            boolean lower=pairedLowerKey(item.key);
+            if(pairInverted(lower?item.key:opposite,lower?item.requested:bound,lower?bound:item.requested))return false;
+            planned.put(item.key,item.requested);
+        }
+        return true;
+    }
+
     /** Order paired limits so neither intermediate step crosses the opposite live bound. */
     private static List<String> orderedKeys(HardwareSnapshot snapshot,TuningProfile profile) {
         List<String> keys=new ArrayList<>(profile.values.keySet());

@@ -205,6 +205,16 @@ public final class RootController extends ViewModel {
         return runBatch(snapshot,items,null);
     }
 
+    /** Snapshot-only preflight for the restore review; actual writes are independently verified. */
+    public static boolean restoreSelectionCompatible(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
+        return ProfilePlanner.restoreSelectionCompatible(snapshot,items);
+    }
+
+    /** Reject missing prerequisites before clearing drafts or dispatching any kernel writes. */
+    public boolean runRestoreBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
+        return restoreSelectionCompatible(snapshot,items) && runBatch(snapshot,items);
+    }
+
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {

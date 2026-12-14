@@ -137,9 +137,9 @@ public final class ProfilePlanner {
                 UclampTransaction.Setting setting=TuningProfile.clamp(node);
                 UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
                 String companion=UclampTransaction.normalize(other,plannedOpposite!=null?plannedOpposite:d.value(other.node));
-                if (UclampTransaction.choices(d,setting).isEmpty() ||
+                if (!UclampTransaction.editable(d,setting) ||
                         !UclampTransaction.permits(setting,current,companion,desired)) return null;
-                action=(c,f)->c.applyProfileUclamp(f,path,setting,current,companion,desired);
+                action=(c,f)->c.applyUclamp(f,path,setting,current,companion,desired);
                 break;
             }
             case GOVERNOR: {
@@ -178,38 +178,35 @@ public final class ProfilePlanner {
     }
     /** Only already discovered, compatible controls are offered for capture. */
     public static Map<String,String> capture(HardwareSnapshot s) {
+        return capture(s,EnumSet.allOf(HardwareSnapshot.Page.class));
+    }
+
+    /** Skip unrelated cached controls before collecting values and validating capabilities. */
+    public static Map<String,String> capture(HardwareSnapshot s,Set<HardwareSnapshot.Page> pages) {
         Map<String,String> out=new LinkedHashMap<>();
-        if (s==null) return out;
-        for (HardwareSnapshot.Device d:s.cpu)
+        if (s==null || pages==null || pages.isEmpty()) return out;
+        if(pages.contains(HardwareSnapshot.Page.CPU))for (HardwareSnapshot.Device d:s.cpu)
             for (String node:new String[]{"scaling_min_freq","scaling_max_freq","scaling_governor"}) capture(s,out,d.path,node);
-        for (HardwareSnapshot.Device d:s.gpu)
+        if(pages.contains(HardwareSnapshot.Page.GPU))for (HardwareSnapshot.Device d:s.gpu)
             for (String node:new String[]{"min_freq","max_freq","governor"}) capture(s,out,d.path,node);
         for (HardwareSnapshot.Device d:s.scheduling) {
-            if (CpusetTransaction.supported(d.path)) capture(s,out,d.path,CpusetTransaction.node(d.path));
-            if (UclampTransaction.supported(d.path))
+            if(pages.contains(HardwareSnapshot.Page.CPUSET) && CpusetTransaction.supported(d.path)) capture(s,out,d.path,CpusetTransaction.node(d.path));
+            if(pages.contains(HardwareSnapshot.Page.UCLAMP) && UclampTransaction.supported(d.path))
                 for (UclampTransaction.Setting setting:UclampTransaction.Setting.values()) capture(s,out,d.path,setting.node);
-            if (GovernorTunableTransaction.supported(d.path))
+            if(pages.contains(HardwareSnapshot.Page.GOVERNOR) && GovernorTunableTransaction.supported(d.path))
                 for (GovernorTunableTransaction.Setting setting:GovernorTunableTransaction.Setting.values()) capture(s,out,d.path,setting.node);
-            if(SchedutilCatalog.profileEligible(s,d.path))capture(s,out,d.path,SchedutilCatalog.RATE);
+            if(pages.contains(HardwareSnapshot.Page.GOVERNOR) && SchedutilCatalog.profileEligible(s,d.path))capture(s,out,d.path,SchedutilCatalog.RATE);
         }
-        for (HardwareSnapshot.Device d:s.memory)
+        if(pages.contains(HardwareSnapshot.Page.MEMORY))for (HardwareSnapshot.Device d:s.memory)
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) capture(s,out,d.path,setting.node);
-        for (HardwareSnapshot.Device d:s.storage)
+        if(pages.contains(HardwareSnapshot.Page.STORAGE))for (HardwareSnapshot.Device d:s.storage)
             for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) capture(s,out,d.path,setting.node);
-        for(com.hydra.kernelmanager.hardware.ExtraControls.Spec spec:com.hydra.kernelmanager.hardware.ExtraControls.specs()){
-            String key=com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+spec.id,value=RootController.batchValue(s,key);
+        if(pages.contains(HardwareSnapshot.Page.EXTRAS))for(ExtraControls.Spec spec:ExtraControls.specs()){
+            String key=ExtraControls.BASE+"/"+spec.id,value=RootController.batchValue(s,key);
             if(target(s,key,value)!=null)out.put(key,value);
         }
         return out;
     }
-
-    /** A category selection must not silently capture other cached settings. */
-    public static Map<String,String> capture(HardwareSnapshot snapshot,Set<HardwareSnapshot.Page> pages) {
-        Map<String,String> result=capture(snapshot);
-        result.entrySet().removeIf(e->pages==null || !pages.contains(TuningProfile.page(e.getKey())));
-        return result;
-    }
-
 
     /** Full launch read-back includes unchanged entries and dependent fields. */
     public static Map<String,String> launchExpected(HardwareSnapshot snapshot,TuningProfile profile) {
@@ -324,24 +321,30 @@ public final class ProfilePlanner {
         return lo>hi;
     }
     /**
-     * Validate the selected restore steps in their actual execution order.
+     * Validate selected Apply or Restore steps in their actual execution order.
      * A previously planned opposite bound only counts if that step is still
      * selected and precedes the dependent step. No kernel access or writes.
      */
-    static boolean restoreSelectionCompatible(HardwareSnapshot snapshot,List<RootController.BatchItem> selected) {
-        if(snapshot==null || selected==null)return false;
+    public static String selectionProblem(HardwareSnapshot snapshot,List<RootController.BatchItem> selected) {
+        if(snapshot==null || selected==null)return "Refresh hardware and review the selection again.";
         Map<String,String> planned=new HashMap<>();
-        Set<String> seen=new HashSet<>();
         for(RootController.BatchItem item:selected){
-            if(item==null || item.key==null || item.requested==null || !seen.add(item.key))return false;
+            if(item==null || item.key==null || item.requested==null || planned.put(item.key,item.requested)!=null)
+                return "Invalid or duplicate setting. Review the selection again.";
             if(!pairedKey(item.key))continue;
             String opposite=pairedOpposite(item.key);
             String bound=planned.containsKey(opposite)?planned.get(opposite):RootController.batchValue(snapshot,opposite);
             boolean lower=pairedLowerKey(item.key);
-            if(pairInverted(lower?item.key:opposite,lower?item.requested:bound,lower?bound:item.requested))return false;
-            planned.put(item.key,item.requested);
+            if(pairInverted(lower?item.key:opposite,lower?item.requested:bound,lower?bound:item.requested)){
+                if(item.key.startsWith(SystemTuningTransaction.VM+"/"))
+                    return "Keep the background dirty ratio below the dirty ratio.";
+                return "The selected minimum exceeds the maximum. Adjust the limits or select the required paired setting.";
+            }
         }
-        return true;
+        for(String key:planned.keySet())
+            if(com.hydra.kernelmanager.profiles.ProfileDraft.conflictsWithWalt(key,planned))
+                return "Keep the WALT governor selected or clear its settings for this policy.";
+        return null;
     }
 
     /** Order paired limits so neither intermediate step crosses the opposite live bound. */
@@ -422,8 +425,17 @@ public final class ProfilePlanner {
         boolean switchesGovernor=schedutil && profile.values.entrySet().stream().anyMatch(e->
                 e.getKey().endsWith("/scaling_governor") && !e.getValue().equals(RootController.batchValue(snapshot,e.getKey())));
         for (String key:orderedKeys(snapshot,profile)) {
+            if(com.hydra.kernelmanager.profiles.ProfileDraft.conflictsWithWalt(key,profile.values)){
+                result.blocked.add(key);continue;
+            }
             if(badPairs && TuningProfile.manualOnlyKey(key)){result.blocked.add(key);continue;}
             if(switchesGovernor && (SchedutilCatalog.profileKey(key) || key.endsWith("/scaling_governor"))){
+                result.blocked.add(key);continue;
+            }
+            // Both the boot service and the per-app engine use this preflight.
+            if(automatic && (key.equals(GpuLimitTransaction.PATH+"/min_freq")
+                    || key.equals(GpuLimitTransaction.PATH+"/max_freq"))
+                    && !RootController.automaticGpuPlanAllowed(snapshot,key,profile.values)){
                 result.blocked.add(key);continue;
             }
             String desired=profile.values.get(key);
@@ -440,13 +452,6 @@ public final class ProfilePlanner {
             Target target=target(snapshot,key,desired,plannedOpposite,automatic);
             if (target==null) { result.blocked.add(key); continue; }
             if (target.current.equals(desired)) { result.unchanged.add(key); accepted.put(key,desired); continue; }
-            if (TuningProfile.page(key)==HardwareSnapshot.Page.GOVERNOR && !SchedutilCatalog.profileKey(key)) {
-                String path=key.substring(0,key.lastIndexOf('/'));
-                String governor=profile.values.get(GovernorTunableTransaction.policyPath(path)+"/scaling_governor");
-                if (governor!=null && !"walt".equals(governor)) {
-                    result.blocked.add(key); continue;
-                }
-            }
             result.changes.add(target.item());
             accepted.put(key,desired);
         }

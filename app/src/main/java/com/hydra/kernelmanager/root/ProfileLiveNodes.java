@@ -21,6 +21,8 @@ final class ProfileLiveNodes {
             String base=key.substring(0,key.lastIndexOf('/'));
             Set<String> scope;
             switch(page){
+                // Catalog IDs are never raw paths. RootSession refreshes them separately.
+                case EXTRAS: continue;
                 case CPU: scope=forScope(snapshot,"CPU",base);break;
                 case GPU: scope=forScope(snapshot,"GPU",null);break;
                 case MEMORY:scope=forScope(snapshot,"VM",null);break;

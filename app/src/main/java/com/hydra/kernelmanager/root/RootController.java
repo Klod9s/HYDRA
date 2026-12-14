@@ -205,20 +205,21 @@ public final class RootController extends ViewModel {
         return runBatch(snapshot,items,null);
     }
 
-    /** Snapshot-only preflight for the restore review; actual writes are independently verified. */
+    /** Snapshot-only preflight for Apply and Restore; actual writes are independently verified. */
     public static boolean restoreSelectionCompatible(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
-        return ProfilePlanner.restoreSelectionCompatible(snapshot,items);
+        return ProfilePlanner.selectionProblem(snapshot,items)==null;
     }
 
     /** Reject missing prerequisites before clearing drafts or dispatching any kernel writes. */
     public boolean runRestoreBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
-        return restoreSelectionCompatible(snapshot,items) && runBatch(snapshot,items);
+        return runBatch(snapshot,items);
     }
 
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,false,false,()->true);
+        return restoreSelectionCompatible(snapshot,items)
+                && runBatchInternal(snapshot,items,completion,false,false,()->true);
     }
 
     /** Explicit manual profile apply only. Never relax restore, staged edits or app-launch verification. */
@@ -627,6 +628,29 @@ public final class RootController extends ViewModel {
             GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(device);
             if(caps.supported() && caps.maxWritable && ceiling==caps.max &&
                     caps.choices(GpuLimitTransaction.Limit.MAX).contains(value))return true;
+        }
+        return false;
+    }
+
+    /** Preflight only. A higher minimum may depend on raising a mirrored
+     * devfreq maximum first. The actual MIN action still checks the refreshed
+     * KGSL ceiling after MAX is written and verified. */
+    static boolean automaticGpuPlanAllowed(HardwareSnapshot snapshot,String key,
+            java.util.Map<String,String> values){
+        if(snapshot==null || key==null || values==null)return false;
+        String requested=values.get(key);
+        if(automaticGpuTargetAllowed(snapshot,key,requested))return true;
+        String maxKey=GpuLimitTransaction.PATH+"/max_freq";
+        String upper=values.get(maxKey);
+        if(!key.equals(GpuLimitTransaction.PATH+"/min_freq") ||
+                !TuningProfile.valid(key,requested) || !TuningProfile.valid(maxKey,upper))return false;
+        long min=Long.parseLong(requested),max=Long.parseLong(upper);
+        if(min>max || !automaticGpuTargetAllowed(snapshot,maxKey,upper))return false;
+        long ceiling=batchGpuCeiling(snapshot);
+        for(HardwareSnapshot.Device device:snapshot.gpu){
+            GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(device);
+            if(caps.supported() && ceiling==caps.max && min>caps.max && caps.minWritable
+                    && caps.maxWritable && caps.steps.contains(min) && caps.steps.contains(max))return true;
         }
         return false;
     }
@@ -2043,8 +2067,8 @@ public final class RootController extends ViewModel {
         if (field==SchedulingRestoreHistory.Field.CPUSET)
             return applyCpuset(snapshot,path,entry.lastApplied,entry.original);
         if (field.clamp!=null)
-            return applyUclamp(snapshot,path,field.clamp,entry.lastApplied,
-                    SchedulingRestoreHistory.companion(group,field),entry.original,true);
+            return writeUclamp(snapshot,path,field.clamp,entry.lastApplied,
+                    SchedulingRestoreHistory.companion(group,field),entry.original);
         return applyGovernorTunable(snapshot,path,field.walt,entry.lastApplied,entry.original,true);
     }
 
@@ -2105,14 +2129,6 @@ public final class RootController extends ViewModel {
 
     public boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
             String expected,String companion,String requested) {
-        return applyReviewedUclamp(snapshot,path,setting,expected,companion,requested,false);
-    }
-    boolean applyProfileUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
-            String expected,String companion,String requested) {
-        return applyReviewedUclamp(snapshot,path,setting,expected,companion,requested,true);
-    }
-    private boolean applyReviewedUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
-            String expected,String companion,String requested,boolean allowExact) {
         String checkedCompanion=companion;
         if (dispatching && batchRunning && setting!=null) {
             UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
@@ -2129,11 +2145,11 @@ public final class RootController extends ViewModel {
                 checkedCompanion=actual;
             }
         }
-        return applyUclamp(snapshot,path,setting,expected,checkedCompanion,requested,allowExact);
+        return writeUclamp(snapshot,path,setting,expected,checkedCompanion,requested);
     }
 
-    private boolean applyUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
-            String expected,String companion,String requested,boolean restoring) {
+    private boolean writeUclamp(HardwareSnapshot snapshot,String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested) {
         State current=currentState();
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !UclampTransaction.supported(path)
@@ -2143,8 +2159,7 @@ public final class RootController extends ViewModel {
                 ? UclampTransaction.Setting.MAX : UclampTransaction.Setting.MIN;
         if (d==null || !expected.equals(UclampTransaction.normalize(setting,d.value(setting.node)))
                 || !companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
-                || !(UclampTransaction.choices(d,setting).contains(requested)
-                        || (restoring && !UclampTransaction.choices(d,setting).isEmpty()))) return false;
+                || !UclampTransaction.editable(d,setting)) return false;
         final boolean automatic=automaticMode && batchRunning;
         String prefix="Uclamp / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));

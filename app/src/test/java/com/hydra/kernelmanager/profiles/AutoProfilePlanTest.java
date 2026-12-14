@@ -63,4 +63,20 @@ public class AutoProfilePlanTest {
         TuningProfile game=TuningProfile.create("Game",DEVICE,Map.of("/hydra/extras/charge_end","80"));
         AutoProfilePlan.assignedKeys(Collections.singletonList(game),Map.of("com.game.app",game.id),DEVICE);
     }
+
+    @Test public void effectiveProfilesCannotInvalidateAnotherAppsWaltBaseline(){
+        String w=GOVERNOR.replace("scaling_governor","walt/hispeed_load");
+        TuningProfile game=TuningProfile.create("Game",DEVICE,Map.of(GOVERNOR,"performance"));
+        TuningProfile browser=TuningProfile.create("Browser",DEVICE,Map.of(w,"75"));
+        assertThrows(IllegalArgumentException.class,()->AutoProfilePlan.fromBaseline(List.of(game,browser),
+                Map.of("com.game.app",game.id,"com.browser.app",browser.id),DEVICE,"com.hydra.kernelmanager",
+                Map.of(GOVERNOR,"walt",w,"80")));
+        String other=w.replace("policy0","policy2");
+        TuningProfile independent=TuningProfile.create("Other",DEVICE,Map.of(other,"75"));
+        AutoProfilePlan plan=AutoProfilePlan.fromBaseline(List.of(game,independent),
+                Map.of("com.game.app",game.id,"com.browser.app",independent.id),DEVICE,"com.hydra.kernelmanager",
+                Map.of(GOVERNOR,"walt",other,"80"));
+        assertEquals("performance",plan.forPackage("com.game.app").values.get(GOVERNOR));
+        assertEquals("80",plan.forPackage("com.game.app").values.get(other));
+    }
 }

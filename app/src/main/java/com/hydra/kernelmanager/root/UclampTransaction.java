@@ -65,12 +65,16 @@ public final class UclampTransaction {
                 ? compatible(expected,companion) && compatible(requested,companion)
                 : compatible(companion,expected) && compatible(companion,requested);
     }
+    /** Precision is validated by permits(). The picker presets are not a whitelist. */
+    static boolean editable(HardwareSnapshot.Device d,Setting setting) {
+        return d!=null && setting!=null && supported(d.path) && "yes".equals(d.value("leaf"))
+                && "yes".equals(d.value(setting.node+"_writable"))
+                && (!com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path)
+                || ("yes".equals(d.value("cgroup2_verified")) && "domain".equals(d.value("cgroup.type"))))
+                && compatible(d.value(Setting.MIN.node),d.value(Setting.MAX.node));
+    }
     public static List<String> choices(HardwareSnapshot.Device d,Setting setting) {
-        if (d == null || setting == null || !supported(d.path) || !"yes".equals(d.value("leaf"))
-                || !"yes".equals(d.value(setting.node+"_writable"))) return Collections.emptyList();
-        if(com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path)
-                && (!"yes".equals(d.value("cgroup2_verified")) || !"domain".equals(d.value("cgroup.type"))))
-            return Collections.emptyList();
+        if(!editable(d,setting))return Collections.emptyList();
         String min=normalize(Setting.MIN,d.value(Setting.MIN.node));
         String max=normalize(Setting.MAX,d.value(Setting.MAX.node));
         if (!compatible(min,max)) return Collections.emptyList();

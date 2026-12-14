@@ -14,7 +14,7 @@ A free, open-source root kernel manager for Android. Modern controls, verified t
 
 </div>
 
-> **v1.0.0** — First public release build. See the [release notes](RELEASE_NOTES.md) and [GitHub Releases](https://github.com/Klod9s/HYDRA/releases) for published APK availability.
+> **v1.1.0** (build 48). See the [release notes](RELEASE_NOTES.md) and [GitHub Releases](https://github.com/Klod9s/HYDRA/releases) for published APK availability.
 
 ## Features
 
@@ -48,6 +48,8 @@ Available controls depend on the kernel, ROM, hardware, root permissions and dev
 ## App profiles
 
 HYDRA detects foreground apps using task events and structured Binder queries, with existing bounded safety checks. It captures a session baseline for assigned settings, applies compatible profiles, and restores normal values when appropriate. Configure the normal restoration delay and optional profile priority to avoid unnecessary changes during brief app switches.
+
+If you use WALT settings on a CPU policy, keep that policy on WALT across all assigned profiles. A governor change can remove the controls HYDRA needs to restore Normal. Other policies can still use different governors.
 
 The **HYDRA Profiles** Quick Settings tile lets you toggle automatic profiles without opening the app. The foreground service is used only when automatic profiles are enabled. Closing the interface is not the same as explicitly stopping the service.
 
@@ -116,7 +118,7 @@ Release signing is configured through local environment variables (`HYDRA_KEYSTO
 
 ## Development
 
-- [v1.0.0 release notes](RELEASE_NOTES.md)
+- [v1.1.0 release notes](RELEASE_NOTES.md)
 - [Historical development milestones](docs/development-history.md)
 
 HYDRA is developed with AI assistance and real-device testing. Compatibility depends on device evidence; contributions and reproducible bug reports are welcome.

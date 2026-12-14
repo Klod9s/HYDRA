@@ -204,4 +204,24 @@ public class ProfileLiveNodesTest {
         assertEquals("0",h.withLiveFields(Collections.singletonMap(P+"/global_boost","0")).cpu.get(0).value("global_boost"));
     }
 
+
+    @Test public void extrasUseCatalogCommandsOnlyAndKeepOtherLiveDependencies(){
+        String key="/hydra/extras/window";
+        HardwareSnapshot h=cpu().loadedPage(HardwareSnapshot.Page.EXTRAS,HardwareSnapshot.parse("EXTRA\t"+key+"\tvalue\t1\n"));
+        TuningProfile mixed=TuningProfile.create("Mixed","onyx",Map.of(key,"0",P+"/scaling_min_freq","614400"));
+        assertNull(ProfileLiveNodes.forProfile(cpu(),mixed));
+        Set<String> nodes=ProfileLiveNodes.forProfile(h,mixed);
+        assertEquals(5,nodes.size());
+        assertFalse(nodes.contains(key));
+        assertTrue(nodes.contains(P+"/scaling_max_freq"));
+        assertTrue(ProfileLiveNodes.forProfile(h,TuningProfile.create("Extra","onyx",Map.of(key,"0"))).isEmpty());
+        String[] batch=com.hydra.kernelmanager.hardware.ExtraControls.discoveryForKeys(
+                Set.of(key,"/hydra/extras/tcp","/hydra/extras/unknown",P+"/scaling_min_freq"));
+        assertEquals(1,batch.length);
+        assertTrue(batch[0].contains("tcp_window_scaling"));
+        assertTrue(batch[0].contains("tcp_available_congestion_control"));
+        assertFalse(batch[0].contains("tcp_sack"));
+        assertFalse(batch[0].contains("unknown"));
+        assertFalse(batch[0].contains(P));
+    }
 }

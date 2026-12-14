@@ -187,7 +187,8 @@ public class RootSessionTest {
         private final ByteArrayOutputStream commandInput;
         private volatile boolean alive = true;
         int commands;
-        int failSupportAfter=-1,supportSections;
+        int failSupportAfter=-1,supportSections,extraCommands;
+        String extraReply;
 
         FakeShell(String uid, boolean stall) throws IOException {
             output = new PipedOutputStream(input);
@@ -207,6 +208,9 @@ public class RootSessionTest {
                     else if(request.startsWith("n=0; extra=0; for pass in ")){
                         if(supportSections++==failSupportAfter)throw new IOException("support transport interrupted");
                         reply="/sys/example | file | read=yes write=no";
+                    }
+                    else if(extraReply!=null && request.contains("tcp_window_scaling") && !request.contains("tcp_sack")){
+                        extraCommands++;reply=extraReply;
                     }
                     else throw new IOException("unexpected command");
                     output.write((reply + "\n\n" + marker.group() + "0\n").getBytes(StandardCharsets.UTF_8));
@@ -249,6 +253,25 @@ public class RootSessionTest {
             assertTrue(session.isAlive());
             second.destroy();
             assertFalse(session.isAlive());
+        }
+    }
+
+    @Test public void finalExtrasReadChecksOnlySelectedValuesAndRejectsDisappearingNodes() throws Exception {
+        FakeShell shell=new FakeShell("0",false);
+        String key="/hydra/extras/window",other="/hydra/extras/sack";
+        com.hydra.kernelmanager.hardware.HardwareSnapshot old=com.hydra.kernelmanager.hardware.HardwareSnapshot.parse(
+                "EXTRA\t"+key+"\tvalue\t1\nEXTRA\t"+other+"\tvalue\t1\n");
+        try(RootSession session=new RootSession(()->shell,1000,1000)){
+            assertEquals(RootSession.Status.CONNECTED,session.connect().status);
+            shell.extraReply="EXTRA\t"+key+"\tvalue\t0";
+            RootSession.Result result=session.verifyBatchValues(old,java.util.Map.of(key,"0"),true);
+            assertNotNull(result.detail,result.snapshot);
+            assertEquals("0",RootController.batchValue(result.snapshot,key));
+            assertEquals("1",RootController.batchValue(result.snapshot,other));
+            assertEquals(old.pageReadMillis,result.snapshot.pageReadMillis);
+            shell.extraReply="";
+            assertNull(session.verifyBatchValues(old,java.util.Map.of(key,"1"),true).snapshot);
+            assertEquals(2,shell.extraCommands);
         }
     }
 }

@@ -28,6 +28,7 @@ public final class AppAssignments {
         return Collections.unmodifiableMap(out);
     }
     public boolean assign(String pkg,String id) {
+        if(RestoreGate.busy())return false;
         if (!validPackage(pkg) || !validId(id)) throw new IllegalArgumentException("Invalid app assignment");
         if (!prefs.contains(pkg) && prefs.getAll().size()>=MAX_ASSIGNMENTS)
             throw new IllegalArgumentException("App assignment limit reached");
@@ -51,6 +52,7 @@ public final class AppAssignments {
 
     /** Single preferences commit; stale picker results cannot overwrite newer assignments. */
     public synchronized boolean replaceMembership(String id,Map<String,String> reviewed,Set<String> selected) {
+        if(RestoreGate.busy())return false;
         Map<String,String> current=list();
         if (!current.equals(reviewed)) return false;
         Map<String,String> next=membership(current,id,selected);
@@ -63,10 +65,12 @@ public final class AppAssignments {
     }
 
     public boolean remove(String pkg) {
+        if(RestoreGate.busy())return false;
         if (!validPackage(pkg)) return false;
         return prefs.edit().remove(pkg).commit();
     }
     public boolean removeProfile(String id) {
+        if(RestoreGate.busy())return false;
         if (!validId(id)) return false;
         SharedPreferences.Editor editor=prefs.edit();
         for (Map.Entry<String,String> entry:list().entrySet())

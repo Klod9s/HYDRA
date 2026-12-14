@@ -50,7 +50,7 @@ public final class BootProfileService extends Service {
     private boolean current(){return !destroyed&&!finished&&settings.authorized(profile,boot);}
     private void apply(){
         if(!current()){finish("Skipped: authorization changed");return;}
-        if(new BackupStore(this).recoveryPending()||getPackageManager().isSafeMode()){
+        if(RestoreGate.busy()||new BackupStore(this).recoveryPending()||getPackageManager().isSafeMode()){
             finish("Skipped: recovery pending or safe mode");return;
         }
         root=((HydraApplication)getApplication()).rootController();

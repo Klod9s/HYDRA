@@ -120,6 +120,7 @@ public final class AutoProfileService extends Service {
             manager.cancel(NOTIFICATION+1);
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification("Starting…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification("Starting…"));
+            if(RestoreGate.busy())throw new IllegalStateException("Wait for backup restore to finish.");
             resume=new AutoProfileResume(this);
             if(new BackupStore(this).recoveryPending())throw new IllegalStateException("Backup recovery pending; restart HYDRA");
             root=((HydraApplication)getApplication()).rootController();

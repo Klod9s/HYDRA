@@ -1,6 +1,17 @@
-# HYDRA v1.0.0 — Initial public release
+# HYDRA v1.1.0 (build 48)
 
 HYDRA is a free, open-source kernel manager for rooted Android devices, focused on clear controls, verified tuning and efficient background operation.
+
+## Profile and restore changes
+
+- On supported KGSL devices, HYDRA can restore a higher GPU range by raising the maximum first and checking the new ceiling before changing the minimum.
+- Automatic profiles and Apply on boot check GPU limits before the first write.
+- HYDRA checks for conflicting WALT settings and governor changes on the same CPU policy, including settings inherited from Normal.
+- Apply and Restore check paired limits in execution order. You can correct conflicting edits before anything is written.
+- Uclamp accepts percentages to two decimal places on supported groups. Saving a profile also checks utilization limits and dirty ratios.
+- Automatic profile refresh and final verification read only the relevant Extras controls when supported.
+- Backup restore runs in the background. HYDRA blocks competing settings changes and automatic profile starts while it saves and verifies the restored data.
+- The profile editor explains which current settings it includes. Saved and edited Extras are preserved.
 
 ## Features
 

@@ -23,6 +23,7 @@ public final class AutoProfilePlan {
         if (fallback==null || !fallback.device.equals(device))
             throw new IllegalArgumentException("Choose a compatible default profile.");
         validateAutomaticKeys(fallback.values.keySet());
+        ProfileDraft.validateWalt(fallback.values);
         Map<String,TuningProfile> result=new LinkedHashMap<>();
         for (Map.Entry<String,String> entry:assignments.entrySet()) {
             String pkg=entry.getKey();
@@ -34,6 +35,7 @@ public final class AutoProfilePlan {
                 throw new IllegalArgumentException("Default profile must cover every setting used by app profiles.");
             Map<String,String> merged=new LinkedHashMap<>(fallback.values);
             merged.putAll(profile.values);
+            ProfileDraft.validateWalt(merged);
             result.put(pkg,new TuningProfile(profile.id,profile.name,device,merged));
         }
         if (result.isEmpty()) throw new IllegalArgumentException("Assign at least one app first.");

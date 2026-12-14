@@ -149,4 +149,18 @@ public class UclampTransactionTest {
         Fake j=new Fake(); j.reject=true;
         assertEquals(REJECTED,j.run(MIN,"0.00","max","10.00").status);
     }
+
+    @Test public void exactPickerValuesAreEditableWithoutWeakeningLiveChecks(){
+        String row="SCHED\t"+GROUP+"\t";
+        String raw=row+"cpu.uclamp.min\t0.00\n"+row+"cpu.uclamp.max\tmax\n"+row+"leaf\tyes\n";
+        HardwareSnapshot.Device d=HardwareSnapshot.parse(raw+row+"cpu.uclamp.min_writable\tyes\n").scheduling.get(0);
+        assertFalse(UclampTransaction.choices(d,MIN).contains("12.50"));
+        assertTrue(UclampTransaction.editable(d,MIN));
+        assertFalse(UclampTransaction.editable(d,MAX));
+        assertFalse(UclampTransaction.editable(HardwareSnapshot.parse(raw).scheduling.get(0),MIN));
+        Fake io=new Fake();
+        assertEquals(APPLIED,io.run(MIN,"0.00","max","12.50").status);
+        assertEquals(REJECTED,io.run(MIN,"12.50","90.00","14.75").status);
+        assertEquals(1,io.writes);
+    }
 }

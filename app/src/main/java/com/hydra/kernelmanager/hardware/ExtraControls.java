@@ -187,10 +187,14 @@ public final class ExtraControls {
     public static String[] discovery(){return discovery(null);}
     public static String[] discovery(Spec only){
         if(only!=null&&find(only.id)!=only)throw new IllegalArgumentException("Unknown Extras control");
+        return discoveryForKeys(only==null?null:Collections.singleton(BASE+"/"+only.id));
+    }
+    /** Only catalog entries can contribute shell text. Ignore unrelated profile keys. */
+    public static String[] discoveryForKeys(Set<String> keys){
         List<String> out=new ArrayList<>();
         StringBuilder batch=new StringBuilder();int count=0;
         for(Spec spec:CATALOG){
-            if(only!=null&&only!=spec)continue;
+            if(keys!=null&&!keys.contains(BASE+"/"+spec.id))continue;
             if(count++==18){out.add(batch.append(":").toString());batch=new StringBuilder();count=1;}
             String tag=BASE+"/"+spec.id;
             batch.append("if v=$(").append(readCommand(spec)).append(" 2>/dev/null) && [ -n \"$v\" ]; then ")

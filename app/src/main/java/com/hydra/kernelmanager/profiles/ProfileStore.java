@@ -40,6 +40,7 @@ public final class ProfileStore {
     public List<TuningProfile> list() { return read().profiles; }
 
     public boolean save(TuningProfile profile) {
+        if(RestoreGate.busy())return false;
         List<TuningProfile> all=list();
         boolean found=false;
         for (TuningProfile p:all) {
@@ -57,6 +58,7 @@ public final class ProfileStore {
         return true;
     }
     public boolean delete(TuningProfile profile) {
+        if(RestoreGate.busy())return false;
         if (profile==null || !prefs.contains(profile.id)) return false;
         return prefs.edit().remove(profile.id).commit();
     }

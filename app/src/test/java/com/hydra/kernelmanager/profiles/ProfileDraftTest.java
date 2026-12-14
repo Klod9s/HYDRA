@@ -43,4 +43,16 @@ public class ProfileDraftTest {
     @Test(expected=IllegalArgumentException.class) public void arbitraryNodesNotSaved(){
         new ProfileDraft(Collections.emptyMap()).put("/proc/sys/kernel/unknown","1");
     }
+
+    @Test public void invalidClampAndDirtyPairsAreRejectedBeforeSaving(){
+        String group="/dev/cpuctl/top-app/";
+        assertThrows(IllegalArgumentException.class,()->ProfileDraft.validatePairs(Map.of(
+                group+"cpu.uclamp.min","12.51",group+"cpu.uclamp.max","12.50")));
+        ProfileDraft.validatePairs(Map.of(group+"cpu.uclamp.min","12.50",group+"cpu.uclamp.max","12.50"));
+        ProfileDraft.validatePairs(Map.of(group+"cpu.uclamp.min","12.50",group+"cpu.uclamp.max","max"));
+        String vm="/proc/sys/vm/";
+        assertThrows(IllegalArgumentException.class,()->ProfileDraft.validatePairs(Map.of(
+                vm+"dirty_ratio","20",vm+"dirty_background_ratio","20")));
+        ProfileDraft.validatePairs(Map.of(vm+"dirty_ratio","20",vm+"dirty_background_ratio","19"));
+    }
 }

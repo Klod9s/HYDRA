@@ -52,6 +52,7 @@ import com.hydra.kernelmanager.profiles.ProfilePriority;
 import com.hydra.kernelmanager.profiles.ProfileDraft;
 import com.hydra.kernelmanager.profiles.BackupArchive;
 import com.hydra.kernelmanager.profiles.BackupStore;
+import com.hydra.kernelmanager.profiles.RestoreGate;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import java.util.ArrayList;
 import java.util.List;
@@ -388,6 +389,7 @@ public final class MainActivity extends AppCompatActivity {
             }
         });
         rootController.state().observe(this, this::onRootStateChanged);
+        BackupStore.restoring().observe(this,this::showRestoreProgress);
         rootController.startAutomatically();
         requestActivePage();
     }
@@ -1297,11 +1299,11 @@ public final class MainActivity extends AppCompatActivity {
         });
         TextView edited=label("Keep previously saved and newly edited settings only.",13,R.color.hydra_muted,false);
         edited.setPadding(dp(4),dp(2),dp(4),dp(12));body.addView(edited);
-        choice(body,"Save all settings",false,()->{
+        choice(body,"Include current settings",false,()->{
             holder[0].dismiss();
             saveDraftWithAllCurrentSettings(original,draft,selectedValues);
         });
-        TextView all=label("Also include current values of all other supported settings.",13,R.color.hydra_muted,false);
+        TextView all=label("Add current CPU, GPU, scheduling, memory and storage settings. Only saved or edited Extras are included.",13,R.color.hydra_muted,false);
         all.setPadding(dp(4),dp(2),dp(4),dp(8));body.addView(all);
         body.addView(label("No kernel settings are applied.",12,R.color.hydra_muted,false));
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Save profile").setView(body)
@@ -1565,8 +1567,9 @@ public final class MainActivity extends AppCompatActivity {
             java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
             for (int k=0;k<items.size();k++) if (checks.get(k).isChecked()) selectedItems.add(items.get(k));
             if (selectedItems.isEmpty()) return;
-            if (restore && !RootController.restoreSelectionCompatible(snapshot,selectedItems)) {
-                Toast.makeText(this,"Select the required paired setting or clear its dependent setting.",Toast.LENGTH_SHORT).show();
+            String problem=ProfilePlanner.selectionProblem(snapshot,selectedItems);
+            if (problem!=null) {
+                Toast.makeText(this,problem,Toast.LENGTH_SHORT).show();
                 return;
             }
             dialog.dismiss();
@@ -1591,12 +1594,12 @@ public final class MainActivity extends AppCompatActivity {
         }
         Runnable update=()->{
             int count=0;
-            List<RootController.BatchItem> restoreSelection=restore?new ArrayList<>():java.util.Collections.emptyList();
+            List<RootController.BatchItem> selection=new ArrayList<>();
             boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false;
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;
                 RootController.BatchItem item=items.get(i);
-                if(restore)restoreSelection.add(item);
+                selection.add(item);
                 cpuset|=item.key.startsWith("/dev/cpuset/")||TuningProfile.unifiedCpusetKey(item.key);
                 profileEligible|=TuningProfile.valid(item.key,item.requested);
                 sharedSchedutil|=item.key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
@@ -1608,13 +1611,13 @@ public final class MainActivity extends AppCompatActivity {
                 }
             }
             selectedCount.setText(count+" of "+items.size()+" selected");
-            boolean missingRestorePrerequisite=restore&&!RootController.restoreSelectionCompatible(snapshot,restoreSelection);
-            confirm.setEnabled(count>0&&!(schedutil&&governorChange)&&!missingRestorePrerequisite);
+            String problem=ProfilePlanner.selectionProblem(snapshot,selection);
+            confirm.setEnabled(count>0&&!(schedutil&&governorChange)&&problem==null);
             for (int k=0;k<checks.size();k++) rows.get(k).setBackground(minimalSelection(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
             if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
-            if(missingRestorePrerequisite)warning+=(warning.isEmpty()?"":"\n")+"Select the required paired setting or clear its dependent setting.";
+            if(problem!=null)warning=problem;
             if(schedutil&&governorChange)warning+=(warning.isEmpty()?"":"\n")+"Apply governor changes separately from schedutil rates; the active scope must remain stable.";
             if(sharedSchedutil)warning+=(warning.isEmpty()?"":"\n")+"Shared schedutil affects all active policies and cannot be saved in a profile.";
             if(advancedVm)warning+=(warning.isEmpty()?"":"\n")+"Advanced VM changes affect system-wide memory behavior and are manual only. Use small adjustments; review before applying.";
@@ -5149,7 +5152,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
         LinearLayout about=panel("About HYDRA");
         settingsInfo(about,"Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
-        String appVersion="1.0.0";
+        String appVersion="1.1.0";
         try{String v=getPackageManager().getPackageInfo(getPackageName(),0).versionName;if(v!=null&&!v.isEmpty())appVersion=v;}
         catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
         TextView version=label(appVersion,21,R.color.hydra_on_surface,true);
@@ -5260,10 +5263,28 @@ public final class MainActivity extends AppCompatActivity {
         confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
     }
 
+    private androidx.appcompat.app.AlertDialog restoreProgress;
+    private void showRestoreProgress(boolean running){
+        if(isFinishing()||isDestroyed())return;
+        if(running && restoreProgress==null){
+            restoreProgress=new MaterialAlertDialogBuilder(this).setTitle("Restoring backup")
+                    .setMessage("Saving and verifying settings…").setCancelable(false).create();
+            restoreProgress.show();
+            minimalDialogSurface(restoreProgress);
+        }else if(!running && restoreProgress!=null){
+            restoreProgress.dismiss();
+            restoreProgress=null;
+            cachedTabs.clear();
+            getDelegate().setLocalNightMode(Appearance.nightMode(this));
+            render();
+        }
+    }
+
     private boolean backupRestoreReady(){
         RootController.State state=rootController.state().getValue();
-        if(AutoProfileService.isActive() || rootController.automaticMode() || pendingAutomaticStart ||
-                (state!=null && state.busy) || !rootController.stagedItems().isEmpty() || editingProfile!=null){
+        if(RestoreGate.busy() || rootController.hasPendingCoreEdits() || AutoProfileService.isActive()
+                || rootController.automaticMode() || pendingAutomaticStart || (state!=null && state.busy)
+                || !rootController.stagedItems().isEmpty() || editingProfile!=null){
             Toast.makeText(this,"Stop automatic profiles and finish pending edits before restoring.",Toast.LENGTH_LONG).show();return false;
         }
         return true;
@@ -5361,10 +5382,8 @@ public final class MainActivity extends AppCompatActivity {
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             if(reviewed[0]==null || !backupRestoreReady())return;
             try{
-                new BackupStore(this).restore(local,reviewed[0].result);
-                dialog.dismiss();Toast.makeText(this,"Backup restored. Automatic profiles remain off.",Toast.LENGTH_LONG).show();
-                cachedTabs.clear();
-                getDelegate().setLocalNightMode(Appearance.nightMode(this));render();
+                if(new BackupStore(this).restoreAsync(local,reviewed[0].result))dialog.dismiss();
+                else summary.setText("Restore unavailable. Finish the current operation first.");
             }catch(Exception ex){
                 android.util.Log.w("HydraBackup","Restore failed",ex);
                 summary.setText(ex.getMessage()==null?"Restore failed":ex.getMessage());

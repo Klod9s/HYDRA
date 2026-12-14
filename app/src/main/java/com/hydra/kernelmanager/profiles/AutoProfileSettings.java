@@ -13,6 +13,7 @@ public final class AutoProfileSettings {
         return false; // Legacy archive field; feature retired.
     }
     public static boolean saveAppliedToast(Context context,boolean enabled){
+        if(RestoreGate.busy())return false;
         return preferences(context).edit().remove(APPLIED_TOAST).commit();
     }
     static SharedPreferences preferences(Context context){
@@ -39,6 +40,7 @@ public final class AutoProfileSettings {
         return new ProfilePriority(enabled,ProfilePriority.normalize(ids,profiles));
     }
     public static boolean savePriority(Context context,boolean enabled,java.util.List<String> order){
+        if(RestoreGate.busy())return false;
         ProfilePriority p=new ProfilePriority(enabled,order);
         return preferences(context).edit().putBoolean("priority_enabled",p.enabled)
                 .putString("priority_order",String.join(",",p.order)).commit();
@@ -46,6 +48,7 @@ public final class AutoProfileSettings {
     /** Commit the priority and its activation delay as one coherent configuration. */
     public static boolean savePriorityAndDelay(Context context,boolean priorityEnabled,java.util.List<String> order,
             boolean delayEnabled,int seconds){
+        if(RestoreGate.busy())return false;
         if(seconds<1||seconds>MAX_SECONDS)return false;
         ProfilePriority p=new ProfilePriority(priorityEnabled,order);
         return preferences(context).edit().putBoolean("priority_enabled",p.enabled)
@@ -53,6 +56,7 @@ public final class AutoProfileSettings {
                 .putBoolean("delay_enabled",delayEnabled).putInt("delay_seconds",seconds).commit();
     }
     public static boolean save(Context context,boolean enabled,int seconds){
+        if(RestoreGate.busy())return false;
         if(seconds<1 || seconds>MAX_SECONDS)return false;
         return preferences(context).edit().putBoolean("delay_enabled",enabled).putInt("delay_seconds",seconds).commit();
     }

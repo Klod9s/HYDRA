@@ -332,21 +332,6 @@ final class RootAutoProfileEngine {
         }
         String unrestorableExtra=ProfilePlanner.unrestorableExtraBaseline(snapshot,plan.fallback);
         if(unrestorableExtra!=null){pause(target,"Normal Extras value not restorable: "+unrestorableExtra);return;}
-        for(Map.Entry<String,String> e:target.values.entrySet()){
-            String key=e.getKey();
-            if((key.equals(GpuLimitTransaction.PATH+"/min_freq") || key.equals(GpuLimitTransaction.PATH+"/max_freq"))
-                    && !RootController.automaticGpuTargetAllowed(snapshot,key,e.getValue())){
-                String kgsl="/sys/class/kgsl/kgsl-3d0";
-                Log.w("HydraRootProfiles","GPU blocked "+key+" requested="+e.getValue()
-                        +" current="+RootController.batchValue(snapshot,key)
-                        +" reportedCeiling="+RootController.batchGpuCeiling(snapshot)
-                        +" kgslMax="+RootController.batchValue(snapshot,kgsl+"/max_gpuclk")
-                        +" min="+RootController.batchValue(snapshot,GpuLimitTransaction.PATH+"/min_freq")
-                        +" max="+RootController.batchValue(snapshot,GpuLimitTransaction.PATH+"/max_freq")
-                        +" steps="+RootController.batchValue(snapshot,GpuLimitTransaction.PATH+"/available_frequencies"));
-                pause(target,"GPU frequency exceeds reported maximum");return;
-            }
-        }
         ProfilePlanner.Review review=ProfilePlanner.reviewAutomatic(snapshot,target);
         if(!review.blocked.isEmpty()){
             for(String key:review.blocked) {
@@ -357,7 +342,9 @@ final class RootAutoProfileEngine {
                 Log.w("HydraRootProfiles","Blocked "+key+" current="+RootController.batchValue(snapshot,key)+" requested="+target.values.get(key)
                         +" min="+RootController.batchValue(snapshot,min)+" max="+RootController.batchValue(snapshot,max)
                         +" targetMin="+target.values.get(min)+" targetMax="+target.values.get(max)
-                        +(gpu?" steps="+RootController.batchValue(snapshot,path+"/available_frequencies")
+                        +(gpu?" reportedCeiling="+RootController.batchGpuCeiling(snapshot)
+                            +" kgslMax="+RootController.batchValue(snapshot,"/sys/class/kgsl/kgsl-3d0/max_gpuclk")
+                            +" steps="+RootController.batchValue(snapshot,path+"/available_frequencies")
                             +" minWritable="+RootController.batchValue(snapshot,path+"/min_freq_writable")
                             +" maxWritable="+RootController.batchValue(snapshot,path+"/max_freq_writable"):""));
             }

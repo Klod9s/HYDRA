@@ -25,10 +25,32 @@ public final class ProfileDraft {
                 out.putIfAbsent(entry.getKey(),entry.getValue());
         return out;
     }
+    /** A governor switch can remove the policy's WALT directory even if a
+     * requested tunable happens to equal its current value. */
+    public static boolean conflictsWithWalt(String key,Map<String,String> values){
+        int split=key.indexOf("/walt/");
+        if(split<0)return false;
+        String governor=values.get(key.substring(0,split)+"/scaling_governor");
+        return governor!=null && !"walt".equals(governor);
+    }
+    public static void validateWalt(Map<String,String> values){
+        for(String key:values.keySet())if(conflictsWithWalt(key,values))
+            throw new IllegalArgumentException("Keep the WALT governor on policies with WALT settings.");
+    }
+
     /** Sparse profiles may omit either bound; reject explicitly inverted pairs. */
     public static void validatePairs(Map<String,String> selected){
+        validateWalt(selected);
         for(Map.Entry<String,String> e:selected.entrySet()){
             String key=e.getKey(),other=null;
+            if(key.endsWith("/cpu.uclamp.min")){
+                String upper=selected.get(key.substring(0,key.lastIndexOf('/')+1)+"cpu.uclamp.max");
+                if(upper!=null&&!com.hydra.kernelmanager.root.UclampTransaction.compatible(e.getValue(),upper))
+                    throw new IllegalArgumentException("Minimum utilization exceeds maximum.");
+            }
+            if(key.equals("/proc/sys/vm/dirty_background_ratio") && selected.containsKey("/proc/sys/vm/dirty_ratio")
+                    && Integer.parseInt(e.getValue())>=Integer.parseInt(selected.get("/proc/sys/vm/dirty_ratio")))
+                throw new IllegalArgumentException("Background dirty ratio must be lower than the dirty ratio.");
             if(key.endsWith("/scaling_min_freq"))other=key.substring(0,key.lastIndexOf('/')+1)+"scaling_max_freq";
             else if(key.equals("/sys/class/kgsl/kgsl-3d0/devfreq/min_freq") || (TuningProfile.standardGpuKey(key)&&key.endsWith("/min_freq")))other=key.substring(0,key.lastIndexOf('/')+1)+"max_freq";
             if(other!=null && selected.containsKey(other) && Long.parseLong(e.getValue())>Long.parseLong(selected.get(other)))

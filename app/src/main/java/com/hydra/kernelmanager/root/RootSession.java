@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.root;
 
 import com.hydra.kernelmanager.hardware.DiscoveryCommands;
+import com.hydra.kernelmanager.hardware.ExtraControls;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import java.io.BufferedReader;
@@ -606,13 +607,25 @@ public final class RootSession implements AutoCloseable {
 
     /** Refresh one catalog control without scanning unrelated Extras or marking a full page fresh. */
     private Result refreshExtra(HardwareSnapshot previous,com.hydra.kernelmanager.hardware.ExtraControls.Spec spec){
+        return refreshExtras(previous,java.util.Collections.singleton(ExtraControls.BASE+"/"+spec.id));
+    }
+
+    /** One catalog batch for up to 18 selected controls, including access and TCP choices.
+     * Replace each requested entry even if it disappeared. Never trust a stale value. */
+    private Result refreshExtras(HardwareSnapshot previous,java.util.Set<String> keys){
         try{
-            String[] commands=com.hydra.kernelmanager.hardware.ExtraControls.discovery(spec);
-            if(commands.length!=1)return new Result(Status.CONNECTED,"Invalid Extras refresh.");
-            Reply reply=execute(commands[0],5000);
-            if(reply.code!=0)return new Result(Status.CONNECTED,"Extras refresh failed.");
-            HardwareSnapshot fresh=HardwareSnapshot.parse(reply.output);
-            return new Result(Status.CONNECTED,"Targeted Extras read",previous.refreshed(fresh,"EXTRA",com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+spec.id));
+            String[] commands=ExtraControls.discoveryForKeys(keys);
+            if(commands.length==0)return new Result(Status.CONNECTED,"Invalid Extras refresh.");
+            String[] outputs=new String[commands.length];
+            for(int i=0;i<commands.length;i++){
+                Reply reply=execute(commands[i],5000);
+                if(reply.code!=0)return new Result(Status.CONNECTED,"Extras refresh failed.");
+                outputs[i]=reply.output;
+            }
+            HardwareSnapshot fresh=HardwareSnapshot.parse(outputs);
+            for(String key:keys)if(ExtraControls.forKey(key)!=null)
+                previous=previous.refreshed(fresh,"EXTRA",key);
+            return new Result(Status.CONNECTED,"Targeted Extras read",previous);
         }catch(Failure e){return fail(e);}
     }
 
@@ -699,7 +712,23 @@ public final class RootSession implements AutoCloseable {
     /** Automatic profiles can reuse discovered device topology, reading live typed nodes only. */
     synchronized Result refreshProfileLive(HardwareSnapshot previous,com.hydra.kernelmanager.profiles.TuningProfile profile){
         if(!directRoot() || previous==null || profile==null)return null;
-        return refreshLive(previous,ProfileLiveNodes.forProfile(previous,profile),"Profile live preflight");
+        java.util.Set<String> nodes=ProfileLiveNodes.forProfile(previous,profile);
+        if(nodes==null)return null;
+        boolean extras=profile.values.keySet().stream().anyMatch(k->ExtraControls.forKey(k)!=null);
+        if(!extras)return refreshLive(previous,nodes,"Profile live preflight");
+        if(process==null || !process.isAlive())return null;
+        long start=System.nanoTime(),commands=commandCount;
+        if(!nodes.isEmpty()){
+            Result raw=refreshLive(previous,nodes,"Profile live preflight");
+            if(raw==null || raw.snapshot==null)return null;
+            previous=raw.snapshot;
+        }
+        Result fresh=refreshExtras(previous,profile.values.keySet());
+        if(fresh.status!=Status.CONNECTED)return fresh;
+        if(fresh.snapshot==null)return null; // Rediscover requested pages on command failure.
+        return new Result(Status.CONNECTED,"Profile live preflight with Extras: "+
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms, "+
+                (commandCount-commands)+" shell requests.",fresh.snapshot);
     }
     // The typed write has already checked leaf, writability and live topology.
     // Re-read the six mutable fields; on any mismatch use full refresh to
@@ -1562,7 +1591,9 @@ public final class RootSession implements AutoCloseable {
         try {
             // Extras use catalog IDs, not raw kernel paths (Doze uses a command).
             if(keys.stream().anyMatch(key->com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null)){
-                Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.EXTRAS);
+                Result fresh=refreshExtras(snapshot,expected.keySet());
+                if(fresh.status==Status.CONNECTED && fresh.snapshot==null)
+                    fresh=discoverPage(snapshot,HardwareSnapshot.Page.EXTRAS);
                 if(fresh.status!=Status.CONNECTED||fresh.snapshot==null)return new Result(fresh.status,"Final Extras discovery failed.");
                 for(String key:keys)if(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null){
                     String actual=RootController.batchValue(fresh.snapshot,key);

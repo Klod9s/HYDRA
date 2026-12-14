@@ -310,4 +310,28 @@ public class ProfilePlannerTest {
         assertTrue(RootController.restoreSelectionCompatible(s,Arrays.asList(b,a)));
         assertFalse(RootController.restoreSelectionCompatible(s,Arrays.asList(a,a)));
     }
+
+    @Test public void conflictingStagedLimitsFailBeforeAnyWriteInEitherOrder(){
+        HardwareSnapshot s=cpu(480000,2956800);
+        RootController.BatchItem min=restoreItem(CPU+"/scaling_min_freq","2054400");
+        RootController.BatchItem max=restoreItem(CPU+"/scaling_max_freq","633600");
+        assertTrue(RootController.restoreSelectionCompatible(s,List.of(min)));
+        assertTrue(RootController.restoreSelectionCompatible(s,List.of(max)));
+        assertFalse(RootController.restoreSelectionCompatible(s,List.of(min,max)));
+        assertFalse(RootController.restoreSelectionCompatible(s,List.of(max,min)));
+    }
+
+    @Test public void unchangedWaltValueStillConflictsWithGovernorSwitch(){
+        String g=CPU+"/scaling_governor",w=CPU+"/walt/hispeed_load";
+        HardwareSnapshot s=HardwareSnapshot.parse("CPU\t"+CPU+"\tscaling_governor\twalt\n"+
+                "CPU\t"+CPU+"\tscaling_available_governors\twalt performance\n"+
+                "SCHED\t"+CPU+"/walt\thispeed_load\t80\nSCHED\t"+CPU+"/walt\thispeed_load_writable\tyes\n");
+        TuningProfile conflict=TuningProfile.create("Game","onyx",Map.of(g,"performance",w,"80"));
+        assertTrue(ProfilePlanner.reviewAutomatic(s,conflict).blocked.contains(w));
+        assertTrue(ProfilePlanner.review(s,conflict).blocked.contains(w));
+        assertFalse(ProfilePlanner.reviewAutomatic(s,conflict).unchanged.contains(w));
+        assertFalse(RootController.restoreSelectionCompatible(s,List.of(restoreItem(w,"75"),restoreItem(g,"performance"))));
+        assertFalse(RootController.restoreSelectionCompatible(s,List.of(restoreItem(g,"performance"),restoreItem(w,"75"))));
+        assertTrue(RootController.restoreSelectionCompatible(s,List.of(restoreItem(w,"75"),restoreItem(g,"walt"))));
+    }
 }

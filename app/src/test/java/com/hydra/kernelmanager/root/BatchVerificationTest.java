@@ -134,4 +134,47 @@ public class BatchVerificationTest {
         assertFalse(RootController.recoverableCpusetDrift(cpusetDriftSnapshot("0-1"),key,"0-2",detail.replace("APPLIED","UNCERTAIN")));
         assertFalse(RootController.recoverableCpusetDrift(null,key,"0-2",detail));
     }
+
+    private static HardwareSnapshot kgsl(String maximum,String reported,String writable){
+        String base="GPU\t"+GpuLimitTransaction.PATH+"\t";
+        return HardwareSnapshot.parse(base+"min_freq\t264000000\n"+base+"max_freq\t"+maximum+"\n"+
+                base+"available_frequencies\t264000000 400000000 600000000 800000000\n"+
+                base+"min_freq_writable\tyes\n"+base+"max_freq_writable\t"+writable+"\n"+
+                "GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t"+reported+"\n");
+    }
+    @Test public void automaticStopCanRestoreDisjointRangeAfterVerifiedMaximum(){
+        String lo=GpuLimitTransaction.PATH+"/min_freq",hi=GpuLimitTransaction.PATH+"/max_freq";
+        java.util.Map<String,String> pair=java.util.Map.of(lo,"600000000",hi,"800000000");
+        HardwareSnapshot low=kgsl("400000000","400000000","yes");
+        ProfilePlanner.Review plan=ProfilePlanner.reviewAutomatic(low,
+                com.hydra.kernelmanager.profiles.TuningProfile.create("Normal","onyx",pair));
+        assertTrue(plan.blocked.isEmpty());
+        assertEquals(hi,plan.changes.get(0).key);
+        assertEquals(lo,plan.changes.get(1).key);
+        assertTrue(RootController.automaticGpuPlanAllowed(low,lo,pair));
+        assertTrue(RootController.automaticGpuPlanAllowed(low,hi,pair));
+        assertFalse(RootController.automaticGpuTargetAllowed(low,lo,pair.get(lo)));
+        assertFalse(RootController.automaticGpuTargetAllowed(kgsl("800000000","400000000","yes"),lo,pair.get(lo)));
+        assertTrue(RootController.automaticGpuTargetAllowed(kgsl("800000000","800000000","yes"),lo,pair.get(lo)));
+    }
+    @Test public void pairedGpuPreflightDoesNotAuthorizeIndependentCapsOrInvalidSteps(){
+        String lo=GpuLimitTransaction.PATH+"/min_freq",hi=GpuLimitTransaction.PATH+"/max_freq";
+        java.util.Map<String,String> pair=java.util.Map.of(lo,"600000000",hi,"800000000");
+        HardwareSnapshot low=kgsl("400000000","400000000","yes");
+        assertFalse(RootController.automaticGpuPlanAllowed(kgsl("400000000","264000000","yes"),lo,pair));
+        assertFalse(RootController.automaticGpuPlanAllowed(kgsl("400000000","400000000","no"),lo,pair));
+        assertFalse(RootController.automaticGpuPlanAllowed(low,lo,java.util.Map.of(lo,"600000000")));
+        assertFalse(RootController.automaticGpuPlanAllowed(low,lo,java.util.Map.of(lo,"500000000",hi,"800000000")));
+        assertFalse(RootController.automaticGpuPlanAllowed(low,lo,java.util.Map.of(lo,"800000000",hi,"600000000")));
+    }
+
+    @Test public void bootAndAutomaticPreflightBlockIndependentCapBeforeFirstWrite(){
+        String lo=GpuLimitTransaction.PATH+"/min_freq",hi=GpuLimitTransaction.PATH+"/max_freq";
+        com.hydra.kernelmanager.profiles.TuningProfile p=com.hydra.kernelmanager.profiles.TuningProfile.create(
+                "Game","onyx",java.util.Map.of(lo,"600000000",hi,"800000000"));
+        ProfilePlanner.Review r=ProfilePlanner.reviewAutomatic(kgsl("400000000","264000000","yes"),p);
+        assertTrue(r.blocked.contains(hi));
+        assertTrue(r.blocked.contains(lo));
+        assertTrue(r.changes.isEmpty());
+    }
 }

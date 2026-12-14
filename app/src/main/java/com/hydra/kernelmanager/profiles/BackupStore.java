@@ -7,7 +7,7 @@ import com.hydra.kernelmanager.settings.Appearance;
 import java.io.IOException;
 import java.util.*;
 
-/** Main-thread, app-private persistence only. Never starts automatic switching. */
+/** App-private persistence. Only startup recovery runs before the UI is available. */
 public final class BackupStore {
     private final Context app;
     private final SharedPreferences profiles,assignments,automatic,appearance;
@@ -56,7 +56,29 @@ public final class BackupStore {
         return new BackupArchive(read.profiles,links,AutoProfileSettings.priority(app,read.profiles),
                 AutoProfileSettings.enabled(app),AutoProfileSettings.seconds(app),Appearance.nightMode(app),Appearance.style(app),AutoProfileSettings.appliedToast(app));
     }
-    public void restore(BackupArchive reviewedLocal,BackupArchive target)throws IOException{
+    // Lifecycle observers can reconnect after rotation. Never retain the reviewing Activity.
+    private static final androidx.lifecycle.MutableLiveData<Boolean> restoring=
+            new androidx.lifecycle.MutableLiveData<>(false);
+    public static androidx.lifecycle.LiveData<Boolean> restoring(){return restoring;}
+
+    /** Called on the main thread. The journal, disk commits, rollback and read-back
+     * stay in a single worker task. Other writers are gated until main-thread delivery. */
+    public boolean restoreAsync(BackupArchive reviewedLocal,BackupArchive target){
+        if(AutoProfileService.isActive())return false;
+        android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+        boolean started=RestoreGate.start(task->new Thread(task,"HydraBackupRestore").start(),main::post,
+                ()->restore(reviewedLocal,target),failure->{
+                    restoring.setValue(false);
+                    if(failure!=null)android.util.Log.w("HydraBackup","Restore failed",failure);
+                    String message=failure==null?"Backup restored. Automatic profiles remain off.":
+                            failure.getMessage()==null?"Restore failed. Review the backup again.":failure.getMessage();
+                    android.widget.Toast.makeText(app,message,android.widget.Toast.LENGTH_LONG).show();
+                });
+        if(started)restoring.setValue(true);
+        return started;
+    }
+
+    private void restore(BackupArchive reviewedLocal,BackupArchive target)throws IOException{
         if(AutoProfileService.isActive())throw new IOException("Stop automatic profiles before restoring");
         if(!Arrays.equals(reviewedLocal.encode(),capture().encode()))throw new IOException("Local settings changed. Review again.");
         List<SharedPreferences> stores=Arrays.asList(profiles,assignments,automatic,appearance);

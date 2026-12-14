@@ -31,17 +31,12 @@ Advisor evaluates eligible controls together before display. It prioritizes repl
 
 Lower caps share a workload check. For each affected CPU core and GPU, HYDRA measures the fraction of paired samples by duration above the proposed utilization target. Their sum must stay within 5% for Battery at 80% utilization or 1% for Balanced at 65% utilization. Missing fractions together must stay within 20%. Overlapping spikes can be counted twice. These are conservative screening thresholds. They do not predict FPS or battery savings.
 
-Choose Review changes to save or update a profile. HYDRA regenerates the plan using fresh hardware readings and checks the merged profile. An existing profile with additional CPU or GPU changes outside the measured configuration can invalidate the workload estimate. Use a new profile in that case. Retest the same scene after manually applying the profile.
+Choose **Apply selected** to review and apply the checked settings immediately without saving a profile. A successful operation requires verified readback. If verification fails, check Home because some changes may have taken effect. **Save new profile** and **Update existing profile** leave live settings unchanged.
+
+Record again in ONYX after applying the changes. Open **Compare sessions** in Advisor and pick the baseline first, then the tuned session. Comparison is independent of profile management.
+
+HYDRA regenerates the plan using fresh hardware readings and checks the merged profile. An existing profile with additional CPU or GPU changes outside the measured configuration can invalidate the workload estimate. Use a new profile in that case. Retest the same scene after manually applying the profile.
 
 For stable light workloads, compare WALT hispeed and RTG steps against each policy’s measured demand. Battery can additionally test a higher hispeed load, a slightly longer up or schedutil interval, a lower GPU minimum or a narrower top-app mask. The mask trial requires a unique highest-clock singleton policy, light load on every core, at least four CPUs and low peak and average usage on the removed core. Core frequency alone cannot establish energy savings. Restore the baseline if touch response, frame pacing or temperature worsens.
 
 A later change in global WALT sched_boost alone allows per-policy threshold and timing trials with consistent policy readings. Changes between recording boundaries still suppress them. Existing paired snapshots are sufficient for these checks.
-
-## A8 guided trials
-
-1. Open a local ONYX recording with paired HYDRA snapshots. Select the objective. Save an Advisor profile and accept **Start trial**, or expand **Kernel configuration** and choose **Test saved profile**. A warning before starting indicates a baseline that can only support partial comparisons.
-2. Apply the saved profile manually in Home under **Manage profiles**. Leave HYDRA connected. Record the same game scene in ONYX after the trial starts. Keep the FPS cap, brightness, graphics and starting temperature similar. Record unplugged for at least two minutes and within 20% of the original duration.
-3. Return to Advisor and tap **Choose retest**. Refresh if the recording has just finished. The history card survives an app restart. The chooser uses newer ONYX sessions in the loaded history. Use **Load more** for older entries.
-4. Review the result and the measured changes. Repeat matched runs to confirm a gain. For a regression, restore the previous settings manually. **End trial** clears tracking only.
-
-One active trial stores a private baseline reference, duration, objective, start time and exact profile. No session file is copied. A changed or missing profile, reused recording ID, missing snapshot, mismatched target or unrelated recorded setting change prevents a positive trial verdict. The current idle state is irrelevant to historical checks. A setting can still change between snapshots. General session comparison remains available separately for imported sessions and unverified recordings.

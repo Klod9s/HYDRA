@@ -237,6 +237,22 @@ final class AdvisorPlan {
         return page==Page.CPU||page==Page.GOVERNOR||page==Page.GPU||page==Page.CPUSET||page==Page.UCLAMP;
     }
 
+    /** Prepare only the reviewed targets. No stored profile or assignment is involved. */
+    List<RootController.BatchItem> applyChanges(List<Item> selected,String device,HardwareSnapshot hw){
+        TuningProfile targets=profile(selected,null,"Advisor",device,hw);
+        ProfilePlanner.Review review=ProfilePlanner.review(hw,targets);
+        if(!review.blocked.isEmpty()||review.changes.size()!=selected.size())
+            throw new IllegalArgumentException("Settings changed. Review again.");
+        for(RootController.BatchItem change:review.changes){
+            if(!change.requested.equals(targets.values.get(change.key)))
+                throw new IllegalArgumentException("The requested value changed. Review again.");
+            if(change.key.startsWith(com.hydra.kernelmanager.root.GpuLimitTransaction.PATH+"/")
+                    &&change.key.endsWith("_freq")&&RootController.batchGpuWarningRequired(hw,Long.parseLong(change.requested)))
+                throw new IllegalArgumentException("GPU frequency exceeds the reported limit.");
+        }
+        return review.changes;
+    }
+
     TuningProfile profile(List<Item> selected,TuningProfile existing,String name,String device,HardwareSnapshot hw){
         if(selected.isEmpty())throw new IllegalArgumentException("Choose a setting first.");
         if(existing!=null&&!device.equals(existing.device))throw new IllegalArgumentException("Profile belongs to a different device.");

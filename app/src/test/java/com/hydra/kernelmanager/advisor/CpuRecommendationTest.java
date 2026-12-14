@@ -484,6 +484,24 @@ public class CpuRecommendationTest {
         KernelRecord partial=new KernelRecord(settings+"@elapsed\t0","",settings,180);
         assertFalse(partial.allows(gpu));
     }
+    @Test public void directApplyIncludesOnlyReviewedTargetsAndRejectsStaleHardware()throws Exception{
+        HardwareSnapshot hw=allHardware(true);
+        SessionStatistics stats=allHeadroom("-4");
+        AdvisorPlan plan=new AdvisorPlan(stats,LOCAL,KernelRecord.EMPTY,BALANCED,hw);
+        AdvisorPlan.Item gpu=plan.items.get(1);
+        java.util.List<com.hydra.kernelmanager.root.RootController.BatchItem> changes=
+                plan.applyChanges(java.util.Collections.singletonList(gpu),"test",hw);
+        assertEquals(1,changes.size());
+        assertEquals(GpuLimitTransaction.PATH+"/max_freq",changes.get(0).key);
+        assertEquals(gpu.after,changes.get(0).requested);
+        assertEquals(2,plan.applyChanges(plan.items,"test",hw).size());
+        HardwareSnapshot stale=allHardware(false);
+        try{
+            new AdvisorPlan(stats,LOCAL,KernelRecord.EMPTY,BALANCED,stale).applyChanges(plan.items,"test",stale);
+            fail("A blocked target must reject the entire selection");
+        }catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("changed"));}
+    }
+
     @Test public void jointPlanOmitsUnusedCapsAndSavesBothActiveLimits()throws Exception{
         HardwareSnapshot hw=allHardware(true);
         AdvisorPlan plan=new AdvisorPlan(allHeadroom("-4"),LOCAL,KernelRecord.EMPTY,BALANCED,hw);

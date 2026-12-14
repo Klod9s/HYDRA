@@ -66,16 +66,6 @@ public final class RecordingProvider extends ContentProvider {
         return "";
     }
     static KernelRecord load(Context c,SessionStatistics stats){
-        return load(c,stats,true);
-    }
-    static boolean startedAfter(Context c,SessionStatistics stats,long started){
-        String id=GuidedTrial.id(stats);
-        return KernelRecord.validId(id)&&new File(directory(c),id+".start").lastModified()>started;
-    }
-    static KernelRecord history(Context c,SessionStatistics stats){
-        return load(c,stats,false);
-    }
-    private static KernelRecord load(Context c,SessionStatistics stats,boolean live){
         String id=stats.session.metadata.get("Meta HYDRA recording");
         if(!KernelRecord.validId(id))return KernelRecord.EMPTY;
         String first,last;
@@ -85,7 +75,7 @@ public final class RecordingProvider extends ContentProvider {
             last=read(new File(dir,id+".stop"));
         }
         if(first.isEmpty()&&last.isEmpty())return KernelRecord.EMPTY;
-        return new KernelRecord(first,last,live?readLive(c,SystemClock.elapsedRealtime()):"",stats.session.durationSeconds);
+        return new KernelRecord(first,last,readLive(c,SystemClock.elapsedRealtime()),stats.session.durationSeconds);
     }
     @Override public String getType(Uri uri){return null;}
     @Override public Cursor query(Uri uri,String[] p,String s,String[] a,String order){return null;}

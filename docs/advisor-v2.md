@@ -41,10 +41,6 @@ For stable light workloads, compare WALT hispeed and RTG steps against each poli
 
 A later change in global WALT sched_boost alone allows per-policy threshold and timing trials with consistent policy readings. Changes between recording boundaries still suppress them. Existing paired snapshots are sufficient for these checks.
 
-## A7 standalone workload check
-
-From Advisor history, select **Standalone workload check**, capture the baseline, run a representative workload for 30 seconds to one hour, then return and select Finish check. Only two bounded root snapshots are taken. No ONYX installation, FPS inference, background sampler, or automatic setting writes are required. Results show per-core non-idle time and available CPU/memory/I/O pressure, swap activity, and endpoint setting changes. Missing settings do not hide readable counters; they prevent setting-specific advice. Manual swappiness/read-ahead trials are conditional on measured pressure, unchanged settings and supporting counters. Use the normal HYDRA controls to verify support before applying. CPU averages alone cannot establish suitable clocks, cpusets or clamps. Activity recreation or cancellation discards the check.
-
 ## A9 compatibility and safety
 
 - GPU boundary collection shares the hardware discovery identity probe and case-insensitive candidate pattern, including numbered devfreq aliases and non-Qualcomm interfaces. Known KGSL aliases are deduplicated. The existing GPU adapter, unit, identity and profile write checks remain authoritative; vendor-only or ambiguous interfaces are not automatically enabled for writes.
@@ -52,6 +48,6 @@ From Advisor history, select **Standalone workload check**, capture the baseline
 - Session analysis avoids repeated per-core key construction, temporary analysis arrays and exceptions for common unavailable cells; the original numeric parser and recommendation thresholds are preserved. CSV record and column limits also apply at end-of-file.
 - Record a fresh session after upgrading: older boundary files may lack newly recognized GPU paths or contain duplicate aliases, so related trials can be conservatively withheld.
 
-Host checks: shell syntax and simulated devfreq/pressure/counter fixtures, including oversized output recovery, passed. Java 11 compilation and 39 assertion checks for the actual snapshot, standalone and CSV sources passed. These are not a full Android Gradle build, device regression, or measured battery-overhead benchmark.
+Earlier A9 host checks covered shell syntax, simulated GPU discovery, snapshot and CSV handling. The standalone workload check has been removed; rerun the Android Gradle checks and device regression after this change. No measured battery-overhead improvement is claimed.
 
-Device regression: check standalone start/finish, cancellation and rotation; both ONYX recording entry points; imported and old sessions; all Advisor objectives and comparison; Apply/Save/Update with settings changed after opening a recording; missing root and partial snapshots; and supported non-KGSL hardware where available. Run the full unit, lint and build checks before merging.
+Device regression: check both ONYX recording entry points; imported and old sessions; all Advisor objectives and comparison; Apply/Save/Update with settings changed after opening a recording; missing root and partial snapshots; and supported non-KGSL hardware where available. Run the full unit, lint and build checks before merging.

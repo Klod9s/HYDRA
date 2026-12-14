@@ -18,6 +18,12 @@ final class WorkloadDemand {
         return u>=0&&u<=100&&f>0&&f<=MAX_MHZ;
     }
     double coverage(double duration){return SessionStatistics.coverage(observed,duration);}
+    double shareAbove(double thresholdMhz){
+        if(observed<=0||!Double.isFinite(thresholdMhz)||thresholdMhz<0)return 1;
+        double total=0;
+        for(int i=(int)Math.floor(thresholdMhz)+1;i<seconds.length;i++)total+=seconds[i];
+        return total/observed;
+    }
     double required(double percentile,double utilization){
         if(observed<=0||!(percentile>0&&percentile<=1&&utilization>0&&utilization<=1))return Double.NaN;
         double threshold=observed*percentile,total=0;

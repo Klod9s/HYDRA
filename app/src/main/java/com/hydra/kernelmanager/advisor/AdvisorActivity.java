@@ -755,9 +755,11 @@ public final class AdvisorActivity extends AppCompatActivity {
         void showResult(){
             result.removeAllViews();
             AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked);
-            if(plan.items.isEmpty())description(result,plan.frequencies.message);
+            if(plan.items.isEmpty())description(result,plan.retained.isEmpty()?plan.frequencies.message:
+                    "Keep current settings. No combined change met the workload checks.");
             else checklist(plan.items);
             KernelReview review=new KernelReview(record,advisorObjective,plan.frequencies,plan.extra,plan.scheduling.clamp,checked);
+            review.keep.addAll(plan.retained);
             showSection("Keep current",review.keep);
             showSection("Insufficient evidence",review.missing);
             List<String> notes=new ArrayList<>(plan.extra.notes);
@@ -769,7 +771,6 @@ public final class AdvisorActivity extends AppCompatActivity {
             description(result,message);
         }
         void checklist(List<AdvisorPlan.Item> items){
-            List<AdvisorPlan.Item> defaults=AdvisorPlan.compatible(items);
             List<AdvisorPlan.Item> selected=new ArrayList<>();
             List<CheckBox> boxes=new ArrayList<>();
             LinearLayout header=new LinearLayout(AdvisorActivity.this);
@@ -785,7 +786,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 CheckBox box=new CheckBox(AdvisorActivity.this);
                 box.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
                 box.setContentDescription(item.label+", "+item.transition());
-                box.setChecked(defaults.contains(item));boxes.add(box);
+                box.setChecked(true);boxes.add(box);
                 row.addView(box,new LinearLayout.LayoutParams(dp(44),dp(52)));
                 LinearLayout label=column();
                 label.setPadding(0,dp(8),0,dp(8));
@@ -804,8 +805,6 @@ public final class AdvisorActivity extends AppCompatActivity {
                 row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));
                 result.addView(row);result.addView(detail);
             }
-            TextView warning=text("",13,R.color.hydra_muted,false);
-            warning.setPadding(dp(4),dp(5),dp(4),dp(8));result.addView(warning);
             MaterialButton next=button("Review changes",()->review(new ArrayList<>(selected),advisorObjective,null));
             result.addView(next);
             boolean[] editing={false};
@@ -813,20 +812,14 @@ public final class AdvisorActivity extends AppCompatActivity {
                 if(editing[0])return;
                 selected.clear();
                 for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(items.get(i));
-                String issue=AdvisorPlan.conflict(selected,null);
                 count.setText(selected.size()+" of "+items.size()+" selected");
-                toggle.setText(selected.equals(defaults)?"Clear":defaults.size()==items.size()?"Select all":"Select compatible");
-                next.setEnabled(!selected.isEmpty()&&issue==null);
-                String hint=issue==null?null:issue+" Adjust your selection.";
-                if(hint==null&&selected.equals(defaults)&&defaults.size()<items.size()){
-                    hint="Alternative left unchecked. "+AdvisorPlan.conflict(items,null);
-                }
-                warning.setText(hint);warning.setVisibility(hint==null?View.GONE:View.VISIBLE);
+                toggle.setText(selected.size()==items.size()?"Clear":"Select all");
+                next.setEnabled(!selected.isEmpty());
             };
             toggle.setOnClickListener(v->{
-                boolean clear=selected.equals(defaults);
+                boolean clear=selected.size()==items.size();
                 editing[0]=true;
-                for(int i=0;i<boxes.size();i++)boxes.get(i).setChecked(!clear&&defaults.contains(items.get(i)));
+                for(CheckBox box:boxes)box.setChecked(!clear);
                 editing[0]=false;update.run();
             });
             for(CheckBox box:boxes)box.setOnCheckedChangeListener((b,on)->update.run());
@@ -957,6 +950,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             String unavailable=blocker();
             if(unavailable!=null){saveError(dialog,status,unavailable,false);return;}
             EnumSet<HardwareSnapshot.Page> selectedPages=AdvisorPlan.pages(reviewed,existing);
+            selectedPages.addAll(pages); // Regenerate the entire plan, including competing controls.
             setChecking(true);
             dialog.setCancelable(false);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);

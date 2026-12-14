@@ -484,7 +484,50 @@ public class CpuRecommendationTest {
         KernelRecord partial=new KernelRecord(settings+"@elapsed\t0","",settings,180);
         assertFalse(partial.allows(gpu));
     }
-    @Test public void policyFiveCapExcludesOnlyConflictingHispeed(){
+    @Test public void jointPlanOmitsUnusedCapsAndSavesBothActiveLimits()throws Exception{
+        HardwareSnapshot hw=allHardware(true);
+        AdvisorPlan plan=new AdvisorPlan(allHeadroom("-4"),LOCAL,KernelRecord.EMPTY,BALANCED,hw);
+        assertEquals(3,plan.frequencies.trials.size());
+        assertEquals(2,plan.items.size());
+        TuningProfile profile=plan.profile(plan.items,null,"Plan","test",hw);
+        assertTrue(profile.values.containsKey(ROOT+"0/scaling_max_freq"));
+        assertFalse(profile.values.containsKey(ROOT+"2/scaling_max_freq"));
+        assertTrue(profile.values.containsKey(GpuLimitTransaction.PATH+"/max_freq"));
+    }
+
+    @Test public void separateBurstsCannotEachSpendTheBalancedAllowance()throws Exception{
+        StringBuilder csv=new StringBuilder(HEADER.trim()).append(",GPU Frequency (MHz)\n");
+        for(int i=0;i<=180;i++){
+            // Each endpoint contributes one second out of 180. Together they exceed 1%.
+            String row=stable(i).replace(",70,1800,",",25,1400,").replace(",2000,",",1400,");
+            if(i==0)row=row.replace(",25,1400,0,",",65,2000,0,");
+            if(i==180)row=row.replace(",45,30,1400,",",65,30,1400,");
+            csv.append(i).append(',').append(i*1000).append(',').append(row).append(",600\n");
+        }
+        SessionStatistics stats=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+        HardwareSnapshot hw=allHardware(true);
+        AdvisorPlan plan=new AdvisorPlan(stats,LOCAL,KernelRecord.EMPTY,BALANCED,hw);
+        assertEquals(2,plan.frequencies.trials.stream().filter(t->!t.unusedHeadroom).count());
+        assertEquals(1,plan.items.size());
+        assertEquals(ROOT+"2/scaling_max_freq",plan.items.get(0).key);
+    }
+
+    @Test public void sharedBurstAndCoverageLimitsApplyToTheWholePlan(){
+        WorkloadDemand samples=new WorkloadDemand();
+        for(int i=0;i<100;i++)samples.add(i<3?85:80,1000,80,1000,1);
+        AdvisorPlan.Exposure cpu=new AdvisorPlan.Exposure(),gpu=new AdvisorPlan.Exposure();
+        cpu.add(samples,100,1000,.80);
+        gpu.add(samples,100,1000,.80);
+        assertTrue(cpu.fits(new AdvisorPlan.Exposure(),true));
+        assertFalse(cpu.fits(new AdvisorPlan.Exposure(),false));
+        assertFalse(gpu.fits(cpu,true));
+        cpu.above=gpu.above=0;
+        cpu.missing=.15;
+        gpu.missing=.06;
+        assertFalse(gpu.fits(cpu,true));
+    }
+
+    @Test public void policyFiveRejectsIncompatibleSavedHispeed(){
         String policy=ROOT+"5/";
         AdvisorPlan.Item speed=new AdvisorPlan.Item(new KernelTrials.Option(policy+"walt/hispeed_freq","1190400","1056000","hispeed",""));
         AdvisorPlan.Item rate=new AdvisorPlan.Item(new KernelTrials.Option(policy+"walt/up_rate_limit_us","0","100","rate",""));
@@ -492,7 +535,6 @@ public class CpuRecommendationTest {
         for(String target:Arrays.asList("940800","787200")){
             AdvisorPlan.Item cap=new AdvisorPlan.Item(new KernelTrials.Option(policy+"scaling_max_freq","1056000",target,"cap",""));
             List<AdvisorPlan.Item> all=Arrays.asList(other,cap,rate,speed);
-            assertEquals(Arrays.asList(other,cap,rate),AdvisorPlan.compatible(all));
             assertTrue(AdvisorPlan.conflict(all,null).contains("Policy 5"));
             assertNull(AdvisorPlan.conflict(Arrays.asList(other,rate,speed),null));
             TuningProfile old=TuningProfile.create("Old","test",java.util.Collections.singletonMap(speed.key,speed.after));
@@ -516,10 +558,17 @@ public class CpuRecommendationTest {
         HardwareSnapshot hw=HardwareSnapshot.parse(nodes);
         SessionStatistics s=allHeadroom("-4");
         AdvisorPlan plan=new AdvisorPlan(s,LOCAL,r,BATTERY,hw);
-        List<AdvisorPlan.Item> picked=AdvisorPlan.compatible(plan.items);
+        List<AdvisorPlan.Item> picked=plan.items;
         TuningProfile saved=plan.profile(picked,null,"Mixed","test",hw);
         assertTrue(saved.values.containsKey(path+"/scaling_max_freq"));
-        assertEquals("100",saved.values.get(gov+"/up_rate_limit_us"));
+        assertEquals(1,picked.size());
+        assertEquals(4,plan.retained.size());
+        HardwareSnapshot fixed=HardwareSnapshot.parse(nodes+"CPU\t"+path+"\tscaling_max_freq_writable\tno\n");
+        AdvisorPlan governorOnly=new AdvisorPlan(s,LOCAL,r,BATTERY,fixed);
+        assertEquals(1,governorOnly.items.size());
+        assertEquals(gov+"/hispeed_freq",governorOnly.items.get(0).key);
+        assertEquals("1600000",governorOnly.profile(governorOnly.items,null,"WALT","test",fixed)
+                .values.get(gov+"/hispeed_freq"));
         assertEquals(picked.size(),saved.values.size());
         TuningProfile old=TuningProfile.create("Old","test",java.util.Collections.singletonMap(path+"/scaling_min_freq","1000000"));
         TuningProfile merged=plan.profile(picked,old,"Ignored","test",hw);
@@ -527,10 +576,16 @@ public class CpuRecommendationTest {
         assertEquals(old.name,merged.name);
         assertEquals("1000000",merged.values.get(path+"/scaling_min_freq"));
         assertEquals(picked.size()+1,merged.values.size());
-        HardwareSnapshot changed=HardwareSnapshot.parse(nodes.replace("up_rate_limit_us\t0","up_rate_limit_us\t200"));
+        TuningProfile stacked=TuningProfile.create("Stacked","test",java.util.Collections.singletonMap(gov+"/hispeed_load","95"));
+        try{
+            plan.profile(picked,stacked,"Ignored","test",hw);
+            fail("Retained boost changes must not bypass the joint plan");
+        }catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("other CPU"));}
+
+        HardwareSnapshot changed=HardwareSnapshot.parse(nodes.replace("scaling_max_freq\t2000000","scaling_max_freq\t1800000"));
         try{
             new AdvisorPlan(s,LOCAL,r,BATTERY,changed).profile(picked,null,"Stale","test",changed);
-            fail("Expected stale rate rejection");
+            fail("Expected stale plan rejection");
         }catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("changed"));}
         KernelTrials trials=KernelTrials.assess(s,LOCAL,r,BATTERY,hw);
         Set<String> targets=new HashSet<>();

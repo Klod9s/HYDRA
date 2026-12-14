@@ -56,7 +56,8 @@ final class AdvisorPlan {
     final SessionRecommendations frequencies;
     final KernelTrials extra;
     final SchedulingAdvice scheduling;
-    final List<Item> items=new ArrayList<>();
+    final List<Item> items;
+    final List<String> retained=new ArrayList<>();
 
     AdvisorPlan(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
                 SessionRecommendations.Objective goal,HardwareSnapshot hw){
@@ -64,18 +65,118 @@ final class AdvisorPlan {
         extra=KernelTrials.assess(stats,identity,record,goal,hw);
         scheduling=SchedulingAdvice.assess(stats,identity,hw,goal);
         if(scheduling.clamp!=null&&!record.allows(scheduling.clamp.key))scheduling.clamp=null;
-        // Prefer demand-based limits over alternative tuning knobs for the same policy.
-        for(SessionRecommendations.Trial trial:frequencies.displayTrials())items.add(new Item(trial));
-        if(scheduling.clamp!=null)items.add(new Item(scheduling.clamp));
-        for(KernelTrials.Option option:extra.options)items.add(new Item(option));
+        List<Item> candidates=new ArrayList<>();
+        for(SessionRecommendations.Trial trial:frequencies.displayTrials())candidates.add(new Item(trial));
+        if(scheduling.clamp!=null)candidates.add(new Item(scheduling.clamp));
+        for(KernelTrials.Option option:extra.options)candidates.add(new Item(option));
+        items=Collections.unmodifiableList(decide(candidates,stats,goal,hw));
+        for(Item candidate:candidates)if(!items.contains(candidate)){
+            String reason=candidate.limit!=null&&candidate.limit.unusedHeadroom
+                    ?"The recorded peak already fits the proposed cap."
+                    :"No additional change justified for this plan.";
+            retained.add(candidate.label+": "+reason);
+        }
     }
 
-    static List<Item> compatible(List<Item> candidates){
-        List<Item> result=new ArrayList<>();
-        for(Item item:candidates){
-            result.add(item);
-            if(conflict(result,null)!=null)result.remove(result.size()-1);
+    // Bound the union of intervals above the target utilization across ALL changed
+    // cores and the GPU. Summing shares is conservative even for correlated bursts.
+    static final class Exposure {
+        double above,missing;
+        void add(WorkloadDemand demand,double duration,double mhz,double utilization){
+            if(demand==null){missing=1;return;}
+            above+=demand.shareAbove(mhz*utilization);
+            missing+=1-demand.coverage(duration);
         }
+        boolean fits(Exposure used,boolean battery){
+            return missing+used.missing<=.20+1e-9&&above+used.above<=(battery?.05:.01)+1e-9;
+        }
+    }
+
+    private static Exposure exposure(Item item,SessionStatistics stats,HardwareSnapshot hw,boolean battery){
+        Exposure cost=new Exposure();
+        if(item.limit==null||item.limit.clamp()||item.limit.direction!=SessionRecommendations.Direction.LOWER)return cost;
+        double utilization=battery?.80:.65,duration=stats.session.durationSeconds;
+        if(TuningProfile.page(item.key)==Page.GPU){
+            cost.add(stats.findings.gpuDemand,duration,item.limit.requested/1e6,utilization);
+        }else{
+            for(HardwareSnapshot.Device cpu:hw.cpu)if(item.key.equals(cpu.path+"/scaling_max_freq")){
+                List<Integer> cores=com.hydra.kernelmanager.hardware.SchedulingPresentation.cpuList(
+                        cpu.value("related_cpus").trim().replaceAll("\\s+",","));
+                if(cores.isEmpty())break;
+                for(int core:cores)cost.add(stats.findings.cpuDemand.get(core),duration,item.limit.requested/1000.0,utilization);
+                return cost;
+            }
+            cost.missing=1;
+        }
+        return cost;
+    }
+
+    private static String domain(Item item){
+        String path=item.key.substring(0,item.key.lastIndexOf('/'));
+        switch(TuningProfile.page(item.key)){
+            case GOVERNOR:return path.substring(0,path.lastIndexOf('/'));
+            case CPU:case STORAGE:return path;
+            case CPUSET:case UCLAMP:return "top-app";
+            default:return TuningProfile.page(item.key).name();
+        }
+    }
+
+    private static int priority(Item item){
+        // Resolve fixed governors before changing clocks. Prefer measured demand
+        // over timing heuristics, and policy-local controls over group-wide edits.
+        if(item.key.endsWith("/scaling_governor")||item.key.endsWith("/governor"))return 0;
+        if(item.limit!=null&&!item.limit.clamp())return 1;
+        if(domain(item).equals("top-app"))return 4;
+        return item.key.endsWith("_freq")?2:3;
+    }
+
+    private static List<Item> decide(List<Item> candidates,SessionStatistics stats,
+                                     SessionRecommendations.Objective goal,HardwareSnapshot hw){
+        List<Item> result=new ArrayList<>();
+        if(candidates.isEmpty()||hw==null)return result;
+        boolean battery=goal==SessionRecommendations.Objective.BATTERY;
+        boolean cpuPressure=SessionRecommendations.has(stats,SessionFindings.Kind.CPU_PRESSURE);
+        boolean gpuPressure=SessionRecommendations.has(stats,SessionFindings.Kind.GPU_PRESSURE);
+        if(cpuPressure&&gpuPressure)return result;
+        Map<Item,Exposure> costs=new HashMap<>();
+        for(Item item:candidates)costs.put(item,exposure(item,stats,hw,battery));
+        List<Item> ranked=new ArrayList<>(candidates);
+        ranked.sort(Comparator.comparingInt(AdvisorPlan::priority)
+                .thenComparingDouble(i->costs.get(i).above)
+                .thenComparingDouble(i->costs.get(i).missing));
+        Set<String> domains=new HashSet<>();
+        Exposure used=new Exposure();
+        boolean cpuTuned=false;
+        for(Item item:ranked){
+            Page page=TuningProfile.page(item.key);
+            boolean cpu=page==Page.CPU||page==Page.GOVERNOR;
+            if(item.limit!=null&&item.limit.unusedHeadroom)continue;
+            if(cpuTuned&&domain(item).equals("top-app"))continue;
+            if(domains.contains(domain(item)))continue;
+            // System-wide stalls cannot isolate a queue or swap bottleneck
+            // when the recording already shows CPU or GPU saturation.
+            if((cpuPressure||gpuPressure)&&(page==Page.STORAGE||page==Page.MEMORY))continue;
+            Exposure cost=costs.get(item);
+            if(!cost.fits(used,battery)){
+                // A weaker timing heuristic cannot replace rejected capacity evidence.
+                domains.add(domain(item));
+                continue;
+            }
+            result.add(item);
+            if(conflict(result,null)!=null){result.remove(result.size()-1);continue;}
+            domains.add(domain(item));
+            cpuTuned|=cpu;
+            used.above+=cost.above;
+            used.missing+=cost.missing;
+        }
+        // Run the same whole-profile planner before display and again on save.
+        if(!result.isEmpty()){
+            Map<String,String> values=new LinkedHashMap<>();
+            for(Item item:result)values.put(item.key,item.after);
+            ProfilePlanner.Review review=ProfilePlanner.review(hw,TuningProfile.create("Advisor","local",values));
+            if(!review.blocked.isEmpty()||review.changes.size()!=values.size())result.clear();
+        }
+        result.sort(Comparator.comparingInt(candidates::indexOf));
         return result;
     }
 
@@ -132,6 +233,10 @@ final class AdvisorPlan {
         return pages;
     }
 
+    private static boolean affectsCompute(Page page){
+        return page==Page.CPU||page==Page.GOVERNOR||page==Page.GPU||page==Page.CPUSET||page==Page.UCLAMP;
+    }
+
     TuningProfile profile(List<Item> selected,TuningProfile existing,String name,String device,HardwareSnapshot hw){
         if(selected.isEmpty())throw new IllegalArgumentException("Choose a setting first.");
         if(existing!=null&&!device.equals(existing.device))throw new IllegalArgumentException("Profile belongs to a different device.");
@@ -147,6 +252,16 @@ final class AdvisorPlan {
                 throw new IllegalArgumentException(item.label+" changed. Review again.");
             if(item.limit!=null)limits.add(item.limit);
             values.put(item.key,item.after);
+        }
+        // A saved profile can introduce additional caps or governor changes that
+        // were never part of the measured baseline. Do not bypass the joint check.
+        if(existing!=null&&selected.stream().anyMatch(i->affectsCompute(TuningProfile.page(i.key)))){
+            for(Map.Entry<String,String> entry:existing.values.entrySet()){
+                String key=entry.getKey();
+                if(!affectsCompute(TuningProfile.page(key))||selected.stream().anyMatch(i->key.equals(i.key)))continue;
+                if(!entry.getValue().equals(RootController.batchValue(hw,key)))
+                    throw new IllegalArgumentException("This profile changes other CPU or GPU settings. Save a new profile for this plan.");
+            }
         }
         if(!limits.isEmpty())AdvisorTrialProfile.createSelected(name,device,limits,hw);
         TuningProfile profile=existing==null?TuningProfile.create(name,device,values):

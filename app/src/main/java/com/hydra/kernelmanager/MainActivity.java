@@ -1576,7 +1576,8 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout metric(LinearLayout body, String name, String value) {
         GuideValueRow row = new GuideValueRow();
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(9), 0, dp(9));
+        // Match the inner horizontal inset of outlined tuning controls.
+        row.setPadding(dp(12), dp(9), dp(12), dp(9));
         TextView key = label(name, 13, R.color.hydra_muted, false);
         TextView val = label(value, 14, R.color.hydra_on_surface, true);
         val.setGravity(Gravity.END);
@@ -1586,7 +1587,7 @@ public final class MainActivity extends AppCompatActivity {
         val.setPadding(dp(12),0,0,0);
         row.value=val;
         row.addView(val, new LinearLayout.LayoutParams(-2, -2));
-        if(guide!=null)row.setPadding(0,dp(3),0,dp(3));
+        if(guide!=null)row.setPadding(dp(12),dp(3),dp(12),dp(3));
         body.addView(row);
         if(explanation!=null)body.addView(explanation,new LinearLayout.LayoutParams(-1,-2));
         return row;
@@ -2177,7 +2178,7 @@ public final class MainActivity extends AppCompatActivity {
                 if (reuseCard(title,signature)) continue;
                 LinearLayout body=boundPanel(title,signature);
                 LinearLayout accessRow=metric(body,"Access","Read-only");
-                accessRow.setPadding(0,dp(17),0,dp(9));
+                accessRow.setPadding(dp(12),dp(17),dp(12),dp(9));
                 details(body, list);
                 continue;
             }

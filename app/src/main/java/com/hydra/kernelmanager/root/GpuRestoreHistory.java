@@ -20,11 +20,11 @@ public final class GpuRestoreHistory {
         }
     }
 
-    public CpuRestoreHistory.Entry get(CpuRestoreHistory.Field field) {
+    public synchronized CpuRestoreHistory.Entry get(CpuRestoreHistory.Field field) {
         return entries.get(CORE, field);
     }
 
-    public void record(GpuLimitTransaction.Limit limit, GpuLimitTransaction.Result result) {
+    public synchronized void record(GpuLimitTransaction.Limit limit, GpuLimitTransaction.Result result) {
         CpuRestoreHistory.Field field = field(limit);
         if (result.status != CpuLimitTransaction.Status.APPLIED) {
             if (result.original > 0) entries.observe(CORE, field, Long.toString(result.original));
@@ -34,7 +34,7 @@ public final class GpuRestoreHistory {
                 Long.toString(result.requested), Long.toString(result.observed));
     }
 
-    public void recordGovernor(CpuGovernorTransaction.Result result) {
+    public synchronized void recordGovernor(CpuGovernorTransaction.Result result) {
         if (result.status != CpuLimitTransaction.Status.APPLIED) {
             if (CpuGovernorTransaction.validName(result.original))
                 entries.observe(CORE, CpuRestoreHistory.Field.GOVERNOR, result.original);
@@ -45,11 +45,11 @@ public final class GpuRestoreHistory {
                 result.original, result.requested, result.observed);
     }
 
-    public void invalidate(CpuRestoreHistory.Field field) {
+    public synchronized void invalidate(CpuRestoreHistory.Field field) {
         entries.invalidate(CORE, field);
     }
 
-    public void observe(HardwareSnapshot snapshot) {
+    public synchronized void observe(HardwareSnapshot snapshot) {
         if (snapshot == null) return;
         HardwareSnapshot.Device core = null;
         for (HardwareSnapshot.Device d : snapshot.gpu) {

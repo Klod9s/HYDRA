@@ -52,6 +52,8 @@ public final class RootSession implements AutoCloseable {
     private final boolean allowDirect;
     private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
     private boolean directReadDisabled;
+    private int directReadFailures;
+    synchronized boolean isAlive(){return process!=null && process.isAlive();}
     private String discoveryApk;
     private ManualDiscoveryClient manualClient;
     private boolean manualTransportUnavailable;
@@ -144,6 +146,7 @@ public final class RootSession implements AutoCloseable {
     }
 
     private Result verify(long timeout) {
+        if (directRoot()) return new Result(Status.CONNECTED, "Verified UID 0");
         try {
             Reply reply = execute("id -u", timeout);
             if (reply.code == 0 && "0".equals(reply.output.trim())) {
@@ -615,6 +618,11 @@ public final class RootSession implements AutoCloseable {
         final String prefix="Extras / "+id+": ";
         com.hydra.kernelmanager.hardware.ExtraControls.Spec spec=com.hydra.kernelmanager.hardware.ExtraControls.find(id);
         if(spec==null||reviewed==null)return new Result(Status.CONNECTED,prefix+"REJECTED — invalid control.",reviewed);
+        if(process==null||!process.isAlive()){
+            close();return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
         Result before=refreshExtra(reviewed,spec);
         if(before.snapshot==null)return new Result(before.status,prefix+"REJECTED — discovery failed. "+before.detail);
         HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.ExtraControls.observed(before.snapshot,spec);
@@ -1557,6 +1565,7 @@ public final class RootSession implements AutoCloseable {
                     String actual=RootController.batchValue(fresh.snapshot,key);
                     if(!java.util.Objects.equals(expected.get(key),actual))
                         return new Result(Status.CONNECTED,"Final Extras verification mismatch: "+key+" expected="+expected.get(key)+" observed="+actual);
+                    observed.put(key,actual);
                 }
                 snapshot=fresh.snapshot;
             }
@@ -1769,10 +1778,14 @@ public final class RootSession implements AutoCloseable {
                     }else values[i]=DirectKernelIo.read(path);
                 }
                 return values;
-            }catch(IOException | SecurityException ex){
-                // A read has no side effects; retry the entire batch using the verified shell.
+            }catch(SecurityException ex){
                 directReadDisabled=true;
                 android.util.Log.i("HydraPerf","Direct kernel reads unavailable; shell fallback: "+ex.getClass().getSimpleName());
+            }catch(IOException ex){
+                // A read has no side effects; retry the batch via shell, and only disable
+                // direct reads after repeated failures rather than one transient ENOENT.
+                if(++directReadFailures>=3)directReadDisabled=true;
+                android.util.Log.i("HydraPerf","Direct kernel read fallback ("+directReadFailures+"/3): "+ex.getClass().getSimpleName());
             }
         }
         StringBuilder command=new StringBuilder("(");
@@ -1873,6 +1886,7 @@ public final class RootSession implements AutoCloseable {
                 long remaining = deadline - System.nanoTime();
                 Event event = remaining > 0 ? events.poll(remaining, TimeUnit.NANOSECONDS) : null;
                 if (event == null) throw new Failure(Status.TIMEOUT, "Root command timed out. Reconnect to retry.");
+                if (event.overLimit) throw new Failure(Status.ERROR, "Root response exceeded the output limit.");
                 if (event.line == null) throw new Failure(Status.DENIED_OR_EXITED, "Root shell closed. Permission may have been denied or revoked.");
                 String line = event.line;
                 if (line.startsWith(marker)) {
@@ -1895,19 +1909,25 @@ public final class RootSession implements AutoCloseable {
     }
 
     private static void readOutput(Process process, ArrayBlockingQueue<Event> queue) {
+        boolean overLimit = false;
         try (BufferedReader input = new BufferedReader(new InputStreamReader(
                 process.getInputStream(), StandardCharsets.UTF_8))) {
             StringBuilder line = new StringBuilder();
-            int ch;
-            while ((ch = input.read()) != -1) {
-                if (ch == '\n') {
-                    int end = line.length();
-                    if (end > 0 && line.charAt(end - 1) == '\r') line.setLength(end - 1);
-                    queue.put(new Event(line.toString()));
-                    line.setLength(0);
-                } else {
-                    if (line.length() >= MAX_CHARS) break;
-                    line.append((char) ch);
+            char[] buf = new char[4096];
+            int n;
+            readLoop:
+            while ((n = input.read(buf)) != -1) {
+                for (int i = 0; i < n; i++) {
+                    char ch = buf[i];
+                    if (ch == '\n') {
+                        int end = line.length();
+                        if (end > 0 && line.charAt(end - 1) == '\r') line.setLength(end - 1);
+                        queue.put(new Event(line.toString()));
+                        line.setLength(0);
+                    } else {
+                        if (line.length() >= MAX_CHARS) { overLimit = true; break readLoop; }
+                        line.append(ch);
+                    }
                 }
             }
         } catch (IOException ignored) {
@@ -1916,7 +1936,7 @@ public final class RootSession implements AutoCloseable {
             Thread.currentThread().interrupt();
             return;
         }
-        try { queue.put(new Event(null)); }
+        try { queue.put(new Event(null, overLimit)); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
@@ -1929,18 +1949,24 @@ public final class RootSession implements AutoCloseable {
         events = null;
         closeManualDiscovery();
         manualTransportUnavailable=false;
+        directReadDisabled=false;
+        directReadFailures=0;
         unavailableDiscovery.clear();
         if (oldReader != null) oldReader.interrupt();
         if (old != null) {
             // Terminate before closing pipes so a blocked reader cannot hold cleanup.
             old.destroyForcibly();
             try { old.getOutputStream().close(); } catch (IOException ignored) {}
+            try { old.getInputStream().close(); } catch (IOException ignored) {}
+            try { old.getErrorStream().close(); } catch (IOException ignored) {}
         }
     }
 
     private static final class Event {
         final String line;
-        Event(String line) { this.line = line; }
+        final boolean overLimit;
+        Event(String line) { this(line, false); }
+        Event(String line, boolean overLimit) { this.line = line; this.overLimit = overLimit; }
     }
 
     private static final class Reply {

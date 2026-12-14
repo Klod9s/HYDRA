@@ -1,0 +1,1802 @@
+diff --git a/app/src/main/java/com/onyx/perfmonitor/AnalysisContentBuilder.java b/app/src/main/java/com/onyx/perfmonitor/AnalysisContentBuilder.java
+index 2841353..55b683e 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/AnalysisContentBuilder.java
++++ b/app/src/main/java/com/onyx/perfmonitor/AnalysisContentBuilder.java
+@@ -2029,6 +2029,8 @@ public class AnalysisContentBuilder {
+         private float touchDownX;
+         private float touchDownY;
+         private final android.graphics.RectF scrubRect = new android.graphics.RectF();
++        private final Paint.FontMetrics scrubFontMetrics = new Paint.FontMetrics();
++        private String[] scrubCells = new String[0];
+ 
+         void setTextScale(float scale, boolean settled) {
+             boolean scaleChanged = Math.abs(this.textScale - scale) >= 0.001f;
+@@ -2756,7 +2758,8 @@ public class AnalysisContentBuilder {
+                 paint.setStyle(Paint.Style.FILL);
+                 paint.setTextSize(9.5f * textScale * scaledDensity);
+                 paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+-                Paint.FontMetrics fm = paint.getFontMetrics();
++                Paint.FontMetrics fm = scrubFontMetrics;
++                paint.getFontMetrics(fm);
+                 float textH = fm.descent - fm.ascent;
+                 float padX = dp(8);
+                 float padY = dp(4);
+@@ -2782,7 +2785,8 @@ public class AnalysisContentBuilder {
+                 // Multi-series (CPU cores): compact 2-column readout beside the crosshair.
+                 paint.setStyle(Paint.Style.FILL);
+                 paint.setTextSize(8.5f * textScale * scaledDensity);
+-                Paint.FontMetrics fm = paint.getFontMetrics();
++                Paint.FontMetrics fm = scrubFontMetrics;
++                paint.getFontMetrics(fm);
+                 float lineH = (fm.descent - fm.ascent) + dp(2);
+ 
+                 int count = series.size();
+@@ -2790,7 +2794,8 @@ public class AnalysisContentBuilder {
+                 int rows = (count + cols - 1) / cols;
+                 String header = unit.isEmpty() ? timeLabel : timeLabel + "  \u00B7  " + unit;
+ 
+-                String[] cells = new String[count];
++                if (scrubCells.length < count) scrubCells = new String[count];
++                String[] cells = scrubCells;
+                 float colW = 0f;
+                 for (int s = 0; s < count; s++) {
+                     List<Double> values = series.get(s);
+diff --git a/app/src/main/java/com/onyx/perfmonitor/AppBackup.java b/app/src/main/java/com/onyx/perfmonitor/AppBackup.java
+index bed521e..4ad5a7b 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/AppBackup.java
++++ b/app/src/main/java/com/onyx/perfmonitor/AppBackup.java
+@@ -165,7 +165,7 @@ final class AppBackup {
+             if (size <= 0 || size > limit || size > MAX_TOTAL - total) throw new IOException("Backup exceeds size limit");
+             total += size;
+         }
+-        try (ZipOutputStream zip = new ZipOutputStream(out)) {
++        try (ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(out, 64 * 1024))) {
+             zip.putNextEntry(new ZipEntry("manifest.json")); zip.write(json); zip.closeEntry();
+             long written = json.length;
+             for (Map.Entry<String,File> e : files.entrySet()) {
+@@ -317,7 +317,8 @@ final class AppBackup {
+             if (!SessionFileManager.isSafeSessionFilename(name) || f == null || !SessionFileManager.isValidImportedSession(f))
+                 throw new IOException("Invalid session");
+             JSONObject info = sessions.getJSONObject(name);
+-            info.getLong("modified"); info.getLong("imported_at");
++            if (info.getLong("modified") < 0) throw new IOException("Invalid session timestamp");
++            info.getLong("imported_at");
+             if (info.getString("original").length() > 512) throw new IOException("Invalid session metadata");
+             expected.add("sessions/" + name);
+         }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/CpuUsageTracker.java b/app/src/main/java/com/onyx/perfmonitor/CpuUsageTracker.java
+index 81dbb29..4d63257 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/CpuUsageTracker.java
++++ b/app/src/main/java/com/onyx/perfmonitor/CpuUsageTracker.java
+@@ -14,7 +14,7 @@ final class CpuUsageTracker {
+     private final long[] currentIdle = new long[CORES];
+     private final boolean[] found = new boolean[CORES];
+ 
+-    void reset() {
++    synchronized void reset() {
+         haveBaseline = false;
+         Arrays.fill(previousTotal, 0);
+         Arrays.fill(previousIdle, 0);
+@@ -28,7 +28,7 @@ final class CpuUsageTracker {
+     }
+ 
+     /** Reuse the sample's destination; no split arrays, per-field strings or regex. */
+-    void parseInto(String raw, double[] loads) {
++    synchronized void parseInto(String raw, double[] loads) {
+         if (loads.length != CORES) throw new IllegalArgumentException("CPU array size");
+         Arrays.fill(found, false);
+         Arrays.fill(loads, -1);
+diff --git a/app/src/main/java/com/onyx/perfmonitor/CustomOverlayView.java b/app/src/main/java/com/onyx/perfmonitor/CustomOverlayView.java
+index fbff2a0..0ea1195 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/CustomOverlayView.java
++++ b/app/src/main/java/com/onyx/perfmonitor/CustomOverlayView.java
+@@ -28,6 +28,8 @@ final class CustomOverlayView extends View {
+     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+     private float cachedGlowTop = Float.NaN, cachedGlowBottom = Float.NaN;
+     private int cachedGraphColor;
++    private android.graphics.LinearGradient cachedGraphGradient;
++    private final android.graphics.Matrix graphGradientMatrix = new android.graphics.Matrix();
+     static final int GRAPH_CAPACITY = 60;
+     private final android.graphics.drawable.Drawable[] icons = new android.graphics.drawable.Drawable[8];
+     private final int[] iconColors = new int[8];
+@@ -1229,13 +1231,21 @@ final class CustomOverlayView extends View {
+         if (minY < bottom) {
+             float glowEnd = range == 20f ? Math.min(bottom, minY + 16f) : bottom;
+             int glowColor = (color & 0x00ffffff) | (range == 20f ? 0xaf000000 : 0x5a000000);
+-            if (minY != cachedGlowTop || glowEnd != cachedGlowBottom || glowColor != cachedGraphColor) {
+-                fillPaint.setShader(new android.graphics.LinearGradient(0, minY, 0, glowEnd,
++            if (cachedGraphGradient == null || glowColor != cachedGraphColor) {
++                cachedGraphGradient = new android.graphics.LinearGradient(0, 0, 0, 1,
+                         glowColor, color & 0x00ffffff,
+-                        android.graphics.Shader.TileMode.CLAMP));
++                        android.graphics.Shader.TileMode.CLAMP);
++                fillPaint.setShader(cachedGraphGradient);
++                cachedGraphColor = glowColor;
++                cachedGlowTop = Float.NaN;
++                cachedGlowBottom = Float.NaN;
++            }
++            if (minY != cachedGlowTop || glowEnd != cachedGlowBottom) {
++                graphGradientMatrix.setScale(1f, Math.max(0.001f, glowEnd - minY));
++                graphGradientMatrix.postTranslate(0f, minY);
++                cachedGraphGradient.setLocalMatrix(graphGradientMatrix);
+                 cachedGlowTop = minY;
+                 cachedGlowBottom = glowEnd;
+-                cachedGraphColor = glowColor;
+             }
+             c.drawPath(graphFill, fillPaint);
+         }
+@@ -1446,7 +1456,7 @@ final class CustomOverlayView extends View {
+                     frameStartScale = frame.scalePercent;
+                     startX = frame.width; startY = frame.height;
+                     listener.beginDrag();
+-                    getParent().requestDisallowInterceptTouchEvent(true);
++                    setParentInterceptDisallowed(true);
+                     return true;
+                 }
+                 if (isCropping()) {
+@@ -1465,7 +1475,7 @@ final class CustomOverlayView extends View {
+                     startImageWidth = backgroundImageRect.width();
+                     startImageHeight = backgroundImageRect.height();
+                     listener.beginDrag();
+-                    getParent().requestDisallowInterceptTouchEvent(true);
++                    setParentInterceptDisallowed(true);
+                     return true;
+                 }
+                 if (!panning) {
+@@ -1499,7 +1509,7 @@ final class CustomOverlayView extends View {
+                     }
+                 }
+                 lastTouchX = event.getX(); lastTouchY = event.getY();
+-                getParent().requestDisallowInterceptTouchEvent(true);
++                setParentInterceptDisallowed(true);
+                 invalidate();
+                 return true;
+             case MotionEvent.ACTION_MOVE:
+@@ -1591,13 +1601,18 @@ final class CustomOverlayView extends View {
+                 dragging = panning = draggingBackground = draggingFrame = false;
+                 resizeCorner = -1;
+                 invalidate();
+-                getParent().requestDisallowInterceptTouchEvent(false);
++                setParentInterceptDisallowed(false);
+                 if (event.getActionMasked() == MotionEvent.ACTION_UP) performClick();
+                 return true;
+             default: return true;
+         }
+     }
+ 
++    private void setParentInterceptDisallowed(boolean disallow) {
++        android.view.ViewParent parent = getParent();
++        if (parent != null) parent.requestDisallowInterceptTouchEvent(disallow);
++    }
++
+     @Override public boolean performClick() { super.performClick(); return true; }
+ 
+     private static boolean contains(CustomOverlayLayout.Element e, float x, float y) {
+diff --git a/app/src/main/java/com/onyx/perfmonitor/FloatingFpsService.java b/app/src/main/java/com/onyx/perfmonitor/FloatingFpsService.java
+index 71a6a9b..c5344c0 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/FloatingFpsService.java
++++ b/app/src/main/java/com/onyx/perfmonitor/FloatingFpsService.java
+@@ -358,7 +358,8 @@ public class FloatingFpsService extends Service {
+ 
+                 @Override
+                 public void onServiceDisconnected(ComponentName name) {
+-                    monitoringEngine.setShizukuService(null);
++                    if (serviceDestroyed) return;
++                    if (monitoringEngine != null) monitoringEngine.setShizukuService(null);
+                     backgroundShizukuBindRequested = false;
+                     backgroundShizukuBound = false;
+                     notifyShizukuDisconnected();
+@@ -366,8 +367,11 @@ public class FloatingFpsService extends Service {
+             };
+ 
+     private final Shizuku.OnBinderDeadListener backgroundBinderDeadListener = () -> {
+-        monitoringEngine.setShizukuService(null);
+-        monitoringEngine.onShizukuDisconnected();
++        if (serviceDestroyed) return;
++        if (monitoringEngine != null) {
++            monitoringEngine.setShizukuService(null);
++            monitoringEngine.onShizukuDisconnected();
++        }
+         backgroundShizukuBindRequested = false;
+         backgroundShizukuBound = false;
+         notifyShizukuDisconnected();
+@@ -464,6 +468,9 @@ public class FloatingFpsService extends Service {
+     private int restoredPosition = OverlayPosition.UNSET;
+     private boolean positionDirty = true;
+     private boolean dragActive;
++    private int activePointerId = MotionEvent.INVALID_POINTER_ID;
++    private int dragScaledW;
++    private int dragScaledH;
+     private String dragPackage = "", dragPositionKey = "";
+     private boolean foregroundNotificationStarted;
+     private String notificationState;
+@@ -1577,7 +1584,7 @@ public class FloatingFpsService extends Service {
+         if (overlayParams.x != x || overlayParams.y != y) {
+             overlayParams.x = x;
+             overlayParams.y = y;
+-            if (attached) windowManager.updateViewLayout(overlayRoot, overlayParams);
++            safeUpdateOverlayLayout();
+         }
+         syncInteractionWindow();
+         restoredPosition = saved;
+@@ -2602,6 +2609,9 @@ public class FloatingFpsService extends Service {
+                 // detached view throws and prevents the recovery addView.
+                 setAttached(false);
+             }
++            if (overlayRoot.getParent() != null) {
++                try { windowManager.removeViewImmediate(overlayRoot); } catch (Exception ignored) {}
++            }
+             removeInteractionWindow();
+             windowManager.addView(overlayRoot, overlayParams);
+             setAttached(true);
+@@ -2749,9 +2759,10 @@ public class FloatingFpsService extends Service {
+ 
+         overlayTouchListener = (view, event) -> {
+             if (overlayLocked) return false;
+-            switch (event.getAction()) {
++            switch (event.getActionMasked()) {
+                 case MotionEvent.ACTION_DOWN:
+                     dragActive = true;
++                    activePointerId = event.getPointerId(0);
+                     dragPackage = interactionPackage;
+                     dragPositionKey = positionKey();
+                     downRawX = event.getRawX();
+@@ -2759,10 +2770,15 @@ public class FloatingFpsService extends Service {
+                     downX = x;
+                     downY = y;
+                     moved = false;
++                    cacheDragDimensions();
+                     return true;
+ 
+                 case MotionEvent.ACTION_MOVE:
+                     if (!dragActive) return true;
++                    if (activePointerId != MotionEvent.INVALID_POINTER_ID
++                            && event.findPointerIndex(activePointerId) < 0) {
++                        return true;
++                    }
+                     int dx = (int) (event.getRawX() - downRawX);
+                     int dy = (int) (event.getRawY() - downRawY);
+ 
+@@ -2773,18 +2789,27 @@ public class FloatingFpsService extends Service {
+                     if (moved) {
+                         x = downX + dx;
+                         y = downY + dy;
+-                        clampOverlayPosition();
++                        clampOverlayPositionDuringDrag();
+ 
+                         overlayParams.x = x;
+                         overlayParams.y = y;
+-                        windowManager.updateViewLayout(overlayRoot, overlayParams);
++                        safeUpdateOverlayLayout();
+                         syncInteractionWindow();
+                     }
+                     return true;
+ 
++                case MotionEvent.ACTION_POINTER_UP: {
++                    int index = event.getActionIndex();
++                    if (event.getPointerId(index) == activePointerId) {
++                        activePointerId = MotionEvent.INVALID_POINTER_ID;
++                    }
++                    return true;
++                }
++
+                 case MotionEvent.ACTION_UP:
+                     if (!dragActive) return true;
+                     dragActive = false;
++                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                     if (!moved) {
+                         toggleRecording();
+                     } else {
+@@ -2795,6 +2820,7 @@ public class FloatingFpsService extends Service {
+ 
+                 case MotionEvent.ACTION_CANCEL:
+                     dragActive = false;
++                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                     positionDirty = true;
+                     return true;
+             }
+@@ -2887,6 +2913,8 @@ public class FloatingFpsService extends Service {
+         private float cachedGlowEnd = Float.NaN;
+         private int cachedAccent = 0;
+         private int cachedStyle = -1;
++        private LinearGradient cachedGradient;
++        private final android.graphics.Matrix gradientMatrix = new android.graphics.Matrix();
+ 
+         FrameTimeGraphView(android.content.Context context) {
+             super(context);
+@@ -2938,23 +2966,30 @@ public class FloatingFpsService extends Service {
+                     : (height - minY);
+             float glowEnd = Math.min(height, minY + glowH);
+ 
+-            if (minY != cachedMinY || glowEnd != cachedGlowEnd
+-                    || overlayAccentColor != cachedAccent
++            if (cachedGradient == null || overlayAccentColor != cachedAccent
+                     || currentStyle != cachedStyle) {
+                 int r = Color.red(overlayAccentColor);
+                 int g = Color.green(overlayAccentColor);
+                 int b = Color.blue(overlayAccentColor);
+-                fillPaint.setShader(new LinearGradient(
+-                        0, minY, 0, glowEnd,
++                cachedGradient = new LinearGradient(
++                        0, 0, 0, 1,
+                         Color.argb(
+                                 currentStyle == STYLE_STRIP ? 175 : 90,
+                                 r, g, b),
+                         Color.argb(0, r, g, b),
+-                        Shader.TileMode.CLAMP));
+-                cachedMinY = minY;
+-                cachedGlowEnd = glowEnd;
++                        Shader.TileMode.CLAMP);
++                fillPaint.setShader(cachedGradient);
+                 cachedAccent = overlayAccentColor;
+                 cachedStyle = currentStyle;
++                cachedMinY = Float.NaN;
++                cachedGlowEnd = Float.NaN;
++            }
++            if (minY != cachedMinY || glowEnd != cachedGlowEnd) {
++                gradientMatrix.setScale(1f, Math.max(0.001f, glowEnd - minY));
++                gradientMatrix.postTranslate(0f, minY);
++                cachedGradient.setLocalMatrix(gradientMatrix);
++                cachedMinY = minY;
++                cachedGlowEnd = glowEnd;
+             }
+ 
+             graphPaint.setColor(overlayAccentColor);
+@@ -2994,6 +3029,44 @@ public class FloatingFpsService extends Service {
+         }
+     }
+ 
++    private void safeUpdateOverlayLayout() {
++        if (!attached || windowManager == null || overlayRoot == null || overlayParams == null) return;
++        if (!overlayRoot.isAttachedToWindow()) return;
++        try {
++            windowManager.updateViewLayout(overlayRoot, overlayParams);
++        } catch (IllegalArgumentException | IllegalStateException ignored) {
++        }
++    }
++
++    private void cacheDragDimensions() {
++        dragScaledW = 0;
++        dragScaledH = 0;
++        if (overlay == null) return;
++        int naturalW = overlay.getWidth();
++        int naturalH = overlay.getHeight();
++        if (naturalW <= 0 || naturalH <= 0) {
++            overlay.measure(
++                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
++                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
++            naturalW = overlay.getMeasuredWidth();
++            naturalH = overlay.getMeasuredHeight();
++        }
++        if (naturalW > 0 && naturalH > 0) {
++            float scale = overlay.getScaleX();
++            dragScaledW = Math.round(naturalW * scale);
++            dragScaledH = Math.round(naturalH * scale);
++        }
++    }
++
++    private void clampOverlayPositionDuringDrag() {
++        if (dragScaledW > 0 && dragScaledH > 0) {
++            x = OverlayPosition.clamp(x, displayWidth, dragScaledW);
++            y = OverlayPosition.clamp(y, displayHeight, dragScaledH);
++            return;
++        }
++        clampOverlayPosition();
++    }
++
+     private void clampOverlayPosition() {
+         if (overlay == null) return;
+         overlay.measure(
+@@ -3059,7 +3132,7 @@ public class FloatingFpsService extends Service {
+         }
+ 
+         if (attached) {
+-            windowManager.updateViewLayout(overlayRoot, overlayParams);
++            safeUpdateOverlayLayout();
+             syncInteractionWindow();
+         }
+     }
+@@ -3408,8 +3481,9 @@ public class FloatingFpsService extends Service {
+     }
+ 
+     private void notifyShizukuDisconnected() {
++        if (serviceDestroyed) return;
+         handler.post(() -> {
+-            if (shizukuDisconnectToastShown) return;
++            if (serviceDestroyed || shizukuDisconnectToastShown) return;
+             shizukuDisconnectToastShown = true;
+             Toast.makeText(
+                     getApplicationContext(),
+diff --git a/app/src/main/java/com/onyx/perfmonitor/FpsDetector.java b/app/src/main/java/com/onyx/perfmonitor/FpsDetector.java
+index ca2b146..beb8a1f 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/FpsDetector.java
++++ b/app/src/main/java/com/onyx/perfmonitor/FpsDetector.java
+@@ -157,6 +157,7 @@ public class FpsDetector {
+     private static final int M_COUNTER = 2;
+     private static final int M_LATENCY = 3;
+     private static final int M_TIMESTATS = 4;
++    private static final int[] PROBE_METHODS = {M_BLAST, M_LATENCY, M_COUNTER, M_TIMESTATS};
+ 
+     private static final long LAYER_CACHE_MS = 30000;
+     // How often to retry a layer lookup that found nothing. Without this, an app
+@@ -586,7 +587,7 @@ public class FpsDetector {
+         }
+         if (discovery) nextRecoveryDiscoveryAt = now + RECOVERY_DISCOVERY_MS;
+ 
+-        int[] methods = {M_BLAST, M_LATENCY, M_COUNTER, M_TIMESTATS};
++        int[] methods = PROBE_METHODS;
+         Result idleResult = null;
+         Result pendingCounter = null;
+         DiscoveryPass pass = new DiscoveryPass(shell, elapsedRealtime);
+@@ -1073,8 +1074,9 @@ public class FpsDetector {
+         }
+         long latest = presents[presentCount - 1];
+ 
+-        // Ignore stale timestamps.
+-        if (nanoTime.getAsLong() - latest > 1_000_000_000L) {
++        // Ignore stale or future timestamps.
++        long age = nanoTime.getAsLong() - latest;
++        if (age < 0 || age > 1_000_000_000L) {
+             // Idle, or the layer was swapped. Re-check the layer at most once per second.
+             long due = now - LAYER_CACHE_MS + 1000;
+             if (blastOnly) blastLayerCheckMs = Math.min(blastLayerCheckMs, due);
+@@ -1121,7 +1123,7 @@ public class FpsDetector {
+                 // The global hierarchy proves ancestry, not display membership.
+                 // Require the exact buffer-backed layer in scoped composition.
+                 java.util.Set<String> scoped = new java.util.HashSet<>(
+-                        java.util.Arrays.asList(shell.surfaceFlingerLayers().split("\\n")));
++                        java.util.Arrays.asList(shell.surfaceFlingerLayers().split("\n")));
+                 visible = scoped;
+                 candidates.removeIf(layer -> !scoped.contains(layer));
+             } else if (!candidates.isEmpty()) {
+@@ -1132,7 +1134,7 @@ public class FpsDetector {
+                     compact = shell.renderingChildComposition();
+                     if (!DisplayComposition.failed(compact) && !compact.isEmpty()) {
+                         java.util.Set<String> composed = new java.util.HashSet<>(
+-                                java.util.Arrays.asList(DisplayComposition.layers(compact).split("\\n")));
++                                java.util.Arrays.asList(DisplayComposition.layers(compact).split("\n")));
+                         visible = composed;
+                         candidates.removeIf(layer -> !composed.contains(layer));
+                     }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/FramePercentileCalculator.java b/app/src/main/java/com/onyx/perfmonitor/FramePercentileCalculator.java
+index 40a388a..816f813 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/FramePercentileCalculator.java
++++ b/app/src/main/java/com/onyx/perfmonitor/FramePercentileCalculator.java
+@@ -218,9 +218,11 @@ final class FramePercentileCalculator {
+         return total / k;
+     }
+ 
++    private static final double MIN_VALID_INTERVAL_MS = 1e-3;
++
+     private static boolean isValidInterval(double interval) {
+         return Double.isFinite(interval)
+-                && interval > 0
++                && interval >= MIN_VALID_INTERVAL_MS
+                 && interval <= FramePacingSummaryCalculator.RECORDING_GAP_THRESHOLD_MS;
+     }
+ 
+diff --git a/app/src/main/java/com/onyx/perfmonitor/MainActivity.java b/app/src/main/java/com/onyx/perfmonitor/MainActivity.java
+index ccd7a39..aa7b093 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/MainActivity.java
++++ b/app/src/main/java/com/onyx/perfmonitor/MainActivity.java
+@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
+     boolean overlaySessionUi = false;
+     int sessionId = 0;
+     boolean isAppForeground = false;
+-    String cachedMonitoringMode = "";
++    volatile String cachedMonitoringMode = "";
+ 
+ 
+     private final BroadcastReceiver overlayToggleReceiver =
+@@ -1242,35 +1242,42 @@ public class MainActivity extends Activity {
+         // Stop the regular sampler so the check does not race with it.
+         samplingController.stop();
+ 
+-        worker.execute(() -> {
+-            java.util.List<Sample> samples = new java.util.ArrayList<>();
++        try {
++            worker.execute(() -> {
++                java.util.List<Sample> samples = new java.util.ArrayList<>();
+ 
+-            // Several readings: some metrics need the FPS loop to warm up, and
+-            // a single miss should not mark a metric as unsupported.
+-            for (int i = 0; i < 4; i++) {
+-                try {
+-                    Sample sample = monitoringEngine.sample(false);
+-                    if (sample != null) samples.add(sample);
+-                } catch (Exception ignored) {
+-                }
+-                if (i < 3) {
++                // Several readings: some metrics need the FPS loop to warm up, and
++                // a single miss should not mark a metric as unsupported.
++                for (int i = 0; i < 4; i++) {
+                     try {
+-                        Thread.sleep(400);
+-                    } catch (InterruptedException e) {
+-                        Thread.currentThread().interrupt();
+-                        break;
++                        Sample sample = monitoringEngine.sample(false);
++                        if (sample != null) samples.add(sample);
++                    } catch (Exception ignored) {
++                    }
++                    if (i < 3) {
++                        try {
++                            Thread.sleep(400);
++                        } catch (InterruptedException e) {
++                            Thread.currentThread().interrupt();
++                            break;
++                        }
+                     }
+                 }
+-            }
+ 
+-            java.util.List<DeviceCapabilityCheck.Row> rows =
+-                    DeviceCapabilityCheck.evaluate(samples);
++                java.util.List<DeviceCapabilityCheck.Row> rows =
++                        DeviceCapabilityCheck.evaluate(samples);
+ 
+-            runOnUiThread(() -> {
+-                done.accept(rows);
+-                samplingController.wake();
++                runOnUiThread(() -> {
++                    if (isFinishing() || isDestroyed()) return;
++                    done.accept(rows);
++                    samplingController.wake();
++                });
+             });
+-        });
++        } catch (java.util.concurrent.RejectedExecutionException ignored) {
++            if (!isFinishing() && !isDestroyed()) {
++                done.accept(java.util.Collections.emptyList());
++            }
++        }
+     }
+ 
+     void saveSession(String result) {
+@@ -1339,6 +1346,7 @@ public class MainActivity extends Activity {
+                     SessionFileManager.listRecoveryFileNames(folder);
+ 
+             runOnUiThread(() -> {
++                if (isFinishing() || isDestroyed()) return;
+                 if (generation != historyGeneration) return;
+                 if (sessionsAdapter == null) return;
+                 sessionsAdapter.submit(items);
+@@ -1439,7 +1447,11 @@ public class MainActivity extends Activity {
+     }
+ 
+     private void launchDocumentPicker(Intent intent, int request) {
+-        startActivityForResult(intent, request);
++        try {
++            startActivityForResult(intent, request);
++        } catch (android.content.ActivityNotFoundException ignored) {
++            Toast.makeText(this, "No file picker app available on this device.", Toast.LENGTH_LONG).show();
++        }
+     }
+ 
+     void importSession() {
+diff --git a/app/src/main/java/com/onyx/perfmonitor/MonitoringEngine.java b/app/src/main/java/com/onyx/perfmonitor/MonitoringEngine.java
+index e624721..dc3fd41 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/MonitoringEngine.java
++++ b/app/src/main/java/com/onyx/perfmonitor/MonitoringEngine.java
+@@ -69,7 +69,7 @@ final class MonitoringEngine {
+     private volatile boolean frameCaptureActive;
+     private volatile boolean frameCaptureStopRequested;
+     private volatile long frameCaptureStartNs = Long.MAX_VALUE;
+-    private long startElapsedMs = android.os.SystemClock.elapsedRealtime();
++    private volatile long startElapsedMs = android.os.SystemClock.elapsedRealtime();
+     private final CpuUsageTracker cpuUsageTracker = new CpuUsageTracker();
+     private volatile String cachedForegroundPackage = "";
+     private volatile OverlayMetricsStore.DisplayScope foregroundScope = OverlayMetricsStore.displayScope();
+@@ -269,9 +269,9 @@ final class MonitoringEngine {
+     private volatile String cachedMonitoringMode = "";
+     private long lastModeCheckMs = 0;
+     private volatile String lastSamplingMode = "";
+-    private long lastCoolingReadMs = 0;
++    private volatile long lastCoolingReadMs = 0;
+     private static final long COOLING_CACHE_MS = 2000;
+-    private ThermalCoolingReader.Reading lastCoolingReading;
++    private volatile ThermalCoolingReader.Reading lastCoolingReading;
+ 
+     private double phoneMaxDisplayFps;
+ 
+@@ -1142,18 +1142,35 @@ final class MonitoringEngine {
+         eagerNeedsForeground = profileLookupRequired || recording || mask.needsFrameData();
+         hydraForeground.setWanted(ownerGeneration!=0 && OverlayMetricsStore.isCurrentGeneration(ownerGeneration)
+                 && eagerNeedsForeground && sampleScope.id<=0 && !"ANDROID".equals(mode));
+-        if (frameCaptureStopRequested) {
+-            fpsDetector.endFrameCapture();
+-            frameCaptureStopRequested = false;
+-        }
+-        if (frameCaptureRequested) {
+-            fpsDetector.beginFrameCapture(frameCaptureStartNs);
+-            frameCaptureRequested = false;
+-            synchronized (this) { notifyAll(); }
++        boolean doStopCapture = false;
++        boolean doStartCapture = false;
++        long captureStartNs = Long.MAX_VALUE;
++        long captureStartEpoch = 0;
++        synchronized (this) {
++            if (frameCaptureStopRequested) {
++                doStopCapture = true;
++                frameCaptureStopRequested = false;
++            }
++            if (recording && frameCaptureRequested) {
++                doStartCapture = true;
++                captureStartNs = frameCaptureStartNs;
++                captureStartEpoch = frameCaptureEpoch;
++            } else if (!recording && !frameCaptureRequested && frameCaptureActive) {
++                doStopCapture = true;
++                frameCaptureActive = false;
++            }
+         }
+-        if (!recording && frameCaptureActive) {
++        if (doStopCapture) {
+             fpsDetector.endFrameCapture();
+-            frameCaptureActive = false;
++        }
++        if (doStartCapture) {
++            fpsDetector.beginFrameCapture(captureStartNs);
++            synchronized (this) {
++                if (frameCaptureEpoch == captureStartEpoch) {
++                    frameCaptureRequested = false;
++                }
++                notifyAll();
++            }
+         }
+ 
+         if (!screenSampling.accepts(screen)) {
+@@ -4130,7 +4147,7 @@ final class MonitoringEngine {
+         boolean separatePercent = tokens.is("%");
+         double total = separatePercent ? -1 : tokens.number();
+         if (!tokens.advance() || tokens.hasMore() || !Double.isFinite(total)) return -1;
+-        if (total == -1 && busy <= 100) return busy;
++        if (separatePercent) return busy <= 100 ? busy : -1;
+         return total > 0 ? Math.max(0, Math.min(100, busy / total * 100.0)) : -1;
+     }
+ 
+@@ -4671,6 +4688,10 @@ final class MonitoringEngine {
+                         throw new java.io.IOException("Root shell exited");
+                     }
+                     return reply.output;
++                } catch (InterruptedException interrupted) {
++                    Thread.currentThread().interrupt();
++                    synchronized (pipeLock) { destroyLocked(); }
++                    return null;
+                 } catch (Exception ignored) {
+                     synchronized (pipeLock) { destroyLocked(); }
+                     return null;
+@@ -4687,8 +4708,11 @@ final class MonitoringEngine {
+             }
+         }
+ 
++        private static final java.util.regex.Pattern FOREGROUND_CMD_PATTERN =
++                java.util.regex.Pattern.compile("[FTEQVW]|D:[0-9]{1,10}:[FTEQVW]");
++
+         String execForeground(String command) {
+-            if (launchCommand == null || command == null || !command.matches("[FTEQVW]|D:[0-9]{1,10}:[FTEQVW]")) return null;
++            if (launchCommand == null || command == null || !FOREGROUND_CMD_PATTERN.matcher(command).matches()) return null;
+             boolean measure = timingEnabled != null && timingEnabled.getAsBoolean();
+             long waiting = measure ? android.os.SystemClock.elapsedRealtimeNanos() : 0;
+             synchronized (foregroundLock) {
+@@ -4832,6 +4856,7 @@ final class MonitoringEngine {
+                     Thread.currentThread().interrupt();
+                 } catch (Exception ignored) {
+                 } finally {
++                    try { r.close(); } catch (Exception ignored) {}
+                     if (activeForeground != null) activeForeground.close();
+                     if (activeHeavyFps != null) activeHeavyFps.close();
+                     q.offer(ShellReplyCollector.EOF);
+@@ -4893,27 +4918,37 @@ final class MonitoringEngine {
+     }
+ 
+     private boolean checkRootAccess() {
++        Process process = null;
+         try {
+-            Process process = Runtime.getRuntime().exec(
+-                    new String[]{"su", "-c", "id"});
++            process = new ProcessBuilder("su", "-c", "id")
++                    .redirectErrorStream(true)
++                    .start();
++            try { process.getOutputStream().close(); } catch (Exception ignored) {}
+ 
+             boolean finished = process.waitFor(
+                     2, java.util.concurrent.TimeUnit.SECONDS);
+ 
+             if (finished) {
+-                BufferedReader reader = new BufferedReader(
+-                        new InputStreamReader(process.getInputStream()));
+-                String output = reader.readLine();
+-                reader.close();
+-
+-                boolean ok = output != null && output.contains("uid=0");
+-                return ok;
++                try (BufferedReader reader = new BufferedReader(
++                        new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
++                    String output = reader.readLine();
++                    return output != null && output.contains("uid=0");
++                }
+             }
+ 
+             process.destroyForcibly();
+             process.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS);
+-
+-        } catch (Exception ignored) { }
++        } catch (InterruptedException interrupted) {
++            Thread.currentThread().interrupt();
++        } catch (Exception ignored) {
++        } finally {
++            if (process != null) {
++                try { process.getInputStream().close(); } catch (Exception ignored) {}
++                try { process.getErrorStream().close(); } catch (Exception ignored) {}
++                try { process.getOutputStream().close(); } catch (Exception ignored) {}
++                process.destroyForcibly();
++            }
++        }
+ 
+         return false;
+     }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/OverlaySessionRecorder.java b/app/src/main/java/com/onyx/perfmonitor/OverlaySessionRecorder.java
+index f2489e3..67b05b6 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/OverlaySessionRecorder.java
++++ b/app/src/main/java/com/onyx/perfmonitor/OverlaySessionRecorder.java
+@@ -166,21 +166,24 @@ final class OverlaySessionRecorder {
+                 "start_wall_ms",
+                 prefs.getLong("start_ms", System.currentTimeMillis())));
+         double drain = sample.secondsPerPercent;
++        boolean batValid = sample.battery >= 0 && sample.battery <= 100;
+ 
+-        if (previousSampleTime >= 0 && previousBattery >= 0
+-                && previousBattery <= 100 && sample.battery >= 0
+-                && sample.battery <= 100) {
+-            int drop = previousBattery - sample.battery;
+-            long interval = elapsed - previousSampleTime;
+-            if (drop > 0 && interval > 0) {
+-                drain = (interval / 1000.0) / drop;
++        if (batValid) {
++            if (previousSampleTime < 0 || previousBattery < 0 || previousBattery > 100) {
++                previousSampleTime = elapsed;
++                previousBattery = sample.battery;
++            } else if (sample.battery != previousBattery) {
++                int drop = previousBattery - sample.battery;
++                long interval = elapsed - previousSampleTime;
++                if (drop > 0 && interval > 0) {
++                    drain = (interval / 1000.0) / drop;
++                }
++                previousSampleTime = elapsed;
++                previousBattery = sample.battery;
+             }
+         }
+-        previousSampleTime = elapsed;
+-        previousBattery = sample.battery;
+ 
+         boolean batEnabled = collection.has(MetricMask.BATTERY_LEVEL);
+-        boolean batValid = sample.battery >= 0 && sample.battery <= 100;
+         boolean updateStart = batEnabled && batValid && cachedStartBattery < 0;
+         boolean updateEnd = batEnabled && batValid && sample.battery != cachedEndBattery;
+         if (updateStart || updateEnd) {
+@@ -284,14 +287,14 @@ final class OverlaySessionRecorder {
+                         "yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date(startWall));
+                 String baseName = "session_" + stamp;
+                 String device = deviceName();
+-                String meta = "SESSION INFO\nDevice,\"" +
+-                        device.replace("\"", "\"\"") + "\"\n" +
++                String meta = "SESSION INFO\nDevice," +
++                        SessionCsvFormatter.quoteSafeText(device) + "\n" +
+                         "Android," + Build.VERSION.RELEASE + "\n" +
+                         "Mode," + accessModes.mode() + "\n" +
+                         prefs.getString("advanced_metadata", "") +
+                         accessModes.metadata() +
+-                        "Summary\n\"" + summary.replace("\"", "\"\"") +
+-                        "\"\n\nPERFORMANCE READINGS\n";
++                        "Summary\n" + SessionCsvFormatter.quoteSafeText(summary) +
++                        "\n\nPERFORMANCE READINGS\n";
+                 return finalizeRowsFile(rows, filesDir, baseName, meta);
+             } finally {
+                 activeRecorder = null;
+@@ -328,8 +331,8 @@ final class OverlaySessionRecorder {
+             long completeBytes = scan != null ? scan.completeBytes : rows.length();
+             if (completeBytes <= 0) return false;
+             staging = SessionPublication.stage(filesDir);
+-            try (BufferedOutputStream out = new BufferedOutputStream(
+-                    new FileOutputStream(staging, false), 8192)) {
++            try (FileOutputStream fos = new FileOutputStream(staging, false);
++                 BufferedOutputStream out = new BufferedOutputStream(fos, 8192)) {
+                 out.write(meta.getBytes(StandardCharsets.UTF_8));
+                 try (FileInputStream in = new FileInputStream(rows)) {
+                     byte[] buffer = new byte[8192];
+@@ -342,6 +345,7 @@ final class OverlaySessionRecorder {
+                     }
+                 }
+                 out.flush();
++                fos.getFD().sync();
+             }
+ 
+             if (scan != null && SessionData.load(staging) == null) return false;
+@@ -445,7 +449,7 @@ final class OverlaySessionRecorder {
+         row.append(',');
+         if (s.stutterCount >= 0) row.append(s.stutterCount);
+         row.append(',');
+-        if (s.fpsSource != null) row.append(s.fpsSource);
++        SessionCsvFormatter.appendSafeText(row, s.fpsSource);
+         row.append(',').append('"');
+         if (intervals instanceof SessionData.DoubleList) {
+             SessionData.DoubleList dl = (SessionData.DoubleList) intervals;
+diff --git a/app/src/main/java/com/onyx/perfmonitor/RootMetricsHelper.java b/app/src/main/java/com/onyx/perfmonitor/RootMetricsHelper.java
+index a07aff4..c852e84 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/RootMetricsHelper.java
++++ b/app/src/main/java/com/onyx/perfmonitor/RootMetricsHelper.java
+@@ -29,6 +29,20 @@ public final class RootMetricsHelper {
+     static final String END_MARKER = "__ONYX_HELPER_END__";
+     static final String TASK_CHANGED_MARKER = "__ONYX_TASK_CHANGED__";
+     static final String FOREGROUND_REPLY = "__ONYX_FG_REPLY__\t";
++    private static final java.util.regex.Pattern WFG_CMD_PATTERN =
++            java.util.regex.Pattern.compile("W[EQVW]");
++    private static final java.util.regex.Pattern DIGITS_19_PATTERN =
++            java.util.regex.Pattern.compile("[0-9]{1,19}");
++    private static final java.util.regex.Pattern DIGITS_PATTERN =
++            java.util.regex.Pattern.compile("[0-9]+");
++    private static final java.util.regex.Pattern FG_CMD_PATTERN =
++            java.util.regex.Pattern.compile("[FTEQVW]|D:[0-9]{1,10}:[FTEQVW]");
++    private static final java.util.regex.Pattern DISPLAY_FG_CMD_PATTERN =
++            java.util.regex.Pattern.compile("D:[0-9]{1,10}:[FTEQVW]");
++    private static final java.util.regex.Pattern COMPONENT_PATTERN =
++            java.util.regex.Pattern.compile("([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/[A-Za-z0-9_.$]+");
++    private static final java.util.regex.Pattern PACKAGE_NAME_PATTERN =
++            java.util.regex.Pattern.compile("[A-Za-z0-9_.]{1,256}");
+ 
+     private RootMetricsHelper() {
+     }
+@@ -94,7 +108,7 @@ public final class RootMetricsHelper {
+                         if ("OFF".equals(command)) {
+                             service.getForegroundPackageStructured();
+                             result = WirelessAdbForegroundPolicy.eventReply(false, "OK");
+-                        } else if (command.matches("W[EQVW]")) {
++                        } else if (WFG_CMD_PATTERN.matcher(command).matches()) {
+                             String pkg = service.getWadbForegroundPackage(taskCallback,
+                                     "WQ".equals(command) || "WW".equals(command),
+                                     "WV".equals(command) || "WW".equals(command));
+@@ -117,7 +131,7 @@ public final class RootMetricsHelper {
+                 }
+                 if (line.startsWith("H\t")) {
+                     String[] request = line.split("\\t", 3);
+-                    if (request.length != 3 || !request[1].matches("[0-9]{1,19}")) continue;
++                    if (request.length != 3 || !DIGITS_19_PATTERN.matcher(request[1]).matches()) continue;
+                     final String id = request[1], command = request[2];
+                     if (!RootFpsReplyCodec.validCommand(command)) {
+                         writeHeavyFps(out, id, ExperimentalLatencyTransport.ERROR_PREFIX + "invalid command");
+@@ -144,9 +158,9 @@ public final class RootMetricsHelper {
+                 }
+                 if (line.startsWith("G\t")) {
+                     String[] request = line.split("\\t", 3);
+-                    if (request.length != 3 || !request[1].matches("[0-9]+")) continue;
++                    if (request.length != 3 || !DIGITS_PATTERN.matcher(request[1]).matches()) continue;
+                     final String id = request[1], command = request[2];
+-                    if (!command.matches("[FTEQVW]|D:[0-9]{1,10}:[FTEQVW]")) {
++                    if (!FG_CMD_PATTERN.matcher(command).matches()) {
+                         writeForeground(out, id, "");
+                         continue;
+                     }
+@@ -244,8 +258,7 @@ public final class RootMetricsHelper {
+ 
+     static String firstForegroundComponent(String raw) {
+         if (raw == null) return "";
+-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+-                "([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/[A-Za-z0-9_.$]+").matcher(raw);
++        java.util.regex.Matcher m = COMPONENT_PATTERN.matcher(raw);
+         while (m.find()) {
+             String pkg = m.group(1);
+             if (!"com.android.systemui".equals(pkg)) return pkg;
+@@ -256,7 +269,7 @@ public final class RootMetricsHelper {
+     static String handle(ShizukuShellService service, String line,
+                                  IOnyxTaskChangeCallback taskCallback) {
+         try {
+-            if (line.matches("D:[0-9]{1,10}:[FTEQVW]")) {
++            if (line.startsWith("D:") && DISPLAY_FG_CMD_PATTERN.matcher(line).matches()) {
+                 String[] parts = line.split(":");
+                 String command = parts[2];
+                 boolean events = !"T".equals(command) && !"F".equals(command);
+@@ -327,7 +340,7 @@ public final class RootMetricsHelper {
+             if (line.startsWith("WT\t")) return service.getSurfaceFlingerLatency(line.substring(3));
+             if (line.startsWith("WC\t")) {
+                 String pkg = line.substring(3);
+-                if (!pkg.matches("[A-Za-z0-9_.]{1,256}")) return "";
++                if (!PACKAGE_NAME_PATTERN.matcher(pkg).matches()) return "";
+                 SfCounterReading counter = SfCounterReading.parse(service.getSurfaceFlingerDump(), pkg);
+                 return counter == null ? "" : counter.encode();
+             }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/SamplingController.java b/app/src/main/java/com/onyx/perfmonitor/SamplingController.java
+index 4be7cdd..7f2e228 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/SamplingController.java
++++ b/app/src/main/java/com/onyx/perfmonitor/SamplingController.java
+@@ -10,6 +10,9 @@ final class SamplingController {
+     private final MainActivity activity;
+     private final P9Profile uiProfile = new P9Profile();
+     private boolean busy;
++    private int lastBatterySessionId = -1;
++    private int lastBatteryPercent = -1;
++    private long lastBatteryChangeTimeMs = -1;
+     private boolean screenInteractive = true;
+     private boolean screenReceiverRegistered;
+     private android.hardware.display.DisplayManager displayManager;
+@@ -103,7 +106,8 @@ final class SamplingController {
+             final MetricMask mask = screenInteractive && activity.isAppForeground && activity.selectedTab == 0
+                     ? MetricMask.ALL : collection;
+ 
+-            activity.worker.execute(() -> {
++            try {
++                activity.worker.execute(() -> {
+                 String detected = "ANDROID";
+                 Sample taken = null;
+                 final long sampleStartMs = android.os.SystemClock.elapsedRealtime();
+@@ -156,22 +160,26 @@ final class SamplingController {
+                             P9Profile.Stamp recordStart = P9Profile.mark(activity.monitoringEngine.profilingEnabled());
+                             Sample sessionSample = new Sample();
+                             SessionDataPreferences.copyForSession(sample, collection, sessionSample, true);
+-                            if (collection.has(MetricMask.BATTERY_DRAIN) && !activity.samples.isEmpty()) {
+-                                Sample previous = activity.samples.get(
+-                                        activity.samples.size() - 1);
+-
+-                                int drop = previous.battery - sample.battery;
+-                                long elapsed = sample.timeMs - previous.timeMs;
+-
+-                                boolean previousBatteryValid =
+-                                        previous.battery >= 0 && previous.battery <= 100;
+-                                boolean currentBatteryValid =
+-                                        sample.battery >= 0 && sample.battery <= 100;
+-
+-                                if (previousBatteryValid && currentBatteryValid
+-                                        && drop > 0 && elapsed > 0) {
+-                                    sessionSample.secondsPerPercent =
+-                                            (elapsed / 1000.0) / drop;
++                            if (lastBatterySessionId != currentSessionId) {
++                                lastBatterySessionId = currentSessionId;
++                                lastBatteryPercent = -1;
++                                lastBatteryChangeTimeMs = -1;
++                            }
++                            if (sample.battery >= 0 && sample.battery <= 100) {
++                                if (lastBatteryPercent < 0) {
++                                    lastBatteryPercent = sample.battery;
++                                    lastBatteryChangeTimeMs = sample.timeMs;
++                                } else if (sample.battery != lastBatteryPercent) {
++                                    if (collection.has(MetricMask.BATTERY_DRAIN)) {
++                                        int drop = lastBatteryPercent - sample.battery;
++                                        long elapsed = sample.timeMs - lastBatteryChangeTimeMs;
++                                        if (drop > 0 && elapsed > 0) {
++                                            sessionSample.secondsPerPercent =
++                                                    (elapsed / 1000.0) / drop;
++                                        }
++                                    }
++                                    lastBatteryPercent = sample.battery;
++                                    lastBatteryChangeTimeMs = sample.timeMs;
+                                 }
+                             }
+ 
+@@ -193,7 +201,10 @@ final class SamplingController {
+ 
+                     scheduleAt(sampleStartMs + 500L);
+                 });
+-            });
++                });
++            } catch (java.util.concurrent.RejectedExecutionException ignored) {
++                busy = false;
++            }
+         }
+     };
+ 
+diff --git a/app/src/main/java/com/onyx/perfmonitor/SessionAnalysisActivity.java b/app/src/main/java/com/onyx/perfmonitor/SessionAnalysisActivity.java
+index bbb623f..9f048ce 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/SessionAnalysisActivity.java
++++ b/app/src/main/java/com/onyx/perfmonitor/SessionAnalysisActivity.java
+@@ -284,46 +284,60 @@ public class SessionAnalysisActivity extends Activity {
+         int bitmapWidth = dimensions.width;
+         int bitmapHeight = dimensions.height;
+ 
+-        final Bitmap bitmap;
++        Bitmap created = null;
+         try {
+-            bitmap = Bitmap.createBitmap(
++            created = Bitmap.createBitmap(
+                     bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888);
+-            Canvas canvas = new Canvas(bitmap);
++            Canvas canvas = new Canvas(created);
+             canvas.drawColor(pageBackground());
+             canvas.scale((float) scale, (float) scale);
+             content.draw(canvas);
+         } catch (OutOfMemoryError | RuntimeException e) {
++            if (created != null && !created.isRecycled()) {
++                created.recycle();
++            }
+             Toast.makeText(this, "Not enough memory to export this image",
+                     Toast.LENGTH_LONG).show();
+             return;
+         }
++        final Bitmap bitmap = created;
+ 
+         Toast.makeText(this, "Exporting full session analysis…",
+                 Toast.LENGTH_SHORT).show();
+ 
+-        loadExecutor.execute(() -> {
+-            boolean saved = false;
+-            try (OutputStream output = getContentResolver()
+-                    .openOutputStream(destination, "w")) {
+-                if (output != null) {
+-                    saved = bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
+-                    output.flush();
++        try {
++            loadExecutor.execute(() -> {
++                boolean saved = false;
++                try (OutputStream output = getContentResolver()
++                        .openOutputStream(destination, "w")) {
++                    if (output != null) {
++                        saved = bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
++                        output.flush();
++                    }
++                } catch (Exception ignored) {
++                    saved = false;
++                } finally {
++                    if (!bitmap.isRecycled()) {
++                        bitmap.recycle();
++                    }
+                 }
+-            } catch (Exception ignored) {
+-                saved = false;
+-            } finally {
+-                bitmap.recycle();
+-            }
+ 
+-            final boolean result = saved;
+-            runOnUiThread(() -> {
+-                if (isFinishing() || isDestroyed()) return;
+-                Toast.makeText(this,
+-                        result ? "Session analysis PNG saved"
+-                                : "Failed to save session analysis",
+-                        Toast.LENGTH_LONG).show();
++                final boolean result = saved;
++                runOnUiThread(() -> {
++                    if (isFinishing() || isDestroyed()) return;
++                    Toast.makeText(this,
++                            result ? "Session analysis PNG saved"
++                                    : "Failed to save session analysis",
++                            Toast.LENGTH_LONG).show();
++                });
+             });
+-        });
++        } catch (java.util.concurrent.RejectedExecutionException ignored) {
++            if (!bitmap.isRecycled()) {
++                bitmap.recycle();
++            }
++            Toast.makeText(this, "Failed to save session analysis",
++                    Toast.LENGTH_LONG).show();
++        }
+     }
+ 
+     @Override
+diff --git a/app/src/main/java/com/onyx/perfmonitor/SessionCsvFormatter.java b/app/src/main/java/com/onyx/perfmonitor/SessionCsvFormatter.java
+index 68d69db..0a3a868 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/SessionCsvFormatter.java
++++ b/app/src/main/java/com/onyx/perfmonitor/SessionCsvFormatter.java
+@@ -267,7 +267,7 @@ final class SessionCsvFormatter {
+ 
+     /** Shared numeric prefix, preserving the existing CSV column order and precision. */
+     static void appendBasicMetrics(StringBuilder row, Sample s) {
+-        if (!(s.fps < 0)) FastDecimal.append(row, s.fps, 1);
++        if (Double.isFinite(s.fps) && s.fps >= 0) FastDecimal.append(row, s.fps, 1);
+         row.append(',');
+         FastDecimal.append(row, s.currentMa, 0);
+         row.append(',');
+diff --git a/app/src/main/java/com/onyx/perfmonitor/SessionData.java b/app/src/main/java/com/onyx/perfmonitor/SessionData.java
+index 028ad9f..30d5b1b 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/SessionData.java
++++ b/app/src/main/java/com/onyx/perfmonitor/SessionData.java
+@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
+ import java.io.BufferedReader;
+ import java.io.File;
+ import java.io.FileInputStream;
++import java.io.IOException;
+ import java.io.InputStreamReader;
+ import java.nio.charset.StandardCharsets;
+ import java.text.SimpleDateFormat;
+@@ -413,6 +414,61 @@ public class SessionData {
+         return parse(context, file, true);
+     }
+ 
++    /** O(1)-memory streaming check verifying marker, header, and at least one valid row. */
++    static boolean isValidSession(File file) {
++        if (file == null || !file.exists()) return false;
++        try (BufferedReader reader = new BufferedReader(
++                new InputStreamReader(new FileInputStream(file),
++                        StandardCharsets.UTF_8), 8192)) {
++            StringBuilder logicalLine = new StringBuilder();
++            CsvRow row = new CsvRow();
++            boolean inReadings = false;
++            boolean skipHeader = false;
++            String line;
++            while ((line = readLogicalCsvLine(reader, logicalLine)) != null) {
++                if (!inReadings) {
++                    if (line.equals("PERFORMANCE READINGS")) {
++                        inReadings = true;
++                        skipHeader = true;
++                    }
++                    continue;
++                }
++                if (skipHeader) {
++                    skipHeader = false;
++                    continue;
++                }
++                row.parse(line);
++                if (row.size() >= 8) return true;
++            }
++            return false;
++        } catch (Exception e) {
++            return false;
++        }
++    }
++
++    private static String readLogicalCsvLine(BufferedReader reader, StringBuilder scratch)
++            throws IOException {
++        String first = reader.readLine();
++        if (first == null) return null;
++        boolean inQuotes = false;
++        for (int i = 0; i < first.length(); i++) {
++            if (first.charAt(i) == '"') inQuotes = !inQuotes;
++        }
++        if (!inQuotes) return first;
++        scratch.setLength(0);
++        scratch.append(first);
++        while (inQuotes && scratch.length() < 65536) {
++            String next = reader.readLine();
++            if (next == null) break;
++            scratch.append('
++').append(next);
++            for (int i = 0; i < next.length(); i++) {
++                if (next.charAt(i) == '"') inQuotes = !inQuotes;
++            }
++        }
++        return scratch.toString();
++    }
++
+     /** "Honor 400 Pro" or "Unknown device". */
+     public String deviceLabel() {
+         return deviceName.isEmpty() ? "Unknown device" : deviceName;
+@@ -463,6 +519,9 @@ public class SessionData {
+                         StandardCharsets.UTF_8), bufferBytes)) {
+ 
+             String line;
++            StringBuilder logicalLine = new StringBuilder();
++            int metaLines = 0;
++            int metaChars = 0;
+             boolean inReadings = false;
+             boolean skipHeader = false;
+             boolean hasSecondsPerPercentColumn = true;
+@@ -478,10 +537,12 @@ public class SessionData {
+             StringPool fpsSourcePool = metaOnly ? null : new StringPool();
+             AccessModePool accessModePool = metaOnly ? null : new AccessModePool();
+ 
+-            while ((line = reader.readLine()) != null) {
++            while ((line = readLogicalCsvLine(reader, logicalLine)) != null) {
+ 
+                 // Everything before "PERFORMANCE READINGS" is session info.
+                 if (!inReadings) {
++                    metaLines++;
++                    metaChars += line.length() + 1;
+                     if (line.startsWith("Device,")) {
+                         data.deviceName = secondColumn(line);
+                     } else if (line.startsWith("Android,")) {
+@@ -497,6 +558,7 @@ public class SessionData {
+                         data.foundReadingsMarker = true;
+                         if (metaOnly) break;
+                     }
++                    if (metaOnly && (metaLines >= 64 || metaChars >= 16384)) break;
+                     continue;
+                 }
+ 
+diff --git a/app/src/main/java/com/onyx/perfmonitor/SessionFileManager.java b/app/src/main/java/com/onyx/perfmonitor/SessionFileManager.java
+index 5902d57..9018799 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/SessionFileManager.java
++++ b/app/src/main/java/com/onyx/perfmonitor/SessionFileManager.java
+@@ -12,6 +12,10 @@ final class SessionFileManager {
+ 
+     private static final java.util.regex.Pattern SESSION_NAME =
+             java.util.regex.Pattern.compile("session_(?:imported_)?[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-[0-9]{1,6})?\\.csv");
++    private static final java.util.regex.Pattern RECOVERY_NAME =
++            java.util.regex.Pattern.compile("overlay_recovery_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-[0-9]{1,6})?\\.tmp");
++    private static final java.util.regex.Pattern TIMESTAMP_PATTERN =
++            java.util.regex.Pattern.compile("(\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2})");
+ 
+     private SessionFileManager() {
+     }
+@@ -103,7 +107,13 @@ final class SessionFileManager {
+                     int index = cursor.getColumnIndex(
+                             android.provider.OpenableColumns.DISPLAY_NAME);
+                     if (index >= 0 && !cursor.isNull(index)) {
+-                        original = cursor.getString(index);
++                        String rawName = cursor.getString(index);
++                        if (rawName != null) {
++                            rawName = rawName.replace('\r', ' ').replace('\n', ' ').trim();
++                            if (!rawName.isEmpty()) {
++                                original = rawName.length() > 512 ? rawName.substring(0, 512) : rawName;
++                            }
++                        }
+                     }
+                 }
+             }
+@@ -164,7 +174,7 @@ final class SessionFileManager {
+     }
+ 
+     static boolean isValidImportedSession(File file) {
+-        if (file != null && SessionData.load(file) != null) {
++        if (file != null && SessionData.isValidSession(file)) {
+             return true;
+         }
+         if (file != null) {
+@@ -177,9 +187,7 @@ final class SessionFileManager {
+         if (originalFilename == null) {
+             return -1L;
+         }
+-        java.util.regex.Matcher matcher = java.util.regex.Pattern
+-                .compile("(\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2})")
+-                .matcher(originalFilename);
++        java.util.regex.Matcher matcher = TIMESTAMP_PATTERN.matcher(originalFilename);
+         if (!matcher.find()) {
+             return -1L;
+         }
+@@ -385,7 +393,7 @@ final class SessionFileManager {
+     static boolean isSafeRecoveryFilename(String filename) {
+         return filename != null
+                 && filename.length() <= 96
+-                && filename.matches("overlay_recovery_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-[0-9]{1,6})?\\.tmp");
++                && RECOVERY_NAME.matcher(filename).matches();
+     }
+ 
+     private static File resolveRecoveryFile(File filesDir, String filename)
+@@ -486,21 +494,19 @@ final class SessionFileManager {
+         String safeAndroid = androidRelease != null && !androidRelease.isEmpty()
+                 ? androidRelease : "Unknown";
+ 
+-        String meta = "SESSION INFO\nDevice,\"" +
+-                safeDevice.replace("\"", "\"\"") + "\"\n" +
++        String meta = "SESSION INFO\nDevice," +
++                SessionCsvFormatter.quoteSafeText(safeDevice) + "\n" +
+                 "Android," + safeAndroid + "\n" +
+                 "Mode,RECOVERED\n" +
+-                "Summary\n\"" + summary.replace("\"", "\"\"") +
+-                "\"\n\nPERFORMANCE READINGS\n";
++                "Summary\n" + SessionCsvFormatter.quoteSafeText(summary) +
++                "\n\nPERFORMANCE READINGS\n";
+ 
+         return OverlaySessionRecorder.finalizeRowsFile(
+                 recoveryFile, filesDir, baseName, meta, scan);
+     }
+ 
+     private static String extractRecoveryStamp(String filename) {
+-        java.util.regex.Matcher matcher = java.util.regex.Pattern
+-                .compile("(\\d{4}-\\d{2}-\\d{2}_\\d{2}-\\d{2}-\\d{2})")
+-                .matcher(filename);
++        java.util.regex.Matcher matcher = TIMESTAMP_PATTERN.matcher(filename);
+         if (matcher.find()) {
+             return matcher.group(1);
+         }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/ShizukuController.java b/app/src/main/java/com/onyx/perfmonitor/ShizukuController.java
+index 0886e17..6350f3a 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/ShizukuController.java
++++ b/app/src/main/java/com/onyx/perfmonitor/ShizukuController.java
+@@ -40,7 +40,7 @@ final class ShizukuController {
+ 
+     private final MainActivity activity;
+     private final Shizuku.UserServiceArgs serviceArgs;
+-    private boolean holdsShizukuClient = false;
++    private volatile boolean holdsShizukuClient = false;
+ 
+     private final Shizuku.OnRequestPermissionResultListener permissionListener;
+ 
+@@ -261,7 +261,10 @@ final class ShizukuController {
+             IOnyxUserService service = registerClient(binder);
+             setService(service);
+             activity.shizukuBindRequested = false;
+-            if (service == null) return;
++            if (service == null) {
++                unbindService();
++                return;
++            }
+             activity.runOnUiThread(() -> {
+                 if (!activity.isFinishing() && !activity.isDestroyed()) {
+                     Toast.makeText(activity,
+@@ -275,6 +278,7 @@ final class ShizukuController {
+         public void onServiceDisconnected(ComponentName name) {
+             setService(null);
+             activity.shizukuBindRequested = false;
++            if (!holdsShizukuClient) return;
+             if (Shizuku.pingBinder()) {
+                 activity.runOnUiThread(ShizukuController.this::startService);
+             }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/ShizukuShellService.java b/app/src/main/java/com/onyx/perfmonitor/ShizukuShellService.java
+index e664e24..a3bec7d 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/ShizukuShellService.java
++++ b/app/src/main/java/com/onyx/perfmonitor/ShizukuShellService.java
+@@ -61,6 +61,7 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+     }
+ 
+     private static void exitHelper(String reason) {
++        javaFdCache.closeAll();
+         android.util.Log.i("OnyxHelperLifecycle", reason + " pid=" + android.os.Process.myPid());
+         System.exit(0);
+     }
+@@ -143,8 +144,7 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+ 
+     private static final ThreadLocal<SensorTextReader> sensorReader =
+             ThreadLocal.withInitial(SensorTextReader::new);
+-    private static final ThreadLocal<PersistentSysfsCache> javaFdCache =
+-            ThreadLocal.withInitial(PersistentSysfsCache::new);
++    private static final PersistentSysfsCache javaFdCache = new PersistentSysfsCache();
+ 
+     private final ProfiledReadSpec.Cache profileSpecCache = new ProfiledReadSpec.Cache();
+     private static final ProfiledMetricsReader.Files PROFILE_FILES = new ProfiledMetricsReader.Files() {
+@@ -175,12 +175,24 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+      * on plain JVM unit tests or unseekable vendor sysfs/proc drivers.
+      */
+     private static final class PersistentSysfsCache {
+-        private static final int MAX_FDS = 48;
++        private static final int MAX_FDS = 64;
+         private static final boolean OS_AVAILABLE = checkOs();
+-        private final byte[] buf = new byte[4096];
+-        private final java.util.LinkedHashMap<String, FileDescriptor> fds =
+-                new java.util.LinkedHashMap<>(32, 0.75f, true);
+-        private final java.util.HashSet<String> noPread = new java.util.HashSet<>();
++        private static final ThreadLocal<byte[]> READ_BUF = ThreadLocal.withInitial(() -> new byte[4096]);
++        private final java.util.concurrent.ConcurrentHashMap<String, CachedFd> fds =
++                new java.util.concurrent.ConcurrentHashMap<>(32);
++        private final java.util.Set<String> noPread =
++                java.util.concurrent.ConcurrentHashMap.newKeySet();
++
++        private static final class CachedFd {
++            final FileDescriptor fd;
++            boolean closed;
++            volatile long lastUsedNs;
++
++            CachedFd(FileDescriptor fd) {
++                this.fd = fd;
++                this.lastUsedNs = System.nanoTime();
++            }
++        }
+ 
+         private static boolean checkOs() {
+             try {
+@@ -191,80 +203,135 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+             }
+         }
+ 
++        private void evictOldestIfNeeded() {
++            if (fds.size() < MAX_FDS) return;
++            String oldestKey = null;
++            CachedFd oldestEntry = null;
++            long oldestNs = Long.MAX_VALUE;
++            for (java.util.Map.Entry<String, CachedFd> e : fds.entrySet()) {
++                long used = e.getValue().lastUsedNs;
++                if (used < oldestNs) {
++                    oldestNs = used;
++                    oldestKey = e.getKey();
++                    oldestEntry = e.getValue();
++                }
++            }
++            if (oldestKey != null && fds.remove(oldestKey, oldestEntry)) {
++                synchronized (oldestEntry) {
++                    if (!oldestEntry.closed) {
++                        oldestEntry.closed = true;
++                        closeQuiet(oldestEntry.fd);
++                    }
++                }
++            }
++        }
++
++        void closeAll() {
++            for (String key : fds.keySet()) {
++                CachedFd entry = fds.remove(key);
++                if (entry != null) {
++                    synchronized (entry) {
++                        if (!entry.closed) {
++                            entry.closed = true;
++                            closeQuiet(entry.fd);
++                        }
++                    }
++                }
++            }
++        }
++
+         String read(String path, boolean firstLine, boolean procStatCpuRows) {
+             // O_CLOEXEC is exposed by Android's public Java API starting at 27.
+             // On API 26 use the existing streaming FileInputStream fallback.
+             if (android.os.Build.VERSION.SDK_INT < 27 || !OS_AVAILABLE || noPread.contains(path)) return null;
++            byte[] buf = READ_BUF.get();
+             for (int attempt = 0; attempt < 2; attempt++) {
+-                FileDescriptor fd = fds.get(path);
+-                if (fd == null) {
++                CachedFd entry = fds.get(path);
++                if (entry == null) {
++                    FileDescriptor fd;
+                     try {
+                         fd = android.system.Os.open(path,
+                                 android.system.OsConstants.O_RDONLY | android.system.OsConstants.O_CLOEXEC, 0);
+                     } catch (Throwable unavailable) {
+                         return "";
+                     }
+-                    if (fds.size() >= MAX_FDS) {
+-                        String oldest = fds.keySet().iterator().next();
+-                        closeQuiet(fds.remove(oldest));
++                    evictOldestIfNeeded();
++                    CachedFd fresh = new CachedFd(fd);
++                    CachedFd existing = fds.putIfAbsent(path, fresh);
++                    if (existing != null) {
++                        closeQuiet(fd);
++                        entry = existing;
++                    } else {
++                        entry = fresh;
+                     }
+-                    fds.put(path, fd);
+                 }
+ 
+-                try {
+-                    int n = android.system.Os.pread(fd, buf, 0, buf.length, 0);
+-                    if (n <= 0) return "";
+-                    if (firstLine) {
+-                        for (int i = 0; i < n; i++) {
+-                            if (buf[i] == '\n' || buf[i] == '\r') {
+-                                return new String(buf, 0, i, StandardCharsets.UTF_8).trim();
++                synchronized (entry) {
++                    if (entry.closed) continue;
++                    entry.lastUsedNs = System.nanoTime();
++                    try {
++                        int n = android.system.Os.pread(entry.fd, buf, 0, buf.length, 0);
++                        if (n <= 0) return "";
++                        if (firstLine) {
++                            for (int i = 0; i < n; i++) {
++                                if (buf[i] == '\n' || buf[i] == '\r') {
++                                    return new String(buf, 0, i, StandardCharsets.UTF_8).trim();
++                                }
+                             }
++                            if (n < buf.length) {
++                                return new String(buf, 0, n, StandardCharsets.UTF_8).trim();
++                            }
++                            // Unusually long single line: defer to streaming reader.
++                            return null;
++                        }
++                        if (procStatCpuRows) {
++                            int row = 0;
++                            while (row + 3 <= n) {
++                                if (buf[row] != 'c' || buf[row + 1] != 'p' || buf[row + 2] != 'u') {
++                                    return new String(buf, 0, row, StandardCharsets.UTF_8);
++                                }
++                                int end = row + 3;
++                                while (end < n && buf[end] != '\n') end++;
++                                if (end == n) break;
++                                row = end + 1;
++                            }
++                            if (n < buf.length) return new String(buf, 0, n, StandardCharsets.UTF_8);
++                            return null;
+                         }
+                         if (n < buf.length) {
+-                            return new String(buf, 0, n, StandardCharsets.UTF_8).trim();
++                            return new String(buf, 0, n, StandardCharsets.UTF_8);
+                         }
+-                        // Unusually long single line: defer to streaming reader.
+-                        return null;
+-                    }
+-                    if (procStatCpuRows) {
+-                        int row = 0;
+-                        while (row + 3 <= n) {
+-                            if (buf[row] != 'c' || buf[row + 1] != 'p' || buf[row + 2] != 'u') {
+-                                return new String(buf, 0, row, StandardCharsets.UTF_8);
+-                            }
+-                            int end = row + 3;
+-                            while (end < n && buf[end] != '\n') end++;
+-                            if (end == n) break;
+-                            row = end + 1;
++                        // Multi-chunk whole file: read remaining chunks via pread.
++                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(buf.length * 2);
++                        out.write(buf, 0, n);
++                        long offset = n;
++                        while (offset < 64 * 1024) {
++                            int more = android.system.Os.pread(entry.fd, buf, 0, buf.length, offset);
++                            if (more <= 0) break;
++                            out.write(buf, 0, more);
++                            offset += more;
++                        }
++                        return new String(out.toByteArray(), StandardCharsets.UTF_8);
++                    } catch (android.system.ErrnoException e) {
++                        fds.remove(path, entry);
++                        if (!entry.closed) {
++                            entry.closed = true;
++                            closeQuiet(entry.fd);
++                        }
++                        if (e.errno == android.system.OsConstants.ESPIPE
++                                || e.errno == android.system.OsConstants.EINVAL) {
++                            noPread.add(path);
++                            return null;
++                        }
++                        if (attempt == 1) return "";
++                    } catch (Throwable ignored) {
++                        fds.remove(path, entry);
++                        if (!entry.closed) {
++                            entry.closed = true;
++                            closeQuiet(entry.fd);
+                         }
+-                        if (n < buf.length) return new String(buf, 0, n, StandardCharsets.UTF_8);
+-                        return null;
+-                    }
+-                    if (n < buf.length) {
+-                        return new String(buf, 0, n, StandardCharsets.UTF_8);
+-                    }
+-                    // Multi-chunk whole file: read remaining chunks via pread.
+-                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(buf.length * 2);
+-                    out.write(buf, 0, n);
+-                    long offset = n;
+-                    while (offset < 64 * 1024) {
+-                        int more = android.system.Os.pread(fd, buf, 0, buf.length, offset);
+-                        if (more <= 0) break;
+-                        out.write(buf, 0, more);
+-                        offset += more;
+-                    }
+-                    return new String(out.toByteArray(), StandardCharsets.UTF_8);
+-                } catch (android.system.ErrnoException e) {
+-                    closeQuiet(fds.remove(path));
+-                    if (e.errno == android.system.OsConstants.ESPIPE
+-                            || e.errno == android.system.OsConstants.EINVAL) {
+-                        noPread.add(path);
+                         return null;
+                     }
+-                    if (attempt == 1) return "";
+-                } catch (Throwable ignored) {
+-                    closeQuiet(fds.remove(path));
+-                    return null;
+                 }
+             }
+             return "";
+@@ -339,7 +406,7 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+     private static String readFirstLine(String path) {
+         String nativeVal = OnyxNative.tryReadSensor(path, true);
+         if (nativeVal != null) return nativeVal;
+-        String cached = javaFdCache.get().read(path, true, false);
++        String cached = javaFdCache.read(path, true, false);
+         if (cached != null) return cached;
+         try (FileInputStream in = new FileInputStream(path)) {
+             return sensorReader.get().read(in, true);
+@@ -352,7 +419,7 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+         boolean isProcStat = "/proc/stat".equals(path);
+         String nativeVal = OnyxNative.tryReadSensor(path, false);
+         if (nativeVal != null) return nativeVal;
+-        String cached = javaFdCache.get().read(path, false, isProcStat);
++        String cached = javaFdCache.read(path, false, isProcStat);
+         if (cached != null) return cached;
+         try (FileInputStream in = new FileInputStream(path)) {
+             return isProcStat ? sensorReader.get().readCpuRows(in)
+@@ -1007,11 +1074,12 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+         return run(command, COMMAND_TIMEOUT_SECONDS, MAX_OUTPUT_CHARS);
+     }
+ 
++    private static final java.util.regex.Pattern COMPONENT_REF_PATTERN =
++            java.util.regex.Pattern.compile("([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)+)/[A-Za-z0-9_.$]+");
++
+     private static String extractComponentReferences(String dump) {
+         if (dump == null || dump.isEmpty()) return "";
+-        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(
+-                        "([A-Za-z0-9_]+(?:[.][A-Za-z0-9_]+)+)/[A-Za-z0-9_.$]+")
+-                .matcher(dump);
++        java.util.regex.Matcher matcher = COMPONENT_REF_PATTERN.matcher(dump);
+         StringBuilder result = new StringBuilder();
+         java.util.HashSet<String> seen = new java.util.HashSet<>();
+         while (matcher.find() && result.length() < MAX_COMPONENT_OUTPUT_CHARS) {
+@@ -1082,10 +1150,9 @@ public class ShizukuShellService extends IOnyxUserService.Stub {
+         } finally {
+             if (drain != null && !drain.isDone()) drain.cancel(true);
+             if (process != null) {
+-                try {
+-                    process.getInputStream().close();
+-                } catch (Exception ignored) {
+-                }
++                try { process.getInputStream().close(); } catch (Exception ignored) {}
++                try { process.getOutputStream().close(); } catch (Exception ignored) {}
++                try { process.getErrorStream().close(); } catch (Exception ignored) {}
+                 process.destroy();
+             }
+         }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/WadbOfflineLane.java b/app/src/main/java/com/onyx/perfmonitor/WadbOfflineLane.java
+index 5745520..4179ae3 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/WadbOfflineLane.java
++++ b/app/src/main/java/com/onyx/perfmonitor/WadbOfflineLane.java
+@@ -46,13 +46,23 @@ final class WadbOfflineLane implements AutoCloseable {
+         return callInternal(operation, timeout, task, true);
+     }
+ 
++    private void cancelFuture(Future<?> future, java.util.concurrent.atomic.AtomicBoolean started) {
++        future.cancel(true);
++        if (started.compareAndSet(false, true)) {
++            busy.set(false);
++        }
++    }
++
+     private <T> T callInternal(String operation, long timeout, Callable<T> task,
+                                boolean drainInterrupts) throws Exception {
+         long start = clock.getAsLong();
+         Future<T> future;
++        final java.util.concurrent.atomic.AtomicBoolean started =
++                new java.util.concurrent.atomic.AtomicBoolean();
+         if (!busy.compareAndSet(false, true)) throw new IOException(name + " busy: " + operation);
+         try {
+             future = executor.submit(() -> {
++                if (!started.compareAndSet(false, true)) return null;
+                 try { return task.call(); }
+                 finally { busy.set(false); }
+             });
+@@ -76,23 +86,23 @@ final class WadbOfflineLane implements AutoCloseable {
+                     await(future, 1000, drainInterrupts);
+                     throw new SchedulingGap(operation, clock.getAsLong() - start);
+                 } catch (TimeoutException stillBlocked) {
+-                    future.cancel(true);
++                    cancelFuture(future, started);
+                     throw new IOException(name + " still blocked after drain grace: " + operation, stillBlocked);
+                 } catch (ExecutionException failed) {
+                     Throwable cause = failed.getCause();
+                     if (cause instanceof Exception) throw (Exception) cause;
+                     throw new IOException(name + " failed during drain grace: " + operation, cause);
+                 } catch (InterruptedException interrupted) {
+-                    future.cancel(true);
++                    cancelFuture(future, started);
+                     throw interrupted;
+                 }
+             }
+             // A native Binder transaction may ignore interruption. Never spawn
+             // a replacement worker or queue more calls behind it.
+-            future.cancel(true);
++            cancelFuture(future, started);
+             throw new IOException(name + " timeout: " + operation, timeoutError);
+         } catch (InterruptedException interrupted) {
+-            future.cancel(true);
++            cancelFuture(future, started);
+             throw interrupted;
+         } catch (ExecutionException failed) {
+             Throwable cause = failed.getCause();
+diff --git a/app/src/main/java/com/onyx/perfmonitor/WirelessAdbConnection.java b/app/src/main/java/com/onyx/perfmonitor/WirelessAdbConnection.java
+index 1697d70..32e8b4d 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/WirelessAdbConnection.java
++++ b/app/src/main/java/com/onyx/perfmonitor/WirelessAdbConnection.java
+@@ -387,7 +387,7 @@ final class WirelessAdbConnection implements AutoCloseable {
+                 if (count <= 0) break;
+                 if (out.size() + count > 32768) throw new IOException("Shell response too large");
+                 out.write(buffer, 0, count);
+-                String text = new String(out.toByteArray(), StandardCharsets.UTF_8);
++                String text = new String(out.toByteArray(), StandardCharsets.UTF_8).replace("\r\n", "\n");
+                 int end = text.indexOf("\n" + SHELL_END + "\n");
+                 if (end >= 0) { result = text.substring(0, end).trim(); break; }
+             }
+diff --git a/app/src/main/java/com/onyx/perfmonitor/WirelessAdbSetupController.java b/app/src/main/java/com/onyx/perfmonitor/WirelessAdbSetupController.java
+index 92054a0..00a6676 100644
+--- a/app/src/main/java/com/onyx/perfmonitor/WirelessAdbSetupController.java
++++ b/app/src/main/java/com/onyx/perfmonitor/WirelessAdbSetupController.java
+@@ -601,42 +601,53 @@ final class WirelessAdbSetupController {
+         operation = token;
+         message(initial);
+         refresh();
+-        worker.execute(() -> {
+-            String result;
+-            boolean success = false;
+-            try {
+-                result = work.perform(token::get);
+-                success = true;
+-            } catch (Exception | LinkageError failure) {
+-                android.util.Log.w(TAG, "Setup operation ended: " + failure.getClass().getSimpleName());
+-                // Do not log exception messages or stack traces that might include pairing input.
+-                result = reset
+-                        ? "Could not fully reset pairing. Keep Wireless ADB disconnected and retry Reset pairing."
+-                        : "Setup failed. Make sure Wireless debugging is on, then try again. Pair again or reset pairing from the advanced menu if necessary.";
+-            }
+-            String completed = result;
+-            final boolean verified = success;
+-            ui.post(() -> {
++        try {
++            worker.execute(() -> {
++                String result;
++                boolean success = false;
+                 try {
+-                if (operation != token) return;
+-                operation = null;
+-                finishPairingHandshake();
+-                resetting = false;
+-                if (destroyed) return;
+-                if (!token.get() && verified && activateOnSuccess) {
+-                    if (activate()) return;
+-                    completedAfterActivationFailure();
+-                    return;
++                    result = work.perform(token::get);
++                    success = true;
++                } catch (Throwable failure) {
++                    android.util.Log.w(TAG, "Setup operation ended: " + failure.getClass().getSimpleName());
++                    // Do not log exception messages or stack traces that might include pairing input.
++                    result = reset
++                            ? "Could not fully reset pairing. Keep Wireless ADB disconnected and retry Reset pairing."
++                            : "Setup failed. Make sure Wireless debugging is on, then try again. Pair again or reset pairing from the advanced menu if necessary.";
+                 }
+-                message(token.get() ? "Cancelled. Pairing identity retained." : completed);
+-                if (!token.get() && !verified && !reset)
+-                    Toast.makeText(context, "Wireless ADB setup did not complete. Return to ONYX and try again.", Toast.LENGTH_LONG).show();
+-                refresh();
+-                } finally {
++                String completed = result;
++                final boolean verified = success;
++                boolean posted = ui.post(() -> {
++                    try {
++                        if (operation != token) return;
++                        operation = null;
++                        finishPairingHandshake();
++                        resetting = false;
++                        if (destroyed) return;
++                        if (!token.get() && verified && activateOnSuccess) {
++                            if (activate()) return;
++                            completedAfterActivationFailure();
++                            return;
++                        }
++                        message(token.get() ? "Cancelled. Pairing identity retained." : completed);
++                        if (!token.get() && !verified && !reset)
++                            Toast.makeText(context, "Wireless ADB setup did not complete. Return to ONYX and try again.", Toast.LENGTH_LONG).show();
++                        refresh();
++                    } finally {
++                        lease.close();
++                    }
++                });
++                if (!posted) {
+                     lease.close();
+                 }
+             });
+-        });
++        } catch (java.util.concurrent.RejectedExecutionException rejected) {
++            operation = null;
++            resetting = false;
++            lease.close();
++            message("Wireless ADB setup is unavailable. Please try again.");
++            refresh();
++        }
+     }
+ 
+     private void completedAfterActivationFailure() {
+diff --git a/app/src/main/java/io/github/muntashirakon/adb/OnyxPairingConnection.java b/app/src/main/java/io/github/muntashirakon/adb/OnyxPairingConnection.java
+index 393bde3..846179e 100644
+--- a/app/src/main/java/io/github/muntashirakon/adb/OnyxPairingConnection.java
++++ b/app/src/main/java/io/github/muntashirakon/adb/OnyxPairingConnection.java
+@@ -153,6 +153,9 @@ public final class OnyxPairingConnection implements Closeable {
+         // To ensure the connection is not stolen while we do the PAKE, append the exported key material from the
+         // tls connection to the password.
+         byte[] keyMaterial = exportKeyingMaterial(sslSocket, EXPORT_KEY_SIZE);
++        if (keyMaterial == null) {
++            throw new IOException("Unable to export TLS keying material.");
++        }
+         byte[] passwordBytes = new byte[mPswd.length + keyMaterial.length];
+         System.arraycopy(mPswd, 0, passwordBytes, 0, mPswd.length);
+         System.arraycopy(keyMaterial, 0, passwordBytes, mPswd.length, keyMaterial.length);
+diff --git a/rust/onyx-native/src/lib.rs b/rust/onyx-native/src/lib.rs
+index c1d3673..f1db747 100644
+--- a/rust/onyx-native/src/lib.rs
++++ b/rust/onyx-native/src/lib.rs
+@@ -415,11 +415,21 @@ fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+     if n.is_empty() || h.len() < n.len() {
+         return false;
+     }
+-    h.windows(n.len()).any(|w| {
+-        w.iter()
+-            .zip(n.iter())
++    let first = n[0];
++    let limit = h.len() - n.len();
++    for i in 0..=limit {
++        if h[i].to_ascii_lowercase() != first {
++            continue;
++        }
++        if h[i + 1..i + n.len()]
++            .iter()
++            .zip(&n[1..])
+             .all(|(&a, &b)| a.to_ascii_lowercase() == b)
+-    })
++        {
++            return true;
++        }
++    }
++    false
+ }
+ 
+ fn extract_layer_identity(header: &str) -> String {

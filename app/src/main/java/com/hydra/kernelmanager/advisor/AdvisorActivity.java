@@ -624,8 +624,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                 String name="session.csv";
                 try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
                     if(c!=null && c.moveToFirst()){
-                        if(!c.isNull(0))name=c.getString(0);
-                        if(!c.isNull(1) && c.getLong(1)>OnyxCsv.MAX_BYTES)throw new IOException("Session exceeds 20 MB");
+                        int nameIdx=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        int sizeIdx=c.getColumnIndex(OpenableColumns.SIZE);
+                        if(nameIdx>=0 && !c.isNull(nameIdx))name=c.getString(nameIdx);
+                        if(sizeIdx>=0 && !c.isNull(sizeIdx) && c.getLong(sizeIdx)>OnyxCsv.MAX_BYTES)throw new IOException("Session exceeds 20 MB");
                     }
                 }
                 try(InputStream in=getContentResolver().openInputStream(uri)){imports.save(in,name);}
@@ -634,15 +636,15 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private interface Opener {InputStream open()throws IOException;}
-    private void openRemote(OnyxSessionSource.Entry e){preview(remoteChoice(e).title(),"ONYX · Read-only",()->onyx.open(e),null);}
-    private void openLocal(ImportedSessionStore.Entry e){preview(localChoice(e).title(),"Imported · HYDRA",()->imports.open(e),e);}
-    private void preview(String name,String source,Opener opener,ImportedSessionStore.Entry localEntry){
+    private void openRemote(OnyxSessionSource.Entry e){preview(remoteChoice(e).title(),"ONYX · Read-only",()->onyx.open(e),null,!e.id.startsWith("session_imported_"));}
+    private void openLocal(ImportedSessionStore.Entry e){preview(localChoice(e).title(),"Imported · HYDRA",()->imports.open(e),e,false);}
+    private void preview(String name,String source,Opener opener,ImportedSessionStore.Entry localEntry,boolean allowLocalSnapshots){
         begin("Reading session…");
         worker.execute(()->{
             try(InputStream in=opener.open()){
                 SessionStatistics stats=SessionStatistics.read(in);
-                KernelRecord record=localEntry==null&&localIdentity().matches(stats.session.metadata)
-                        ?guardedRootRead(()->RecordingProvider.load(this,stats),KernelRecord.EMPTY):KernelRecord.EMPTY;
+                KernelRecord record=allowLocalSnapshots&&localEntry==null&&localIdentity().matches(stats.session.metadata)
+                        ?guardedRootRead(()->RecordingProvider.load(getApplicationContext(),stats),KernelRecord.EMPTY):KernelRecord.EMPTY;
                 post(()->renderPreview(name,source,stats,localEntry,record));
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
@@ -1135,7 +1137,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                         List<KernelRecord> readings=guardedRootRead(()->RecordingProvider.loadBatch(AdvisorActivity.this,previous.sessions),Collections.emptyList());
                         BatchAnalysis updated=previous.refreshed(readings);
                         runOnUiThread(()->{
-                            if(!alive()||!dialog.isShowing())return;
+                            if(!alive())return;
+                            if(!dialog.isShowing()){setChecking(false);return;}
                             batch=updated;
                             prepareSubmit(reviewed,objective,title,existing,dialog,status,applyNow,selectedPages);
                         });
@@ -1155,7 +1158,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                     catch(RuntimeException failure){updated=KernelRecord.EMPTY;}
                     final KernelRecord verified=updated;
                     runOnUiThread(()->{
-                        if(!alive()||!dialog.isShowing())return;
+                        if(!alive())return;
+                        if(!dialog.isShowing()){setChecking(false);return;}
                         if(!verified.comparable()||!previous.start.equals(verified.start)||!previous.stop.equals(verified.stop)){
                             actionError(dialog,status,"Recording boundaries or current kernel settings are unavailable. Close and reopen the session.",true);return;
                         }
@@ -1171,12 +1175,14 @@ public final class AdvisorActivity extends AppCompatActivity {
         void prepareSubmit(List<AdvisorPlan.Item> reviewed,SessionRecommendations.Objective objective,String title,
                 TuningProfile existing,androidx.appcompat.app.AlertDialog dialog,TextView status,boolean applyNow,
                 EnumSet<HardwareSnapshot.Page> selectedPages){
-            if(!alive()||!dialog.isShowing())return;
+            if(!alive())return;
+            if(!dialog.isShowing()){setChecking(false);return;}
             String unavailable=blocker();
             if(unavailable!=null){actionError(dialog,status,unavailable,false);return;}
             // Include retained profile settings when checking interactions.
             boolean accepted=controller.prepareProfilePages(selectedPages,snapshot->{
-                if(!alive()||!dialog.isShowing())return;
+                if(!alive())return;
+                if(!dialog.isShowing()){setChecking(false);return;}
                 if(!current(snapshot)){
                     actionError(dialog,status,"Hardware revalidation failed. Retry when root is ready.",false);return;
                 }

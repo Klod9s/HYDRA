@@ -19,14 +19,21 @@ final class ManualDiscoveryClient implements AutoCloseable {
         Reply(String frame){this.frame=frame;}
     }
     ManualDiscoveryClient(String apk)throws IOException{
-        this(new ProcessBuilder("su","-c",ManualGovernorDiscovery.sessionCommand(apk))
-                .redirectErrorStream(true).start());
+        this(new ProcessBuilder("su","-c",ManualGovernorDiscovery.sessionCommand(apk)).start());
     }
     ManualDiscoveryClient(Process process){
         this.process=process;
         input=new BufferedWriter(new OutputStreamWriter(process.getOutputStream(),StandardCharsets.UTF_8));
+        Thread err=new Thread(this::drainErrors,"HydraManualDiscoveryStderr");
+        err.setDaemon(true);err.start();
         reader=new Thread(this::read,"HydraManualDiscoveryReader");
         reader.setDaemon(true);reader.start();
+    }
+    private void drainErrors(){
+        try(InputStream err=process.getErrorStream()){
+            byte[] buf=new byte[1024];
+            while(err.read(buf)!=-1){}
+        }catch(IOException ignored){}
     }
     boolean alive(){return process.isAlive() && reader.isAlive();}
     HardwareSnapshot scan(ManualGovernorDiscovery.Mode mode)throws IOException{
@@ -73,7 +80,9 @@ final class ManualDiscoveryClient implements AutoCloseable {
         // Closing stdin permits normal EOF shutdown. The child has its own
         // independent idle deadline if su retains a forwarded pipe.
         try{input.close();}catch(IOException ignored){}
-        process.destroy();
+        try{process.getInputStream().close();}catch(IOException ignored){}
+        try{process.getErrorStream().close();}catch(IOException ignored){}
+        process.destroyForcibly();
         reader.interrupt();
     }
 }

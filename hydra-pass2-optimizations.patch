@@ -1,0 +1,395 @@
+--- a/app/src/main/java/com/hydra/kernelmanager/MainActivity.java	2026-12-14 13:44:56.718145496 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/MainActivity.java	2026-12-14 13:54:00.061962457 +0000
+@@ -112,6 +112,7 @@
+         }
+     }
+     private final java.util.Map<Integer,TabViews> cachedTabs=new java.util.HashMap<>();
++    private final android.util.LruCache<String,android.graphics.drawable.Drawable> iconCache=new android.util.LruCache<>(64);
+     private int renderedTab=-1;
+     private RootController.State renderedState;
+     private static final class CardBinding {
+@@ -1392,21 +1393,33 @@
+         for(int i=0;i<count;i++) labels[i]=String.valueOf(original.getItem(i));
+         android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels) {
+             @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
+-                LinearLayout row=new LinearLayout(MainActivity.this);
+-                row.setGravity(Gravity.CENTER_VERTICAL);
+-                row.setPadding(dp(14),dp(10),dp(14),dp(10));
+-                row.setMinimumHeight(dp(52));
++                android.widget.FrameLayout wrapper;
++                LinearLayout row;
++                TextView title,marker;
++                if(convertView instanceof android.widget.FrameLayout && convertView.getTag() instanceof View[]){
++                    wrapper=(android.widget.FrameLayout)convertView;
++                    View[] views=(View[])wrapper.getTag();
++                    row=(LinearLayout)views[0];title=(TextView)views[1];marker=(TextView)views[2];
++                }else{
++                    row=new LinearLayout(MainActivity.this);
++                    row.setGravity(Gravity.CENTER_VERTICAL);
++                    row.setPadding(dp(14),dp(10),dp(14),dp(10));
++                    row.setMinimumHeight(dp(52));
++                    title=label("",15,R.color.hydra_on_surface,false);
++                    row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
++                    marker=label("",17,R.color.hydra_on_surface,true);
++                    marker.setGravity(Gravity.CENTER);
++                    row.addView(marker,new LinearLayout.LayoutParams(dp(24),-2));
++                    wrapper=new android.widget.FrameLayout(MainActivity.this);
++                    wrapper.setPadding(dp(20),dp(3),dp(20),dp(3));
++                    wrapper.addView(row,new android.widget.FrameLayout.LayoutParams(-1,-2));
++                    wrapper.setTag(new View[]{row,title,marker});
++                }
+                 boolean active=activePosition[0]==position;
+-                int ink=color(R.color.hydra_on_surface);
+                 row.setBackground(minimalSelection(active));
+-                TextView title=label(getItem(position),15,R.color.hydra_on_surface,active);
+-                row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+-                TextView marker=label(active?"✓":"",17,R.color.hydra_on_surface,true);
+-                marker.setGravity(Gravity.CENTER);
+-                row.addView(marker,new LinearLayout.LayoutParams(dp(24),-2));
+-                android.widget.FrameLayout wrapper=new android.widget.FrameLayout(MainActivity.this);
+-                wrapper.setPadding(dp(20),dp(3),dp(20),dp(3));
+-                wrapper.addView(row,new android.widget.FrameLayout.LayoutParams(-1,-2));
++                title.setText(getItem(position));
++                title.setTypeface(null,active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
++                marker.setText(active?"✓":"");
+                 return wrapper;
+             }
+         };
+@@ -1604,12 +1617,15 @@
+             note.setText(warning);
+             warningScroll.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
+         };
++        final boolean[] bulk={false};
+         for (com.google.android.material.checkbox.MaterialCheckBox check:checks)
+-            check.setOnCheckedChangeListener((v,checked)->update.run());
++            check.setOnCheckedChangeListener((v,checked)->{if(!bulk[0])update.run();});
+         select.setOnClickListener(v->{
+             boolean all=true;
+             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) all&=check.isChecked();
++            bulk[0]=true;
+             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) check.setChecked(!all);
++            bulk[0]=false;
+             update.run();
+         });
+         update.run();
+@@ -4022,10 +4038,15 @@
+ 
+     // ONYX-style icon-first rows, shared by both app pickers and app details.
+     private android.graphics.drawable.Drawable appIcon(String pkg) {
+-        try { return getPackageManager().getApplicationIcon(pkg); }
++        android.graphics.drawable.Drawable cached=iconCache.get(pkg);
++        if(cached!=null)return cached;
++        android.graphics.drawable.Drawable loaded;
++        try { loaded=getPackageManager().getApplicationIcon(pkg); }
+         catch (android.content.pm.PackageManager.NameNotFoundException | SecurityException e) {
+-            return getPackageManager().getDefaultActivityIcon();
++            loaded=getPackageManager().getDefaultActivityIcon();
+         }
++        if(loaded!=null)iconCache.put(pkg,loaded);
++        return loaded;
+     }
+ 
+     private android.graphics.drawable.GradientDrawable roundedSurface(int fill,int stroke,int radius) {
+@@ -4861,12 +4882,16 @@
+             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS
+                     && (!reviewOnly||n!=keys.size()));
+         };
+-        for (com.google.android.material.checkbox.MaterialCheckBox c:checks) c.setOnCheckedChangeListener((v,checked)->update.run());
++        final boolean[] bulk={false};
++        for (com.google.android.material.checkbox.MaterialCheckBox c:checks)
++            c.setOnCheckedChangeListener((v,checked)->{if(!bulk[0])update.run();});
+         dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+             int checkedCount=0;
+             for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if(c.isChecked())checkedCount++;
+             boolean clear=checkedCount>=Math.min(checks.size(),TuningProfile.MAX_SETTINGS);
++            bulk[0]=true;
+             for (int i=0;i<checks.size();i++) checks.get(i).setChecked(!clear && i<TuningProfile.MAX_SETTINGS);
++            bulk[0]=false;
+             update.run();
+         });
+         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+--- a/app/src/main/java/com/hydra/kernelmanager/advisor/OnyxCsv.java	2026-12-14 04:36:51.000000000 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/advisor/OnyxCsv.java	2026-12-14 13:54:00.058962458 +0000
+@@ -36,18 +36,35 @@
+             this.preciseTime=preciseTime;this.record=record;
+         }
+         public Set<String> columnNames(){return Collections.unmodifiableSet(columns.keySet());}
+-        public String text(String name){
++        int columnIndex(String name){
+             Integer i=columns.get(name.toLowerCase(Locale.ROOT));
+-            return i==null || i>=values.size()?"":values.get(i).trim();
++            return i==null?-1:i;
+         }
+-        public boolean hasColumn(String name){return columns.containsKey(name.toLowerCase(Locale.ROOT));}
+-        public double number(String name){
+-            String value=text(name);
++        String text(int i){
++            return i<0 || i>=values.size()?"":values.get(i).trim();
++        }
++        double number(int i){return parseNumber(text(i));}
++        double nonnegative(int i){double n=number(i);return n>=0?n:Double.NaN;}
++        double percent(int i){double n=nonnegative(i);return n<=100?n:Double.NaN;}
++        double power(int powerIdx,int validIdx){
++            double p=number(powerIdx);
++            if(!Double.isFinite(p))return Double.NaN;
++            String valid=text(validIdx);
++            if(!valid.isEmpty())return "1".equals(valid)?p:Double.NaN;
++            return p==-1?Double.NaN:p;
++        }
++        private static double parseNumber(String value){
+             // Absent or common unavailable cells need no exception allocation.
+             if(value.isEmpty()||"Unavailable".equalsIgnoreCase(value)||"N/A".equalsIgnoreCase(value)||"-".equals(value))return Double.NaN;
+             try{double d=Double.parseDouble(value);return Double.isFinite(d)?d:Double.NaN;}
+             catch(NumberFormatException e){return Double.NaN;}
+         }
++        public String text(String name){
++            Integer i=columns.get(name.toLowerCase(Locale.ROOT));
++            return i==null || i>=values.size()?"":values.get(i).trim();
++        }
++        public boolean hasColumn(String name){return columns.containsKey(name.toLowerCase(Locale.ROOT));}
++        public double number(String name){return parseNumber(text(name));}
+         public double nonnegative(String name){
+             double n=number(name);return n>=0?n:Double.NaN;
+         }
+@@ -55,11 +72,7 @@
+             double n=nonnegative(name);return n<=100?n:Double.NaN;
+         }
+         public double power(){
+-            double p=number("Power (W)");
+-            if(!Double.isFinite(p))return Double.NaN;
+-            String valid=text("Power Valid");
+-            if(!valid.isEmpty())return "1".equals(valid)?p:Double.NaN;
+-            return p==-1?Double.NaN:p;
++            return power(columnIndex("Power (W)"),columnIndex("Power Valid"));
+         }
+     }
+ 
+@@ -90,24 +103,27 @@
+         }
+         if(!columns.containsKey("time") || !columns.containsKey("app") || !columns.containsKey("fps"))
+             throw new IOException("Unsupported ONYX session header");
++        Integer timeMsObj=columns.get("time (ms)");
++        int timeMsCol=timeMsObj==null?-1:timeMsObj;
++        int timeCol=columns.get("time"),fpsCol=columns.get("fps"),appCol=columns.get("app");
+         int count=0,bad=0,fpsCount=0,seen=0;
+         double first=Double.NaN,last=Double.NaN,fpsSum=0;
+         Map<String,Integer> apps=new LinkedHashMap<>();
+         while((cells=csv.next())!=null){
+             if(++seen>MAX_ROWS)throw new IOException("Too many samples");
+             if(cells.size()==1 && cells.get(0).trim().isEmpty())continue;
+-            if(cells.size()>columns.size() || cells.size()<columns.get("fps")+1){bad++;continue;}
+-            Row raw=new Row(columns,cells,Double.NaN,false,seen);
+-            double time=raw.nonnegative("Time (ms)")/1000.0;
++            if(cells.size()>columns.size() || cells.size()<fpsCol+1){bad++;continue;}
++            double timeMs=timeMsCol>=0 && timeMsCol<cells.size()?Row.parseNumber(cells.get(timeMsCol).trim()):Double.NaN;
++            double time=timeMs>=0?timeMs/1000.0:Double.NaN;
+             boolean precise=Double.isFinite(time);
+-            if(!precise)time=elapsed(raw.text("Time"));
++            if(!precise)time=elapsed(timeCol<cells.size()?cells.get(timeCol).trim():"");
+             if(!Double.isFinite(time) || time<0 || (Double.isFinite(last) && time<last)){bad++;continue;}
+             if(count==0)first=time;
+             last=time;count++;
+             Row row=new Row(columns,cells,time,precise,seen);
+-            double fps=row.nonnegative("FPS");
++            double fps=row.nonnegative(fpsCol);
+             if(Double.isFinite(fps) && fps<=10000){fpsCount++;fpsSum+=fps;}
+-            String app=row.text("App");
++            String app=row.text(appCol);
+             if(!app.isEmpty() && app.length()<=256 && (apps.containsKey(app) || apps.size()<1024))
+                 apps.put(app,apps.getOrDefault(app,0)+1);
+             if(consumer!=null)consumer.accept(row);
+--- a/app/src/main/java/com/hydra/kernelmanager/advisor/SessionStatistics.java	2026-12-14 13:48:24.480075507 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/advisor/SessionStatistics.java	2026-12-14 13:54:00.058962458 +0000
+@@ -131,7 +131,11 @@
+     private static final class Collector {
+         final Map<String,Accumulator> metrics=new LinkedHashMap<>();
+         final Map<Integer,Accumulator> cpu=new TreeMap<>(),freq=new TreeMap<>();
+-        final Map<String,Accumulator> cpuColumns=new LinkedHashMap<>(),freqColumns=new LinkedHashMap<>();
++        int[] cpuIdx=new int[0],freqIdx=new int[0];
++        Accumulator[] cpuAcc=new Accumulator[0],freqAcc=new Accumulator[0];
++        int cApp=-1,cFpsSource=-1,cFps=-1,cPower=-1,cPowerValid=-1,cGpuLoad=-1,cGpuFreq=-1,
++                cRam=-1,cBattery=-1,cTemp=-1,cCpuTemp=-1,cGpuTemp=-1,cSocSource=-1,cSocTemp=-1,
++                cThermal=-1,cCooling=-1,cAvgFrame=-1,cStdFrame=-1,cGaps=-1,cIntervals=-1;
+         final Map<String,Integer> apps=new HashMap<>();
+         final Set<String> sources=new HashSet<>(),frameApps=new HashSet<>(),frameSources=new HashSet<>();
+         final Accumulator frames=new Accumulator();
+@@ -151,44 +155,61 @@
+         void accept(OnyxCsv.Row r)throws IOException{
+             if(Thread.currentThread().isInterrupted())throw new IOException("Analysis cancelled");
+             if(!initialized){
++                cApp=r.columnIndex("App");cFpsSource=r.columnIndex("FPS Source");cFps=r.columnIndex("FPS");
++                cPower=r.columnIndex("Power (W)");cPowerValid=r.columnIndex("Power Valid");
++                cGpuLoad=r.columnIndex("GPU Load (%)");cGpuFreq=r.columnIndex("GPU Frequency (MHz)");
++                cRam=r.columnIndex("RAM Usage (%)");cBattery=r.columnIndex("Battery (%)");
++                cTemp=r.columnIndex("Temperature (°C)");cCpuTemp=r.columnIndex("CPU Temperature (°C)");
++                cGpuTemp=r.columnIndex("GPU Temperature (°C)");cSocSource=r.columnIndex("SoC Temperature Source");
++                cSocTemp=r.columnIndex("SoC Temperature (°C)");cThermal=r.columnIndex("Thermal Status");
++                cCooling=r.columnIndex("Cooling Device Active");cAvgFrame=r.columnIndex("Average Frame Time (ms)");
++                cStdFrame=r.columnIndex("Frame Time Std Dev (ms)");cGaps=r.columnIndex("Frame Capture Gaps");
++                cIntervals=r.columnIndex("Frame Intervals (ms)");
++                List<Integer> ci=new ArrayList<>(),fi=new ArrayList<>();
++                List<Accumulator> ca=new ArrayList<>(),fa=new ArrayList<>();
+                 for(int i=0;i<128;i++){
+-                    String usage="cpu "+i+" (%)",clock="cpu "+i+" frequency (mhz)";
+-                    if(r.hasColumn(usage)){Accumulator a=new Accumulator();cpu.put(i,a);cpuColumns.put(usage,a);}
+-                    if(r.hasColumn(clock)){Accumulator a=new Accumulator();freq.put(i,a);freqColumns.put(clock,a);}
++                    int ui=r.columnIndex("cpu "+i+" (%)"),qi=r.columnIndex("cpu "+i+" frequency (mhz)");
++                    if(ui>=0){Accumulator a=new Accumulator();cpu.put(i,a);ci.add(ui);ca.add(a);}
++                    if(qi>=0){Accumulator a=new Accumulator();freq.put(i,a);fi.add(qi);fa.add(a);}
+                 }
++                cpuIdx=new int[ci.size()];cpuAcc=ca.toArray(new Accumulator[0]);
++                for(int i=0;i<ci.size();i++)cpuIdx[i]=ci.get(i);
++                freqIdx=new int[fi.size()];freqAcc=fa.toArray(new Accumulator[0]);
++                for(int i=0;i<fi.size();i++)freqIdx[i]=fi.get(i);
+                 initialized=true;
+             }
+-            String app=r.text("App"),source=r.text("FPS Source").toLowerCase(Locale.ROOT);
++            String app=r.text(cApp),source=r.text(cFpsSource).toLowerCase(Locale.ROOT);
+             if(knownApp(app)){
+                 knownApps++;
+                 if(apps.containsKey(app)||apps.size()<1024)apps.put(app,apps.getOrDefault(app,0)+1);
+             }
+-            double fps=range(r.number("FPS"),0,10000),power=range(r.power(),-1000,1000);
++            double fps=range(r.number(cFps),0,10000),power=range(r.power(cPower,cPowerValid),-1000,1000);
+             if(Double.isFinite(fps)){
+                 if(!source.isEmpty() && (sources.contains(source)||sources.size()<1024))sources.add(source);
+                 if(knownApp(app)&&appSource(source))appFps++;
+             }
+             add("FPS",fps);
+-            add("GPU Load (%)",r.percent("GPU Load (%)"));
+-            add("GPU Frequency (MHz)",range(r.number("GPU Frequency (MHz)"),0,100000));
+-            add("RAM Usage (%)",r.percent("RAM Usage (%)"));add("Battery (%)",r.percent("Battery (%)"));
+-            for(String t:new String[]{"Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)"})
+-                add(t,range(r.number(t),.001,150));
+-            String soc=r.text("SoC Temperature Source");
+-            if("sensor".equalsIgnoreCase(soc))add("SoC sensor (°C)",range(r.number("SoC Temperature (°C)"),.001,150));
+-            if("estimated".equalsIgnoreCase(soc))add("SoC estimate (°C)",range(r.number("SoC Temperature (°C)"),.001,150));
+-            add("Thermal Status",range(r.number("Thermal Status"),0,6));
+-            add("Cooling Device Active",range(r.number("Cooling Device Active"),0,1));
+-            add("Average Frame Time (ms)",range(r.number("Average Frame Time (ms)"),.001,10000));
+-            add("Frame Time Std Dev (ms)",range(r.number("Frame Time Std Dev (ms)"),0,10000));
++            add("GPU Load (%)",r.percent(cGpuLoad));
++            add("GPU Frequency (MHz)",range(r.number(cGpuFreq),0,100000));
++            add("RAM Usage (%)",r.percent(cRam));add("Battery (%)",r.percent(cBattery));
++            add("Temperature (°C)",range(r.number(cTemp),.001,150));
++            add("CPU Temperature (°C)",range(r.number(cCpuTemp),.001,150));
++            add("GPU Temperature (°C)",range(r.number(cGpuTemp),.001,150));
++            String soc=r.text(cSocSource);
++            if("sensor".equalsIgnoreCase(soc))add("SoC sensor (°C)",range(r.number(cSocTemp),.001,150));
++            if("estimated".equalsIgnoreCase(soc))add("SoC estimate (°C)",range(r.number(cSocTemp),.001,150));
++            add("Thermal Status",range(r.number(cThermal),0,6));
++            add("Cooling Device Active",range(r.number(cCooling),0,1));
++            add("Average Frame Time (ms)",range(r.number(cAvgFrame),.001,10000));
++            add("Frame Time Std Dev (ms)",range(r.number(cStdFrame),0,10000));
+             if(power<0)add("Discharge (W)",-power);else if(power>0)charging++;
+-            for(Map.Entry<String,Accumulator> e:cpuColumns.entrySet())e.getValue().add(r.percent(e.getKey()));
+-            for(Map.Entry<String,Accumulator> e:freqColumns.entrySet())e.getValue().add(range(r.number(e.getKey()),0,100000));
++            for(int i=0;i<cpuIdx.length;i++)cpuAcc[i].add(r.percent(cpuIdx[i]));
++            for(int i=0;i<freqIdx.length;i++)freqAcc[i].add(range(r.number(freqIdx[i]),0,100000));
+             if(r.preciseTime)precise++;
+-            boolean gap=r.number("Frame Capture Gaps")>0;
++            boolean gap=r.number(cGaps)>0;
+             if(gap)gapRows++;
+             int before=frames.count;
+-            String encoded=r.text("Frame Intervals (ms)");
++            String encoded=r.text(cIntervals);
+             for(int start=0;start<encoded.length();){
+                 int end=encoded.indexOf(';',start);if(end<0)end=encoded.length();
+                 try{
+@@ -215,17 +236,17 @@
+                 double dt=r.seconds-previous.seconds;
+                 if(!r.preciseTime||!previous.preciseTime||r.record!=previous.record+1||dt<=0||dt>MAX_STEP){skippedSteps++;positiveRun=0;}
+                 else{
+-                    double priorPower=range(previous.power(),-1000,1000);
++                    double priorPower=range(previous.power(cPower,cPowerValid),-1000,1000);
+                     if(priorPower>0&&power>0){
+                         positiveTime+=dt;positiveRun+=dt;longestPositive=Math.max(longestPositive,positiveRun);
+                     }else positiveRun=0;
+                     if(priorPower<0&&power<0){
+                         double energy=-(priorPower+power)*.5*dt;
+                         joules+=energy;powerTime+=dt;
+-                        double priorFps=range(previous.number("FPS"),0,10000);
+-                        if(Double.isFinite(fps)&&Double.isFinite(priorFps)&&knownApp(app)&&app.equals(previous.text("App"))
+-                                && appSource(source)&&source.equalsIgnoreCase(previous.text("FPS Source"))
+-                                && !gap&&!(previous.number("Frame Capture Gaps")>0)){
++                        double priorFps=range(previous.number(cFps),0,10000);
++                        if(Double.isFinite(fps)&&Double.isFinite(priorFps)&&knownApp(app)&&app.equals(previous.text(cApp))
++                                && appSource(source)&&source.equalsIgnoreCase(previous.text(cFpsSource))
++                                && !gap&&!(previous.number(cGaps)>0)){
+                             pairTime+=dt;pairJoules+=energy;estimatedFrames+=(fps+priorFps)*.5*dt;
+                         }
+                     }
+--- a/app/src/main/java/com/hydra/kernelmanager/advisor/WorkloadDemand.java	2026-12-14 04:36:51.000000000 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/advisor/WorkloadDemand.java	2026-12-14 13:54:00.058962458 +0000
+@@ -5,12 +5,15 @@
+ final class WorkloadDemand {
+     private static final int MAX_MHZ=10000;
+     private final double[] seconds=new double[MAX_MHZ+1];
++    private int minBin=MAX_MHZ+1,maxBin=-1;
+     private double observed, busyClock;
+     void add(double u0,double f0,double u1,double f1,double dt){
+         if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)))return;
+         // Use the more demanding endpoint, rather than averaging away a burst.
+         int bin=(int)Math.ceil(Math.max(u0*f0,u1*f1)/100);
+         seconds[bin]+=dt;observed+=dt;
++        if(bin<minBin)minBin=bin;
++        if(bin>maxBin)maxBin=bin;
+         if(u0>=90)busyClock=Math.max(busyClock,f0);
+         if(u1>=90)busyClock=Math.max(busyClock,f1);
+     }
+@@ -20,14 +23,15 @@
+     double coverage(double duration){return SessionStatistics.coverage(observed,duration);}
+     double shareAbove(double thresholdMhz){
+         if(observed<=0||!Double.isFinite(thresholdMhz)||thresholdMhz<0)return 1;
++        if(thresholdMhz>=MAX_MHZ)return 0;
+         double total=0;
+-        for(int i=(int)Math.floor(thresholdMhz)+1;i<seconds.length;i++)total+=seconds[i];
++        for(int i=Math.max(minBin,(int)Math.floor(thresholdMhz)+1);i<=maxBin;i++)total+=seconds[i];
+         return total/observed;
+     }
+     double required(double percentile,double utilization){
+         if(observed<=0||!(percentile>0&&percentile<=1&&utilization>0&&utilization<=1))return Double.NaN;
+         double threshold=observed*percentile,total=0;
+-        for(int i=0;i<seconds.length;i++){
++        for(int i=minBin;i<=maxBin;i++){
+             total+=seconds[i];
+             if(seconds[i]>0&&total>=threshold-1e-9)
+                 return Math.max(i/utilization,busyClock);
+--- a/app/src/main/java/com/hydra/kernelmanager/hardware/DiscoveryCommands.java	2026-12-14 04:36:51.000000000 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/hardware/DiscoveryCommands.java	2026-12-14 13:54:00.058962458 +0000
+@@ -227,23 +227,27 @@
+             "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
+             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
+ 
+-    private static String unifiedGroupDiscovery(String path){
++    private static String unifiedGroupDiscovery(String path,boolean includeHeader){
+         String clamp=CgroupV2.clampGroup(path)?"if "+CgroupV2.clampGuard(path)+"; then emit SCHED \"$d\" cgroup2_verified yes; emit SCHED \"$d\" leaf yes; "+
+                 "for k in cpu.uclamp.min cpu.uclamp.max; do if [ -w \"$d/$k\" ]; then v=yes; else v=no; fi; "+
+                 "emit SCHED \"$d\" \"${k}_writable\" \"$v\"; done; fi; ":"";
+-        return SCHED_HELPERS+"d='"+path+"'; if [ -d \"$d\" ]; then "+
+-                "sched_fields /sys/fs/cgroup "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+
++        String prefix=includeHeader?SCHED_HELPERS+"if [ -d /sys/fs/cgroup ]; then sched_fields /sys/fs/cgroup "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; fi; ":"";
++        return prefix+"d='"+path+"'; if [ -d \"$d\" ]; then "+
++                (includeHeader?"":"")+
+                 "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+clamp+
+                 "if [ -f \"$d/cpuset.cpus\" ] && "+CgroupV2.cpusetGuard(path)+"; then "+
+                 "emit SCHED \"$d\" cpuset2_verified yes; emit SCHED \"$d\" leaf yes; "+
+                 "if [ -w \"$d/cpuset.cpus\" ]; then v=yes; else v=no; fi; emit SCHED \"$d\" cpuset.cpus_writable \"$v\"; fi; fi; :";
+     }
++    private static String unifiedGroupDiscovery(String path){
++        return unifiedGroupDiscovery(path,true);
++    }
+     private static String unifiedGroups(){
+-        return unifiedGroupDiscovery(CgroupV2.ROOT+"/top-app")+"; "+
+-                unifiedGroupDiscovery(CgroupV2.ROOT+"/foreground")+"; "+
+-                unifiedGroupDiscovery(CgroupV2.ROOT+"/background")+"; "+
+-                unifiedGroupDiscovery(CgroupV2.ROOT+"/system-background")+"; "+
+-                unifiedGroupDiscovery(CgroupV2.ROOT+"/restricted");
++        return unifiedGroupDiscovery(CgroupV2.ROOT+"/top-app",true)+"; "+
++                unifiedGroupDiscovery(CgroupV2.ROOT+"/foreground",false)+"; "+
++                unifiedGroupDiscovery(CgroupV2.ROOT+"/background",false)+"; "+
++                unifiedGroupDiscovery(CgroupV2.ROOT+"/system-background",false)+"; "+
++                unifiedGroupDiscovery(CgroupV2.ROOT+"/restricted",false);
+     }
+ 
+     private static final String VM_REFRESH = HELPERS +

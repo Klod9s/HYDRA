@@ -42,6 +42,7 @@ public final class AutoProfileService extends Service {
         if(AutoProfileSettings.APPLIED_TOAST.equals(key))return;
         main.removeCallbacks(reloadDelay);main.postDelayed(reloadDelay,150);
     };
+    private final Runnable stopTimeout=()->finish("Error · stop timed out; current values retained",true);
     private final Runnable reload=()->sendConfig();
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->{
         main.removeCallbacks(reload);main.postDelayed(reload,150);
@@ -82,11 +83,25 @@ public final class AutoProfileService extends Service {
                 if(resume!=null && !resume.disable()){
                     finish("Error · could not revoke restart authorization",true);return START_NOT_STICKY;
                 }
-                update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);sendStop();
+                update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
+                main.removeCallbacks(stopTimeout);main.postDelayed(stopTimeout,12000);sendStop();
             }
             return START_NOT_STICKY;
         }
-        if(closing || stopping)return START_NOT_STICKY;
+        if(closing){
+            if(START.equals(action) || START_TILE.equals(action)){
+                try{
+                    NotificationManager manager=getSystemService(NotificationManager.class);
+                    manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Automatic profiles",NotificationManager.IMPORTANCE_LOW));
+                    if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification("Stopping…"),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                    else startForeground(NOTIFICATION,notification("Stopping…"));
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                }catch(RuntimeException ignored){}
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
+        if(stopping)return START_NOT_STICKY;
         if(owned)return START_STICKY;
         if(action!=null && !START.equals(action) && !START_TILE.equals(action))return START_NOT_STICKY;
         boolean restarting=action==null || (flags&(START_FLAG_RETRY|START_FLAG_REDELIVERY))!=0;
@@ -269,7 +284,7 @@ public final class AutoProfileService extends Service {
         if(closing)return;
         ForegroundBridgeService.invalidate();
         stopService(new Intent(this,ForegroundBridgeService.class));
-        closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
+        closing=true;active=false;main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);main.removeCallbacks(stopTimeout);
         if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
         if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
         if(delaySettings!=null)delaySettings.unregisterOnSharedPreferenceChangeListener(delayChanged);

@@ -36,18 +36,35 @@ public final class OnyxCsv {
             this.preciseTime=preciseTime;this.record=record;
         }
         public Set<String> columnNames(){return Collections.unmodifiableSet(columns.keySet());}
-        public String text(String name){
+        int columnIndex(String name){
             Integer i=columns.get(name.toLowerCase(Locale.ROOT));
-            return i==null || i>=values.size()?"":values.get(i).trim();
+            return i==null?-1:i;
         }
-        public boolean hasColumn(String name){return columns.containsKey(name.toLowerCase(Locale.ROOT));}
-        public double number(String name){
-            String value=text(name);
+        String text(int i){
+            return i<0 || i>=values.size()?"":values.get(i).trim();
+        }
+        double number(int i){return parseNumber(text(i));}
+        double nonnegative(int i){double n=number(i);return n>=0?n:Double.NaN;}
+        double percent(int i){double n=nonnegative(i);return n<=100?n:Double.NaN;}
+        double power(int powerIdx,int validIdx){
+            double p=number(powerIdx);
+            if(!Double.isFinite(p))return Double.NaN;
+            String valid=text(validIdx);
+            if(!valid.isEmpty())return "1".equals(valid)?p:Double.NaN;
+            return p==-1?Double.NaN:p;
+        }
+        private static double parseNumber(String value){
             // Absent or common unavailable cells need no exception allocation.
             if(value.isEmpty()||"Unavailable".equalsIgnoreCase(value)||"N/A".equalsIgnoreCase(value)||"-".equals(value))return Double.NaN;
             try{double d=Double.parseDouble(value);return Double.isFinite(d)?d:Double.NaN;}
             catch(NumberFormatException e){return Double.NaN;}
         }
+        public String text(String name){
+            Integer i=columns.get(name.toLowerCase(Locale.ROOT));
+            return i==null || i>=values.size()?"":values.get(i).trim();
+        }
+        public boolean hasColumn(String name){return columns.containsKey(name.toLowerCase(Locale.ROOT));}
+        public double number(String name){return parseNumber(text(name));}
         public double nonnegative(String name){
             double n=number(name);return n>=0?n:Double.NaN;
         }
@@ -55,11 +72,7 @@ public final class OnyxCsv {
             double n=nonnegative(name);return n<=100?n:Double.NaN;
         }
         public double power(){
-            double p=number("Power (W)");
-            if(!Double.isFinite(p))return Double.NaN;
-            String valid=text("Power Valid");
-            if(!valid.isEmpty())return "1".equals(valid)?p:Double.NaN;
-            return p==-1?Double.NaN:p;
+            return power(columnIndex("Power (W)"),columnIndex("Power Valid"));
         }
     }
 
@@ -90,24 +103,27 @@ public final class OnyxCsv {
         }
         if(!columns.containsKey("time") || !columns.containsKey("app") || !columns.containsKey("fps"))
             throw new IOException("Unsupported ONYX session header");
+        Integer timeMsObj=columns.get("time (ms)");
+        int timeMsCol=timeMsObj==null?-1:timeMsObj;
+        int timeCol=columns.get("time"),fpsCol=columns.get("fps"),appCol=columns.get("app");
         int count=0,bad=0,fpsCount=0,seen=0;
         double first=Double.NaN,last=Double.NaN,fpsSum=0;
         Map<String,Integer> apps=new LinkedHashMap<>();
         while((cells=csv.next())!=null){
             if(++seen>MAX_ROWS)throw new IOException("Too many samples");
             if(cells.size()==1 && cells.get(0).trim().isEmpty())continue;
-            if(cells.size()>columns.size() || cells.size()<columns.get("fps")+1){bad++;continue;}
-            Row raw=new Row(columns,cells,Double.NaN,false,seen);
-            double time=raw.nonnegative("Time (ms)")/1000.0;
+            if(cells.size()>columns.size() || cells.size()<fpsCol+1){bad++;continue;}
+            double timeMs=timeMsCol>=0 && timeMsCol<cells.size()?Row.parseNumber(cells.get(timeMsCol).trim()):Double.NaN;
+            double time=timeMs>=0?timeMs/1000.0:Double.NaN;
             boolean precise=Double.isFinite(time);
-            if(!precise)time=elapsed(raw.text("Time"));
+            if(!precise)time=elapsed(timeCol<cells.size()?cells.get(timeCol).trim():"");
             if(!Double.isFinite(time) || time<0 || (Double.isFinite(last) && time<last)){bad++;continue;}
             if(count==0)first=time;
             last=time;count++;
             Row row=new Row(columns,cells,time,precise,seen);
-            double fps=row.nonnegative("FPS");
+            double fps=row.nonnegative(fpsCol);
             if(Double.isFinite(fps) && fps<=10000){fpsCount++;fpsSum+=fps;}
-            String app=row.text("App");
+            String app=row.text(appCol);
             if(!app.isEmpty() && app.length()<=256 && (apps.containsKey(app) || apps.size()<1024))
                 apps.put(app,apps.getOrDefault(app,0)+1);
             if(consumer!=null)consumer.accept(row);

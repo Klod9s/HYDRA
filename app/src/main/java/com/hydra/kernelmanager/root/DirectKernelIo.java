@@ -39,13 +39,24 @@ final class DirectKernelIo {
         java.io.FileDescriptor fd;
         try {fd=Os.open(path,OsConstants.O_WRONLY|OsConstants.O_CLOEXEC,0);}
         catch(ErrnoException | SecurityException denied){return false;}
+        Throwable primary=null;
         try {
             byte[] bytes=(value+"\n").getBytes(StandardCharsets.UTF_8);
             if(Os.write(fd,bytes,0,bytes.length)!=bytes.length)
                 throw new IOException("Partial direct kernel write");
-        }catch(ErrnoException ex){throw new IOException("Direct kernel write failed",ex);}
-        finally{
-            try{Os.close(fd);}catch(ErrnoException ex){throw new IOException("Direct kernel close failed",ex);}
+        }catch(ErrnoException ex){
+            IOException wrapped=new IOException("Direct kernel write failed",ex);
+            primary=wrapped;
+            throw wrapped;
+        }catch(IOException | RuntimeException ex){
+            primary=ex;
+            throw ex;
+        }finally{
+            try{Os.close(fd);}catch(ErrnoException ex){
+                IOException closeError=new IOException("Direct kernel close failed",ex);
+                if(primary!=null)primary.addSuppressed(closeError);
+                else throw closeError;
+            }
         }
         return true;
     }

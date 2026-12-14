@@ -1,0 +1,211 @@
+--- a/app/src/main/java/com/hydra/kernelmanager/profiles/RootForegroundHelper.java	2026-12-14 04:36:51.000000000 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/profiles/RootForegroundHelper.java	2026-12-14 13:56:31.440911457 +0000
+@@ -153,7 +153,9 @@
+                     +" published="+publishedReports+" duplicates="+duplicateReports+" dumpReads="+dumpReads
+                     +" maxQueryMs="+maxQueryMs+" maxEventWaitMs="+maxEventWaitMs);
+         }
+-        if(lastSafety<0 || now-lastSafety>=(registered?5000:1500))requestFresh();
++        boolean screenOffOrLocked=screenKnown && (!screenInteractive || screenLocked);
++        long interval=screenOffOrLocked?15000:(registered?5000:1500);
++        if(lastSafety<0 || now-lastSafety>=interval)requestFresh();
+     }
+ 
+     // Screen state is checked in the privileged process too. A confirmed
+@@ -311,7 +313,8 @@
+         lastStructured=pkg;
+         // Independent cross-check belongs to the periodic safety read, not
+         // every foreground callback. Invalid structured results still fall back immediately.
+-        if(safety && stable && now-lastIndependent>=4000 && eventCount()==sequence) {
++        long crossCheckMs=registered?15000:4000;
++        if(safety && stable && now-lastIndependent>=crossCheckMs && eventCount()==sequence) {
+             lastIndependent=now;dumpReads++;
+             String checked=activities.readPackage();
+             if(eventCount()==sequence && valid(checked) && !"com.android.systemui".equals(checked)) {
+--- a/app/src/main/java/com/hydra/kernelmanager/root/ManualDiscoveryClient.java	2026-12-14 04:36:51.000000000 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/root/ManualDiscoveryClient.java	2026-12-14 13:56:31.437911458 +0000
+@@ -19,15 +19,22 @@
+         Reply(String frame){this.frame=frame;}
+     }
+     ManualDiscoveryClient(String apk)throws IOException{
+-        this(new ProcessBuilder("su","-c",ManualGovernorDiscovery.sessionCommand(apk))
+-                .redirectErrorStream(true).start());
++        this(new ProcessBuilder("su","-c",ManualGovernorDiscovery.sessionCommand(apk)).start());
+     }
+     ManualDiscoveryClient(Process process){
+         this.process=process;
+         input=new BufferedWriter(new OutputStreamWriter(process.getOutputStream(),StandardCharsets.UTF_8));
++        Thread err=new Thread(this::drainErrors,"HydraManualDiscoveryStderr");
++        err.setDaemon(true);err.start();
+         reader=new Thread(this::read,"HydraManualDiscoveryReader");
+         reader.setDaemon(true);reader.start();
+     }
++    private void drainErrors(){
++        try(InputStream err=process.getErrorStream()){
++            byte[] buf=new byte[1024];
++            while(err.read(buf)!=-1){}
++        }catch(IOException ignored){}
++    }
+     boolean alive(){return process.isAlive() && reader.isAlive();}
+     HardwareSnapshot scan(ManualGovernorDiscovery.Mode mode)throws IOException{
+         String frame=request(mode.name());
+@@ -73,7 +80,9 @@
+         // Closing stdin permits normal EOF shutdown. The child has its own
+         // independent idle deadline if su retains a forwarded pipe.
+         try{input.close();}catch(IOException ignored){}
+-        process.destroy();
++        try{process.getInputStream().close();}catch(IOException ignored){}
++        try{process.getErrorStream().close();}catch(IOException ignored){}
++        process.destroyForcibly();
+         reader.interrupt();
+     }
+ }
+--- a/app/src/main/java/com/hydra/kernelmanager/root/RootController.java	2026-12-14 13:44:56.708145499 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/root/RootController.java	2026-12-14 13:56:53.713903958 +0000
+@@ -30,7 +30,11 @@
+     /** Binder/analysis worker only. Never connects or changes the reviewed UI snapshot. */
+     public String advisorRead(long eventMs) {
+         State current=state.getValue();
+-        return current!=null && current.connected && !current.busy ? session.advisorRead(eventMs) : "";
++        if(current==null || !current.connected || current.busy)return "";
++        String raw=session.advisorRead(eventMs);
++        if(raw.isEmpty() && !session.isAlive())
++            state.postValue(new State("Disconnected","Root shell closed during advisor read.",false,false,current.snapshot));
++        return raw;
+     }
+     public String diagnosticLog(){return diagnosticLog.report();}
+     public void clearDiagnosticLog(){diagnosticLog.clear();}
+@@ -1069,7 +1073,9 @@
+                 String original=old!=null&&old.canRestore(expected)?old.original:expected;
+                 if(original.equals(requested))extraHistory.remove(id);
+                 else extraHistory.put(id,new CpuRestoreHistory.Entry(original,requested,false));
+-            }else extraHistory.remove(id);
++            }else if(!result.detail.startsWith("Extras / "+id+": REJECTED")){
++                extraHistory.remove(id);
++            }
+             return result;
+         },false);
+         return true;
+@@ -2226,7 +2232,7 @@
+     private void submit(String title, Operation operation, boolean retainPreviousSnapshot) {
+         State current = currentState();
+         if (current == null || current.busy || worker.isShutdown()) return;
+-        state.setValue(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
++        beginStep(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
+         worker.execute(() -> {
+             try {
+                 long started=System.nanoTime(), commands=session.commandCount();
+--- a/app/src/main/java/com/hydra/kernelmanager/root/RootSession.java	2026-12-14 13:44:56.707145500 +0000
++++ b/app/src/main/java/com/hydra/kernelmanager/root/RootSession.java	2026-12-14 13:56:31.439911457 +0000
+@@ -52,6 +52,8 @@
+     private final boolean allowDirect;
+     private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
+     private boolean directReadDisabled;
++    private int directReadFailures;
++    synchronized boolean isAlive(){return process!=null && process.isAlive();}
+     private String discoveryApk;
+     private ManualDiscoveryClient manualClient;
+     private boolean manualTransportUnavailable;
+@@ -144,6 +146,7 @@
+     }
+ 
+     private Result verify(long timeout) {
++        if (directRoot()) return new Result(Status.CONNECTED, "Verified UID 0");
+         try {
+             Reply reply = execute("id -u", timeout);
+             if (reply.code == 0 && "0".equals(reply.output.trim())) {
+@@ -1775,10 +1778,14 @@
+                     }else values[i]=DirectKernelIo.read(path);
+                 }
+                 return values;
+-            }catch(IOException | SecurityException ex){
+-                // A read has no side effects; retry the entire batch using the verified shell.
++            }catch(SecurityException ex){
+                 directReadDisabled=true;
+                 android.util.Log.i("HydraPerf","Direct kernel reads unavailable; shell fallback: "+ex.getClass().getSimpleName());
++            }catch(IOException ex){
++                // A read has no side effects; retry the batch via shell, and only disable
++                // direct reads after repeated failures rather than one transient ENOENT.
++                if(++directReadFailures>=3)directReadDisabled=true;
++                android.util.Log.i("HydraPerf","Direct kernel read fallback ("+directReadFailures+"/3): "+ex.getClass().getSimpleName());
+             }
+         }
+         StringBuilder command=new StringBuilder("(");
+@@ -1879,6 +1886,7 @@
+                 long remaining = deadline - System.nanoTime();
+                 Event event = remaining > 0 ? events.poll(remaining, TimeUnit.NANOSECONDS) : null;
+                 if (event == null) throw new Failure(Status.TIMEOUT, "Root command timed out. Reconnect to retry.");
++                if (event.overLimit) throw new Failure(Status.ERROR, "Root response exceeded the output limit.");
+                 if (event.line == null) throw new Failure(Status.DENIED_OR_EXITED, "Root shell closed. Permission may have been denied or revoked.");
+                 String line = event.line;
+                 if (line.startsWith(marker)) {
+@@ -1901,19 +1909,25 @@
+     }
+ 
+     private static void readOutput(Process process, ArrayBlockingQueue<Event> queue) {
++        boolean overLimit = false;
+         try (BufferedReader input = new BufferedReader(new InputStreamReader(
+                 process.getInputStream(), StandardCharsets.UTF_8))) {
+             StringBuilder line = new StringBuilder();
+-            int ch;
+-            while ((ch = input.read()) != -1) {
+-                if (ch == '\n') {
+-                    int end = line.length();
+-                    if (end > 0 && line.charAt(end - 1) == '\r') line.setLength(end - 1);
+-                    queue.put(new Event(line.toString()));
+-                    line.setLength(0);
+-                } else {
+-                    if (line.length() >= MAX_CHARS) break;
+-                    line.append((char) ch);
++            char[] buf = new char[4096];
++            int n;
++            readLoop:
++            while ((n = input.read(buf)) != -1) {
++                for (int i = 0; i < n; i++) {
++                    char ch = buf[i];
++                    if (ch == '\n') {
++                        int end = line.length();
++                        if (end > 0 && line.charAt(end - 1) == '\r') line.setLength(end - 1);
++                        queue.put(new Event(line.toString()));
++                        line.setLength(0);
++                    } else {
++                        if (line.length() >= MAX_CHARS) { overLimit = true; break readLoop; }
++                        line.append(ch);
++                    }
+                 }
+             }
+         } catch (IOException ignored) {
+@@ -1922,7 +1936,7 @@
+             Thread.currentThread().interrupt();
+             return;
+         }
+-        try { queue.put(new Event(null)); }
++        try { queue.put(new Event(null, overLimit)); }
+         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+     }
+ 
+@@ -1935,18 +1949,24 @@
+         events = null;
+         closeManualDiscovery();
+         manualTransportUnavailable=false;
++        directReadDisabled=false;
++        directReadFailures=0;
+         unavailableDiscovery.clear();
+         if (oldReader != null) oldReader.interrupt();
+         if (old != null) {
+             // Terminate before closing pipes so a blocked reader cannot hold cleanup.
+             old.destroyForcibly();
+             try { old.getOutputStream().close(); } catch (IOException ignored) {}
++            try { old.getInputStream().close(); } catch (IOException ignored) {}
++            try { old.getErrorStream().close(); } catch (IOException ignored) {}
+         }
+     }
+ 
+     private static final class Event {
+         final String line;
+-        Event(String line) { this.line = line; }
++        final boolean overLimit;
++        Event(String line) { this(line, false); }
++        Event(String line, boolean overLimit) { this.line = line; this.overLimit = overLimit; }
+     }
+ 
+     private static final class Reply {

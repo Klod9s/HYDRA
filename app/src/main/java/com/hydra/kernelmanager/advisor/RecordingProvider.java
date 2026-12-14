@@ -22,6 +22,7 @@ public final class RecordingProvider extends ContentProvider {
 
     @Override public Bundle call(String method,String id,Bundle args){
         Context context=getContext();
+        if(context==null)return null;
         String[] packages=context.getPackageManager().getPackagesForUid(Binder.getCallingUid());
         if(packages==null||packages.length!=1||!ONYX.equals(packages[0])
                 ||context.checkCallingPermission(PERMISSION)!=PackageManager.PERMISSION_GRANTED
@@ -30,24 +31,22 @@ public final class RecordingProvider extends ContentProvider {
         long time=args.getLong("elapsed",-1);
         long caller=Binder.clearCallingIdentity();
         try{
+            long now=SystemClock.elapsedRealtime();
+            if(time<0||time>now||now-time>3000)return null;
+            File dir=directory(context),file=new File(dir,id+"."+method);
+            synchronized(LOCK){if(file.exists())return null;}
+            // Never perform root shell work while holding the boundary-file lock.
+            String raw=readLive(context,time);
+            long end=SystemClock.elapsedRealtime();
+            if(raw.isEmpty()||end-time>3000){
+                android.util.Log.i("HydraAdvisor",method+" snapshot unavailable or delayed");
+                return null;
+            }
+            byte[] data=("@elapsed\t"+end+"\n"+raw).getBytes(StandardCharsets.UTF_8);
+            if(data.length>MAX_BYTES)return null;
             synchronized(LOCK){
-                long now=SystemClock.elapsedRealtime();
-                if(time<0||time>now||now-time>3000)return null;
-                File dir=directory(context),file=new File(dir,id+"."+method);
-                if(file.exists())return null;
-                String raw=readLive(context,time);
-                long end=SystemClock.elapsedRealtime();
-                if(raw.isEmpty()||end-time>3000){
-                    android.util.Log.i("HydraAdvisor",method+" snapshot unavailable or delayed");
-                    return null;
-                }
-                byte[] data=("@elapsed\t"+end+"\n"+raw).getBytes(StandardCharsets.UTF_8);
-                if(data.length>MAX_BYTES||(!dir.isDirectory()&&!dir.mkdirs()))return null;
-                File[] files=dir.listFiles();
-                if(files!=null&&files.length>=200){
-                    Arrays.sort(files,Comparator.comparingLong(File::lastModified));
-                    for(int i=0;i<=files.length-200;i++)files[i].delete();
-                }
+                if(file.exists()||(!dir.isDirectory()&&!dir.mkdirs()))return null;
+                evictOldestPairs(dir,id);
                 // Do not leave a partially written boundary that could later be
                 // mistaken for a valid measurement. Publish in the same directory.
                 java.nio.file.Path temp=Files.createTempFile(dir.toPath(),"boundary-",".tmp");
@@ -60,6 +59,28 @@ public final class RecordingProvider extends ContentProvider {
         }catch(IOException|RuntimeException ignored){ /* Recording continues independently. */ }
         finally{Binder.restoreCallingIdentity(caller);}
         return null;
+    }
+    private static void evictOldestPairs(File dir,String currentId){
+        File[] files=dir.listFiles();
+        if(files==null||files.length<200)return;
+        Arrays.sort(files,Comparator.comparingLong(File::lastModified));
+        int remaining=files.length;
+        for(File candidate:files){
+            if(remaining<200)break;
+            if(!candidate.exists())continue;
+            String name=candidate.getName();
+            if(name.endsWith(".tmp"))continue;
+            int dot=name.lastIndexOf('.');
+            String recId=dot>0?name.substring(0,dot):"";
+            if(recId.equals(currentId))continue;
+            if(dot>0&&(name.endsWith(".start")||name.endsWith(".stop"))){
+                File start=new File(dir,recId+".start"),stop=new File(dir,recId+".stop");
+                if(start.exists()&&start.delete())remaining--;
+                if(stop.exists()&&stop.delete())remaining--;
+            }else if(candidate.delete()){
+                remaining--;
+            }
+        }
     }
     private static File directory(Context c){return new File(c.getNoBackupFilesDir(),"advisor-v1");}
     private static String readLive(Context c,long time){

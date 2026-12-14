@@ -112,6 +112,7 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
     private final java.util.Map<Integer,TabViews> cachedTabs=new java.util.HashMap<>();
+    private final android.util.LruCache<String,android.graphics.drawable.Drawable> iconCache=new android.util.LruCache<>(64);
     private int renderedTab=-1;
     private RootController.State renderedState;
     private static final class CardBinding {
@@ -242,6 +243,7 @@ public final class MainActivity extends AppCompatActivity {
             }
             pendingDiagnostic = state.getString("pendingDiagnostic");
             pendingProfileExport=state.getString("pendingProfileExport");
+            pendingAutomaticStart=state.getBoolean("pendingAutomaticStart",false);
             try{
                 String original=state.getString("editingProfile"),draft=state.getString("profileDraft");
                 if(original!=null && draft!=null){
@@ -453,6 +455,7 @@ public final class MainActivity extends AppCompatActivity {
         out.putInt("systemPage",systemPage);
         out.putString("pendingDiagnostic", pendingDiagnostic);
         out.putString("pendingProfileExport",pendingProfileExport);
+        out.putBoolean("pendingAutomaticStart",pendingAutomaticStart);
         if(editingProfile!=null && profileDraft!=null){
             out.putString("editingProfile",editingProfile.encodeStored());
             out.putString("profileDraft",new TuningProfile(editingProfile.id,editingProfile.name,editingProfile.device,profileDraft.values()).encodeStored());
@@ -1390,21 +1393,33 @@ public final class MainActivity extends AppCompatActivity {
         for(int i=0;i<count;i++) labels[i]=String.valueOf(original.getItem(i));
         android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels) {
             @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
-                LinearLayout row=new LinearLayout(MainActivity.this);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(14),dp(10),dp(14),dp(10));
-                row.setMinimumHeight(dp(52));
+                android.widget.FrameLayout wrapper;
+                LinearLayout row;
+                TextView title,marker;
+                if(convertView instanceof android.widget.FrameLayout && convertView.getTag() instanceof View[]){
+                    wrapper=(android.widget.FrameLayout)convertView;
+                    View[] views=(View[])wrapper.getTag();
+                    row=(LinearLayout)views[0];title=(TextView)views[1];marker=(TextView)views[2];
+                }else{
+                    row=new LinearLayout(MainActivity.this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(14),dp(10),dp(14),dp(10));
+                    row.setMinimumHeight(dp(52));
+                    title=label("",15,R.color.hydra_on_surface,false);
+                    row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+                    marker=label("",17,R.color.hydra_on_surface,true);
+                    marker.setGravity(Gravity.CENTER);
+                    row.addView(marker,new LinearLayout.LayoutParams(dp(24),-2));
+                    wrapper=new android.widget.FrameLayout(MainActivity.this);
+                    wrapper.setPadding(dp(20),dp(3),dp(20),dp(3));
+                    wrapper.addView(row,new android.widget.FrameLayout.LayoutParams(-1,-2));
+                    wrapper.setTag(new View[]{row,title,marker});
+                }
                 boolean active=activePosition[0]==position;
-                int ink=color(R.color.hydra_on_surface);
                 row.setBackground(minimalSelection(active));
-                TextView title=label(getItem(position),15,R.color.hydra_on_surface,active);
-                row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
-                TextView marker=label(active?"✓":"",17,R.color.hydra_on_surface,true);
-                marker.setGravity(Gravity.CENTER);
-                row.addView(marker,new LinearLayout.LayoutParams(dp(24),-2));
-                android.widget.FrameLayout wrapper=new android.widget.FrameLayout(MainActivity.this);
-                wrapper.setPadding(dp(20),dp(3),dp(20),dp(3));
-                wrapper.addView(row,new android.widget.FrameLayout.LayoutParams(-1,-2));
+                title.setText(getItem(position));
+                title.setTypeface(null,active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
+                marker.setText(active?"✓":"");
                 return wrapper;
             }
         };
@@ -1591,20 +1606,26 @@ public final class MainActivity extends AppCompatActivity {
                 }
             }
             // Detailed Extras warnings stay inside the scrollable review rows.
-            if(items.stream().anyMatch(item->com.hydra.kernelmanager.hardware.ExtraControls.forKey(item.key)!=null))
+            for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()
+                    && com.hydra.kernelmanager.hardware.ExtraControls.forKey(items.get(i).key)!=null){
                 warning+=(warning.isEmpty()?"":"\n")+"Review the warnings under each Extras setting.";
+                break;
+            }
             if (cpuset) warning+=(warning.isEmpty()?"":"\n")+"CPU masks affect the whole group.";
             if ((!restore && count<checks.size()) || (restore && !rootController.stagedItems().isEmpty()))
                 warning+=(warning.isEmpty()?"":"\n")+(restore?"Pending changes will be discarded.":"Unselected changes will be discarded.");
             note.setText(warning);
             warningScroll.setVisibility(warning.isEmpty()?View.GONE:View.VISIBLE);
         };
+        final boolean[] bulk={false};
         for (com.google.android.material.checkbox.MaterialCheckBox check:checks)
-            check.setOnCheckedChangeListener((v,checked)->update.run());
+            check.setOnCheckedChangeListener((v,checked)->{if(!bulk[0])update.run();});
         select.setOnClickListener(v->{
             boolean all=true;
             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) all&=check.isChecked();
+            bulk[0]=true;
             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) check.setChecked(!all);
+            bulk[0]=false;
             update.run();
         });
         update.run();
@@ -3296,7 +3317,7 @@ public final class MainActivity extends AppCompatActivity {
         if(d==null||!name.equals(SystemTuningTransaction.scheduler(d.value("scheduler")).current)||!ioHasSettings(d,name))return;
         String pending=pendingValue(path+"/scheduler");
         if(pending!=null&&!name.equals(pending))return;
-        rememberPage();ioQueuePath=path;ioSchedulerName=name;pageScrollPositions.remove(43);openPage();
+        rememberPage();ioQueuePath=path;ioSchedulerName=name;pageScrollPositions.remove(44);openPage();
     }
     private void closeIoSettings(){ioQueuePath=null;ioSchedulerName=null;openPage();}
     private void renderIoSettings(){
@@ -4017,10 +4038,15 @@ public final class MainActivity extends AppCompatActivity {
 
     // ONYX-style icon-first rows, shared by both app pickers and app details.
     private android.graphics.drawable.Drawable appIcon(String pkg) {
-        try { return getPackageManager().getApplicationIcon(pkg); }
+        android.graphics.drawable.Drawable cached=iconCache.get(pkg);
+        if(cached!=null)return cached;
+        android.graphics.drawable.Drawable loaded;
+        try { loaded=getPackageManager().getApplicationIcon(pkg); }
         catch (android.content.pm.PackageManager.NameNotFoundException | SecurityException e) {
-            return getPackageManager().getDefaultActivityIcon();
+            loaded=getPackageManager().getDefaultActivityIcon();
         }
+        if(loaded!=null)iconCache.put(pkg,loaded);
+        return loaded;
     }
 
     private android.graphics.drawable.GradientDrawable roundedSurface(int fill,int stroke,int radius) {
@@ -4856,12 +4882,16 @@ public final class MainActivity extends AppCompatActivity {
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS
                     && (!reviewOnly||n!=keys.size()));
         };
-        for (com.google.android.material.checkbox.MaterialCheckBox c:checks) c.setOnCheckedChangeListener((v,checked)->update.run());
+        final boolean[] bulk={false};
+        for (com.google.android.material.checkbox.MaterialCheckBox c:checks)
+            c.setOnCheckedChangeListener((v,checked)->{if(!bulk[0])update.run();});
         dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
             int checkedCount=0;
             for (com.google.android.material.checkbox.MaterialCheckBox c:checks) if(c.isChecked())checkedCount++;
             boolean clear=checkedCount>=Math.min(checks.size(),TuningProfile.MAX_SETTINGS);
+            bulk[0]=true;
             for (int i=0;i<checks.size();i++) checks.get(i).setChecked(!clear && i<TuningProfile.MAX_SETTINGS);
+            bulk[0]=false;
             update.run();
         });
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -5078,7 +5108,10 @@ public final class MainActivity extends AppCompatActivity {
         choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
         LinearLayout about=panel("About HYDRA");
         settingsInfo(about,"Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
-        TextView version=label("0.7.0-dev",21,R.color.hydra_on_surface,true);
+        String appVersion="1.0.0";
+        try{String v=getPackageManager().getPackageInfo(getPackageName(),0).versionName;if(v!=null&&!v.isEmpty())appVersion=v;}
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        TextView version=label(appVersion,21,R.color.hydra_on_surface,true);
         version.setPadding(0,dp(8),0,dp(5));about.addView(version);
     }
 

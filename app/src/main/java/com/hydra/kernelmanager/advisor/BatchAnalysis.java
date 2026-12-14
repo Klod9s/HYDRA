@@ -39,8 +39,8 @@ final class BatchAnalysis {
     List<String> blockers(SessionRecommendations.Identity identity){
         List<String> errors=new ArrayList<>();
         Set<String> ids=new HashSet<>();
-        Map<String,String> baseline=settings(records.get(0).start);
-        Map<String,String> live=settings(records.get(0).live);
+        Map<String,String> baseline=Collections.emptyMap(),live=Collections.emptyMap();
+        for(KernelRecord r:records)if(r.comparable()){baseline=settings(r.start);live=settings(r.live);break;}
         for(int i=0;i<sessions.size();i++){
             String prefix="Recording "+(i+1)+": ";
             SessionStatistics s=sessions.get(i);KernelRecord r=records.get(i);

@@ -314,7 +314,10 @@ public final class SessionRecommendations {
             if(!raise)next=demandTarget(caps.values,current,requiredKhz,objective);
             if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){
-                rejected.add(policyName+": no supported lower target with sufficient estimated capacity (current cap "+String.format(Locale.US,"%.0f",current/1000.0)+" MHz)");continue;
+                rejected.add(policyName+(raise
+                        ? ": no supported higher target within the 15% trial step limit (current cap "
+                        : ": no supported lower target with sufficient estimated capacity (current cap ")
+                        +String.format(Locale.US,"%.0f",current/1000.0)+" MHz)");continue;
             }
             String label=policyName;
             boolean unusedCap=!raise&&peakKhz<=next;

@@ -131,7 +131,11 @@ public final class SessionStatistics {
     private static final class Collector {
         final Map<String,Accumulator> metrics=new LinkedHashMap<>();
         final Map<Integer,Accumulator> cpu=new TreeMap<>(),freq=new TreeMap<>();
-        final Map<String,Accumulator> cpuColumns=new LinkedHashMap<>(),freqColumns=new LinkedHashMap<>();
+        int[] cpuIdx=new int[0],freqIdx=new int[0];
+        Accumulator[] cpuAcc=new Accumulator[0],freqAcc=new Accumulator[0];
+        int cApp=-1,cFpsSource=-1,cFps=-1,cPower=-1,cPowerValid=-1,cGpuLoad=-1,cGpuFreq=-1,
+                cRam=-1,cBattery=-1,cTemp=-1,cCpuTemp=-1,cGpuTemp=-1,cSocSource=-1,cSocTemp=-1,
+                cThermal=-1,cCooling=-1,cAvgFrame=-1,cStdFrame=-1,cGaps=-1,cIntervals=-1;
         final Map<String,Integer> apps=new HashMap<>();
         final Set<String> sources=new HashSet<>(),frameApps=new HashSet<>(),frameSources=new HashSet<>();
         final Accumulator frames=new Accumulator();
@@ -151,44 +155,61 @@ public final class SessionStatistics {
         void accept(OnyxCsv.Row r)throws IOException{
             if(Thread.currentThread().isInterrupted())throw new IOException("Analysis cancelled");
             if(!initialized){
+                cApp=r.columnIndex("App");cFpsSource=r.columnIndex("FPS Source");cFps=r.columnIndex("FPS");
+                cPower=r.columnIndex("Power (W)");cPowerValid=r.columnIndex("Power Valid");
+                cGpuLoad=r.columnIndex("GPU Load (%)");cGpuFreq=r.columnIndex("GPU Frequency (MHz)");
+                cRam=r.columnIndex("RAM Usage (%)");cBattery=r.columnIndex("Battery (%)");
+                cTemp=r.columnIndex("Temperature (°C)");cCpuTemp=r.columnIndex("CPU Temperature (°C)");
+                cGpuTemp=r.columnIndex("GPU Temperature (°C)");cSocSource=r.columnIndex("SoC Temperature Source");
+                cSocTemp=r.columnIndex("SoC Temperature (°C)");cThermal=r.columnIndex("Thermal Status");
+                cCooling=r.columnIndex("Cooling Device Active");cAvgFrame=r.columnIndex("Average Frame Time (ms)");
+                cStdFrame=r.columnIndex("Frame Time Std Dev (ms)");cGaps=r.columnIndex("Frame Capture Gaps");
+                cIntervals=r.columnIndex("Frame Intervals (ms)");
+                List<Integer> ci=new ArrayList<>(),fi=new ArrayList<>();
+                List<Accumulator> ca=new ArrayList<>(),fa=new ArrayList<>();
                 for(int i=0;i<128;i++){
-                    String usage="cpu "+i+" (%)",clock="cpu "+i+" frequency (mhz)";
-                    if(r.hasColumn(usage)){Accumulator a=new Accumulator();cpu.put(i,a);cpuColumns.put(usage,a);}
-                    if(r.hasColumn(clock)){Accumulator a=new Accumulator();freq.put(i,a);freqColumns.put(clock,a);}
+                    int ui=r.columnIndex("cpu "+i+" (%)"),qi=r.columnIndex("cpu "+i+" frequency (mhz)");
+                    if(ui>=0){Accumulator a=new Accumulator();cpu.put(i,a);ci.add(ui);ca.add(a);}
+                    if(qi>=0){Accumulator a=new Accumulator();freq.put(i,a);fi.add(qi);fa.add(a);}
                 }
+                cpuIdx=new int[ci.size()];cpuAcc=ca.toArray(new Accumulator[0]);
+                for(int i=0;i<ci.size();i++)cpuIdx[i]=ci.get(i);
+                freqIdx=new int[fi.size()];freqAcc=fa.toArray(new Accumulator[0]);
+                for(int i=0;i<fi.size();i++)freqIdx[i]=fi.get(i);
                 initialized=true;
             }
-            String app=r.text("App"),source=r.text("FPS Source").toLowerCase(Locale.ROOT);
+            String app=r.text(cApp),source=r.text(cFpsSource).toLowerCase(Locale.ROOT);
             if(knownApp(app)){
                 knownApps++;
                 if(apps.containsKey(app)||apps.size()<1024)apps.put(app,apps.getOrDefault(app,0)+1);
             }
-            double fps=range(r.number("FPS"),0,10000),power=range(r.power(),-1000,1000);
+            double fps=range(r.number(cFps),0,10000),power=range(r.power(cPower,cPowerValid),-1000,1000);
             if(Double.isFinite(fps)){
                 if(!source.isEmpty() && (sources.contains(source)||sources.size()<1024))sources.add(source);
                 if(knownApp(app)&&appSource(source))appFps++;
             }
             add("FPS",fps);
-            add("GPU Load (%)",r.percent("GPU Load (%)"));
-            add("GPU Frequency (MHz)",range(r.number("GPU Frequency (MHz)"),0,100000));
-            add("RAM Usage (%)",r.percent("RAM Usage (%)"));add("Battery (%)",r.percent("Battery (%)"));
-            for(String t:new String[]{"Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)"})
-                add(t,range(r.number(t),.001,150));
-            String soc=r.text("SoC Temperature Source");
-            if("sensor".equalsIgnoreCase(soc))add("SoC sensor (°C)",range(r.number("SoC Temperature (°C)"),.001,150));
-            if("estimated".equalsIgnoreCase(soc))add("SoC estimate (°C)",range(r.number("SoC Temperature (°C)"),.001,150));
-            add("Thermal Status",range(r.number("Thermal Status"),0,6));
-            add("Cooling Device Active",range(r.number("Cooling Device Active"),0,1));
-            add("Average Frame Time (ms)",range(r.number("Average Frame Time (ms)"),.001,10000));
-            add("Frame Time Std Dev (ms)",range(r.number("Frame Time Std Dev (ms)"),0,10000));
+            add("GPU Load (%)",r.percent(cGpuLoad));
+            add("GPU Frequency (MHz)",range(r.number(cGpuFreq),0,100000));
+            add("RAM Usage (%)",r.percent(cRam));add("Battery (%)",r.percent(cBattery));
+            add("Temperature (°C)",range(r.number(cTemp),.001,150));
+            add("CPU Temperature (°C)",range(r.number(cCpuTemp),.001,150));
+            add("GPU Temperature (°C)",range(r.number(cGpuTemp),.001,150));
+            String soc=r.text(cSocSource);
+            if("sensor".equalsIgnoreCase(soc))add("SoC sensor (°C)",range(r.number(cSocTemp),.001,150));
+            if("estimated".equalsIgnoreCase(soc))add("SoC estimate (°C)",range(r.number(cSocTemp),.001,150));
+            add("Thermal Status",range(r.number(cThermal),0,6));
+            add("Cooling Device Active",range(r.number(cCooling),0,1));
+            add("Average Frame Time (ms)",range(r.number(cAvgFrame),.001,10000));
+            add("Frame Time Std Dev (ms)",range(r.number(cStdFrame),0,10000));
             if(power<0)add("Discharge (W)",-power);else if(power>0)charging++;
-            for(Map.Entry<String,Accumulator> e:cpuColumns.entrySet())e.getValue().add(r.percent(e.getKey()));
-            for(Map.Entry<String,Accumulator> e:freqColumns.entrySet())e.getValue().add(range(r.number(e.getKey()),0,100000));
+            for(int i=0;i<cpuIdx.length;i++)cpuAcc[i].add(r.percent(cpuIdx[i]));
+            for(int i=0;i<freqIdx.length;i++)freqAcc[i].add(range(r.number(freqIdx[i]),0,100000));
             if(r.preciseTime)precise++;
-            boolean gap=r.number("Frame Capture Gaps")>0;
+            boolean gap=r.number(cGaps)>0;
             if(gap)gapRows++;
             int before=frames.count;
-            String encoded=r.text("Frame Intervals (ms)");
+            String encoded=r.text(cIntervals);
             for(int start=0;start<encoded.length();){
                 int end=encoded.indexOf(';',start);if(end<0)end=encoded.length();
                 try{
@@ -215,17 +236,17 @@ public final class SessionStatistics {
                 double dt=r.seconds-previous.seconds;
                 if(!r.preciseTime||!previous.preciseTime||r.record!=previous.record+1||dt<=0||dt>MAX_STEP){skippedSteps++;positiveRun=0;}
                 else{
-                    double priorPower=range(previous.power(),-1000,1000);
+                    double priorPower=range(previous.power(cPower,cPowerValid),-1000,1000);
                     if(priorPower>0&&power>0){
                         positiveTime+=dt;positiveRun+=dt;longestPositive=Math.max(longestPositive,positiveRun);
                     }else positiveRun=0;
                     if(priorPower<0&&power<0){
                         double energy=-(priorPower+power)*.5*dt;
                         joules+=energy;powerTime+=dt;
-                        double priorFps=range(previous.number("FPS"),0,10000);
-                        if(Double.isFinite(fps)&&Double.isFinite(priorFps)&&knownApp(app)&&app.equals(previous.text("App"))
-                                && appSource(source)&&source.equalsIgnoreCase(previous.text("FPS Source"))
-                                && !gap&&!(previous.number("Frame Capture Gaps")>0)){
+                        double priorFps=range(previous.number(cFps),0,10000);
+                        if(Double.isFinite(fps)&&Double.isFinite(priorFps)&&knownApp(app)&&app.equals(previous.text(cApp))
+                                && appSource(source)&&source.equalsIgnoreCase(previous.text(cFpsSource))
+                                && !gap&&!(previous.number(cGaps)>0)){
                             pairTime+=dt;pairJoules+=energy;estimatedFrames+=(fps+priorFps)*.5*dt;
                         }
                     }

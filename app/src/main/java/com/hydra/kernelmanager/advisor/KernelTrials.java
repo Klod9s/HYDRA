@@ -226,7 +226,7 @@ final class KernelTrials {
     }
 
     private void gpuFloor(SessionStatistics s,KernelRecord r,HardwareSnapshot hw,GpuAdapterCatalog.Candidate gpu){
-        if(!gpu.minWritable||!has(s,GPU_HEADROOM)||s.findings.gpuDemand.coverage(s.session.durationSeconds)<.9)return;
+        if(!gpu.minWritable||gpu.unit!=GpuAdapterCatalog.Unit.HZ||!has(s,GPU_HEADROOM)||s.findings.gpuDemand.coverage(s.session.durationSeconds)<.9)return;
         SessionStatistics.Metric clocks=s.metrics.get("GPU Frequency (MHz)");
         if(clocks==null||clocks.min*1e6<gpu.min*.98||clocks.max*1e6>gpu.max*1.02
                 ||s.findings.stableLowGpuMeanMhz*1e6>gpu.min*1.15)return;

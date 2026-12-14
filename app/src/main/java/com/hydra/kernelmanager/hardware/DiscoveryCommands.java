@@ -227,23 +227,27 @@ public final class DiscoveryCommands {
             "for child in \"$dir/\"* \"$dir/\".[!.]* \"$dir/\"..?*; do " +
             "if [ -d \"$child\" ]; then v=no; break; fi; done; emit SCHED \"$dir\" leaf \"$v\"; done; :";
 
-    private static String unifiedGroupDiscovery(String path){
+    private static String unifiedGroupDiscovery(String path,boolean includeHeader){
         String clamp=CgroupV2.clampGroup(path)?"if "+CgroupV2.clampGuard(path)+"; then emit SCHED \"$d\" cgroup2_verified yes; emit SCHED \"$d\" leaf yes; "+
                 "for k in cpu.uclamp.min cpu.uclamp.max; do if [ -w \"$d/$k\" ]; then v=yes; else v=no; fi; "+
                 "emit SCHED \"$d\" \"${k}_writable\" \"$v\"; done; fi; ":"";
-        return SCHED_HELPERS+"d='"+path+"'; if [ -d \"$d\" ]; then "+
-                "sched_fields /sys/fs/cgroup "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+
+        String prefix=includeHeader?SCHED_HELPERS+"if [ -d /sys/fs/cgroup ]; then sched_fields /sys/fs/cgroup "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; fi; ":"";
+        return prefix+"d='"+path+"'; if [ -d \"$d\" ]; then "+
+                (includeHeader?"":"")+
                 "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+clamp+
                 "if [ -f \"$d/cpuset.cpus\" ] && "+CgroupV2.cpusetGuard(path)+"; then "+
                 "emit SCHED \"$d\" cpuset2_verified yes; emit SCHED \"$d\" leaf yes; "+
                 "if [ -w \"$d/cpuset.cpus\" ]; then v=yes; else v=no; fi; emit SCHED \"$d\" cpuset.cpus_writable \"$v\"; fi; fi; :";
     }
+    private static String unifiedGroupDiscovery(String path){
+        return unifiedGroupDiscovery(path,true);
+    }
     private static String unifiedGroups(){
-        return unifiedGroupDiscovery(CgroupV2.ROOT+"/top-app")+"; "+
-                unifiedGroupDiscovery(CgroupV2.ROOT+"/foreground")+"; "+
-                unifiedGroupDiscovery(CgroupV2.ROOT+"/background")+"; "+
-                unifiedGroupDiscovery(CgroupV2.ROOT+"/system-background")+"; "+
-                unifiedGroupDiscovery(CgroupV2.ROOT+"/restricted");
+        return unifiedGroupDiscovery(CgroupV2.ROOT+"/top-app",true)+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/foreground",false)+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/background",false)+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/system-background",false)+"; "+
+                unifiedGroupDiscovery(CgroupV2.ROOT+"/restricted",false);
     }
 
     private static final String VM_REFRESH = HELPERS +

@@ -91,7 +91,11 @@ public final class BackupStore {
                 .putBoolean("delay_enabled",target.delayEnabled).putInt("delay_seconds",target.delaySeconds)
                 .remove(AutoProfileSettings.APPLIED_TOAST).commit());
         require(appearance.edit().putInt("night",target.nightMode).putString("style",target.style).commit());
-        if(!Arrays.equals(target.encode(),capture().encode()))throw new IOException("Restore verification failed");
+        BackupArchive expected=target.appliedToast
+                ? new BackupArchive(target.profiles,target.assignments,target.priority,
+                        target.delayEnabled,target.delaySeconds,target.nightMode,target.style,false)
+                : target;
+        if(!Arrays.equals(expected.encode(),capture().encode()))throw new IOException("Restore verification failed");
     }
     private static void require(boolean ok)throws IOException{if(!ok)throw new IOException("Preference commit failed");}
     @SuppressWarnings("unchecked")

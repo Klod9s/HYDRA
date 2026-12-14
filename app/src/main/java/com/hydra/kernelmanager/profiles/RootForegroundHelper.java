@@ -153,7 +153,9 @@ public final class RootForegroundHelper {
                     +" published="+publishedReports+" duplicates="+duplicateReports+" dumpReads="+dumpReads
                     +" maxQueryMs="+maxQueryMs+" maxEventWaitMs="+maxEventWaitMs);
         }
-        if(lastSafety<0 || now-lastSafety>=(registered?5000:1500))requestFresh();
+        boolean screenOffOrLocked=screenKnown && (!screenInteractive || screenLocked);
+        long interval=screenOffOrLocked?15000:(registered?5000:1500);
+        if(lastSafety<0 || now-lastSafety>=interval)requestFresh();
     }
 
     // Screen state is checked in the privileged process too. A confirmed
@@ -311,7 +313,8 @@ public final class RootForegroundHelper {
         lastStructured=pkg;
         // Independent cross-check belongs to the periodic safety read, not
         // every foreground callback. Invalid structured results still fall back immediately.
-        if(safety && stable && now-lastIndependent>=4000 && eventCount()==sequence) {
+        long crossCheckMs=registered?15000:4000;
+        if(safety && stable && now-lastIndependent>=crossCheckMs && eventCount()==sequence) {
             lastIndependent=now;dumpReads++;
             String checked=activities.readPackage();
             if(eventCount()==sequence && valid(checked) && !"com.android.systemui".equals(checked)) {

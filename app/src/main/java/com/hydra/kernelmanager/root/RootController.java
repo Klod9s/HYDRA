@@ -30,7 +30,11 @@ public final class RootController extends ViewModel {
     /** Binder/analysis worker only. Never connects or changes the reviewed UI snapshot. */
     public String advisorRead(long eventMs) {
         State current=state.getValue();
-        return current!=null && current.connected && !current.busy ? session.advisorRead(eventMs) : "";
+        if(current==null || !current.connected || current.busy)return "";
+        String raw=session.advisorRead(eventMs);
+        if(raw.isEmpty() && !session.isAlive())
+            state.postValue(new State("Disconnected","Root shell closed during advisor read.",false,false,current.snapshot));
+        return raw;
     }
     public String diagnosticLog(){return diagnosticLog.report();}
     public void clearDiagnosticLog(){diagnosticLog.clear();}
@@ -1069,7 +1073,9 @@ public final class RootController extends ViewModel {
                 String original=old!=null&&old.canRestore(expected)?old.original:expected;
                 if(original.equals(requested))extraHistory.remove(id);
                 else extraHistory.put(id,new CpuRestoreHistory.Entry(original,requested,false));
-            }else extraHistory.remove(id);
+            }else if(!result.detail.startsWith("Extras / "+id+": REJECTED")){
+                extraHistory.remove(id);
+            }
             return result;
         },false);
         return true;
@@ -2018,7 +2024,7 @@ public final class RootController extends ViewModel {
         if (d==null || !expected.equals(UclampTransaction.normalize(setting,d.value(setting.node)))
                 || !companion.equals(UclampTransaction.normalize(other,d.value(other.node)))
                 || !(UclampTransaction.choices(d,setting).contains(requested)
-                        || (!UclampTransaction.choices(d,setting).isEmpty()))) return false;
+                        || (restoring && !UclampTransaction.choices(d,setting).isEmpty()))) return false;
         final boolean automatic=automaticMode && batchRunning;
         String prefix="Uclamp / "+path+" / "+setting.node+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing…",true,true,snapshot));
@@ -2226,7 +2232,7 @@ public final class RootController extends ViewModel {
     private void submit(String title, Operation operation, boolean retainPreviousSnapshot) {
         State current = currentState();
         if (current == null || current.busy || worker.isShutdown()) return;
-        state.setValue(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
+        beginStep(new State(title, "Working on the root worker.", true, current.connected, current.snapshot));
         worker.execute(() -> {
             try {
                 long started=System.nanoTime(), commands=session.commandCount();

@@ -58,4 +58,22 @@ public class OnyxCsvTest {
         char[] huge=new char[300000];Arrays.fill(huge,'x');
         OnyxCsv.read(csv(META+"Time,App,FPS\n0,"+new String(huge)+",60\n"),null);
     }
+    @Test public void unavailableCellsKeepNumericSemantics()throws Exception{
+        List<OnyxCsv.Row> rows=new ArrayList<>();
+        OnyxCsv.read(csv(META+"Time,App,FPS,GPU Load (%),CPU 0 (%)\n"+
+                "0,game,60,Unavailable,N/A\n1,game,60,-, 12.5 \n"+
+                "2,game,60,1e2,NaN\n"),rows::add);
+        assertTrue(Double.isNaN(rows.get(0).number("GPU Load (%)")));
+        assertTrue(Double.isNaN(rows.get(0).number("CPU 0 (%)")));
+        assertTrue(Double.isNaN(rows.get(1).number("gpu load (%)")));
+        assertEquals(12.5,rows.get(1).percent("cpu 0 (%)"),0);
+        assertEquals(100,rows.get(2).percent("GPU Load (%)"),0);
+        assertTrue(Double.isNaN(rows.get(2).number("CPU 0 (%)")));
+        assertTrue(Double.isNaN(rows.get(2).number("Absent")));
+    }
+    @Test(expected=IOException.class) public void rejectsTooManyColumnsEvenAtEof()throws Exception{
+        StringBuilder body=new StringBuilder(META+"Time,App,FPS");
+        for(int i=0;i<254;i++)body.append(",Extra ").append(i);
+        OnyxCsv.read(csv(body.toString()),null);
+    }
 }

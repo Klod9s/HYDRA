@@ -7,9 +7,9 @@ import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.root.RootController;
 import java.util.*;
 
-/** Conservative multi-recording plan: never pool samples across boundaries or
- * average away a bottleneck. The common plan must be a subset of every complete
- * united plan, including its shared CPU/GPU exposure budget and conflict checks. */
+/** Multi-recording plan: never average away a bottleneck. Every setting must
+ * survive each original united plan. Only a less restrictive lower frequency
+ * maximum may differ; the complete resolved plan is checked again per recording. */
 final class BatchAnalysis {
     static final int MIN=2,MAX=6;
     final List<SessionStatistics> sessions;
@@ -78,15 +78,43 @@ final class BatchAnalysis {
         }
         return pages;
     }
-    static boolean same(AdvisorPlan.Item a,AdvisorPlan.Item b){
-        return a.key.equals(b.key)&&a.before.equals(b.before)&&a.after.equals(b.after)&&a.label.equals(b.label);
+    static boolean sameControl(AdvisorPlan.Item a,AdvisorPlan.Item b){
+        if(!a.key.equals(b.key)||!a.before.equals(b.before)||!a.label.equals(b.label))return false;
+        if(a.limit==null||b.limit==null)return a.limit==null&&b.limit==null;
+        return a.limit.direction==b.limit.direction&&a.limit.targetLabel.equals(b.limit.targetLabel)
+                &&a.limit.expected==b.limit.expected;
     }
+    static boolean same(AdvisorPlan.Item a,AdvisorPlan.Item b){
+        return sameControl(a,b)&&a.after.equals(b.after);
+    }
+    private static boolean lowerMaximum(AdvisorPlan.Item item){
+        if(item.limit==null||item.limit.clamp()||item.limit.direction!=SessionRecommendations.Direction.LOWER
+                ||item.limit.unusedHeadroom||item.limit.requested<=0||item.limit.requested>=item.limit.expected)return false;
+        Page page=TuningProfile.page(item.key);
+        return page==Page.CPU&&item.key.endsWith("/scaling_max_freq")
+                ||page==Page.GPU&&item.key.endsWith("/max_freq");
+    }
+    static boolean relaxable(AdvisorPlan.Item a,AdvisorPlan.Item b){
+        return sameControl(a,b)&&lowerMaximum(a)&&lowerMaximum(b);
+    }
+    /** Choose an actual supported target from one original plan, not an average.
+     * All original plans use the same hardware snapshot. A lower cap that is
+     * higher than another lower cap cannot increase its modeled demand exposure. */
     static List<AdvisorPlan.Item> common(List<List<AdvisorPlan.Item>> plans){
-        if(plans.isEmpty())return Collections.emptyList();
-        List<AdvisorPlan.Item> result=new ArrayList<>(plans.get(0));
-        for(int i=1;i<plans.size();i++){
-            List<AdvisorPlan.Item> other=plans.get(i);
-            result.removeIf(item->other.stream().noneMatch(candidate->same(item,candidate)));
+        List<AdvisorPlan.Item> result=new ArrayList<>();
+        if(plans.isEmpty())return result;
+        for(AdvisorPlan.Item first:plans.get(0)){
+            AdvisorPlan.Item chosen=first;
+            boolean supported=true;
+            for(int i=1;i<plans.size();i++){
+                AdvisorPlan.Item other=null;
+                for(AdvisorPlan.Item item:plans.get(i))if(sameControl(chosen,item)){other=item;break;}
+                if(other==null){supported=false;break;}
+                if(same(chosen,other))continue;
+                if(!relaxable(chosen,other)){supported=false;break;}
+                if(other.limit.requested>chosen.limit.requested)chosen=other;
+            }
+            if(supported)result.add(chosen);
         }
         return result;
     }
@@ -103,8 +131,8 @@ final class BatchAnalysis {
         Map<String,String> withheld=new LinkedHashMap<>();
         for(int i=0;i<plans.size();i++){
             for(AdvisorPlan.Item item:plans.get(i).items)
-                if(common.stream().noneMatch(accepted->same(item,accepted)))
-                    withheld.putIfAbsent(item.key,item.label+": Not supported at the identical target in every combined plan.");
+                if(common.stream().noneMatch(accepted->sameControl(item,accepted)))
+                    withheld.putIfAbsent(item.key,item.label+": No compatible target supported by every united plan.");
             for(String reason:plans.get(i).retained)
                 withheld.putIfAbsent(reason,reason);
         }
@@ -118,15 +146,20 @@ final class BatchAnalysis {
             evidence.addAll(review.keep);evidence.addAll(review.missing);
             evidence.addAll(p.extra.notes);evidence.addAll(p.scheduling.checks);
         }
-        // Intersecting complete plans preserves their exposure budgets. Recheck
-        // the resulting subset as a whole profile as well (not only its items).
+        // Re-run the SAME joint decision and whole-profile validation against
+        // every recording, using the actual final targets, not individual votes.
+        List<AdvisorPlan> validated=new ArrayList<>();
         if(!common.isEmpty()){
-            try{plans.get(0).profile(common,null,"Batch advisor","local",hw);}
-            catch(IllegalArgumentException invalid){
-                common.clear();evidence.add("Combined profile withheld: "+invalid.getMessage());
+            for(int i=0;i<plans.size();i++){
+                try{validated.add(plans.get(i).forBatch(common,sessions.get(i),objective,hw));}
+                catch(IllegalArgumentException invalid){
+                    common.clear();validated.clear();
+                    evidence.add("Recording "+(i+1)+": combined profile withheld. "+invalid.getMessage());
+                    break;
+                }
             }
         }
-        return new Plan(plans,new ArrayList<>(evidence),common);
+        return new Plan(validated,new ArrayList<>(evidence),common);
     }
     static final class Plan {
         final List<AdvisorPlan> plans;
@@ -138,7 +171,8 @@ final class BatchAnalysis {
             this.items=Collections.unmodifiableList(new ArrayList<>(items));
         }
         String details(AdvisorPlan.Item item){
-            StringBuilder detail=new StringBuilder("Common trial · "+plans.size()+" recordings\n"+item.key);
+            StringBuilder detail=new StringBuilder("United trial · "+plans.size()+" recordings\n"+item.key
+                    +"\n"+item.transition());
             for(int i=0;i<plans.size();i++){
                 for(AdvisorPlan.Item candidate:plans.get(i).items){
                     if(!same(item,candidate))continue;

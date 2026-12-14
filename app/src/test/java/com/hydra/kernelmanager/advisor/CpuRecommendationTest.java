@@ -59,8 +59,11 @@ public class CpuRecommendationTest {
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
     }
     private HardwareSnapshot allHardware(boolean gpuWritable){
+        return allHardware(gpuWritable,"1000000 1800000 2000000 2200000");
+    }
+    private HardwareSnapshot allHardware(boolean gpuWritable,String firstPolicySteps){
         String path=GpuLimitTransaction.PATH;
-        return HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000 2200000")
+        return HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000",firstPolicySteps)
                 +policy(2,"2","1000000","2000000","1000000 1800000 2000000 2200000")
                 +"GPU\t"+path+"\tmin_freq\t400000000\n"
                 +"GPU\t"+path+"\tmax_freq\t600000000\n"
@@ -711,10 +714,55 @@ public class CpuRecommendationTest {
                 java.util.Collections.singletonList(second))).isEmpty());
         SessionRecommendations.Trial original=first.limit;
         AdvisorPlan.Item conflicting=new AdvisorPlan.Item(new SessionRecommendations.Trial(
-                original.direction,original.key,original.targetLabel,original.expected,original.requested+1000,
+                SessionRecommendations.Direction.RAISE,original.key,original.targetLabel,original.expected,original.expected+200000,
                 original.reason,original.risk,original.confidence,false));
         assertTrue(BatchAnalysis.common(Arrays.asList(java.util.Collections.singletonList(first),
                 java.util.Collections.singletonList(conflicting))).isEmpty());
+    }
+
+    @Test public void batchUsesHighestEligibleLowerCapAndRerunsUnitedPlan()throws Exception{
+        HardwareSnapshot hw=allHardware(true,"1000000 1400000 1600000 1800000 2000000 2200000");
+        SessionStatistics light=batchSession(ID_ONE,this::batchLight);
+        SessionStatistics heavy=batchSession(ID_TWO,i->batchLight(i).replace(",45,30,",",45,55,"));
+        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
+        String key=ROOT+"0/scaling_max_freq";
+        AdvisorPlan low=new AdvisorPlan(light,LOCAL,r,BALANCED,hw);
+        AdvisorPlan high=new AdvisorPlan(heavy,LOCAL,r,BALANCED,hw);
+        assertEquals("1400000",low.items.stream().filter(item->item.key.equals(key)).findFirst().get().after);
+        assertEquals("1800000",high.items.stream().filter(item->item.key.equals(key)).findFirst().get().after);
+        BatchAnalysis.Plan common=batch(light,heavy,r,r).assess(LOCAL,BALANCED,hw);
+        assertEquals(common.notes.toString(),2,common.items.size());
+        TuningProfile profile=common.profile(common.items,null,"Batch","test",hw);
+        assertEquals("1800000",profile.values.get(key));
+        assertTrue(profile.values.containsKey(GpuLimitTransaction.PATH+"/max_freq"));
+        assertEquals(2,common.applyChanges(common.items,"test",hw).size());
+        assertTrue(common.details(common.items.stream().filter(item->item.key.equals(key)).findFirst().get())
+                .contains("rather than"));
+        BatchAnalysis.Plan reversed=batch(heavy,light,r,r).assess(LOCAL,BALANCED,hw);
+        assertEquals(profile.values,reversed.profile(reversed.items,null,"Batch","test",hw).values);
+        for(AdvisorPlan validated:common.plans)
+            assertEquals(profile.values,validated.profile(common.items,null,"Batch","test",hw).values);
+        try{
+            high.forBatch(low.items,heavy,BALANCED,hw);
+            fail("A more aggressive cap than the recording supports must be rejected");
+        }catch(IllegalArgumentException expected){}
+        AdvisorPlan.Item original=low.items.stream().filter(item->item.key.equals(key)).findFirst().get();
+        SessionRecommendations.Trial limit=original.limit;
+        AdvisorPlan.Item unsupported=new AdvisorPlan.Item(new SessionRecommendations.Trial(
+                limit.direction,limit.key,limit.targetLabel,limit.expected,1500000,
+                limit.reason,limit.risk,limit.confidence,false));
+        try{
+            low.forBatch(java.util.Collections.singletonList(unsupported),light,BALANCED,hw);
+            fail("An unsupported step must fail hardware validation");
+        }catch(IllegalArgumentException expected){}
+    }
+    @Test public void batchNeverCompromisesNonFrequencyTargets()throws Exception{
+        String key="/proc/sys/vm/swappiness";
+        KernelTrials.Option a=new KernelTrials.Option(key,"120","115","Swappiness","First evidence");
+        KernelTrials.Option b=new KernelTrials.Option(key,"120","110","Swappiness","Second evidence");
+        assertTrue(BatchAnalysis.common(Arrays.asList(
+                java.util.Collections.singletonList(new AdvisorPlan.Item(a)),
+                java.util.Collections.singletonList(new AdvisorPlan.Item(b)))).isEmpty());
     }
 
     @Test public void batchWithholdsMemoryAndIoTrialsWhenOneRecordingLacksTheirEvidence()throws Exception{

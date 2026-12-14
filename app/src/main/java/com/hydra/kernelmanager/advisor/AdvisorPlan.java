@@ -78,6 +78,39 @@ final class AdvisorPlan {
         }
     }
 
+    private AdvisorPlan(AdvisorPlan original,List<Item> validated){
+        frequencies=original.frequencies;extra=original.extra;scheduling=original.scheduling;
+        retained.addAll(original.retained);
+        items=Collections.unmodifiableList(new ArrayList<>(validated));
+    }
+
+    /** Batch-only relaxation of an already selected lower maximum. No new
+     * setting, direction or more aggressive target may enter the plan. */
+    AdvisorPlan forBatch(List<Item> shared,SessionStatistics stats,
+                         SessionRecommendations.Objective goal,HardwareSnapshot hw){
+        List<Item> candidates=new ArrayList<>();
+        for(Item target:shared){
+            Item original=null;
+            for(Item item:items)if(BatchAnalysis.sameControl(item,target)){original=item;break;}
+            if(original==null)throw new IllegalArgumentException(target.label+" is not supported by this recording.");
+            if(BatchAnalysis.same(original,target)){candidates.add(original);continue;}
+            if(!BatchAnalysis.relaxable(original,target)||target.limit.requested<original.limit.requested)
+                throw new IllegalArgumentException(target.label+" would exceed the validated trial.");
+            SessionRecommendations.Trial t=original.limit;
+            candidates.add(new Item(new SessionRecommendations.Trial(t.direction,t.key,t.targetLabel,t.expected,
+                    target.limit.requested,t.reason+" Batch uses "+target.format(target.after)
+                    +" rather than "+original.format(original.after)+" to protect the highest demand across recordings. "
+                    +"This less restrictive cap may leave this recording's actual clocks unchanged.",
+                    t.risk,t.confidence,false)));
+        }
+        List<Item> validated=decide(candidates,stats,goal,hw);
+        if(validated.size()!=shared.size())
+            throw new IllegalArgumentException("The complete batch plan exceeds this recording's joint workload or hardware checks.");
+        AdvisorPlan result=new AdvisorPlan(this,validated);
+        if(!validated.isEmpty())result.profile(validated,null,"Batch advisor","local",hw);
+        return result;
+    }
+
     // Bound the union of intervals above the target utilization across ALL changed
     // cores and the GPU. Summing shares is conservative even for correlated bursts.
     static final class Exposure {

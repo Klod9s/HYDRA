@@ -916,7 +916,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             result.removeAllViews();
             if(batch!=null){
                 BatchAnalysis.Plan plan=batch.assess(identity,advisorObjective,checked);
-                if(plan.items.isEmpty())description(result,"Keep current settings. No identical combined change passed every recording.");
+                if(plan.items.isEmpty())description(result,"Keep current settings. No compatible combined plan passed every recording.");
                 else{
                     description(result,"One plan validated against all "+batch.sessions.size()+" recordings. No majority voting or averaged-away demand.");
                     checklist(plan.items,plan);

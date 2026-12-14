@@ -109,11 +109,11 @@ public final class RootSession implements AutoCloseable {
     private long commandCount;
     synchronized long commandCount() { return commandCount; }
     private BufferedWriter writer;
-    private Thread reader;
+    private Thread reader, stderrReader;
     private ArrayBlockingQueue<Event> events;
 
     public RootSession() {
-        this(() -> new ProcessBuilder(android.os.Process.myUid()==0?"/system/bin/sh":"su").redirectErrorStream(true).start(), 30000, 3000,true);
+        this(() -> new ProcessBuilder(android.os.Process.myUid()==0?"/system/bin/sh":"su").start(), 30000, 3000,true);
     }
 
     RootSession(ProcessFactory factory, long connectMs, long commandMs) {
@@ -138,6 +138,9 @@ public final class RootSession implements AutoCloseable {
             reader = new Thread(() -> readOutput(current, queue), "HydraRootReader");
             reader.setDaemon(true);
             reader.start();
+            stderrReader = new Thread(() -> drainErrors(current), "HydraRootStderr");
+            stderrReader.setDaemon(true);
+            stderrReader.start();
             return verify(connectMs);
         } catch (IOException | RuntimeException e) {
             close();
@@ -1940,12 +1943,21 @@ public final class RootSession implements AutoCloseable {
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
+    private static void drainErrors(Process process) {
+        try (java.io.InputStream err = process.getErrorStream()) {
+            byte[] buf = new byte[1024];
+            while (err.read(buf) != -1) { /* discard stderr without polluting stdout */ }
+        } catch (IOException ignored) {}
+    }
+
     @Override public synchronized void close() {
         Process old = process;
         Thread oldReader = reader;
+        Thread oldStderr = stderrReader;
         process = null;
         writer = null;
         reader = null;
+        stderrReader = null;
         events = null;
         closeManualDiscovery();
         manualTransportUnavailable=false;
@@ -1953,6 +1965,7 @@ public final class RootSession implements AutoCloseable {
         directReadFailures=0;
         unavailableDiscovery.clear();
         if (oldReader != null) oldReader.interrupt();
+        if (oldStderr != null) oldStderr.interrupt();
         if (old != null) {
             // Terminate before closing pipes so a blocked reader cannot hold cleanup.
             old.destroyForcibly();

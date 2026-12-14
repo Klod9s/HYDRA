@@ -29,12 +29,29 @@ public final class RootController extends ViewModel {
     private final DiagnosticLog diagnosticLog=new DiagnosticLog();
     /** Binder/analysis worker only. Never connects or changes the reviewed UI snapshot. */
     public String advisorRead(long eventMs) {
+        long remaining=3000L-(android.os.SystemClock.elapsedRealtime()-eventMs);
+        if(remaining<=0 || worker.isShutdown())return "";
         State current=state.getValue();
-        if(current==null || !current.connected || current.busy)return "";
-        String raw=session.advisorRead(eventMs);
-        if(raw.isEmpty() && !session.isAlive())
-            state.postValue(new State("Disconnected","Root shell closed during advisor read.",false,false,current.snapshot));
-        return raw;
+        if(current==null || !current.connected || current.busy || automaticMode)return "";
+        java.util.concurrent.Future<String> future;
+        try{
+            future=worker.submit(()->{
+                if(android.os.SystemClock.elapsedRealtime()-eventMs>3000L)return "";
+                State live=state.getValue();
+                if(live==null || !live.connected || live.busy || automaticMode)return "";
+                String raw=session.advisorRead(eventMs);
+                if(raw.isEmpty() && !session.isAlive())
+                    publish(new State("Disconnected","Root shell closed during advisor read.",false,false,live.snapshot));
+                return raw;
+            });
+        }catch(java.util.concurrent.RejectedExecutionException e){return "";}
+        try{
+            return future.get(remaining,java.util.concurrent.TimeUnit.MILLISECONDS);
+        }catch(java.util.concurrent.TimeoutException e){
+            future.cancel(false);return "";
+        }catch(InterruptedException e){
+            Thread.currentThread().interrupt();future.cancel(false);return "";
+        }catch(Exception e){return "";}
     }
     public String diagnosticLog(){return diagnosticLog.report();}
     public void clearDiagnosticLog(){diagnosticLog.clear();}

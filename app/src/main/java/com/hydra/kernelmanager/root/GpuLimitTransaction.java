@@ -31,17 +31,28 @@ public final class GpuLimitTransaction {
         }
 
         public List<Long> choices(Limit limit) {
+            return choices(limit, null);
+        }
+
+        /** For a reviewed profile only: opposite limit after an earlier validated step. */
+        public List<Long> choices(Limit limit, Long plannedOpposite) {
             if (!supported() || limit == null) return Collections.emptyList();
+            long bound = plannedOpposite != null ? plannedOpposite : (limit == Limit.MIN ? max : min);
+            if (plannedOpposite != null && !steps.contains(bound)) return Collections.emptyList();
             List<Long> result = new ArrayList<>();
             for (long step : steps) {
-                if (limit == Limit.MIN ? step <= max : step >= min) result.add(step);
+                if (limit == Limit.MIN ? step <= bound : step >= bound) result.add(step);
             }
             return Collections.unmodifiableList(result);
         }
 
         public boolean canEdit(Limit limit) {
+            return canEdit(limit, null);
+        }
+
+        public boolean canEdit(Limit limit, Long plannedOpposite) {
             return supported() && limit != null && (limit == Limit.MIN ? minWritable : maxWritable)
-                    && choices(limit).size() > 1;
+                    && choices(limit, plannedOpposite).size() > 1;
         }
     }
 

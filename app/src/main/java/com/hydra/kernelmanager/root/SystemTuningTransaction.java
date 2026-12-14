@@ -169,12 +169,16 @@ public final class SystemTuningTransaction {
 
     /** Snapshot-side choices; the transaction independently validates fresh kernel state. */
     public static int[] memoryBounds(HardwareSnapshot.Device d, Setting setting) {
+        return memoryBounds(d, setting, null);
+    }
+    /** For a reviewed profile only: opposite dirty ratio after an earlier validated step. */
+    public static int[] memoryBounds(HardwareSnapshot.Device d, Setting setting, Integer plannedOpposite) {
         if (setting == null || setting.storage || !canEdit(d, setting)) return null;
         int low = setting.min, high = setting.max;
         if (setting == Setting.DIRTY_RATIO)
-            low = (int) number(d.value("dirty_background_ratio")) + 1;
+            low = (plannedOpposite != null ? plannedOpposite : (int) number(d.value("dirty_background_ratio"))) + 1;
         if (setting == Setting.DIRTY_BACKGROUND_RATIO)
-            high = (int) number(d.value("dirty_ratio")) - 1;
+            high = (plannedOpposite != null ? plannedOpposite : (int) number(d.value("dirty_ratio"))) - 1;
         return low<=high?new int[]{low,high}:null;
     }
     public static boolean canSetMemory(HardwareSnapshot.Device d,Setting setting,String requested){
@@ -184,9 +188,12 @@ public final class SystemTuningTransaction {
         return n>=bounds[0]&&n<=bounds[1];
     }
     public static List<String> memoryChoices(HardwareSnapshot.Device d, Setting setting) {
+        return memoryChoices(d, setting, null);
+    }
+    public static List<String> memoryChoices(HardwareSnapshot.Device d, Setting setting, Integer plannedOpposite) {
         // Legacy profile paths use small discrete lists; advanced numeric controls do not.
         if(setting==null||setting.advancedVm())return Collections.emptyList();
-        int[] bounds=memoryBounds(d,setting);
+        int[] bounds=memoryBounds(d,setting,plannedOpposite);
         if(bounds==null)return Collections.emptyList();
         List<String> values = new ArrayList<>();
         for (int n = bounds[0]; n <= bounds[1]; n++) values.add(Integer.toString(n));

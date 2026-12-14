@@ -21,7 +21,7 @@ final class ForegroundDumpParser {
         if (raw==null) return "";
         String top="", resumed="";
         boolean ambiguous=false;
-        for (String line:raw.split("\\n")) {
+        for (String line:raw.split("\\r?\\n")) {
             String s=line.trim();
             boolean isTop=s.startsWith("topResumedActivity=") || s.startsWith("mTopResumedActivity=");
             boolean isResumed=s.startsWith("mResumedActivity:") || s.startsWith("mResumedActivity=")
@@ -48,7 +48,7 @@ final class ForegroundDumpParser {
         if (dump == null || displayId < 0) return "";
         boolean target = false;
         String focusedApp = "", focusedWindow = "";
-        for (String line : dump.split("\\n")) {
+        for (String line : dump.split("\\r?\\n")) {
             Matcher header = DISPLAY_HEADER.matcher(line);
             if (header.matches()) {
                 if (target) break;
@@ -64,8 +64,8 @@ final class ForegroundDumpParser {
                 }
             }
         }
-        return !focusedWindow.isEmpty() && !"com.android.systemui".equals(focusedWindow)
-                ? focusedWindow : focusedApp;
+        if (!focusedWindow.isEmpty() && !"com.android.systemui".equals(focusedWindow)) return focusedWindow;
+        return !"com.android.systemui".equals(focusedApp) ? focusedApp : "";
     }
 
     static String parse(String dump, boolean rootFocus) {
@@ -85,7 +85,7 @@ final class ForegroundDumpParser {
                 String line = dump.substring(start, end);
                 if (line.contains("ResumedActivity") || line.contains("mFocusedApp")) {
                     Matcher matcher = COMPONENT.matcher(line);
-                    if (matcher.find()) return matcher.group(1);
+                    if (matcher.find() && !"com.android.systemui".equals(matcher.group(1))) return matcher.group(1);
                 }
             }
             start = end + 1;

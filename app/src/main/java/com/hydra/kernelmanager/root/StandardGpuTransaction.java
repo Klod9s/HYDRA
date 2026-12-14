@@ -55,18 +55,21 @@ public final class StandardGpuTransaction {
                     &&candidate.steps.equals(other.candidate.steps)&&governor.equals(other.governor)
                     &&new HashSet<>(governors).equals(new HashSet<>(other.governors));
         }
-        List<String> choices(Field field){
+        List<String> choices(Field field){return choices(field,null);}
+        List<String> choices(Field field,Long plannedOpposite){
             if(!governors.contains(governor))return Collections.emptyList();
             if(field==Field.GOVERNOR){
                 return "yes".equals(device.value("governor_writable"))&&governors.contains(governor)?
                         governors:Collections.emptyList();
             }
             if(field==Field.MIN?!candidate.minWritable:!candidate.maxWritable)return Collections.emptyList();
+            long bound=plannedOpposite!=null?plannedOpposite:(field==Field.MIN?candidate.max:candidate.min);
+            if(plannedOpposite!=null && !candidate.steps.contains(bound))return Collections.emptyList();
             List<String> out=new ArrayList<>();
             for(long step:candidate.steps){
                 // Upstream QoS rounds to kHz. Only offer exact kHz steps in
                 // this initial contract; never guess a rounded effective bound.
-                if(step%1000==0&&(field==Field.MIN?step<=candidate.max:step>=candidate.min))
+                if(step%1000==0&&(field==Field.MIN?step<=bound:step>=bound))
                     out.add(Long.toString(step));
             }
             // No zero/unlimited or non-table bounds in this initial contract.
@@ -102,9 +105,13 @@ public final class StandardGpuTransaction {
     }
     /** Candidate controls only. This does not establish device-verified support. */
     public static List<String> choices(HardwareSnapshot snapshot,Field field){
+        return choices(snapshot,field,null);
+    }
+    /** For a reviewed profile only: opposite limit after an earlier validated step. */
+    public static List<String> choices(HardwareSnapshot snapshot,Field field,Long plannedOpposite){
         Live live=inspect(snapshot);
         return live==null||field==null?Collections.emptyList():
-                Collections.unmodifiableList(new ArrayList<>(live.choices(field)));
+                Collections.unmodifiableList(new ArrayList<>(live.choices(field,plannedOpposite)));
     }
     /** Fixed typed command; caller still needs fresh validation and read-back. */
     static String guardedWriteCommand(HardwareSnapshot snapshot,Field field,String path,String requested){

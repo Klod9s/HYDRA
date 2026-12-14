@@ -64,6 +64,8 @@ public final class AdvisorActivity extends AppCompatActivity {
     private String error="",localError="";
     private boolean more;
     private Uri pendingImport;
+    private final Set<androidx.appcompat.app.AlertDialog> activeDialogs=Collections.newSetFromMap(new WeakHashMap<>());
+    private androidx.appcompat.app.AlertDialog trackDialog(androidx.appcompat.app.AlertDialog d){if(d!=null)activeDialogs.add(d);return d;}
     private SessionRecommendations.Objective advisorObjective=SessionRecommendations.Objective.BALANCED;
 
     @Override protected void onCreate(Bundle state){
@@ -107,10 +109,14 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     @Override protected void onResume(){
         super.onResume();
-        if(resumedOnce&&!busy&&!detail)load(true);
+        if(resumedOnce&&!busy&&!detail&&!comparing&&!batchMode)load(true);
         resumedOnce=true;
     }
     @Override protected void onDestroy(){
+        for(androidx.appcompat.app.AlertDialog d:new ArrayList<>(activeDialogs)){
+            if(d!=null&&d.isShowing()){try{d.dismiss();}catch(RuntimeException ignored){}}
+        }
+        activeDialogs.clear();
         synchronized(rootReadLifecycle){
             destroying=true;
             if(rootReadInProgress)worker.shutdown();else worker.shutdownNow();
@@ -1044,7 +1050,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             androidx.appcompat.app.AlertDialog chooser=new MaterialAlertDialogBuilder(AdvisorActivity.this)
                     .setTitle("Choose existing profile").setItems(labels,(dialog,index)->review(trials,objective,compatible.get(index),false))
                     .setNegativeButton("Cancel",null).create();
-            chooser.show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
+            trackDialog(chooser).show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
         }
         void review(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective,TuningProfile existing,boolean applyNow){
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
@@ -1052,7 +1058,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
             EditText name=ProfileDialogStyle.nameField(AdvisorActivity.this,"");
             String issue=AdvisorPlan.conflict(reviewed,existing);
-            if(issue!=null){new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show();return;}
+            if(issue!=null){trackDialog(new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show());return;}
             String targetName=reviewed.size()==1?reviewed.get(0).label:"Combined";
             String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
             if(applyNow){
@@ -1082,7 +1088,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(AdvisorActivity.this);
             builder.setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)
                     .setPositiveButton(applyNow?"Apply":existing==null?"Save":"Update",null);
-            androidx.appcompat.app.AlertDialog dialog=builder.create();
+            androidx.appcompat.app.AlertDialog dialog=trackDialog(builder.create());
             dialog.show();
             ProfileDialogStyle.surface(dialog);
             ProfileDialogStyle.actions(dialog);
@@ -1207,10 +1213,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                             dialog.dismiss();
                             renderHistory();
                             if(success)Toast.makeText(AdvisorActivity.this,"Applied and verified",Toast.LENGTH_SHORT).show();
-                            else new MaterialAlertDialogBuilder(AdvisorActivity.this)
+                            else trackDialog(new MaterialAlertDialogBuilder(AdvisorActivity.this)
                                     .setTitle("Could not verify all changes")
                                     .setMessage("Some settings may have changed. Check Home and restore them if needed.")
-                                    .setPositiveButton("OK",null).show();
+                                    .setPositiveButton("OK",null).show());
                         }))actionError(dialog,status,"Settings changed. Refresh and try again.",true);
                         return;
                     }
@@ -1264,7 +1270,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
 
     private void confirmDelete(ImportedSessionStore.Entry entry){
-        new MaterialAlertDialogBuilder(this).setTitle("Delete imported session?")
+        trackDialog(new MaterialAlertDialogBuilder(this).setTitle("Delete imported session?")
                 .setMessage("Only this HYDRA copy will be deleted. ONYX and the original CSV remain untouched.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                     begin("Deleting imported session…");
@@ -1272,7 +1278,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                         try{imports.delete(entry);names.clear("import:"+entry.file.getName());post(()->load(true));}
                         catch(Exception e){post(()->{renderHistory();showError(message(e));});}
                     });
-                }).show();
+                }).show());
     }
-    private void showError(String error){new MaterialAlertDialogBuilder(this).setTitle("Session unavailable").setMessage(error).setPositiveButton("OK",null).show();}
+    private void showError(String error){trackDialog(new MaterialAlertDialogBuilder(this).setTitle("Session unavailable").setMessage(error).setPositiveButton("OK",null).show());}
 }

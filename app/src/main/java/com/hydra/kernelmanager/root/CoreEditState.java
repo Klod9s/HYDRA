@@ -60,11 +60,12 @@ public final class CoreEditState {
         if(submitted!=null){
             boolean applied=connected&&live!=null&&detail.startsWith("CPU hotplug / cores: APPLIED")
                     &&submitted.equals(new HashSet<>(live.online));
+            boolean rejected=connected&&live!=null&&detail.startsWith("CPU hotplug / cores: REJECTED");
             if(applied){
                 if(restoreMask==null)restoreMask=submittedBefore;
                 restoreExpected=live;
                 if(restoreMask.equals(new HashSet<>(live.online))){restoreMask=null;restoreExpected=null;}
-            }else{restoreMask=null;restoreExpected=null;}
+            }else if(!rejected){restoreMask=null;restoreExpected=null;}
             cancelSubmission();discard();
         }
         if(!connected||live==null||!live.sameTopology(restoreExpected)||automatic){

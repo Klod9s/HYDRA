@@ -34,8 +34,12 @@ public final class CpuFrequencyChoices {
 
     /** Legacy choices carry no modern policy ID; callers must retain the exact path. */
     public static CpuFrequencyChoices legacy(HardwareSnapshot.Device device,Limit limit){
+        return legacy(device,limit,null);
+    }
+    /** For a reviewed profile only: opposite limit after an earlier validated step. */
+    public static CpuFrequencyChoices legacy(HardwareSnapshot.Device device,Limit limit,Long plannedOpposite){
         if(device==null || limit==null || !LegacyCpuDiscovery.isLegacy(device.path))return unavailable();
-        return choices(device,limit,null,-1);
+        return choices(device,limit,plannedOpposite,-1);
     }
     private static CpuFrequencyChoices choices(HardwareSnapshot.Device device,Limit limit,Long plannedOpposite,int policy){
         try {

@@ -56,7 +56,7 @@ public final class HardwareSnapshot {
             String scope, String path) {
         cpu = scope.equals("CPU") ? replace(previous.cpu,fresh.cpu,path,false) :
                 (scope.equals("WALT") || scope.equals("WALT_TUNABLE")) ? fresh.cpu : previous.cpu;
-        gpu = scope.equals("GPU") ? replace(previous.gpu,fresh.gpu,"/sys/class/kgsl/kgsl-3d0",true) : previous.gpu;
+        gpu = scope.equals("GPU") ? replaceGpu(previous.gpu,fresh.gpu,path) : previous.gpu;
         memory = scope.equals("VM") ? replace(previous.memory,fresh.memory,"/proc/sys/vm",false) :
                 scope.equals("SYSTEM") ? fresh.memory : scope.equals("ZRAM") ? replacePage(previous.memory,fresh.memory,Page.ZRAM) : previous.memory;
         storage = scope.equals("IO") ? replace(previous.storage,fresh.storage,path,false) :
@@ -174,6 +174,32 @@ public final class HardwareSnapshot {
 
     private static boolean matches(String value,String path,boolean prefix) {
         return path!=null && (value.equals(path) || (prefix && value.startsWith(path.endsWith("/")?path:path+"/")));
+    }
+
+    private static List<Device> replaceGpu(List<Device> previous,List<Device> fresh,String path) {
+        String scopePath=(path!=null && !path.isEmpty())?path:"/sys/class/kgsl/kgsl-3d0";
+        Map<String,Device> replacements=new LinkedHashMap<>();
+        for (Device d:fresh) if (matches(d.path,scopePath,true)) replacements.put(d.path,d);
+        List<Device> out=new ArrayList<>();
+        for (Device d:previous) {
+            if (!matches(d.path,scopePath,true)) out.add(d);
+            else {
+                Device next=replacements.remove(d.path);
+                if (next!=null) {
+                    boolean keepCanonical=d.fields.containsKey("canonical_path") && !next.fields.containsKey("canonical_path");
+                    boolean keepDriver=d.fields.containsKey("driver") && !next.fields.containsKey("driver");
+                    if (keepCanonical || keepDriver) {
+                        Map<String,String> merged=new LinkedHashMap<>(next.fields);
+                        if (keepCanonical) merged.put("canonical_path",d.fields.get("canonical_path"));
+                        if (keepDriver) merged.put("driver",d.fields.get("driver"));
+                        next=new Device(next.path,merged);
+                    }
+                    out.add(d.fields.equals(next.fields)?d:next);
+                }
+            }
+        }
+        out.addAll(replacements.values());
+        return Collections.unmodifiableList(out);
     }
 
     private static List<Device> replace(List<Device> previous,List<Device> fresh,String path,boolean prefix) {

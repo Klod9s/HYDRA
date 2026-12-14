@@ -39,7 +39,7 @@ public final class ProfilePlanner {
     private static Target target(HardwareSnapshot s,String key,String desired) {
         return target(s,key,desired,null,false);
     }
-    private static Target target(HardwareSnapshot s,String key,String desired,Long plannedCpuOpposite,boolean automatic) {
+    private static Target target(HardwareSnapshot s,String key,String desired,String plannedOpposite,boolean automatic) {
         if (s==null || !TuningProfile.valid(key,desired) || (automatic&&TuningProfile.manualOnlyKey(key))) return null;
         HardwareSnapshot.Page page=TuningProfile.page(key);
         if (!s.loaded(page)) return null;
@@ -65,8 +65,9 @@ public final class ProfilePlanner {
                         List<String> choices=CpuGovernorTransaction.available(d.value("scaling_available_governors"));
                         if(!choices.contains(current)||!choices.contains(desired))return null;
                     }else{
+                        Long oppositeNum=plannedOpposite==null?null:number(plannedOpposite);
                         CpuFrequencyChoices choices=CpuFrequencyChoices.legacy(d,"scaling_min_freq".equals(node)
-                                ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX);
+                                ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX,oppositeNum);
                         if(!choices.values.contains(Long.parseLong(desired)))return null;
                     }
                     action=(c,f)->c.applyLegacyCpu(f,identity,node,current,desired);
@@ -79,7 +80,8 @@ public final class ProfilePlanner {
                     action=(c,f)->c.applyCpuGovernor(f,policy,current,desired);
                 } else {
                     CpuLimitTransaction.Limit limit="scaling_min_freq".equals(node)?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX;
-                    CpuFrequencyChoices choices=CpuFrequencyChoices.from(d,limit,plannedCpuOpposite);
+                    Long oppositeNum=plannedOpposite==null?null:number(plannedOpposite);
+                    CpuFrequencyChoices choices=CpuFrequencyChoices.from(d,limit,oppositeNum);
                     long before=Long.parseLong(current),after=Long.parseLong(desired);
                     if (choices.current!=before || !choices.values.contains(after)) return null;
                     // Validate again against the snapshot refreshed after earlier batch writes.
@@ -99,8 +101,9 @@ public final class ProfilePlanner {
             case GPU: {
                 if(TuningProfile.standardGpuKey(key)){
                     StandardGpuTransaction.Field field=StandardGpuTransaction.fromNode(node);
+                    Long oppositeNum=plannedOpposite==null?null:number(plannedOpposite);
                     if(!StandardGpuTransaction.sameProfileScope(s,s,path)
-                            || !StandardGpuTransaction.choices(s,field).contains(desired))return null;
+                            || !StandardGpuTransaction.choices(s,field,oppositeNum).contains(desired))return null;
                     action=(c,f)->c.applyProfileStandardGpu(f,s,path,field,current,desired);
                     break;
                 }
@@ -117,8 +120,9 @@ public final class ProfilePlanner {
                     // for an unchanged automatic entry; still verify both live bounds.
                     if(automatic && before==after && caps.supported() && caps.choices(limit).contains(after))
                         return new Target(key,current,desired,(controller,fresh)->false);
+                    Long oppositeNum=plannedOpposite==null?null:number(plannedOpposite);
                     long ceiling=RootController.batchGpuCeiling(s);
-                    if (!caps.canEdit(limit) || !caps.choices(limit).contains(after) ||
+                    if (!caps.canEdit(limit,oppositeNum) || !caps.choices(limit,oppositeNum).contains(after) ||
                             !RootController.batchGpuFrequencyReviewed(s,after,ceiling)) return null;
                     action=(c,f)->(c.automaticMode()?RootController.automaticGpuTargetAllowed(f,key,desired):
                             RootController.batchGpuFrequencyReviewed(f,after,ceiling)) && c.applyGpuLimit(f,limit,before,after);
@@ -132,7 +136,7 @@ public final class ProfilePlanner {
             case UCLAMP: {
                 UclampTransaction.Setting setting=TuningProfile.clamp(node);
                 UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
-                String companion=UclampTransaction.normalize(other,d.value(other.node));
+                String companion=UclampTransaction.normalize(other,plannedOpposite!=null?plannedOpposite:d.value(other.node));
                 if (UclampTransaction.choices(d,setting).isEmpty() ||
                         !UclampTransaction.permits(setting,current,companion,desired)) return null;
                 action=(c,f)->c.applyProfileUclamp(f,path,setting,current,companion,desired);
@@ -152,7 +156,8 @@ public final class ProfilePlanner {
             case MEMORY: case STORAGE: {
                 SystemTuningTransaction.Setting setting=TuningProfile.system(node);
                 if (page==HardwareSnapshot.Page.MEMORY) {
-                    if (!SystemTuningTransaction.memoryChoices(d,setting).contains(desired)) return null;
+                    Integer oppositeInt=plannedOpposite==null?null:(int)number(plannedOpposite);
+                    if (!SystemTuningTransaction.memoryChoices(d,setting,oppositeInt).contains(desired)) return null;
                     action=(c,f)->c.applyMemorySetting(f,setting,current,desired);
                 } else {
                     if (!SystemTuningTransaction.canEdit(d,setting) ||
@@ -220,9 +225,9 @@ public final class ProfilePlanner {
             String current=RootController.batchValue(snapshot,key);
             boolean cpu=automatic && cpuLimitKey(key);
             if (!value.equals(current) && !(cpu && RootSession.isCpuLimitDrift(key,value,current))) return null;
-            Long opposite=null;
+            String opposite=null;
             if(cpu && profile.values.containsKey(cpuOpposite(key)))
-                opposite=number(profile.values.get(cpuOpposite(key)));
+                opposite=profile.values.get(cpuOpposite(key));
             if(target(snapshot,key,value,opposite,automatic)==null)return null;
             int split=key.lastIndexOf('/');
             String base=key.substring(0,split),node=key.substring(split+1);
@@ -282,14 +287,50 @@ public final class ProfilePlanner {
         return key.substring(0,key.lastIndexOf('/')+1)+(key.endsWith("/scaling_min_freq")?"scaling_max_freq":"scaling_min_freq");
     }
     private static long number(String s) {try{return Long.parseLong(s);}catch(RuntimeException e){return -1;}}
+    private static boolean pairedLowerKey(String key) {
+        if(key==null)return false;
+        if(key.endsWith("/scaling_min_freq"))return true;
+        if(key.equals(GpuLimitTransaction.PATH+"/min_freq") || (TuningProfile.standardGpuKey(key) && key.endsWith("/min_freq")))return true;
+        if(key.endsWith("/"+UclampTransaction.Setting.MIN.node))return true;
+        return (SystemTuningTransaction.VM+"/dirty_background_ratio").equals(key);
+    }
+    private static boolean pairedKey(String key) {
+        if(pairedLowerKey(key))return true;
+        if(key==null)return false;
+        if(key.endsWith("/scaling_max_freq"))return true;
+        if(key.equals(GpuLimitTransaction.PATH+"/max_freq") || (TuningProfile.standardGpuKey(key) && key.endsWith("/max_freq")))return true;
+        if(key.endsWith("/"+UclampTransaction.Setting.MAX.node))return true;
+        return (SystemTuningTransaction.VM+"/dirty_ratio").equals(key);
+    }
+    private static String pairedOpposite(String key) {
+        int split=key.lastIndexOf('/');
+        String prefix=key.substring(0,split+1),node=key.substring(split+1);
+        if("scaling_min_freq".equals(node))return prefix+"scaling_max_freq";
+        if("scaling_max_freq".equals(node))return prefix+"scaling_min_freq";
+        if("min_freq".equals(node))return prefix+"max_freq";
+        if("max_freq".equals(node))return prefix+"min_freq";
+        if(UclampTransaction.Setting.MIN.node.equals(node))return prefix+UclampTransaction.Setting.MAX.node;
+        if(UclampTransaction.Setting.MAX.node.equals(node))return prefix+UclampTransaction.Setting.MIN.node;
+        if("dirty_background_ratio".equals(node))return prefix+"dirty_ratio";
+        if("dirty_ratio".equals(node))return prefix+"dirty_background_ratio";
+        return null;
+    }
+    private static boolean pairInverted(String lowerKey,String lowerValue,String upperValue) {
+        if(lowerKey.endsWith("/"+UclampTransaction.Setting.MIN.node))
+            return !UclampTransaction.compatible(lowerValue,upperValue);
+        long lo=number(lowerValue),hi=number(upperValue);
+        if(lo<0 || hi<0)return true;
+        if((SystemTuningTransaction.VM+"/dirty_background_ratio").equals(lowerKey))return lo>=hi;
+        return lo>hi;
+    }
     /** Order paired limits so neither intermediate step crosses the opposite live bound. */
     private static List<String> orderedKeys(HardwareSnapshot snapshot,TuningProfile profile) {
         List<String> keys=new ArrayList<>(profile.values.keySet());
         for(String min:profile.values.keySet()) {
-            if(!cpuLimitKey(min) || !min.endsWith("/scaling_min_freq"))continue;
-            String max=cpuOpposite(min);
-            if(!profile.values.containsKey(max))continue;
-            boolean maxFirst=number(profile.values.get(min))>number(RootController.batchValue(snapshot,max));
+            if(!pairedLowerKey(min))continue;
+            String max=pairedOpposite(min);
+            if(max==null || !profile.values.containsKey(max))continue;
+            boolean maxFirst=pairInverted(min,profile.values.get(min),RootController.batchValue(snapshot,max));
             int a=keys.indexOf(min),b=keys.indexOf(max);
             if((maxFirst && a<b) || (!maxFirst && b<a))Collections.swap(keys,a,b);
         }
@@ -365,13 +406,15 @@ public final class ProfilePlanner {
                 result.blocked.add(key);continue;
             }
             String desired=profile.values.get(key);
-            Long plannedOpposite=null;
-            if(cpuLimitKey(key)) {
-                String opposite=cpuOpposite(key),other=profile.values.get(opposite);
-                if(other!=null && (key.endsWith("/scaling_min_freq")?number(desired)>number(other):number(other)>number(desired))) {
+            String plannedOpposite=null;
+            if(pairedKey(key)) {
+                String opposite=pairedOpposite(key),other=profile.values.get(opposite);
+                boolean isLower=pairedLowerKey(key);
+                if(other!=null && (isLower?pairInverted(key,desired,other):pairInverted(opposite,other,desired))
+                        && (cpuLimitKey(key) || !desired.equals(RootController.batchValue(snapshot,key)))) {
                     result.blocked.add(key);continue;
                 }
-                if(accepted.containsKey(opposite))plannedOpposite=number(accepted.get(opposite));
+                if(accepted.containsKey(opposite))plannedOpposite=accepted.get(opposite);
             }
             Target target=target(snapshot,key,desired,plannedOpposite,automatic);
             if (target==null) { result.blocked.add(key); continue; }

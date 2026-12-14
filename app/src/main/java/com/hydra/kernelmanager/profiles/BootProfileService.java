@@ -111,8 +111,12 @@ public final class BootProfileService extends Service {
     }
     @Override public void onDestroy(){
         destroyed=true;main.removeCallbacks(start);
+        if(root!=null&&connecting){connecting=false;root.state().removeObserver(connection);}
         // In-flight callbacks release the reservation only after the root worker stops.
-        if(!finished&&settings!=null)settings.status("Interrupted: no retry until next boot");
+        if(!finished){
+            finished=true;
+            if(settings!=null)settings.status("Interrupted: no retry until next boot");
+        }
         release();super.onDestroy();
     }
 }

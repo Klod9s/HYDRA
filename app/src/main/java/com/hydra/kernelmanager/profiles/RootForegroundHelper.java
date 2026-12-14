@@ -30,6 +30,8 @@ public final class RootForegroundHelper {
     private final java.util.concurrent.atomic.AtomicReference<String> sharedObservation=new java.util.concurrent.atomic.AtomicReference<>();
     private final Semaphore statusWake=new Semaphore(0);
     private boolean screenKnown,screenInteractive,keyguardKnown,screenLocked;
+    private volatile int stableLockedCycles;
+    private int stableForegroundCycles;
     private RootAutoProfileEngine engine;
     private android.os.Handler main;
     private boolean deliveryPosted;
@@ -154,7 +156,9 @@ public final class RootForegroundHelper {
                     +" maxQueryMs="+maxQueryMs+" maxEventWaitMs="+maxEventWaitMs);
         }
         boolean screenOffOrLocked=screenKnown && (!screenInteractive || screenLocked);
-        long interval=screenOffOrLocked?15000:(registered?5000:1500);
+        int lockedCount=stableLockedCycles;
+        long lockedInterval=lockedCount<2?3000:(lockedCount<4?6000:12000);
+        long interval=screenOffOrLocked?lockedInterval:(registered?5000:1500);
         if(lastSafety<0 || now-lastSafety>=interval)requestFresh();
     }
 
@@ -196,6 +200,7 @@ public final class RootForegroundHelper {
     }
 
     private synchronized void changed(){
+        stableLockedCycles=0;
         gate.event(SystemClock.elapsedRealtime());scheduleWake();
     }
 
@@ -283,10 +288,13 @@ public final class RootForegroundHelper {
     private void query(boolean safety) {
         long sequence=eventCount();
         if(locked()){
+            stableForegroundCycles=0;
+            if(stableLockedCycles<10)stableLockedCycles++;
             shared("",false);
             publish("",sequence);
             return;
         }
+        stableLockedCycles=0;
         String pkg="";
         boolean defaultFullscreen=false;
         try {
@@ -311,14 +319,16 @@ public final class RootForegroundHelper {
         long now=SystemClock.elapsedRealtime();
         boolean stable=valid(pkg) && pkg.equals(lastStructured);
         lastStructured=pkg;
+        if(!stable || !registered)stableForegroundCycles=0;
+        else if(safety && stableForegroundCycles<10)stableForegroundCycles++;
         // Independent cross-check belongs to the periodic safety read, not
         // every foreground callback. Invalid structured results still fall back immediately.
-        long crossCheckMs=registered?15000:4000;
+        long crossCheckMs=!registered?4000:(stableForegroundCycles<3?4000:(stableForegroundCycles<6?8000:15000));
         if(safety && stable && now-lastIndependent>=crossCheckMs && eventCount()==sequence) {
             lastIndependent=now;dumpReads++;
             String checked=activities.readPackage();
             if(eventCount()==sequence && valid(checked) && !"com.android.systemui".equals(checked)) {
-                if(!pkg.equals(checked)) {pkg=checked;transport="ACTIVITY_BINDER";}
+                if(!pkg.equals(checked)) {pkg=checked;transport="ACTIVITY_BINDER";stableForegroundCycles=0;}
             }
         }
         if(!valid(pkg) || "com.android.systemui".equals(pkg)) {

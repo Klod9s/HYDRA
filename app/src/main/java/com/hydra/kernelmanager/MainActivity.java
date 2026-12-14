@@ -90,7 +90,9 @@ public final class MainActivity extends AppCompatActivity {
     private static final int SAVE_DIAGNOSTIC = 301, IMPORT_PROFILE=302, EXPORT_PROFILE=303, IMPORT_BACKUP=304, EXPORT_BACKUP=305;
     private AppAssignments appAssignments;
     private String pendingProfileExport;
-    private String pendingDiagnostic;
+    private String pendingDiagnosticFile;
+    private final java.util.Set<androidx.appcompat.app.AlertDialog> activeDialogs=
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private boolean pendingAutomaticStart;
     private static final int NOTIFICATION_PERMISSION=7410;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
@@ -241,7 +243,7 @@ public final class MainActivity extends AppCompatActivity {
                 String path=state.getString("ioQueuePath"),name=state.getString("ioSchedulerName");
                 if(SystemTuningTransaction.supportedQueue(path)&&ioSupported(name)){ioQueuePath=path;ioSchedulerName=name;}
             }
-            pendingDiagnostic = state.getString("pendingDiagnostic");
+            pendingDiagnosticFile = state.getString("pendingDiagnosticFile");
             pendingProfileExport=state.getString("pendingProfileExport");
             pendingAutomaticStart=state.getBoolean("pendingAutomaticStart",false);
             try{
@@ -445,6 +447,14 @@ public final class MainActivity extends AppCompatActivity {
         super.onStop();
     }
 
+    @Override protected void onDestroy(){
+        for(androidx.appcompat.app.AlertDialog d:new java.util.ArrayList<>(activeDialogs)){
+            if(d!=null&&d.isShowing()){try{d.dismiss();}catch(RuntimeException ignored){}}
+        }
+        activeDialogs.clear();
+        super.onDestroy();
+    }
+
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
         out.putInt("cpuPage",cpuPage);
@@ -453,7 +463,7 @@ public final class MainActivity extends AppCompatActivity {
         out.putString("governorName",governorName);
         out.putString("ioQueuePath",ioQueuePath);out.putString("ioSchedulerName",ioSchedulerName);
         out.putInt("systemPage",systemPage);
-        out.putString("pendingDiagnostic", pendingDiagnostic);
+        out.putString("pendingDiagnosticFile", pendingDiagnosticFile);
         out.putString("pendingProfileExport",pendingProfileExport);
         out.putBoolean("pendingAutomaticStart",pendingAutomaticStart);
         if(editingProfile!=null && profileDraft!=null){
@@ -1362,6 +1372,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void minimalDialogSurface(androidx.appcompat.app.AlertDialog dialog) {
+        if(dialog!=null)activeDialogs.add(dialog);
         com.hydra.kernelmanager.ui.ProfileDialogStyle.surface(dialog);
     }
 
@@ -3614,14 +3625,26 @@ public final class MainActivity extends AppCompatActivity {
     private void exportSupportReport(){
         RootController.State latest=rootController.state().getValue();
         if(latest!=null&&latest.busy)return;
-        pendingDiagnostic=diagnostic(latest);
+        String report=diagnostic(latest);
+        String cacheName="pending-diagnostic.txt";
+        java.io.File staged=new java.io.File(getCacheDir(),cacheName);
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(staged)){
+            out.write(report.getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        }catch(Exception e){
+            staged.delete();
+            Toast.makeText(this,"Could not prepare diagnostics",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingDiagnosticFile=cacheName;
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/plain");
         intent.putExtra(Intent.EXTRA_TITLE,"hydra-diagnostics.txt");
         try{startActivityForResult(intent,SAVE_DIAGNOSTIC);}
         catch(android.content.ActivityNotFoundException e){
-            pendingDiagnostic=null;
+            pendingDiagnosticFile=null;
+            staged.delete();
             Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
         }
     }
@@ -3723,21 +3746,30 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         if (request != SAVE_DIAGNOSTIC) return;
-        String report = pendingDiagnostic;
-        pendingDiagnostic = null;
-        if (result != RESULT_OK || data == null || data.getData() == null || report == null) return;
+        String cacheName = pendingDiagnosticFile;
+        pendingDiagnosticFile = null;
+        if (cacheName == null) return;
+        java.io.File staged = new java.io.File(getCacheDir(), cacheName);
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            staged.delete();
+            return;
+        }
         Uri uri = data.getData();
         android.content.ContentResolver resolver = getContentResolver();
         Context app = getApplicationContext();
         new Thread(() -> {
             boolean success = false;
-            try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
+            try (java.io.InputStream in = new java.io.FileInputStream(staged);
+                 OutputStream out = resolver.openOutputStream(uri, "wt")) {
                 if (out != null) {
-                    out.write(report.getBytes(StandardCharsets.UTF_8));
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
                     out.flush();
                     success = true;
                 }
             } catch (Exception ignored) { success = false; }
+            finally { staged.delete(); }
             final boolean saved = success;
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
                     Toast.makeText(app, saved ? "Diagnostics saved" : "Could not save diagnostics", Toast.LENGTH_SHORT).show());

@@ -42,7 +42,9 @@ public final class AutoProfileService extends Service {
         if(AutoProfileSettings.APPLIED_TOAST.equals(key))return;
         main.removeCallbacks(reloadDelay);main.postDelayed(reloadDelay,150);
     };
+    private static final long STOP_IDLE_TIMEOUT_MS=20000L;
     private final Runnable stopTimeout=()->finish("Error · stop timed out; current values retained",true);
+    private void resetStopTimeout(){main.removeCallbacks(stopTimeout);main.postDelayed(stopTimeout,STOP_IDLE_TIMEOUT_MS);}
     private final Runnable reload=()->sendConfig();
     private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->{
         main.removeCallbacks(reload);main.postDelayed(reload,150);
@@ -84,7 +86,7 @@ public final class AutoProfileService extends Service {
                     finish("Error · could not revoke restart authorization",true);return START_NOT_STICKY;
                 }
                 update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
-                main.removeCallbacks(stopTimeout);main.postDelayed(stopTimeout,12000);sendStop();
+                resetStopTimeout();sendStop();
             }
             return START_NOT_STICKY;
         }
@@ -220,7 +222,8 @@ public final class AutoProfileService extends Service {
         if(message.startsWith("PROFILE_APPLIED "))return; // Older helper compatibility.
         if(message.startsWith("STOPPED ")){finish("Off · "+message.substring(8),false);return;}
         if(message.startsWith("ERROR ")){finish("Error · "+message.substring(6),true);return;}
-        if(!stopping)update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
+        if(stopping){resetStopTimeout();return;}
+        update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
     }
     private void sendConfig(){
         if(closing || stopping)return;
@@ -235,7 +238,7 @@ public final class AutoProfileService extends Service {
         }catch(RuntimeException e){
             stopping=true;
             if(resume!=null && !resume.disable()){finish("Error · could not revoke restart authorization",true);return;}
-            update("Invalid assignments · "+e.getMessage());sendStop();
+            update("Invalid assignments · "+e.getMessage());resetStopTimeout();sendStop();
         }
     }
     private void sendDelay(){
@@ -291,7 +294,12 @@ public final class AutoProfileService extends Service {
         Process child=process;
         // EOF tells the helper to terminate. Never wait on a pipe on the UI thread.
         if(child!=null){
-            Thread cleanup=new Thread(()->{try{child.getOutputStream().close();}catch(IOException ignored){}child.destroy();},"HydraProfileClose");
+            Thread cleanup=new Thread(()->{
+                child.destroyForcibly();
+                try{child.getOutputStream().close();}catch(IOException ignored){}
+                try{child.getInputStream().close();}catch(IOException ignored){}
+                try{child.getErrorStream().close();}catch(IOException ignored){}
+            },"HydraProfileClose");
             cleanup.setDaemon(true);cleanup.start();
         }
         commands.shutdownNow();

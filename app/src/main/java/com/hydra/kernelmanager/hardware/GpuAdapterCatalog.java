@@ -154,7 +154,7 @@ public final class GpuAdapterCatalog {
     }
     private static boolean gpuName(String s){
         return s!=null&&!nonGpu(s)&&s.toLowerCase(Locale.ROOT)
-                .matches("(?:[a-z0-9]+[.,:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0|sgpu|amdgpu|panfrost|panthor)[0-9]*");
+                .matches("(?:[a-z0-9]+[.,:_-])*(?:gpu|mali|g3d|xclipse|powervr|pvr|adreno|kgsl-3d0|sgpu|amdgpu|panfrost|panthor)(?:[._:-]?[a-z0-9]+)*");
     }
     private static String parentDevice(String canonical){
         int i=canonical.lastIndexOf("/devfreq/");

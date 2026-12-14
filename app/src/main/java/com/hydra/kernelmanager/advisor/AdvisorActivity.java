@@ -47,6 +47,9 @@ public final class AdvisorActivity extends AppCompatActivity {
     private SessionNames names;
     private boolean comparing,resumedOnce,batchMode;
     private final Map<String,SessionChoice> batchSelected=new LinkedHashMap<>();
+    private final Map<String,CheckBox> batchBoxes=new HashMap<>();
+    private TextView batchCount;
+    private MaterialButton batchAnalyze;
     private SessionChoice baseline,tuned;
     private LinearLayout content;
     private ScrollView scroll;
@@ -80,7 +83,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout root=column();root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(8),dp(4),dp(12),dp(4));
-        ImageButton back=headerIcon(R.drawable.ic_back,"Back",()->{if(detail)renderHistory();else finish();});
+        ImageButton back=headerIcon(R.drawable.ic_back,"Back",this::backToHistory);
         header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
         title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
@@ -97,7 +100,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             v.setPadding(bars.left,bars.top,bars.right,bars.bottom);return WindowInsetsCompat.CONSUMED;
         });
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
-            @Override public void handleOnBackPressed(){if(busy)return;if(detail)renderHistory();else finish();}
+            @Override public void handleOnBackPressed(){if(!busy)backToHistory();}
         });
         ViewCompat.requestApplyInsets(root);
         load(true);
@@ -214,7 +217,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             final String problem=failure,localProblem=importFailure;
             post(()->{
                 availability=a;error=problem;localError=localProblem;local=imported;
-                if(a!=OnyxSessionSource.Availability.AVAILABLE){remote.clear();offset=0;more=false;}
+                if(a!=OnyxSessionSource.Availability.AVAILABLE){remote.clear();offset=0;more=false;batchSelected.clear();}
                 else if(problem.isEmpty()){
                     Set<String> ids=new HashSet<>();for(OnyxSessionSource.Entry e:remote)ids.add(e.id);
                     for(OnyxSessionSource.Entry e:entries)if(ids.add(e.id))remote.add(e);
@@ -225,8 +228,15 @@ public final class AdvisorActivity extends AppCompatActivity {
             });
         });
     }
+    private void backToHistory(){
+        if(detail){renderHistory();return;}
+        if(batchMode){batchMode=false;batchSelected.clear();renderHistory();return;}
+        finish();
+    }
+
     private void renderHistory(){
         detail=false;
+        batchBoxes.clear();batchCount=null;batchAnalyze=null;importButton=null;
         // Returning from a comparison (or a failed read) retains the baseline and
         // lets the next distinct session launch a new comparison immediately.
         if(comparing)tuned=null;
@@ -234,10 +244,11 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout intro=panel("Performance Advisor");
         description(intro,batchMode?"Select 2–6 comparable ONYX recordings made with the same kernel configuration.":comparing?"Select a baseline recording, then a tuned recording.":"Open a session for analysis, compare two recordings or analyze a batch.");
         if(batchMode){
-            description(intro,batchSelected.size()+" selected · Every recording must support the same combined plan.");
-            MaterialButton analyze=button("Analyze selected",this::analyzeBatch);
-            analyze.setEnabled(batchSelected.size()>=BatchAnalysis.MIN);
-            intro.addView(analyze);
+            batchCount=text("",13,R.color.hydra_muted,false);
+            batchCount.setPadding(0,dp(5),0,dp(5));intro.addView(batchCount);
+            batchAnalyze=button("Analyze selected",this::analyzeBatch);
+            intro.addView(batchAnalyze);
+            updateBatchSelection();
             LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);
             actions.addView(textAction("Clear",()->{batchSelected.clear();renderHistory();}));
             actions.addView(textAction("Cancel",()->{batchMode=false;batchSelected.clear();renderHistory();}));
@@ -322,6 +333,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             CheckBox box=new CheckBox(this);
             box.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
             box.setChecked(batchSelected.containsKey(choice.key));
+            batchBoxes.put(choice.key,box);
             box.setContentDescription("Select "+choice.title());
             box.setOnClickListener(v->toggleBatch(choice));
             row.addView(box,new LinearLayout.LayoutParams(dp(44),dp(48)));
@@ -375,15 +387,20 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(batchSelected.containsKey(choice.key))batchSelected.remove(choice.key);
         else if(batchSelected.size()<BatchAnalysis.MAX)batchSelected.put(choice.key,choice);
         else Toast.makeText(this,"Select at most "+BatchAnalysis.MAX+" recordings.",Toast.LENGTH_SHORT).show();
-        int y=scroll.getScrollY();
-        renderHistory();
-        scroll.post(()->scroll.scrollTo(0,y));
+        updateBatchSelection();
+    }
+    private void updateBatchSelection(){
+        if(batchCount!=null)batchCount.setText(batchSelected.size()+" of "+BatchAnalysis.MAX+" selected · Every recording must support the same combined plan.");
+        if(batchAnalyze!=null)batchAnalyze.setEnabled(batchSelected.size()>=BatchAnalysis.MIN);
+        for(Map.Entry<String,CheckBox> entry:batchBoxes.entrySet())
+            entry.getValue().setChecked(batchSelected.containsKey(entry.getKey()));
     }
 
     private void analyzeBatch(){
         if(busy||batchSelected.size()<BatchAnalysis.MIN||batchSelected.size()>BatchAnalysis.MAX)return;
         final List<SessionChoice> selected=new ArrayList<>(batchSelected.values());
         begin("Reading selected recordings…");
+        batchBoxes.clear();batchCount=null;batchAnalyze=null;
         worker.execute(()->{
             try{
                 List<SessionStatistics> statistics=new ArrayList<>();
@@ -418,6 +435,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout p=panel("Batch analysis");
         description(p,batch.sessions.size()+" recordings · Ranges across separate sessions, not pooled samples.");
+        description(p,"Match the game scene, graphics, FPS cap, brightness and starting temperature manually. A trial is not measured savings.");
         batchRange(p,"Average FPS",batch,s->s.session.averageFps," FPS");
         batchRange(p,"1% low",batch,s->s.onePercentLow," FPS");
         batchRange(p,"0.1% low",batch,s->s.pointOnePercentLow," FPS");
@@ -426,6 +444,9 @@ public final class AdvisorActivity extends AppCompatActivity {
         batchRange(p,"FPS/W",batch,s->SessionRecommendations.canEvaluateDischarge(s)?s.fpsPerWatt:Double.NaN,"");
         batchRange(p,"Battery temperature",batch,s->averageMetric(s,"Temperature (°C)"),"°C");
         batchRange(p,"GPU load",batch,s->averageMetric(s,"GPU Load (%)"),"%");
+        batchRange(p,"GPU frequency",batch,s->averageMetric(s,"GPU Frequency (MHz)")," MHz");
+        batchRange(p,"CPU temperature",batch,s->averageMetric(s,"CPU Temperature (°C)"),"°C");
+        batchRange(p,"GPU temperature",batch,s->averageMetric(s,"GPU Temperature (°C)"),"°C");
         batchRange(p,"RAM usage",batch,s->averageMetric(s,"RAM Usage (%)"),"%");
         batchRange(p,"Peak thermal status",batch,s->{SessionStatistics.Metric m=s.metrics.get("Thermal Status");return m!=null&&m.coverage>=.8?m.max:Double.NaN;},"");
         new RecommendationView(panel("Combined recommendations"),batch.sessions.get(0),batch.records.get(0),batch).start();
@@ -435,6 +456,11 @@ public final class AdvisorActivity extends AppCompatActivity {
             KernelRecord r=batch.records.get(i);
             LinearLayout item=panel(details,(i+1)+". "+batch.names.get(i));
             description(item,String.format(Locale.US,"%.1f min · %.1f FPS · %.0f%% aligned coverage",s.session.durationSeconds/60,s.session.averageFps,100*s.findings.alignedCoverage));
+            for(Map.Entry<Integer,SessionStatistics.Metric> core:s.cpuUsage.entrySet()){
+                SessionStatistics.Metric usage=core.getValue(),clock=s.cpuFrequency.get(core.getKey());
+                description(item,"CPU "+core.getKey()+" · "+(usage.coverage>=.8?format(usage.average,"%"):"Unavailable")
+                        +" · "+(clock!=null&&clock.coverage>=.8?format(clock.average," MHz"):"Clock unavailable"));
+            }
             for(SessionFindings.Finding f:s.findings.findings)description(item,f.title+": "+f.detail);
             for(String observation:r.diagnostics())description(item,observation);
             for(String warning:s.warnings)description(item,warning);

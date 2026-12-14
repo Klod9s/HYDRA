@@ -48,7 +48,13 @@ public final class RecordingProvider extends ContentProvider {
                     Arrays.sort(files,Comparator.comparingLong(File::lastModified));
                     for(int i=0;i<=files.length-200;i++)files[i].delete();
                 }
-                Files.write(file.toPath(),data);
+                // Do not leave a partially written boundary that could later be
+                // mistaken for a valid measurement. Publish in the same directory.
+                java.nio.file.Path temp=Files.createTempFile(dir.toPath(),"boundary-",".tmp");
+                try{
+                    Files.write(temp,data);
+                    Files.move(temp,file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                }finally{Files.deleteIfExists(temp);}
                 android.util.Log.i("HydraAdvisor",method+" snapshot saved in "+(end-time)+" ms");
             }
         }catch(IOException|RuntimeException ignored){ /* Recording continues independently. */ }
@@ -75,7 +81,10 @@ public final class RecordingProvider extends ContentProvider {
             last=read(new File(dir,id+".stop"));
         }
         if(first.isEmpty()&&last.isEmpty())return KernelRecord.EMPTY;
-        return new KernelRecord(first,last,readLive(c,SystemClock.elapsedRealtime()),stats.session.durationSeconds);
+        long requested=SystemClock.elapsedRealtime();
+        String live=readLive(c,requested);
+        if(SystemClock.elapsedRealtime()-requested>3000)live="";
+        return new KernelRecord(first,last,live,stats.session.durationSeconds);
     }
     @Override public String getType(Uri uri){return null;}
     @Override public Cursor query(Uri uri,String[] p,String s,String[] a,String order){return null;}

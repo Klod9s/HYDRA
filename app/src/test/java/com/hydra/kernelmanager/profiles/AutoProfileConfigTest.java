@@ -31,9 +31,25 @@ public class AutoProfileConfigTest {
         AutoProfileConfig.read(new BufferedReader(new StringReader("")),"CONFIG 1 x","device");
     }
     @Test(expected=IOException.class) public void rejectsTooManyProfiles() throws IOException {
-        AutoProfileConfig.read(new BufferedReader(new StringReader("")),"CONFIG 33 0","device");
+        AutoProfileConfig.read(new BufferedReader(new StringReader("")),"CONFIG "+(TuningProfile.MAX_PROFILES+1)+" 0","device");
     }
     @Test(expected=IOException.class) public void rejectsTruncatedConfig() throws IOException {
         AutoProfileConfig.read(new BufferedReader(new StringReader("")),"CONFIG 1 0","device");
+    }
+
+    @Test public void expandedConfigurationAndAutomaticBaselineRoundTrip()throws IOException{
+        Map<String,String> values=new LinkedHashMap<>();
+        for(int i=0;i<TuningProfile.MAX_SETTINGS;i++)
+            values.put("/sys/devices/system/cpu/cpufreq/policy"+i+"/scaling_max_freq","2000000");
+        List<TuningProfile> profiles=new ArrayList<>();
+        for(int i=0;i<TuningProfile.MAX_PROFILES;i++)profiles.add(TuningProfile.create("Profile "+i,"device",values));
+        Map<String,String> links=Collections.singletonMap("com.example.game",profiles.get(0).id);
+        AutoProfileConfig config=new AutoProfileConfig(profiles,links,"device");
+        StringWriter output=new StringWriter();config.write(new BufferedWriter(output));
+        BufferedReader input=new BufferedReader(new StringReader(output.toString()));
+        AutoProfileConfig decoded=AutoProfileConfig.read(input,AutoProfileConfig.line(input),"device");
+        assertEquals(128,decoded.profiles.size());
+        assertEquals(256,AutoProfilePlan.assignedKeys(decoded.profiles,links,"device").size());
+        assertEquals(values,AutoProfilePlan.fromBaseline(decoded.profiles,links,"device","com.hydra.kernelmanager",values).fallback.values);
     }
 }

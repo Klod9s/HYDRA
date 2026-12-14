@@ -108,16 +108,25 @@ final class BatchAnalysis {
             for(String reason:plans.get(i).retained)
                 withheld.putIfAbsent(reason,reason);
         }
-        List<String> notes=new ArrayList<>(withheld.values());
+        Set<String> evidence=new LinkedHashSet<>(withheld.values());
         for(int i=0;i<plans.size();i++){
             AdvisorPlan p=plans.get(i);
-            if(p.items.isEmpty())notes.add("Recording "+(i+1)+": "+p.frequencies.message);
+            if(p.items.isEmpty())evidence.add("Recording "+(i+1)+": "+p.frequencies.message);
             if(!SessionRecommendations.canEvaluateDischarge(sessions.get(i)))
-                notes.add("Recording "+(i+1)+": "+SessionRecommendations.powerCaveat(sessions.get(i)));
-            for(String note:p.extra.notes)notes.add("Recording "+(i+1)+": "+note);
-            for(String note:p.scheduling.checks)notes.add("Recording "+(i+1)+": "+note);
+                evidence.add("Power: "+SessionRecommendations.powerCaveat(sessions.get(i)));
+            KernelReview review=new KernelReview(records.get(i),objective,p.frequencies,p.extra,p.scheduling.clamp,hw);
+            evidence.addAll(review.keep);evidence.addAll(review.missing);
+            evidence.addAll(p.extra.notes);evidence.addAll(p.scheduling.checks);
         }
-        return new Plan(plans,notes,common);
+        // Intersecting complete plans preserves their exposure budgets. Recheck
+        // the resulting subset as a whole profile as well (not only its items).
+        if(!common.isEmpty()){
+            try{plans.get(0).profile(common,null,"Batch advisor","local",hw);}
+            catch(IllegalArgumentException invalid){
+                common.clear();evidence.add("Combined profile withheld: "+invalid.getMessage());
+            }
+        }
+        return new Plan(plans,new ArrayList<>(evidence),common);
     }
     static final class Plan {
         final List<AdvisorPlan> plans;
@@ -127,6 +136,21 @@ final class BatchAnalysis {
             this.plans=Collections.unmodifiableList(new ArrayList<>(plans));
             this.notes=Collections.unmodifiableList(new ArrayList<>(notes));
             this.items=Collections.unmodifiableList(new ArrayList<>(items));
+        }
+        String details(AdvisorPlan.Item item){
+            StringBuilder detail=new StringBuilder("Common trial · "+plans.size()+" recordings\n"+item.key);
+            for(int i=0;i<plans.size();i++){
+                for(AdvisorPlan.Item candidate:plans.get(i).items){
+                    if(!same(item,candidate))continue;
+                    detail.append("\n\nRecording ").append(i+1).append(": ");
+                    if(candidate.limit!=null)detail.append(candidate.limit.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE
+                            ?"Strong evidence. ":"Moderate evidence. ");
+                    else detail.append("Experimental evidence. ");
+                    detail.append(candidate.reason);
+                    break;
+                }
+            }
+            return detail.toString();
         }
         private void requireCommon(List<AdvisorPlan.Item> selected){
             if(selected.isEmpty()||plans.isEmpty())throw new IllegalArgumentException("No common plan. Reopen the batch.");

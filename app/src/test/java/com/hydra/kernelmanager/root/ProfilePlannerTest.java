@@ -334,4 +334,19 @@ public class ProfilePlannerTest {
         assertFalse(RootController.restoreSelectionCompatible(s,List.of(restoreItem(g,"performance"),restoreItem(w,"75"))));
         assertTrue(RootController.restoreSelectionCompatible(s,List.of(restoreItem(w,"75"),restoreItem(g,"walt"))));
     }
+
+    @Test public void manualReviewRechecksOnlySelectedDependencies(){
+        HardwareSnapshot s=cpu(480000,633600).loadedPage(HardwareSnapshot.Page.MEMORY,memory());
+        Map<String,String> values=new LinkedHashMap<>(pair(2054400,2956800,false).values);
+        values.put(SWAP,"70");
+        ProfilePlanner.Review review=ProfilePlanner.review(s,TuningProfile.create("Game","onyx",values));
+        assertTrue(review.blocked.isEmpty());
+        assertEquals(3,review.changes.size());
+        assertNull(ProfilePlanner.selectionProblem(s,review.changes));
+        List<RootController.BatchItem> selected=new ArrayList<>(review.changes);
+        selected.removeIf(item->item.key.endsWith("/scaling_max_freq"));
+        assertNotNull(ProfilePlanner.selectionProblem(s,selected));
+        selected.removeIf(item->item.key.endsWith("/scaling_min_freq"));
+        assertNull(ProfilePlanner.selectionProblem(s,selected));
+    }
 }

@@ -142,6 +142,22 @@ public final class BackupArchive {
             skippedAssignments=skipped;incompatibleProfiles=incompatible;
         }
     }
+    // Validate new or changed profiles without preventing recovery of the
+    // original archive or rejecting untouched local records during a merge.
+    void validateChangesFrom(BackupArchive local){
+        Map<String,TuningProfile> prior=new HashMap<>();
+        for(TuningProfile profile:local.profiles)prior.put(profile.id,profile);
+        for(TuningProfile profile:profiles){
+            TuningProfile old=prior.get(profile.id);
+            if(old!=null && old.values.equals(profile.values) && old.device.equals(profile.device)
+                    && old.name.equals(profile.name))continue;
+            try{ProfileDraft.validatePairs(profile.values);}
+            catch(IllegalArgumentException e){
+                throw new IllegalArgumentException("Invalid settings in "+profile.name+". "+e.getMessage(),e);
+            }
+        }
+    }
+
     /** Merge preserves local records and existing app assignments. Imported preferences
      * replace the delay/appearance choices; imported ranks follow local ranks. */
     public static Review plan(BackupArchive local,BackupArchive incoming,boolean replace,String device,String ownPackage){
@@ -191,6 +207,7 @@ public final class BackupArchive {
         for(String id:incoming.priority.order){String mapped=mapping.get(id);if(mapped!=null&&!order.contains(mapped))order.add(mapped);}
         BackupArchive result=new BackupArchive(profiles,links,new ProfilePriority(incoming.priority.enabled,order),
                 incoming.delayEnabled,incoming.delaySeconds,incoming.nightMode,incoming.style,incoming.appliedToast);
+        result.validateChangesFrom(local);
         return new Review(result,added,reused,renamed,skipped,incompatible);
     }
 }

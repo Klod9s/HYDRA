@@ -108,4 +108,28 @@ public class BackupArchiveTest {
         try{archive(profiles,Collections.emptyMap());fail("Accepted too many profiles");}
         catch(IllegalArgumentException expected){}
     }
+
+    @Test public void invalidNewProfileCannotEnterViaMergeOrReplace(){
+        TuningProfile bad=TuningProfile.create("Bad ratios","phone",Map.of(
+                "/proc/sys/vm/dirty_ratio","10","/proc/sys/vm/dirty_background_ratio","20"));
+        BackupArchive empty=archive(List.of(),Map.of()),incoming=archive(List.of(bad),Map.of());
+        for(boolean replace:new boolean[]{true,false}){
+            IllegalArgumentException failure=assertThrows(IllegalArgumentException.class,
+                    ()->BackupArchive.plan(empty,incoming,replace,"phone","com.hydra.app"));
+            assertTrue(failure.getMessage().contains(bad.name));
+        }
+    }
+
+    @Test public void legacyRecoveryRemainsReadableButChangedInvalidRecordIsRejected()throws Exception{
+        String path="/dev/cpuctl/top-app/cpu.uclamp.";
+        TuningProfile old=TuningProfile.create("Old","phone",Map.of(path+"min","80.00",path+"max","50.00"));
+        BackupArchive local=archive(List.of(old),Map.of());
+        BackupArchive recovered=BackupArchive.read(new ByteArrayInputStream(local.encode()));
+        assertArrayEquals(local.encode(),recovered.encode());
+        BackupArchive merged=BackupArchive.plan(local,archive(List.of(profile("Valid","phone","70")),Map.of()),
+                false,"phone","com.hydra.app").result;
+        assertEquals(2,merged.profiles.size());
+        TuningProfile changed=new TuningProfile(old.id,old.name,old.device,Map.of(path+"min","90.00",path+"max","50.00"));
+        assertThrows(IllegalArgumentException.class,()->archive(List.of(changed),Map.of()).validateChangesFrom(local));
+    }
 }

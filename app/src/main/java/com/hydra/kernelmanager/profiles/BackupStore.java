@@ -80,6 +80,7 @@ public final class BackupStore {
 
     private void restore(BackupArchive reviewedLocal,BackupArchive target)throws IOException{
         if(AutoProfileService.isActive())throw new IOException("Stop automatic profiles before restoring");
+        target.validateChangesFrom(reviewedLocal);
         if(!Arrays.equals(reviewedLocal.encode(),capture().encode()))throw new IOException("Local settings changed. Review again.");
         List<SharedPreferences> stores=Arrays.asList(profiles,assignments,automatic,appearance);
         List<Map<String,?>> before=new ArrayList<>();

@@ -41,6 +41,7 @@ public final class ProfileStore {
 
     public boolean save(TuningProfile profile) {
         if(RestoreGate.busy())return false;
+        ProfileDraft.validatePairs(profile.values);
         List<TuningProfile> all=list();
         boolean found=false;
         for (TuningProfile p:all) {

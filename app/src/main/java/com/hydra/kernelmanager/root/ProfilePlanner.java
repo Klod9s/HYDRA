@@ -136,9 +136,14 @@ public final class ProfilePlanner {
             case UCLAMP: {
                 UclampTransaction.Setting setting=TuningProfile.clamp(node);
                 UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
-                String companion=UclampTransaction.normalize(other,plannedOpposite!=null?plannedOpposite:d.value(other.node));
+                String observed=UclampTransaction.normalize(other,d.value(other.node));
+                String planned=plannedOpposite!=null?plannedOpposite:observed;
                 if (!UclampTransaction.editable(d,setting) ||
-                        !UclampTransaction.permits(setting,current,companion,desired)) return null;
+                        !UclampTransaction.permits(setting,current,planned,desired)) return null;
+                // In a manual subset the other change may be unchecked. Start from
+                // the reviewed live value. applyUclamp accepts a new companion only
+                // when a preceding selected step actually set it.
+                String companion=automatic?planned:observed;
                 action=(c,f)->c.applyUclamp(f,path,setting,current,companion,desired);
                 break;
             }

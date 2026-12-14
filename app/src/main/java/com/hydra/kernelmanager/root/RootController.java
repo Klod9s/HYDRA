@@ -218,8 +218,7 @@ public final class RootController extends ViewModel {
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
-        return restoreSelectionCompatible(snapshot,items)
-                && runBatchInternal(snapshot,items,completion,false,false,()->true);
+        return runBatchInternal(snapshot,items,completion,false,false,()->true);
     }
 
     /** Explicit manual profile apply only. Never relax restore, staged edits or app-launch verification. */
@@ -242,6 +241,9 @@ public final class RootController extends ViewModel {
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>TuningProfile.MAX_SETTINGS) return false;
+        // Manual profile review can omit a prerequisite after the full profile was
+        // planned. Check the final selection before changing state or dispatching a step.
+        if(!automatic && ProfilePlanner.selectionProblem(snapshot,items)!=null)return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || item.key==null || !keys.add(item.key)) return false;
         if(!SchedutilTransaction.compatibleBatchKeys(keys))return false;

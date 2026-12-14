@@ -5059,10 +5059,11 @@ public final class MainActivity extends AppCompatActivity {
             TextView blocked=label(batchTitle(key)+"\nUnavailable or incompatible with current limits",13,R.color.hydra_muted,false);
             blocked.setPadding(0,dp(8),0,dp(8)); list.addView(blocked);
         }
-        body.addView(label(launchPackage==null?
-                "Only selected compatible settings are written. A failure stops the batch; earlier changes remain.":
-                "All settings must be compatible and verified before launch. Earlier changes remain if a write fails. Settings are device-wide; restore manually when finished.",
-                12,R.color.hydra_muted,false));
+        String guidance=launchPackage==null?
+                "Only selected settings are written. If a write fails, earlier changes remain.":
+                "All settings must be compatible and verified before launch. Earlier changes remain if a write fails. Restore manually when finished.";
+        TextView feedback=label(guidance,12,R.color.hydra_muted,false);
+        body.addView(feedback);
         if (launchPackage!=null)
             for (com.google.android.material.checkbox.MaterialCheckBox check:checks) check.setEnabled(false);
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+"?")
@@ -5070,21 +5071,26 @@ public final class MainActivity extends AppCompatActivity {
         dialog.show();
         minimalDialogSurface(dialog);
         styleDialogActions(dialog);
+        java.util.function.Supplier<List<RootController.BatchItem>> checkedItems=()->{
+            List<RootController.BatchItem> selected=new ArrayList<>();
+            for(int i=0;i<checks.size();i++)if(checks.get(i).isChecked())selected.add(review.changes.get(i));
+            return selected;
+        };
         Runnable update=()->{
-            int n=0;
-            for (com.google.android.material.checkbox.MaterialCheckBox c:checks){
-                if(c.isChecked())n++;
+            List<RootController.BatchItem> items=checkedItems.get();
+            int n=items.size();
+            String problem=ProfilePlanner.selectionProblem(snapshot,items);
+            feedback.setText(problem==null?guidance:problem);
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks)
                 c.setBackground(minimalSelection(c.isChecked()));
-            }
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(launchPackage==null?n>0:
-                    review.blocked.isEmpty() && n==review.changes.size());
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(problem==null &&
+                    (launchPackage==null?n>0:review.blocked.isEmpty() && n==review.changes.size()));
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setText(launchPackage==null?"Apply ("+n+")":
                     n==0?"Launch":"Apply & launch ("+n+")");
         };
         for (com.google.android.material.checkbox.MaterialCheckBox c:checks) c.setOnCheckedChangeListener((v,checked)->update.run());
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
-            List<RootController.BatchItem> items=new java.util.ArrayList<>();
-            for (int i=0;i<checks.size();i++) if(checks.get(i).isChecked()) items.add(review.changes.get(i));
+            List<RootController.BatchItem> items=checkedItems.get();
             if (currentSnapshot()!=snapshot || !rootController.stagedItems().isEmpty()) {
                 Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show(); return;
             }

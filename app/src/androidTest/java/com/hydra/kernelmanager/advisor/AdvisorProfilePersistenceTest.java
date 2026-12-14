@@ -18,6 +18,33 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class AdvisorProfilePersistenceTest {
+    @Test public void invalidPairsNeverOverwriteSavedValues(){
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String isolated="profile_validation_"+UUID.randomUUID();
+        Context context=new ContextWrapper(target){
+            @Override public Context getApplicationContext(){return this;}
+            @Override public SharedPreferences getSharedPreferences(String name,int mode){
+                return target.getSharedPreferences(isolated,mode);
+            }
+        };
+        try{
+            ProfileStore store=new ProfileStore(context);
+            TuningProfile original=TuningProfile.create("Game","test",
+                    java.util.Collections.singletonMap("/proc/sys/vm/swappiness","70"));
+            assertTrue(store.save(original));
+            for(String[] keys:new String[][]{
+                    {"/proc/sys/vm/dirty_background_ratio","/proc/sys/vm/dirty_ratio","20","10"},
+                    {"/dev/cpuctl/top-app/cpu.uclamp.min","/dev/cpuctl/top-app/cpu.uclamp.max","80.00","50.00"}}){
+                Map<String,String> invalid=new LinkedHashMap<>();
+                invalid.put(keys[0],keys[2]);invalid.put(keys[1],keys[3]);
+                TuningProfile update=new TuningProfile(original.id,original.name,original.device,invalid);
+                try{store.save(update);fail("Accepted incompatible profile");}
+                catch(IllegalArgumentException expected){}
+                assertEquals(original.encode(),new ProfileStore(context).list().get(0).encode());
+            }
+        }finally{target.deleteSharedPreferences(isolated);}
+    }
+
     @Test public void combinedCpuAndGpuProfilePersistsAcrossStoreInstances(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         String isolated="advisor_test_"+UUID.randomUUID();

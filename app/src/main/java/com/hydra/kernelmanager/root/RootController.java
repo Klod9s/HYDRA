@@ -32,16 +32,26 @@ public final class RootController extends ViewModel {
         long remaining=3000L-(android.os.SystemClock.elapsedRealtime()-eventMs);
         if(remaining<=0 || worker.isShutdown())return "";
         State current=state.getValue();
-        if(current==null || !current.connected || current.busy || automaticMode)return "";
+        if(current==null || !current.connected || current.busy)return "";
         java.util.concurrent.Future<String> future;
         try{
             future=worker.submit(()->{
                 if(android.os.SystemClock.elapsedRealtime()-eventMs>3000L)return "";
                 State live=state.getValue();
-                if(live==null || !live.connected || live.busy || automaticMode)return "";
+                if(live==null || !live.connected || live.busy)return "";
                 String raw=session.advisorRead(eventMs);
-                if(raw.isEmpty() && !session.isAlive())
-                    publish(new State("Disconnected","Root shell closed during advisor read.",false,false,live.snapshot));
+                if(raw.isEmpty() && !session.isAlive()){
+                    // Ownership-checked disconnect: never route through publish()/advanceBatch().
+                    mainHandler.post(()->{
+                        State latest=state.getValue();
+                        if(batchRunning || latest==null || !latest.connected || latest.busy || session.isAlive())return;
+                        extraHistory.clear();
+                        State disconnected=new State("Disconnected","Root shell closed during advisor read.",false,false,latest.snapshot);
+                        diagnosticLog.add(disconnected.detail);
+                        reconcileCoreEdits(disconnected);
+                        state.setValue(disconnected);
+                    });
+                }
                 return raw;
             });
         }catch(java.util.concurrent.RejectedExecutionException e){return "";}
@@ -395,6 +405,8 @@ public final class RootController extends ViewModel {
     /** True only after a CPU transaction stopped before attempting a write. */
     public boolean canRetryAutomaticCpuStale() { return automaticCpuStale; }
     private java.util.function.Consumer<Boolean> batchCompletion;
+    private Runnable batchProgressListener;
+    public void setBatchProgressListener(Runnable listener){batchProgressListener=listener;}
     private void dispatchBatch(State current) {
         if(automaticMode && !automaticBatchCurrent.getAsBoolean()){
             automaticSuperseded=true;
@@ -517,6 +529,7 @@ public final class RootController extends ViewModel {
             finishBatch(next,false);return;
         }
         batchApplied++; batchIndex++;
+        if(batchProgressListener!=null)batchProgressListener.run();
         if(verifiedManualWalt && !requeueManualWaltPeers(completed)){
             batchLog.append("Manual WALT peer state incompatible or replan budget exhausted.\n");
             finishBatch(completed,false);return;
@@ -769,7 +782,20 @@ public final class RootController extends ViewModel {
             int policy;
             try { policy=Integer.parseInt(d.path.substring(d.path.lastIndexOf("policy")+6)); }
             catch (NumberFormatException e) { continue; }
-            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
+            CpuRestoreHistory.Entry minEntry=restoreHistory.get(policy,CpuRestoreHistory.Field.MIN);
+            CpuRestoreHistory.Entry maxEntry=restoreHistory.get(policy,CpuRestoreHistory.Field.MAX);
+            boolean hasMin=minEntry!=null && minEntry.canRestore(d.value("scaling_min_freq"));
+            boolean hasMax=maxEntry!=null && maxEntry.canRestore(d.value("scaling_max_freq"));
+            boolean maxFirst=false;
+            if (hasMin && hasMax) {
+                try { maxFirst=Long.parseLong(minEntry.original)>Long.parseLong(d.value("scaling_max_freq")); }
+                catch (NumberFormatException ignored) {}
+            }
+            CpuRestoreHistory.Field[] cpuOrder=maxFirst
+                    ?new CpuRestoreHistory.Field[]{CpuRestoreHistory.Field.MAX,CpuRestoreHistory.Field.MIN,CpuRestoreHistory.Field.GOVERNOR}
+                    :new CpuRestoreHistory.Field[]{CpuRestoreHistory.Field.MIN,CpuRestoreHistory.Field.MAX,CpuRestoreHistory.Field.GOVERNOR};
+            Long acceptedLimit=null;
+            for (CpuRestoreHistory.Field field:cpuOrder) {
                 CpuRestoreHistory.Entry entry=restoreHistory.get(policy,field);
                 String node=field==CpuRestoreHistory.Field.MIN?"scaling_min_freq":
                         field==CpuRestoreHistory.Field.MAX?"scaling_max_freq":"scaling_governor";
@@ -780,31 +806,98 @@ public final class RootController extends ViewModel {
                 else {
                     CpuLimitTransaction.Limit limit=field==CpuRestoreHistory.Field.MIN?
                             CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX;
-                    try { eligible=com.hydra.kernelmanager.hardware.CpuFrequencyChoices.from(d,limit).values.contains(Long.parseLong(entry.original)); }
-                    catch (NumberFormatException e) { eligible=false; }
+                    try {
+                        long target=Long.parseLong(entry.original);
+                        eligible=com.hydra.kernelmanager.hardware.CpuFrequencyChoices.from(d,limit,acceptedLimit).values.contains(target);
+                        if (eligible) acceptedLimit=target;
+                    } catch (NumberFormatException e) { eligible=false; }
                 }
                 if (eligible) addRestore(out,d.path+"/"+node,entry,(c,f)->c.restoreCpuValue(f,policy,field,entry));
             }
         }
-        for (HardwareSnapshot.Device d:snapshot.gpu)
-            for (CpuRestoreHistory.Field field:CpuRestoreHistory.Field.values()) {
+        for (HardwareSnapshot.Device d:snapshot.gpu) {
+            CpuRestoreHistory.Entry minEntry=gpuRestoreHistory.get(CpuRestoreHistory.Field.MIN);
+            CpuRestoreHistory.Entry maxEntry=gpuRestoreHistory.get(CpuRestoreHistory.Field.MAX);
+            boolean hasMin=minEntry!=null && GpuLimitTransaction.PATH.equals(d.path) && minEntry.canRestore(d.value("min_freq"));
+            boolean hasMax=maxEntry!=null && GpuLimitTransaction.PATH.equals(d.path) && maxEntry.canRestore(d.value("max_freq"));
+            boolean maxFirst=false;
+            if (hasMin && hasMax) {
+                try { maxFirst=Long.parseLong(minEntry.original)>Long.parseLong(d.value("max_freq")); }
+                catch (NumberFormatException ignored) {}
+            }
+            CpuRestoreHistory.Field[] gpuOrder=maxFirst
+                    ?new CpuRestoreHistory.Field[]{CpuRestoreHistory.Field.MAX,CpuRestoreHistory.Field.MIN,CpuRestoreHistory.Field.GOVERNOR}
+                    :new CpuRestoreHistory.Field[]{CpuRestoreHistory.Field.MIN,CpuRestoreHistory.Field.MAX,CpuRestoreHistory.Field.GOVERNOR};
+            Long acceptedGpu=null;
+            for (CpuRestoreHistory.Field field:gpuOrder) {
                 CpuRestoreHistory.Entry entry=gpuRestoreHistory.get(field);
-                if (GpuRestoreHistory.eligible(d,field,entry))
+                Long planned=field==CpuRestoreHistory.Field.GOVERNOR?null:acceptedGpu;
+                if (GpuRestoreHistory.eligible(d,field,entry,planned)) {
+                    if (field!=CpuRestoreHistory.Field.GOVERNOR) {
+                        try { acceptedGpu=Long.parseLong(entry.original); } catch (NumberFormatException ignored) {}
+                    }
                     addRestore(out,d.path+"/"+GpuRestoreHistory.node(field),entry,(c,f)->c.restoreGpuValue(f,field,entry));
+                }
             }
-        for (HardwareSnapshot.Device d:SystemRestoreHistoryDevices(snapshot))
-            for (SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()) {
+        }
+        for (HardwareSnapshot.Device d:SystemRestoreHistoryDevices(snapshot)) {
+            boolean vm=SystemTuningTransaction.VM.equals(d.path);
+            boolean dirtyRatioFirst=false;
+            if (vm) {
+                CpuRestoreHistory.Entry bg=systemRestoreHistory.get(d.path,SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO);
+                CpuRestoreHistory.Entry ratio=systemRestoreHistory.get(d.path,SystemTuningTransaction.Setting.DIRTY_RATIO);
+                if (bg!=null && ratio!=null && bg.canRestore(SystemTuningTransaction.currentValue(d,SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO))
+                        && ratio.canRestore(SystemTuningTransaction.currentValue(d,SystemTuningTransaction.Setting.DIRTY_RATIO))) {
+                    try { dirtyRatioFirst=Integer.parseInt(bg.original)>=Integer.parseInt(d.value("dirty_ratio")); }
+                    catch (NumberFormatException ignored) {}
+                }
+            }
+            java.util.List<SystemTuningTransaction.Setting> settings=new java.util.ArrayList<>(java.util.Arrays.asList(SystemTuningTransaction.Setting.values()));
+            if (vm && !dirtyRatioFirst) {
+                int rIdx=settings.indexOf(SystemTuningTransaction.Setting.DIRTY_RATIO);
+                int bIdx=settings.indexOf(SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO);
+                if (rIdx>=0 && bIdx>=0 && rIdx<bIdx) java.util.Collections.swap(settings,rIdx,bIdx);
+            }
+            Integer acceptedDirty=null;
+            for (SystemTuningTransaction.Setting setting:settings) {
                 CpuRestoreHistory.Entry entry=systemRestoreHistory.get(d.path,setting);
-                if (!setting.schedulerTunable() && SystemRestoreHistory.eligible(d,setting,entry))
+                boolean dirty=setting==SystemTuningTransaction.Setting.DIRTY_RATIO || setting==SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO;
+                Integer planned=dirty?acceptedDirty:null;
+                if (!setting.schedulerTunable() && SystemRestoreHistory.eligible(d,setting,entry,planned)) {
+                    if (dirty) {
+                        try { acceptedDirty=Integer.parseInt(entry.original); } catch (NumberFormatException ignored) {}
+                    }
                     addRestore(out,d.path+"/"+setting.node,entry,(c,f)->c.restoreSystemValue(f,d.path,setting,entry));
+                }
             }
-        for (HardwareSnapshot.Device d:snapshot.scheduling)
-            for (SchedulingRestoreHistory.Field field:SchedulingRestoreHistory.Field.values()) {
+        }
+        for (HardwareSnapshot.Device d:snapshot.scheduling) {
+            boolean clampMaxFirst=false;
+            if (UclampTransaction.supported(d.path)) {
+                CpuRestoreHistory.Entry lo=schedulingRestoreHistory.get(d.path,SchedulingRestoreHistory.Field.UCLAMP_MIN);
+                CpuRestoreHistory.Entry hi=schedulingRestoreHistory.get(d.path,SchedulingRestoreHistory.Field.UCLAMP_MAX);
+                if (lo!=null && hi!=null && lo.canRestore(SchedulingRestoreHistory.current(d,SchedulingRestoreHistory.Field.UCLAMP_MIN))
+                        && hi.canRestore(SchedulingRestoreHistory.current(d,SchedulingRestoreHistory.Field.UCLAMP_MAX))) {
+                    clampMaxFirst=!UclampTransaction.compatible(lo.original,SchedulingRestoreHistory.current(d,SchedulingRestoreHistory.Field.UCLAMP_MAX));
+                }
+            }
+            java.util.List<SchedulingRestoreHistory.Field> fields=new java.util.ArrayList<>(java.util.Arrays.asList(SchedulingRestoreHistory.Field.values()));
+            if (clampMaxFirst) {
+                int minIdx=fields.indexOf(SchedulingRestoreHistory.Field.UCLAMP_MIN);
+                int maxIdx=fields.indexOf(SchedulingRestoreHistory.Field.UCLAMP_MAX);
+                if (minIdx>=0 && maxIdx>=0 && minIdx<maxIdx) java.util.Collections.swap(fields,minIdx,maxIdx);
+            }
+            String acceptedClamp=null;
+            for (SchedulingRestoreHistory.Field field:fields) {
                 if (!SchedulingRestoreHistory.supported(d.path,field)) continue;
                 CpuRestoreHistory.Entry entry=schedulingRestoreHistory.get(d.path,field);
-                if (SchedulingRestoreHistory.eligible(snapshot,d,field,entry))
+                String planned=field.clamp!=null?acceptedClamp:null;
+                if (SchedulingRestoreHistory.eligible(snapshot,d,field,entry,planned)) {
+                    if (field.clamp!=null) acceptedClamp=entry.original;
                     addRestore(out,d.path+"/"+SchedulingRestoreHistory.node(d.path,field),entry,(c,f)->c.restoreSchedulingValue(f,d.path,field,entry));
+                }
             }
+        }
         out.sort(java.util.Comparator.comparingInt(i->i.key.endsWith("/scaling_governor")?1:0));
         return out.size()>TuningProfile.MAX_SETTINGS?new java.util.ArrayList<>(out.subList(0,TuningProfile.MAX_SETTINGS)):out;
     }

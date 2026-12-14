@@ -182,7 +182,10 @@ public final class SystemTuningTransaction {
         return low<=high?new int[]{low,high}:null;
     }
     public static boolean canSetMemory(HardwareSnapshot.Device d,Setting setting,String requested){
-        int[] bounds=memoryBounds(d,setting);
+        return canSetMemory(d,setting,requested,null);
+    }
+    public static boolean canSetMemory(HardwareSnapshot.Device d,Setting setting,String requested,Integer plannedOpposite){
+        int[] bounds=memoryBounds(d,setting,plannedOpposite);
         if(bounds==null||!validValue(setting,requested))return false;
         long n=number(requested);
         return n>=bounds[0]&&n<=bounds[1];

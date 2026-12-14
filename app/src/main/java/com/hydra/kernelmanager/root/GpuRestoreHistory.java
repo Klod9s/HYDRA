@@ -70,6 +70,11 @@ public final class GpuRestoreHistory {
 
     public static boolean eligible(HardwareSnapshot.Device device, CpuRestoreHistory.Field field,
             CpuRestoreHistory.Entry entry) {
+        return eligible(device, field, entry, null);
+    }
+
+    public static boolean eligible(HardwareSnapshot.Device device, CpuRestoreHistory.Field field,
+            CpuRestoreHistory.Entry entry, Long plannedOpposite) {
         if (device == null || field == null || entry == null || !GpuLimitTransaction.PATH.equals(device.path)
                 || !entry.canRestore(device.value(node(field)))) return false;
         if (field == CpuRestoreHistory.Field.GOVERNOR)
@@ -77,7 +82,7 @@ public final class GpuRestoreHistory {
         GpuLimitTransaction.Limit limit = field == CpuRestoreHistory.Field.MIN ?
                 GpuLimitTransaction.Limit.MIN : GpuLimitTransaction.Limit.MAX;
         GpuLimitTransaction.Capabilities caps = GpuLimitTransaction.inspect(device);
-        try { return caps.canEdit(limit) && caps.choices(limit).contains(Long.parseLong(entry.original)); }
+        try { return caps.canEdit(limit, plannedOpposite) && caps.choices(limit, plannedOpposite).contains(Long.parseLong(entry.original)); }
         catch (NumberFormatException e) { return false; }
     }
 }

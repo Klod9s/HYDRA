@@ -74,6 +74,7 @@ final class RootAutoProfileEngine {
     private final Runnable retryLater=()->{retryTarget=null;inFlight=false;pump();};
     RootAutoProfileEngine(Consumer<String> status,Consumer<TuningProfile> baselineSink){
         this.status=status;this.baselineSink=baselineSink;
+        this.root.setBatchProgressListener(()->{if(stopping&&!finished)status.accept("STOPPING Restoring…");});
     }
     void resumeBaseline(TuningProfile baseline){
         if(finished || plan!=null || requested!=null || awaitingPlan!=null ||

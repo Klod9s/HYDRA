@@ -111,6 +111,11 @@ public final class SystemRestoreHistory {
 
     public static boolean eligible(HardwareSnapshot.Device device, SystemTuningTransaction.Setting setting,
             CpuRestoreHistory.Entry entry) {
+        return eligible(device, setting, entry, null);
+    }
+
+    public static boolean eligible(HardwareSnapshot.Device device, SystemTuningTransaction.Setting setting,
+            CpuRestoreHistory.Entry entry, Integer plannedOpposite) {
         if (device == null || setting == null || entry == null
                 || !SystemTuningTransaction.canEdit(device, setting)
                 || !entry.canRestore(SystemTuningTransaction.currentValue(device, setting))
@@ -119,6 +124,6 @@ public final class SystemRestoreHistory {
         if (setting == SystemTuningTransaction.Setting.READ_AHEAD || setting==SystemTuningTransaction.Setting.NR_REQUESTS
                 || setting.schedulerTunable()) return true;
         return setting.storage ? SystemTuningTransaction.storageChoices(device, setting).contains(entry.original)
-                : SystemTuningTransaction.canSetMemory(device, setting,entry.original);
+                : SystemTuningTransaction.canSetMemory(device, setting, entry.original, plannedOpposite);
     }
 }

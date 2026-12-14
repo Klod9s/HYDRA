@@ -152,13 +152,21 @@ public final class SchedulingRestoreHistory {
     }
     public static boolean eligible(HardwareSnapshot snapshot,HardwareSnapshot.Device d,Field f,
             CpuRestoreHistory.Entry e) {
+        return eligible(snapshot,d,f,e,null);
+    }
+    public static boolean eligible(HardwareSnapshot snapshot,HardwareSnapshot.Device d,Field f,
+            CpuRestoreHistory.Entry e,String plannedCompanion) {
         if (d==null || !supported(d.path,f) || e==null || !valid(f,e.original)
                 || !e.canRestore(current(d,f))) return false;
         if (f==Field.CPUSET)
             return CpusetTransaction.permits(d.path,CpusetTransaction.allowed(snapshot,d),e.original);
-        if (f.clamp!=null)
+        if (f.clamp!=null) {
+            UclampTransaction.Setting other=f.clamp==UclampTransaction.Setting.MIN
+                    ?UclampTransaction.Setting.MAX:UclampTransaction.Setting.MIN;
+            String bound=plannedCompanion!=null?UclampTransaction.normalize(other,plannedCompanion):companion(d,f);
             return !UclampTransaction.choices(d,f.clamp).isEmpty()
-                    && UclampTransaction.permits(f.clamp,e.lastApplied,companion(d,f),e.original);
+                    && UclampTransaction.permits(f.clamp,e.lastApplied,bound,e.original);
+        }
         return GovernorTunableTransaction.canRestore(snapshot,d,f.walt,e.original);
     }
 }

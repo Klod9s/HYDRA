@@ -94,7 +94,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean pendingAutomaticStart;
     private static final int NOTIFICATION_PERMISSION=7410;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
-    private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab,exitProfileFab;
+    private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab,cancelFab;
     private LinearLayout floatingActions;
     private RootController.State previousState;
     private int renderGeneration;
@@ -319,18 +319,21 @@ public final class MainActivity extends AppCompatActivity {
         android.widget.FrameLayout.LayoutParams floatParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
         floatParams.setMargins(dp(8),0,dp(16),dp(12));
         workspace.addView(floatingActions,floatParams);
-        exitProfileFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
-        exitProfileFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
-        exitProfileFab.setImageResource(R.drawable.ic_cancel_rename);
-        exitProfileFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
-        exitProfileFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-        exitProfileFab.setContentDescription("Exit profile editor");
-        exitProfileFab.setTooltipText("Exit profile editor");
-        exitProfileFab.setVisibility(View.GONE);
-        exitProfileFab.setOnClickListener(v->confirmExitProfileEditorButton());
+        cancelFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
+        cancelFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
+        cancelFab.setImageResource(R.drawable.ic_cancel_rename);
+        cancelFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
+        cancelFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        cancelFab.setContentDescription("Exit profile editor");
+        cancelFab.setTooltipText("Exit profile editor");
+        cancelFab.setVisibility(View.GONE);
+        cancelFab.setOnClickListener(v->{
+            if(editingProfile!=null)confirmExitProfileEditorButton();
+            else confirmDiscardPendingEdits();
+        });
         android.widget.FrameLayout.LayoutParams exitParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
         exitParams.setMargins(dp(16),0,dp(8),dp(12));
-        workspace.addView(exitProfileFab,exitParams);
+        workspace.addView(cancelFab,exitParams);
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1f));
 
         addChromeDivider(root);
@@ -706,9 +709,14 @@ public final class MainActivity extends AppCompatActivity {
         boolean editing=editingProfile!=null;
         int restores=ready && !editing?rootController.restoreCandidates(state.snapshot).size():0;
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
-        exitProfileFab.setVisibility(hardware&&editing?View.VISIBLE:View.GONE);
-        exitProfileFab.setEnabled(state==null||!state.busy);
-        exitProfileFab.setAlpha(exitProfileFab.isEnabled()?1f:.52f);
+        // One left-side X: exit the profile editor or discard staged manual edits.
+        // The two modes cannot overlap.
+        cancelFab.setVisibility(hardware&&(editing||!pending.isEmpty())?View.VISIBLE:View.GONE);
+        String cancelDescription=editing?"Exit profile editor":"Discard pending settings ("+pending.size()+")";
+        cancelFab.setContentDescription(cancelDescription);
+        cancelFab.setTooltipText(cancelDescription);
+        cancelFab.setEnabled(editing?(state==null||!state.busy):ready&&!pending.isEmpty());
+        cancelFab.setAlpha(cancelFab.isEnabled()?1f:.52f);
         applyFab.setVisibility(!editing && pending.isEmpty()?View.GONE:View.VISIBLE);
         restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
         content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
@@ -1179,6 +1187,33 @@ public final class MainActivity extends AppCompatActivity {
                 }).show();
     }
 
+    private void confirmDiscardPendingEdits() {
+        RootController.State state=rootController.state().getValue();
+        if(editingProfile!=null||state==null||!state.connected||state.busy
+                ||rootController.automaticMode()||state.snapshot==null)return;
+        final HardwareSnapshot snapshot=state.snapshot;
+        final List<RootController.BatchItem> pending=rootController.stagedItems();
+        if(pending.isEmpty())return;
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Discard pending edits?")
+                .setMessage("Discard all "+pending.size()+" pending "+(pending.size()==1?"edit":"edits")
+                        +"? Current kernel settings and saved profiles will stay unchanged.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Discard",(d,w)->{
+                    RootController.State current=rootController.state().getValue();
+                    if(editingProfile!=null||current==null||!current.connected||current.busy
+                            ||rootController.automaticMode()||current.snapshot!=snapshot
+                            ||!pending.equals(rootController.stagedItems())){
+                        updateHeader(current);
+                        Toast.makeText(this,"Pending edits changed. Review them again.",Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    rootController.clearStaged();
+                    updateHeader(current);
+                }).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+    }
+
     private void showApplyReview() {
         if(editingProfile!=null){
             reviewProfileDraftWithCurrentSettings();
@@ -1344,10 +1379,9 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout toolbar=new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         MaterialButton select=headerAction(toolbar,"Clear all","Toggle all settings",()->{});
-        MaterialButton save=null, discard=null;
+        MaterialButton save=null;
         if (!restore) {
             save=headerAction(toolbar,"Save to profile","Save selected settings to a profile",()->{});
-            discard=headerAction(toolbar,"Discard","Discard pending settings",()->{});
         }
         // Equal-width actions fit the review on narrow screens without horizontal clipping.
         for(int i=0;i<toolbar.getChildCount();i++){
@@ -1464,14 +1498,6 @@ public final class MainActivity extends AppCompatActivity {
                 dialog.dismiss();
                 chooseProfileSaveTarget(values);
             });
-            discard.setOnClickListener(v->new MaterialAlertDialogBuilder(this)
-                    .setTitle("Discard pending changes?")
-                    .setNegativeButton("Cancel",null)
-                    .setPositiveButton("Discard",(d,w)->{
-                        rootController.clearStaged();
-                        dialog.dismiss();
-                        updateHeader(rootController.state().getValue());
-                    }).show());
         }
         Runnable update=()->{
             int count=0;

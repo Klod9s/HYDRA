@@ -245,6 +245,21 @@ public final class RootSession implements AutoCloseable {
         if(CpuHotplugTransaction.inspect(result)==null)throw new IOException("Inconsistent CPU topology");
         return result;
     }
+    /** One optional UI discovery, independent of automatic profile discovery. */
+    synchronized Result probeCoreControl(HardwareSnapshot previous){
+        if(previous==null)return new Result(Status.CONNECTED,"Core discovery requires a snapshot.");
+        if(process==null||!process.isAlive()){
+            close();return new Result(Status.DISCONNECTED,"Connect to root first.");
+        }
+        Result verified=verify(commandMs);
+        if(verified.status!=Status.CONNECTED)return verified;
+        try{
+            HardwareSnapshot core;
+            try{core=readCoreInfo();}
+            catch(IOException unsupported){core=HardwareSnapshot.empty();}
+            return new Result(Status.CONNECTED,"CPU core controls discovered.",previous.withCoreProbe(core));
+        }catch(Failure e){return fail(e);}
+    }
     /** Refresh the CPU control surface without rescanning unrelated hardware.
      * If topology changes during the read, do not publish any stale controls.
      */

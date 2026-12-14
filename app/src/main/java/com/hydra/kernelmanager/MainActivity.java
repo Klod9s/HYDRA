@@ -252,6 +252,11 @@ public final class MainActivity extends AppCompatActivity {
         }
         device = DeviceInfo.read();
         rootController = ((HydraApplication)getApplication()).rootController();
+        rootController.reconcileCoreEdits(rootController.state().getValue());
+        if(rootController.hasPendingCoreEdits()){
+            selected=CPU;cpuPage=0;governorPolicyPath=null;governorName=null;
+            ioQueuePath=null;ioSchedulerName=null;editingProfile=null;profileDraft=null;
+        }
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         boolean light = (getResources().getConfiguration().uiMode &
                 Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
@@ -374,6 +379,7 @@ public final class MainActivity extends AppCompatActivity {
                 if(governorPolicyPath!=null){closeGovernorSettings();return;}
                 if(ioQueuePath!=null){closeIoSettings();return;}
                 if(editingProfile!=null){confirmExitProfileEditor(()->selectNavigation(HOME));return;}
+                if(rootController.hasPendingCoreEdits()){confirmDiscardPendingEdits();return;}
                 setEnabled(false);getOnBackPressedDispatcher().onBackPressed();setEnabled(true);
             }
         });
@@ -399,12 +405,20 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void openAdvisor(){
+        if(blockCoreNavigation())return;
         if(editingProfile!=null){confirmExitProfileEditor(this::openAdvisor);return;}
         startActivity(new Intent(this,com.hydra.kernelmanager.advisor.AdvisorActivity.class));
     }
 
+    private boolean blockCoreNavigation(){
+        if(!rootController.hasPendingCoreEdits())return false;
+        Toast.makeText(this,"Apply or discard pending CPU core edits first.",Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
     private void selectNavigation(int target){
         if(target<HOME || target>SETTINGS)return;
+        if(target!=selected&&blockCoreNavigation())return;
         if(editingProfile!=null && (target==HOME || target==SETTINGS)){
             confirmExitProfileEditor(()->selectNavigation(target));return;
         }
@@ -527,8 +541,8 @@ public final class MainActivity extends AppCompatActivity {
         List<Object> signature=cardSignature(data,devices);
         if(page==HardwareSnapshot.Page.GOVERNOR||page==HardwareSnapshot.Page.STORAGE)signature.add(rootController.automaticMode());
         if(page==HardwareSnapshot.Page.GOVERNOR){
-            signature.add(coreDraft==null?null:new java.util.TreeSet<>(coreDraft));
-            signature.add(coreRestoreMask==null?null:new java.util.TreeSet<>(coreRestoreMask));
+            signature.add(rootController.coreEdits().desired(data));
+            signature.add(rootController.coreEdits().restoreTarget(data));
             signature.add(rootController.stagedItems().isEmpty());
             signature.add(AutoProfileService.isActive());
         }
@@ -559,6 +573,14 @@ public final class MainActivity extends AppCompatActivity {
         if (selected!=CPU && selected!=SYSTEM) return;
         if (index<0 || index>=(selected==CPU?CPU_PAGES.length:SYSTEM_PAGES.length)) return;
         if (index==(selected==CPU?cpuPage:systemPage)) return;
+        if(blockCoreNavigation()){
+            updatingCategories=true;
+            try{
+                com.google.android.material.tabs.TabLayout.Tab tab=categoryTabs.getTabAt(selected==CPU?cpuPage:systemPage);
+                if(tab!=null)tab.select();
+            }finally{updatingCategories=false;}
+            return;
+        }
         rememberPage();
         if (selected==CPU) cpuPage=index; else systemPage=index;
         openPage();
@@ -576,8 +598,11 @@ public final class MainActivity extends AppCompatActivity {
     private void requestActivePage() {
         // Post outside LiveData dispatch; resolve the active page at execution time.
         content.post(()->{
-            if (!isFinishing() && !isDestroyed())
+            if (!isFinishing() && !isDestroyed()){
                 rootController.ensurePage(activeDiscoveryPage(),false);
+                if(selected==CPU&&cpuPage==0&&governorPolicyPath==null&&editingProfile==null
+                        &&!AutoProfileService.isActive()&&!pendingAutomaticStart)rootController.ensureCoreControl();
+            }
         });
     }
 
@@ -707,24 +732,28 @@ public final class MainActivity extends AppCompatActivity {
         boolean ready=state!=null && state.connected && !state.busy && state.snapshot!=null && !rootController.automaticMode();
         List<RootController.BatchItem> pending=rootController.stagedItems();
         boolean editing=editingProfile!=null;
-        int restores=ready && !editing?rootController.restoreCandidates(state.snapshot).size():0;
+        int corePending=state==null?0:rootController.coreEdits().pendingCount(state.snapshot);
+        int pendingCount=pending.size()+corePending;
+        int restores=ready && !editing && corePending==0?rootController.restoreCandidates(state.snapshot).size():0;
+        int coreRestores=ready && !editing && pendingCount==0?rootController.coreEdits().restoreCount(state.snapshot):0;
+        restores+=coreRestores;
         floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
         // One left-side X: exit the profile editor or discard staged manual edits.
         // The two modes cannot overlap.
-        cancelFab.setVisibility(hardware&&(editing||!pending.isEmpty())?View.VISIBLE:View.GONE);
-        String cancelDescription=editing?"Exit profile editor":"Discard pending settings ("+pending.size()+")";
+        cancelFab.setVisibility(hardware&&(editing||pendingCount>0)?View.VISIBLE:View.GONE);
+        String cancelDescription=editing?"Exit profile editor":"Discard pending settings ("+pendingCount+")";
         cancelFab.setContentDescription(cancelDescription);
         cancelFab.setTooltipText(cancelDescription);
-        cancelFab.setEnabled(editing?(state==null||!state.busy):ready&&!pending.isEmpty());
+        cancelFab.setEnabled(editing?(state==null||!state.busy):ready&&pendingCount>0);
         cancelFab.setAlpha(cancelFab.isEnabled()?1f:.52f);
-        applyFab.setVisibility(!editing && pending.isEmpty()?View.GONE:View.VISIBLE);
+        applyFab.setVisibility(!editing && pendingCount==0?View.GONE:View.VISIBLE);
         restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
-        content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (editing || !pending.isEmpty() || restores>0)?76:20));
-        applyFab.setContentDescription(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
+        content.setPadding(dp(16),dp(8),dp(16),dp(hardware && (editing || pendingCount>0 || restores>0)?76:20));
+        applyFab.setContentDescription(editing?"Review and save profile":"Apply pending settings ("+pendingCount+")");
         restoreFab.setContentDescription("Restore changed settings ("+restores+")");
-        applyFab.setTooltipText(editing?"Review and save profile":"Apply pending settings ("+pending.size()+")");
+        applyFab.setTooltipText(editing?"Review and save profile":"Apply pending settings ("+pendingCount+")");
         restoreFab.setTooltipText("Restore changed settings ("+restores+")");
-        applyFab.setEnabled(editing?profileDraft!=null && (state==null||!state.busy):ready && !pending.isEmpty());
+        applyFab.setEnabled(editing?profileDraft!=null && (state==null||!state.busy):ready && pendingCount>0);
         restoreFab.setEnabled(ready && restores>0);
         applyFab.setAlpha(applyFab.isEnabled()?1f:0.52f);
         restoreFab.setAlpha(restoreFab.isEnabled()?1f:0.52f);
@@ -738,7 +767,9 @@ public final class MainActivity extends AppCompatActivity {
         if (state==null) return;
         RootController.State previous=previousState;
         previousState=state;
-        reconcileCoreDraft(state);
+        boolean hadCoreDraft=rootController.hasPendingCoreEdits();
+        rootController.reconcileCoreEdits(state);
+        if(hadCoreDraft&&!rootController.hasPendingCoreEdits())cachedTabs.remove(20);
         if(!state.busy&&previous!=null&&previous.busy&&state.detail.startsWith("CPU verification")
                 &&!isFinishing()&&!isDestroyed()){
             showDiagnosticLog();
@@ -831,6 +862,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private boolean stageOrApply(HardwareSnapshot snapshot,String key,String from,String to,RootController.BatchAction action) {
+        if(rootController.hasPendingCoreEdits())return false;
         if(editingProfile!=null){
             if(snapshot==null || currentSnapshot()!=snapshot || rootController.automaticMode())return false;
             try{profileDraft.put(key,to);}
@@ -839,11 +871,13 @@ public final class MainActivity extends AppCompatActivity {
             Toast.makeText(this,"Profile draft updated",Toast.LENGTH_SHORT).show();
             return true;
         }
+        boolean wasEmpty=rootController.stagedItems().isEmpty();
         boolean accepted=java.util.Objects.equals(from,to)
                 ?rootController.removePending(snapshot,key)
                 :rootController.stage(snapshot,new RootController.BatchItem(key,key+"\n"+from+" → "+to,to,action));
         if (accepted) {
-            updateHeader(rootController.state().getValue());
+            if(wasEmpty!=rootController.stagedItems().isEmpty()&&pageKey()==20)renderPreservingPosition();
+            else updateHeader(rootController.state().getValue());
             Toast.makeText(this,java.util.Objects.equals(from,to)?"Pending edit removed":"Pending — tap Apply to write",Toast.LENGTH_SHORT).show();
         }
         return accepted;
@@ -1176,12 +1210,12 @@ public final class MainActivity extends AppCompatActivity {
     private void scanWithPendingWarning() { confirmPendingDiscard("Refresh hardware?",rootController::scan); }
     private void disconnectWithPendingWarning() { confirmPendingDiscard("Disconnect root?",rootController::disconnect); }
     private void confirmPendingDiscard(String title,Runnable action) {
-        if (rootController.stagedItems().isEmpty()) { action.run(); return; }
+        if (rootController.stagedItems().isEmpty()&&!rootController.hasPendingCoreEdits()) { action.run(); return; }
         new MaterialAlertDialogBuilder(this).setTitle(title)
                 .setMessage("This discards pending edits without writing them.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Continue",(d,w)->{
-                    rootController.clearStaged();
+                    rootController.clearStaged();rootController.discardCoreEdits();
                     updateHeader(rootController.state().getValue());
                     action.run();
                 }).show();
@@ -1193,23 +1227,29 @@ public final class MainActivity extends AppCompatActivity {
                 ||rootController.automaticMode()||state.snapshot==null)return;
         final HardwareSnapshot snapshot=state.snapshot;
         final List<RootController.BatchItem> pending=rootController.stagedItems();
-        if(pending.isEmpty())return;
+        final java.util.Set<Integer> coreTarget=rootController.coreEdits().desired(snapshot);
+        final int coreCount=rootController.coreEdits().pendingCount(snapshot);
+        final int count=pending.size()+coreCount;
+        if(count==0)return;
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle("Discard pending edits?")
-                .setMessage("Discard all "+pending.size()+" pending "+(pending.size()==1?"edit":"edits")
+                .setMessage("Discard all "+count+" pending "+(count==1?"edit":"edits")
                         +"? Current kernel settings and saved profiles will stay unchanged.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Discard",(d,w)->{
                     RootController.State current=rootController.state().getValue();
                     if(editingProfile!=null||current==null||!current.connected||current.busy
                             ||rootController.automaticMode()||current.snapshot!=snapshot
-                            ||!pending.equals(rootController.stagedItems())){
+                            ||!pending.equals(rootController.stagedItems())
+                            ||coreCount!=rootController.coreEdits().pendingCount(snapshot)
+                            ||!coreTarget.equals(rootController.coreEdits().desired(snapshot))){
                         updateHeader(current);
                         Toast.makeText(this,"Pending edits changed. Review them again.",Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    rootController.clearStaged();
-                    updateHeader(current);
+                    rootController.clearStaged();rootController.discardCoreEdits();
+                    if(pageKey()==20)renderPreservingPosition();else updateHeader(current);
+                    requestActivePage();
                 }).create();
         dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
     }
@@ -1220,7 +1260,12 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         HardwareSnapshot snapshot=currentSnapshot();
-        if (snapshot!=null) showBatchReview(snapshot,rootController.stagedItems(),false);
+        if(snapshot==null)return;
+        if(rootController.hasPendingCoreEdits()){
+            confirmCoreMask(CpuHotplugTransaction.inspect(snapshot),rootController.coreEdits().desired(snapshot),false);
+            return;
+        }
+        showBatchReview(snapshot,rootController.stagedItems(),false);
     }
 
 
@@ -1292,7 +1337,20 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showRestoreReview() {
         HardwareSnapshot snapshot=currentSnapshot();
-        if (snapshot!=null) showBatchReview(snapshot,rootController.restoreCandidates(snapshot),true);
+        if(snapshot==null||rootController.hasPendingCoreEdits())return;
+        List<RootController.BatchItem> regular=rootController.restoreCandidates(snapshot);
+        java.util.Set<Integer> cores=rootController.stagedItems().isEmpty()
+                ?rootController.coreEdits().restoreTarget(snapshot):java.util.Collections.emptySet();
+        if(cores.isEmpty()){showBatchReview(snapshot,regular,true);return;}
+        Runnable restoreCores=()->confirmCoreMask(CpuHotplugTransaction.inspect(snapshot),cores,true);
+        if(regular.isEmpty()){restoreCores.run();return;}
+        // A restore may recreate policies: never combine both types of writes.
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle("Restore").setItems(new String[]{"Kernel settings","CPU cores"},(d,w)->{
+                    if(currentSnapshot()!=snapshot)return;
+                    if(w==0)showBatchReview(snapshot,regular,true);else restoreCores.run();
+                }).setNegativeButton("Cancel",null).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
     }
 
     private int dialogBorder() {
@@ -1709,51 +1767,31 @@ public final class MainActivity extends AppCompatActivity {
             if (com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)) {
                 addLegacyCpuControls(body,d);
             } else addCpuControls(body, d, data);
+            if(rootController.hasPendingCoreEdits())lockPolicyControls(body);
             details(body, java.util.Collections.singletonList(d));
         }
     }
 
-    private boolean coreUiReady(HardwareSnapshot snapshot){
+    private void lockPolicyControls(View view){
+        if(view instanceof MaterialButton||view instanceof androidx.appcompat.widget.SwitchCompat)view.setEnabled(false);
+        if(view instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)lockPolicyControls(group.getChildAt(i));
+        }
+    }
+    private boolean coreDraftUiReady(HardwareSnapshot snapshot){
         return snapshot!=null&&currentSnapshot()==snapshot&&editingProfile==null&&!pendingAutomaticStart
                 &&!AutoProfileService.isActive()&&!rootController.automaticMode()&&rootController.stagedItems().isEmpty();
     }
-    // Local, manual-only draft; never saved to profiles, boot settings or backups.
-    private CpuHotplugTransaction.Topology coreDraftBase,coreRestoreExpected;
-    private java.util.Set<Integer> coreDraft,coreRestoreMask,coreSubmittedMask,coreSubmittedBefore;
-
-    private void reconcileCoreDraft(RootController.State state){
-        if(state.busy)return;
-        CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(state.snapshot);
-        if(coreSubmittedMask!=null){
-            boolean applied=state.connected&&live!=null&&state.detail.startsWith("CPU hotplug / cores: APPLIED")
-                    &&coreSubmittedMask.equals(new java.util.HashSet<>(live.online));
-            if(applied){
-                if(coreRestoreMask==null)coreRestoreMask=coreSubmittedBefore;
-                coreRestoreExpected=live;
-                if(coreRestoreMask.equals(new java.util.HashSet<>(live.online))){
-                    coreRestoreMask=null;coreRestoreExpected=null;
-                }
-            }else{coreRestoreMask=null;coreRestoreExpected=null;}
-            coreSubmittedMask=null;coreSubmittedBefore=null;
-            coreDraft=null;coreDraftBase=null;
-        }
-        if(!state.connected||live==null||!live.sameTopology(coreRestoreExpected)){
-            coreRestoreMask=null;coreRestoreExpected=null;
-        }
-        if(!state.connected||live==null||!live.sameTopology(coreDraftBase)
-                ||rootController.automaticMode()||AutoProfileService.isActive()){
-            coreDraft=null;coreDraftBase=null;
-        }
-        if(rootController.automaticMode()||AutoProfileService.isActive()){
-            coreRestoreMask=null;coreRestoreExpected=null;
-        }
+    private boolean coreUiReady(HardwareSnapshot snapshot){
+        return coreDraftUiReady(snapshot)&&!rootController.hasPendingCoreEdits();
     }
 
     private void showCoreControl(HardwareSnapshot data){
         LinearLayout body=panel("CPU core control");
         CpuHotplugTransaction.Topology topology=CpuHotplugTransaction.inspect(data);
-        boolean ready=coreUiReady(currentSnapshot());
-        // The small refresh affordance is also the initial discovery action.
+        boolean ready=coreDraftUiReady(currentSnapshot());
+        // Automatic discovery runs once; explicit refresh remains available for retry.
         TextView title=(TextView)body.getChildAt(0);
         body.removeViewAt(0);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
@@ -1767,7 +1805,7 @@ public final class MainActivity extends AppCompatActivity {
         refresh.setIconSize(dp(17));
         refresh.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
         refresh.setTooltipText("Refresh cores");
-        refresh.setEnabled(ready);
+        refresh.setEnabled(coreUiReady(currentSnapshot()));
         TextView info=new TextView(this);
         info.setText("ⓘ");info.setTextSize(20);info.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         info.setGravity(Gravity.CENTER);info.setTextColor(color(R.color.hydra_muted));
@@ -1782,12 +1820,12 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
         body.addView(coreExplanation,1,new LinearLayout.LayoutParams(-1,-2));
         if(topology==null){
-            body.addView(label("Tap refresh to load core controls.",12,R.color.hydra_muted,false));
+            body.addView(label(CpusetTransaction.find(data,CpuHotplugTransaction.INFO)==null
+                    ?"Discovering core controls…":"Core controls unavailable or read-only.",12,R.color.hydra_muted,false));
             addGlobalBoostControl(body,data);
             return;
         }
-        java.util.Set<Integer> desired=coreDraft!=null&&topology.sameTopology(coreDraftBase)
-                ?new java.util.TreeSet<>(coreDraft):new java.util.TreeSet<>(topology.online);
+        java.util.Set<Integer> desired=rootController.coreEdits().desired(data);
         for(int start=0;start<topology.present.size();start+=4){
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
             body.addView(row,new LinearLayout.LayoutParams(-1,-2));
@@ -1803,9 +1841,8 @@ public final class MainActivity extends AppCompatActivity {
                 if(online)next.remove(cpu);else next.add(cpu);
                 MaterialButton tile=choice(row,"CPU "+cpu+"\n"+status+(pending?" *":""),online,()->{
                     HardwareSnapshot live=currentSnapshot();
-                    if(!coreUiReady(live)||!topology.sameTopology(CpuHotplugTransaction.inspect(live))
-                            ||CpuHotplugTransaction.plan(topology,next)==null)return;
-                    coreDraftBase=topology;coreDraft=new java.util.TreeSet<>(next);
+                    if(!coreDraftUiReady(live)||!topology.sameTopology(CpuHotplugTransaction.inspect(live))
+                            ||!rootController.stageCoreMask(live,next))return;
                     cachedTabs.remove(20);renderPreservingPosition();
                 });
                 tile.setGravity(Gravity.CENTER);tile.setTextSize(12);tile.setPadding(dp(2),dp(4),dp(2),dp(4));
@@ -1814,21 +1851,10 @@ public final class MainActivity extends AppCompatActivity {
                 tile.setEnabled(ready&&topology.canToggle(cpu)&&CpuHotplugTransaction.plan(topology,next)!=null);
             }
         }
-        Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(topology,desired);
-        boolean pending=plan!=null&&!plan.isEmpty();
-        boolean restorable=coreRestoreMask!=null&&topology.sameTopology(coreRestoreExpected)
-                &&CpuHotplugTransaction.plan(topology,coreRestoreMask)!=null
-                &&!coreRestoreMask.equals(new java.util.HashSet<>(topology.online));
-        LinearLayout actions=new LinearLayout(this);body.addView(actions,new LinearLayout.LayoutParams(-1,-2));
-        MaterialButton restore=choice(actions,pending?"Reset":"Restore",false,()->{
-            if(pending){coreDraft=null;coreDraftBase=null;cachedTabs.remove(20);renderPreservingPosition();}
-            else if(coreRestoreMask!=null)confirmCoreMask(topology,new java.util.TreeSet<>(coreRestoreMask),true);
-        });
-        restore.setLayoutParams(new LinearLayout.LayoutParams(0,dp(44),1f));
-        restore.setGravity(Gravity.CENTER);restore.setEnabled(ready&&(pending||restorable));
-        MaterialButton apply=choice(actions,"Apply",false,()->confirmCoreMask(topology,desired,false));
-        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(0,dp(44),1f);ap.leftMargin=dp(6);apply.setLayoutParams(ap);
-        apply.setGravity(Gravity.CENTER);apply.setEnabled(ready&&pending);
+        if(rootController.hasPendingCoreEdits())
+            body.addView(label("Apply or discard pending core edits first.",13,R.color.hydra_muted,false));
+        else if(!rootController.stagedItems().isEmpty())
+            body.addView(label("Apply or discard other pending edits before changing cores.",13,R.color.hydra_muted,false));
         addGlobalBoostControl(body,data);
     }
 
@@ -1842,25 +1868,25 @@ public final class MainActivity extends AppCompatActivity {
         HardwareSnapshot snapshot=currentSnapshot();
         CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);
         Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(live,desired);
-        if(!coreUiReady(snapshot)||!reviewed.sameTopology(live)||plan==null||plan.isEmpty()){
+        if(!coreDraftUiReady(snapshot)||reviewed==null||!reviewed.sameTopology(live)||plan==null||plan.isEmpty()){
             Toast.makeText(this,"Core state changed or manual tuning is unavailable. Refresh hardware.",Toast.LENGTH_LONG).show();return;
         }
-        new MaterialAlertDialogBuilder(this).setTitle(restore?"Restore CPU cores?":"Apply CPU core changes?")
-                .setMessage(plan.size()+" core change(s). HYDRA enables cores before disabling and verifies every write. Cpuset checks may block unsafe changes. CPU policy settings may change.")
-                .setNegativeButton("Cancel",null).setPositiveButton(restore?"Restore":"Apply",(dialog,which)->{
-                    if(!coreUiReady(snapshot)){
-                        Toast.makeText(this,"State changed. Refresh hardware.",Toast.LENGTH_SHORT).show();return;
-                    }
-                    coreSubmittedBefore=new java.util.TreeSet<>(live.online);
-                    coreSubmittedMask=new java.util.TreeSet<>(desired);
-                    if(!rootController.changeCoreMask(snapshot,desired)){
-                        coreSubmittedBefore=null;coreSubmittedMask=null;
+        StringBuilder summary=new StringBuilder();
+        for(Map.Entry<Integer,Boolean> item:plan.entrySet())
+            summary.append("CPU ").append(item.getKey()).append(item.getValue()?" → Online":" → Offline").append('\n');
+        summary.append("\nHYDRA enables cores before disabling and verifies every write. Cpuset checks may block unsafe changes. CPU policy settings may change.");
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                .setTitle(restore?"Restore CPU cores?":"Apply CPU core changes?")
+                .setMessage(summary.toString()).setNegativeButton("Cancel",null)
+                .setPositiveButton(restore?"Restore":"Apply",(d,w)->{
+                    if(!coreDraftUiReady(snapshot)||!rootController.applyReviewedCoreMask(snapshot,desired,restore))
                         Toast.makeText(this,"State changed. Refresh hardware.",Toast.LENGTH_SHORT).show();
-                    }
-                }).show();
+                }).create();
+        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
     }
 
     private void openGovernorSettings(String policy,String name){
+        if(blockCoreNavigation())return;
         HardwareSnapshot data=currentSnapshot();
         if(data==null || SchedulingPresentation.activeGovernorCards(data,policy,name).isEmpty())return;
         String pending=pendingValue(policy+"/scaling_governor");
@@ -1980,9 +2006,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private boolean hasPendingCoreChanges(HardwareSnapshot snapshot){
-        CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);
-        return coreDraft!=null&&live!=null&&live.sameTopology(coreDraftBase)
-                &&!coreDraft.equals(new java.util.HashSet<>(live.online));
+        return rootController.coreEdits().pendingCount(snapshot)>0;
     }
 
     private boolean boostUiReady(HardwareSnapshot snapshot){
@@ -4431,7 +4455,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         RootController.State state=rootController.state().getValue();
         if (state==null || state.busy || !state.connected || state.snapshot==null ||
-                !rootController.stagedItems().isEmpty() || rootController.automaticMode()) {
+                rootController.hasPendingCoreEdits() || !rootController.stagedItems().isEmpty() || rootController.automaticMode()) {
             Toast.makeText(this,"Connect root and clear pending edits first.",Toast.LENGTH_LONG).show();
             return;
         }
@@ -4615,6 +4639,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void beginProfileEditor(TuningProfile profile){
+        if(blockCoreNavigation())return;
         if(!profile.device.equals(profileDevice()) || currentSnapshot()==null || rootController.automaticMode()){
             Toast.makeText(this,"Connect root and stop automatic profiles before editing.",Toast.LENGTH_LONG).show();return;
         }

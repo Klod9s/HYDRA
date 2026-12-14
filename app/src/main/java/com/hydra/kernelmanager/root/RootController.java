@@ -70,7 +70,7 @@ public final class RootController extends ViewModel {
     public boolean beginAutomaticMode() {
         State current=state.getValue();
         if (automaticMode || current==null || !current.connected || current.busy ||
-                current.snapshot==null || !stagedItems().isEmpty() || worker.isShutdown()) return false;
+                current.snapshot==null || !stagedItems().isEmpty() || hasPendingCoreEdits() || worker.isShutdown()) return false;
         automaticMode=true;
         updateManualDiscoveryVisibility();
         state.setValue(current);
@@ -81,7 +81,7 @@ public final class RootController extends ViewModel {
     public boolean beginAutomaticRecoveryMode(){
         State current=state.getValue();
         if(automaticMode || current==null || current.busy || batchRunning ||
-                !stagedItems().isEmpty() || worker.isShutdown())return false;
+                !stagedItems().isEmpty() || hasPendingCoreEdits() || worker.isShutdown())return false;
         automaticMode=true;updateManualDiscoveryVisibility();state.setValue(current);return true;
     }
     public void refreshAfterAutomaticMode() {
@@ -111,6 +111,12 @@ public final class RootController extends ViewModel {
     }
     private final java.util.LinkedHashMap<String,BatchItem> staged=new java.util.LinkedHashMap<>();
     private HardwareSnapshot stagedSnapshot;
+    private final CoreEditState coreEdits=new CoreEditState();
+    public CoreEditState coreEdits(){return coreEdits;}
+    public boolean hasPendingCoreEdits(){return coreEdits.hasDraft();}
+    public void reconcileCoreEdits(State current){
+        if(current!=null)coreEdits.reconcile(current.snapshot,current.connected,current.busy,automaticMode,current.detail);
+    }
     private volatile boolean batchRunning;
     private boolean dispatching;
     private State stepState;
@@ -135,7 +141,7 @@ public final class RootController extends ViewModel {
         return new java.util.ArrayList<>(staged.values());
     }
     public boolean stage(HardwareSnapshot snapshot,BatchItem item) {
-        if (automaticMode) return false;
+        if (automaticMode || hasPendingCoreEdits()) return false;
         State current=state.getValue();
         if (current==null || current.busy || !current.connected || snapshot==null
                 || current.snapshot!=snapshot || item==null) return false;
@@ -185,7 +191,7 @@ public final class RootController extends ViewModel {
 
     private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion,boolean automatic,boolean allowConstraintSkip,java.util.function.BooleanSupplier stillCurrent) {
-        if (automaticMode!=automatic) return false;
+        if (automaticMode!=automatic || hasPendingCoreEdits()) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>TuningProfile.MAX_SETTINGS) return false;
@@ -841,7 +847,7 @@ public final class RootController extends ViewModel {
     /** On-demand discovery is serialized with writes and never runs a background scan. */
     public void ensurePage(HardwareSnapshot.Page page,boolean retry) {
         State before=state.getValue();
-        if (page==null || before==null || before.busy || !before.connected || before.snapshot==null
+        if (hasPendingCoreEdits() || page==null || before==null || before.busy || !before.connected || before.snapshot==null
                 || worker.isShutdown() || before.snapshot.loaded(page)) return;
         if (!retry && failedPages.contains(page)) return;
         failedPages.remove(page);
@@ -904,7 +910,7 @@ public final class RootController extends ViewModel {
         if (pages.contains(HardwareSnapshot.Page.GOVERNOR)) pages.remove(HardwareSnapshot.Page.CPU);
         State before=state.getValue();
         if (completed==null || before==null || before.busy || !before.connected ||
-                before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
+                before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty() || hasPendingCoreEdits()) return false;
         state.setValue(new State("Loading profile…","Checking saved settings…",true,true,before.snapshot));
         worker.execute(()->{
             RootSession.Result result;
@@ -951,7 +957,7 @@ public final class RootController extends ViewModel {
             java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completed) {
         State before=state.getValue();
         if (profile==null || completed==null || before==null || before.busy || !before.connected ||
-                before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty()) return false;
+                before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty() || hasPendingCoreEdits()) return false;
         automaticCpuDrift=false;automaticCpusetDrift=false;automaticWaltConflict=false;
         final boolean automatic=automaticMode;
         java.util.Map<String,String> expected=ProfilePlanner.launchExpected(before.snapshot,profile,automaticMode);
@@ -987,7 +993,7 @@ public final class RootController extends ViewModel {
     }
 
     public void test() { submit("Testing…", session::test); }
-    public void scan() { failedPages.clear(); submit("Scanning…", session::scan, false); }
+    public void scan() { if(hasPendingCoreEdits())return; failedPages.clear(); submit("Scanning…", session::scan, false); }
 
     private volatile String supportInventory="Not collected. Use Collect full diagnostics.";
     public String supportInventory(){return supportInventory;}
@@ -1077,10 +1083,30 @@ public final class RootController extends ViewModel {
         return true;
     }
 
-    private boolean coreControlReady(HardwareSnapshot snapshot){
+    private boolean coreOperationReady(HardwareSnapshot snapshot){
         State current=state.getValue();
         return current!=null&&current.connected&&!current.busy&&snapshot!=null&&current.snapshot==snapshot
                 &&!automaticMode&&!batchRunning&&!worker.isShutdown()&&stagedItems().isEmpty();
+    }
+    private boolean coreControlReady(HardwareSnapshot snapshot){
+        return coreOperationReady(snapshot)&&!hasPendingCoreEdits();
+    }
+    public boolean stageCoreMask(HardwareSnapshot snapshot,java.util.Collection<Integer> desired){
+        return coreOperationReady(snapshot)&&coreEdits.stage(snapshot,desired);
+    }
+    public void discardCoreEdits(){coreEdits.discard();}
+    /** Auto-load only once per snapshot lifecycle and only on the manual CPU page. */
+    public void ensureCoreControl(){
+        State current=state.getValue();
+        if(current==null||!coreControlReady(current.snapshot)||!current.snapshot.loaded(HardwareSnapshot.Page.CPU)
+                ||CpusetTransaction.find(current.snapshot,CpuHotplugTransaction.INFO)!=null)return;
+        HardwareSnapshot snapshot=current.snapshot;
+        submit("Discovering CPU cores…",()->session.probeCoreControl(snapshot),false);
+    }
+    public boolean applyReviewedCoreMask(HardwareSnapshot snapshot,java.util.Collection<Integer> desired,boolean restore){
+        if(!coreOperationReady(snapshot)||!coreEdits.submit(snapshot,desired,restore))return false;
+        if(!dispatchCoreMask(snapshot,desired)){coreEdits.cancelSubmission();return false;}
+        return true;
     }
     public boolean loadCoreControl(HardwareSnapshot snapshot){
         if(!coreControlReady(snapshot))return false;
@@ -1113,7 +1139,10 @@ public final class RootController extends ViewModel {
     }
     /** Manual hotplug batch, isolated from policy edits and automatic profiles. */
     public boolean changeCoreMask(HardwareSnapshot snapshot,java.util.Collection<Integer> desired){
-        if(!coreControlReady(snapshot))return false;
+        return coreControlReady(snapshot)&&dispatchCoreMask(snapshot,desired);
+    }
+    private boolean dispatchCoreMask(HardwareSnapshot snapshot,java.util.Collection<Integer> desired){
+        if(!coreOperationReady(snapshot))return false;
         final java.util.Set<Integer> target=new java.util.TreeSet<>(desired);
         java.util.Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(CpuHotplugTransaction.inspect(snapshot),target);
         if(plan==null||plan.isEmpty())return false;
@@ -2144,7 +2173,7 @@ public final class RootController extends ViewModel {
     }
 
     public void disconnect() {
-        if(automaticMode) return;
+        if(automaticMode || hasPendingCoreEdits()) return;
         extraHistory.clear();
         submit("Disconnecting…", () -> {
             session.close();

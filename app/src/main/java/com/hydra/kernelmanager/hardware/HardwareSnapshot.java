@@ -224,6 +224,22 @@ public final class HardwareSnapshot {
         sectionRefreshMillis=Collections.unmodifiableMap(times);
     }
 
+    /** Merge only the optional core probe. Do not invalidate unrelated pages or
+     * mark them discovered. An empty result records unsupported discovery. */
+    public HardwareSnapshot withCoreProbe(HardwareSnapshot fresh) {
+        return new HardwareSnapshot(this,fresh,true);
+    }
+    private HardwareSnapshot(HardwareSnapshot previous,HardwareSnapshot fresh,boolean coreProbe){
+        cpu=previous.cpu;gpu=previous.gpu;memory=previous.memory;storage=previous.storage;extras=previous.extras;
+        String path="/sys/devices/system/cpu/hydra_core_control";
+        List<Device> updated=new ArrayList<>(replaceMatching(previous.scheduling,fresh.scheduling,path::equals));
+        if(updated.stream().noneMatch(d->path.equals(d.path)))
+            updated.add(new Device(path,Collections.singletonMap("status","unavailable")));
+        scheduling=Collections.unmodifiableList(updated);
+        capturedAtMillis=previous.capturedAtMillis;lastRefreshMillis=fresh.lastRefreshMillis;
+        partial=true;pageReadMillis=previous.pageReadMillis;sectionRefreshMillis=previous.sectionRefreshMillis;
+    }
+
     /** Merge only actually read scopes. Missing nodes in the refreshed scope disappear. */
     public HardwareSnapshot refreshed(HardwareSnapshot fresh,String scope,String path) {
         if (fresh==null || !java.util.Arrays.asList("CPU","WALT","WALT_TUNABLE","GPU","VM","IO","SYSTEM","CPUSET","UCLAMP","ZRAM","EXTRA").contains(scope))

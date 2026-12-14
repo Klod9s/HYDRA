@@ -131,6 +131,7 @@ public final class SessionStatistics {
     private static final class Collector {
         final Map<String,Accumulator> metrics=new LinkedHashMap<>();
         final Map<Integer,Accumulator> cpu=new TreeMap<>(),freq=new TreeMap<>();
+        final Map<String,Accumulator> cpuColumns=new LinkedHashMap<>(),freqColumns=new LinkedHashMap<>();
         final Map<String,Integer> apps=new HashMap<>();
         final Set<String> sources=new HashSet<>(),frameApps=new HashSet<>(),frameSources=new HashSet<>();
         final Accumulator frames=new Accumulator();
@@ -151,8 +152,9 @@ public final class SessionStatistics {
             if(Thread.currentThread().isInterrupted())throw new IOException("Analysis cancelled");
             if(!initialized){
                 for(int i=0;i<128;i++){
-                    if(r.hasColumn("CPU "+i+" (%)"))cpu.put(i,new Accumulator());
-                    if(r.hasColumn("CPU "+i+" Frequency (MHz)"))freq.put(i,new Accumulator());
+                    String usage="cpu "+i+" (%)",clock="cpu "+i+" frequency (mhz)";
+                    if(r.hasColumn(usage)){Accumulator a=new Accumulator();cpu.put(i,a);cpuColumns.put(usage,a);}
+                    if(r.hasColumn(clock)){Accumulator a=new Accumulator();freq.put(i,a);freqColumns.put(clock,a);}
                 }
                 initialized=true;
             }
@@ -180,8 +182,8 @@ public final class SessionStatistics {
             add("Average Frame Time (ms)",range(r.number("Average Frame Time (ms)"),.001,10000));
             add("Frame Time Std Dev (ms)",range(r.number("Frame Time Std Dev (ms)"),0,10000));
             if(power<0)add("Discharge (W)",-power);else if(power>0)charging++;
-            for(Map.Entry<Integer,Accumulator> e:cpu.entrySet())e.getValue().add(r.percent("CPU "+e.getKey()+" (%)"));
-            for(Map.Entry<Integer,Accumulator> e:freq.entrySet())e.getValue().add(range(r.number("CPU "+e.getKey()+" Frequency (MHz)"),0,100000));
+            for(Map.Entry<String,Accumulator> e:cpuColumns.entrySet())e.getValue().add(r.percent(e.getKey()));
+            for(Map.Entry<String,Accumulator> e:freqColumns.entrySet())e.getValue().add(range(r.number(e.getKey()),0,100000));
             if(r.preciseTime)precise++;
             boolean gap=r.number("Frame Capture Gaps")>0;
             if(gap)gapRows++;

@@ -38,6 +38,10 @@ public final class AdvisorActivity extends AppCompatActivity {
     private static final int IMPORT=941;
     private static final int PAGE=25;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Interrupting a root-shell command would desynchronize and close the
+    // shared transport. Cancel ordinary CSV work, but let a bounded root read finish.
+    private final Object rootReadLifecycle=new Object();
+    private boolean destroying,rootReadInProgress;
     private OnyxSessionSource onyx;
     private ImportedSessionStore imports;
     private SessionNames names;
@@ -103,7 +107,21 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(resumedOnce&&!busy&&!detail)load(true);
         resumedOnce=true;
     }
-    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){
+        synchronized(rootReadLifecycle){
+            destroying=true;
+            if(rootReadInProgress)worker.shutdown();else worker.shutdownNow();
+        }
+        super.onDestroy();
+    }
+    private <T> T guardedRootRead(java.util.function.Supplier<T> read,T unavailable){
+        synchronized(rootReadLifecycle){
+            if(destroying||Thread.currentThread().isInterrupted())return unavailable;
+            rootReadInProgress=true;
+        }
+        try{return read.get();}
+        finally{synchronized(rootReadLifecycle){rootReadInProgress=false;}}
+    }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private int color(int id){return ContextCompat.getColor(this,id);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -212,7 +230,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private StandaloneInspection.Sample standaloneSample(){
         RootController controller=((HydraApplication)getApplication()).rootController();
         long requested=android.os.SystemClock.elapsedRealtime();
-        String raw=controller.advisorRead(requested);
+        String raw=guardedRootRead(()->controller.advisorRead(requested),"");
         long completed=android.os.SystemClock.elapsedRealtime();
         return new StandaloneInspection.Sample(completed,completed-requested<=3000?raw:"");
     }
@@ -576,7 +594,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             try(InputStream in=opener.open()){
                 SessionStatistics stats=SessionStatistics.read(in);
                 KernelRecord record=localEntry==null&&localIdentity().matches(stats.session.metadata)
-                        ?RecordingProvider.load(this,stats):KernelRecord.EMPTY;
+                        ?guardedRootRead(()->RecordingProvider.load(this,stats),KernelRecord.EMPTY):KernelRecord.EMPTY;
                 post(()->renderPreview(name,source,stats,localEntry,record));
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
@@ -744,7 +762,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         final MaterialButton[] choices=new MaterialButton[3];
         HardwareSnapshot checked;
         boolean checking;
-        final KernelRecord record;
+        KernelRecord record;
         RecommendationView(LinearLayout panel,SessionStatistics stats,KernelRecord record){
             this.record=record;
             this.panel=panel;this.stats=stats;
@@ -1035,6 +1053,35 @@ public final class AdvisorActivity extends AppCompatActivity {
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
             status.setText("Checking settings…");
+            if(record.present()){
+                final KernelRecord previous=record;
+                // Fresh local settings and original boundaries must still support
+                // the reviewed trial. Never perform shell reads on the UI thread.
+                worker.execute(()->{
+                    KernelRecord updated;
+                    try{updated=guardedRootRead(()->RecordingProvider.load(AdvisorActivity.this,stats),KernelRecord.EMPTY);}
+                    catch(RuntimeException failure){updated=KernelRecord.EMPTY;}
+                    final KernelRecord verified=updated;
+                    runOnUiThread(()->{
+                        if(!alive()||!dialog.isShowing())return;
+                        if(!verified.comparable()||!previous.start.equals(verified.start)||!previous.stop.equals(verified.stop)){
+                            actionError(dialog,status,"Recording boundaries or current kernel settings are unavailable. Close and reopen the session.",true);return;
+                        }
+                        record=verified;
+                        prepareSubmit(reviewed,objective,title,existing,dialog,status,applyNow,selectedPages);
+                    });
+                });
+                return;
+            }
+            prepareSubmit(reviewed,objective,title,existing,dialog,status,applyNow,selectedPages);
+        }
+
+        void prepareSubmit(List<AdvisorPlan.Item> reviewed,SessionRecommendations.Objective objective,String title,
+                TuningProfile existing,androidx.appcompat.app.AlertDialog dialog,TextView status,boolean applyNow,
+                EnumSet<HardwareSnapshot.Page> selectedPages){
+            if(!alive()||!dialog.isShowing())return;
+            String unavailable=blocker();
+            if(unavailable!=null){actionError(dialog,status,unavailable,false);return;}
             // Include retained profile settings when checking interactions.
             boolean accepted=controller.prepareProfilePages(selectedPages,snapshot->{
                 if(!alive()||!dialog.isShowing())return;

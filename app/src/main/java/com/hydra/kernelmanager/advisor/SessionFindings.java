@@ -64,6 +64,9 @@ public final class SessionFindings {
         final Map<Integer,WorkloadDemand> cpuDemand=new TreeMap<>();
         final WorkloadDemand gpuDemand=new WorkloadDemand();
         int[] cores;
+        String[] usageKeys,frequencyKeys;
+        double[] lowClock,busyClock;
+        final double[] temps=new double[SENSORS.length];
         CpuWorkload.Collector workload;
         double start=Double.NaN,aligned;
         boolean overflow;
@@ -73,6 +76,12 @@ public final class SessionFindings {
                 ArrayList<Integer> ids=new ArrayList<>();
                 for(int i=0;i<128;i++)if(r.hasColumn("CPU "+i+" (%)"))ids.add(i);
                 cores=new int[ids.size()];for(int i=0;i<cores.length;i++)cores[i]=ids.get(i);
+                usageKeys=new String[cores.length];frequencyKeys=new String[cores.length];
+                lowClock=new double[cores.length];busyClock=new double[cores.length];
+                for(int i=0;i<cores.length;i++){
+                    usageKeys[i]="cpu "+cores[i]+" (%)";
+                    frequencyKeys[i]="cpu "+cores[i]+" frequency (mhz)";
+                }
                 workload=new CpuWorkload.Collector(cores);
             }
             OnyxCsv.Row p=previous;previous=r;
@@ -97,16 +106,15 @@ public final class SessionFindings {
             gpuDemand.add(g0,q0,g1,q1,dt);
             workload.accept(p,r,dt);
             boolean cpuValid=false,cpuBusy=false;
-            double[] lowClock=new double[cores.length],busyClock=new double[cores.length];
             Arrays.fill(lowClock,Double.NaN);Arrays.fill(busyClock,Double.NaN);
             for(int ci=0;ci<cores.length;ci++){
                 int core=cores[ci];
-                String key="CPU "+core+" (%)";
+                String key=usageKeys[ci];
                 double c0=p.percent(key),c1=r.percent(key);
                 if(!Double.isFinite(c0)||!Double.isFinite(c1))continue;
                 cpuValid=true;
                 if(c0>=90&&c1>=90)cpuBusy=true;
-                double qCpu0=p.number("CPU "+core+" Frequency (MHz)"),qCpu1=r.number("CPU "+core+" Frequency (MHz)");
+                double qCpu0=p.number(frequencyKeys[ci]),qCpu1=r.number(frequencyKeys[ci]);
                 if(!(qCpu0>0&&qCpu0<=10000&&qCpu1>0&&qCpu1<=10000))continue;
                 cpuDemand.computeIfAbsent(core,k->new WorkloadDemand()).add(c0,qCpu0,c1,qCpu1,dt);
                 if(c0<=50&&c1<=50)lowClock[ci]=(qCpu0+qCpu1)*.5;
@@ -114,7 +122,6 @@ public final class SessionFindings {
             }
             double t0=thermal(p),t1=thermal(r);
             boolean thermal=Double.isFinite(t0)&&Double.isFinite(t1);
-            double[] temps=new double[SENSORS.length];
             for(int i=0;i<temps.length;i++){
                 double a=temperature(p,i),b=temperature(r,i);
                 temps[i]=Double.isFinite(a)&&Double.isFinite(b)?(a+b)*.5:Double.NaN;

@@ -65,6 +65,10 @@ final class KernelRecord {
         }
         return "unknown";
     }
+    private static boolean policyExperiment(String target){
+        return target.endsWith("/scaling_max_freq")
+                ||target.matches(".*/policy[0-9]+/(walt|schedutil)/(hispeed_freq|hispeed_load|rtg_boost_freq|up_rate_limit_us|rate_limit_us)");
+    }
     boolean allows(String target){
         if(!present())return true;
         if(!comparable()||!matches(target,start.get(target)))return false;
@@ -75,7 +79,7 @@ final class KernelRecord {
             if(affected.equals("unknown")||area.equals(affected))return false;
             if(policy||area.equals("groups")){
                 if(affected.equals("cpu")||affected.equals("groups")||changed.endsWith("/related_cpus"))return false;
-                if(affected.equals("walt")&&(boundaryDiffers(changed)||!start.containsKey(changed)||!live.containsKey(changed)||!target.endsWith("/scaling_max_freq")))return false;
+                if(affected.equals("walt")&&(boundaryDiffers(changed)||!start.containsKey(changed)||!live.containsKey(changed)||!policyExperiment(target)))return false;
                 if(area.equals("groups")&&(affected.startsWith("policy")||affected.startsWith("cpu")))return false;
             }
         }

@@ -15,10 +15,18 @@ ONYX sends a random UUID and monotonic event time on a bounded worker. HYDRA che
 
 New profile suggestions require a local matching identity, paired readings, consistent settings for the affected trial, adequate session duration and low thermal status. Each proposed value must pass the ordinary profile planner. Governor changes require offered alternatives. WALT and schedutil rate trials use per-policy controls only. Global CPU boost is diagnostic. GPU governor trials require an identified device and an unlocked frequency range.
 
-Memory and I/O screening uses system-wide Linux pressure stall totals. One percent stalled time plus frame pacing or FPS variation triggers analysis. Swappiness trials require active zRAM, at least ten pages per second in each swap direction, and current swappiness of at least 100. The experimental step is ten points lower. No zRAM resizing or swap reset occurs. Queue trials require at least 1,000 completed reads on the disk. Smaller read-ahead trials require mean read size at most 32 KiB and read-ahead of at least 512 KiB. An available mq-deadline scheduler may be compared with none. Other apps can cause these counters to increase. They cannot establish which operation caused a dropped frame.
+Memory and I/O screening uses system-wide Linux pressure stall totals. One percent stalled time plus frame pacing or FPS variation triggers analysis. Swappiness trials require active zRAM, at least ten pages per second in each swap direction, and current swappiness of at least 100. Balanced trials reduce swappiness by five points and Performance trials by ten. Battery keeps swap policy unchanged. No zRAM resizing or swap reset occurs. Queue trials require at least 1,000 completed reads on the disk. Smaller read-ahead trials require mean read size at most 32 KiB and read-ahead of at least 512 KiB. An available mq-deadline scheduler may be compared with none. Other apps can cause these counters to increase. They cannot establish which operation caused a dropped frame.
 
 ## Selective comparison
 
 Check a saved session where WALT sched_boost was 2 at both endpoints and is now 1. Advisor should report the current difference and still evaluate unchanged CPU and GPU limits. If the two endpoints differ, CPU trials are skipped. A change on a single policy or queue excludes trials for that policy or queue. Changes in CPU membership affect the whole CPU mapping. A missing boundary still pauses snapshot-based trials.
 
 Older snapshots may contain only the first digit for multi-digit proc sysctls. A fresh recording is needed to recover trustworthy history for those specific settings. Compare new VM readings with the Memory page.
+
+## Reviewing individual settings
+
+Reopen a paired ONYX recording in HYDRA and switch between Battery, Balanced and Performance. Recommended contains reviewed changes. Expand Keep current and Insufficient evidence for retained settings, missing counters or differences. Frequency limits can still be selected together. Every other proposal creates its own profile so it can be tested separately.
+
+For stable light workloads, compare WALT hispeed and RTG steps against each policy’s measured demand. Battery can additionally test a higher hispeed load, a slightly longer up or schedutil interval, a lower GPU minimum or a narrower top-app mask. The mask trial requires a unique highest-clock singleton policy, light load on every core, at least four CPUs and low peak and average usage on the removed core. Core frequency alone cannot establish energy savings. Restore the baseline if touch response, frame pacing or temperature worsens.
+
+A later change in global WALT sched_boost alone allows per-policy threshold and timing trials with consistent policy readings. Changes between recording boundaries still suppress them. Existing paired snapshots are sufficient for these checks.

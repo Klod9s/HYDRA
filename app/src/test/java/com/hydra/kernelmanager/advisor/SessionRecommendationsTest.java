@@ -241,4 +241,21 @@ public class SessionRecommendationsTest {
         for(String bad:new String[]{fields.replace("yes","no"),fields.replace("msm-adreno-tz","custom"),fields.replace("400000000","600000000")})
             assertTrue(KernelTrials.assess(stats,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(bad)).options.isEmpty());
     }
+    @Test public void gpuFloorRequiresLightObservedClocksAndLowerWritableStep()throws Exception{
+        String path=GpuLimitTransaction.PATH, gpu="GPU\t"+path+"\t";
+        String fields=gpu+"min_freq\t400000000\n"+gpu+"max_freq\t600000000\n"
+                +gpu+"available_frequencies\t300000000 400000000 550000000 600000000\n"
+                +gpu+"min_freq_writable\tyes\n"+gpu+"governor\tmsm-adreno-tz\n";
+        String raw=path+"/min_freq\t400000000\n"+path+"/max_freq\t600000000\n";
+        KernelRecord record=new KernelRecord(raw+"@elapsed\t0",raw+"@elapsed\t180000",raw,180);
+        SessionStatistics stats=read(META,i->stable(i).replace(",45,",",30,"));
+        HardwareSnapshot hw=HardwareSnapshot.parse(fields+"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n");
+        KernelTrials result=KernelTrials.assess(stats,LOCAL,record,SessionRecommendations.Objective.BATTERY,hw);
+        assertEquals(1,result.options.size());
+        assertEquals("300000000",result.options.get(0).after);
+        assertTrue(result.options.get(0).transition().contains("300.0 MHz"));
+        assertTrue(KernelTrials.assess(stats,LOCAL,record,SessionRecommendations.Objective.BALANCED,hw).options.isEmpty());
+        assertTrue(KernelTrials.assess(stats,LOCAL,record,SessionRecommendations.Objective.BATTERY,
+                HardwareSnapshot.parse(fields.replace("yes","no"))).options.isEmpty());
+    }
 }

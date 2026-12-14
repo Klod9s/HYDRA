@@ -438,7 +438,8 @@ public class CpuRecommendationTest {
         assertEquals(3,trials.options.size());
         Set<String> values=new HashSet<>();
         for(KernelTrials.Option trial:trials.options)values.add(trial.after);
-        assertEquals(new HashSet<>(Arrays.asList("110","768","mq-deadline")),values);
+        assertEquals(new HashSet<>(Arrays.asList("115","768","mq-deadline")),values);
+        assertTrue(KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw).options.stream().anyMatch(o->"110".equals(o.after)));
         assertEquals(2,KernelTrials.assess(stats,LOCAL,boundaries(settings,first,last.replace("zram0","other")),BALANCED,hw).options.size());
         assertTrue(KernelTrials.assess(stats,LOCAL,boundaries(settings,first,first),BALANCED,hw).options.isEmpty());
         assertTrue(KernelTrials.assess(stats,null,r,BALANCED,hw).options.isEmpty());
@@ -480,5 +481,67 @@ public class CpuRecommendationTest {
         }
         KernelRecord partial=new KernelRecord(settings+"@elapsed\t0","",settings,180);
         assertFalse(partial.allows(gpu));
+    }
+    @Test public void stablePolicyOffersIndependentWaltStepsWithPostGameBoostDrift()throws Exception{
+        String path=ROOT+"0",gov=path+"/walt";
+        String nodes=policy(0,"0 1 2","1000000","2000000","1000000 1400000 1600000 1800000 2000000 2200000")
+                +"CPU\t"+path+"\tscaling_governor\twalt\n";
+        String raw=path+"/related_cpus\t0 1 2\n"+path+"/scaling_governor\twalt\n"
+                +path+"/scaling_max_freq\t2000000\n"+path+"/scaling_min_freq\t1000000\n";
+        for(String[] pair:new String[][]{{"hispeed_freq","1800000"},{"hispeed_load","90"},{"rtg_boost_freq","1600000"},{"up_rate_limit_us","0"}}){
+            nodes+="SCHED\t"+gov+"\t"+pair[0]+"\t"+pair[1]+"\nSCHED\t"+gov+"\t"+pair[0]+"_writable\tyes\n";
+            raw+=gov+"/"+pair[0]+"\t"+pair[1]+"\n";
+        }
+        String boost="/proc/sys/walt/sched_boost\t";
+        KernelRecord r=new KernelRecord(raw+boost+"2\n@elapsed\t0",raw+boost+"2\n@elapsed\t180000",raw+boost+"1",180);
+        HardwareSnapshot hw=HardwareSnapshot.parse(nodes);
+        SessionStatistics s=allHeadroom("-4");
+        KernelTrials trials=KernelTrials.assess(s,LOCAL,r,BATTERY,hw);
+        Set<String> targets=new HashSet<>();
+        for(KernelTrials.Option item:trials.options){
+            assertEquals(1,item.validate(hw,"Trial","test").values.size());
+            targets.add(item.after);
+        }
+        assertEquals(new HashSet<>(Arrays.asList("1600000","95","1400000","100")),targets);
+        assertEquals(2,KernelTrials.assess(s,LOCAL,r,BALANCED,hw).options.size());
+        assertTrue(KernelTrials.assess(s,LOCAL,r,PERFORMANCE,hw).options.isEmpty());
+        assertTrue(KernelTrials.assess(s,LOCAL,r,BATTERY,HardwareSnapshot.parse(nodes.replace("yes","no"))).options.isEmpty());
+        KernelReview review=new KernelReview(r,BATTERY,SessionRecommendations.assess(s,LOCAL,hw,BATTERY).forRecord(r),trials,null,hw);
+        assertTrue(review.missing.stream().anyMatch(x->x.contains("governor")));
+        assertFalse(review.keep.stream().anyMatch(x->x.contains("hispeed frequency")));
+        assertTrue(review.missing.stream().anyMatch(x->x.contains("cpuset")));
+        assertTrue(KernelTrials.assess(s,LOCAL,boundaries(raw,boost+"2\n",boost+"1\n"),BATTERY,hw).options.isEmpty());
+    }
+
+    @Test public void cpuMaskRequiresVeryLightSingletonAndVerifiedGroup()throws Exception{
+        String group="SCHED\t/dev/cpuset/top-app\t";
+        String raw=ROOT+"0/related_cpus\t0 1 2\n"+ROOT+"3/related_cpus\t3\n/dev/cpuset/top-app/cpus\t0-3\n";
+        String nodes=policy(0,"0 1 2","1000000","2000000","1000000 2000000")
+                +policy(3,"3","1000000","2000000","1000000 2000000").replace("2200000","2600000")
+                +"SCHED\t/sys/devices/system/cpu\tpossible\t0-3\nSCHED\t/sys/devices/system/cpu\tonline\t0-3\n"
+                +"SCHED\t/dev/cpuset\tcpus\t0-3\nSCHED\t/dev/cpuset\teffective_cpus\t0-3\n"
+                +group+"leaf\tyes\n"+group+"cpus_writable\tyes\n"+group+"cpus\t0-3\n"+group+"effective_cpus\t0-3\n";
+        KernelRecord record=boundaries(raw,"","");
+        StringBuilder csv=new StringBuilder(HEADER.trim()).append(",CPU 3 (%),CPU 3 Frequency (MHz)\n");
+        for(int i=0;i<=180;i++)csv.append(i+","+i*1000+","+stable(i).replace(",70,1800,",",25,1400,")+",5,1400\n");
+        SessionStatistics stats=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+        HardwareSnapshot hw=HardwareSnapshot.parse(nodes);
+        KernelTrials battery=KernelTrials.assess(stats,LOCAL,record,BATTERY,hw);
+        assertEquals(1,battery.options.size());
+        assertEquals("0-2",battery.options.get(0).after);
+        assertTrue(KernelTrials.assess(stats,LOCAL,record,BALANCED,hw).options.isEmpty());
+        assertTrue(KernelTrials.assess(stats,LOCAL,record,BATTERY,HardwareSnapshot.parse(nodes.replace("yes","no"))).options.isEmpty());
+    }
+    @Test public void reviewExplainsReadOnlyAndUnavailableSettings()throws Exception{
+        SessionStatistics stats=allHeadroom("-4");
+        String walt=ROOT+"0/walt";
+        String raw=walt+"/hispeed_load\t90\n/proc/sys/vm/swappiness\t100\n/sys/block/sda/queue/read_ahead_kb\t512\n";
+        HardwareSnapshot hw=scheduling("CPU\t"+ROOT+"0\tscaling_governor\twalt\nSCHED\t"+walt+"\thispeed_load_writable\tno\n");
+        KernelRecord record=boundaries(raw,"","");
+        KernelReview report=new KernelReview(record,BATTERY,SessionRecommendations.assess(stats,LOCAL,hw,BATTERY).forRecord(record),
+                KernelTrials.assess(stats,LOCAL,record,BATTERY,hw),null,hw);
+        assertTrue(report.keep.stream().anyMatch(line->line.contains("hispeed load")&&line.contains("Read-only")));
+        assertTrue(report.missing.stream().anyMatch(line->line.contains("Memory pressure counters")));
+        assertTrue(report.missing.stream().anyMatch(line->line.contains("I/O pressure counters")));
     }
 }

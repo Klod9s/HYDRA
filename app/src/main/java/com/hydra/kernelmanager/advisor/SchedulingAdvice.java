@@ -75,7 +75,7 @@ final class SchedulingAdvice {
         }
     }
 
-    private static boolean allLight(SessionStatistics stats, HardwareSnapshot hw) {
+    static boolean allLight(SessionStatistics stats, HardwareSnapshot hw) {
         Set<Integer> cores = new HashSet<>();
         for (Device cpu : hw.cpu) {
             List<Integer> ids = SchedulingPresentation.cpuList(cpu.value("related_cpus").trim().replaceAll("\\s+", ","));

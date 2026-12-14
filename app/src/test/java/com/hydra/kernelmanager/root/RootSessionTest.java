@@ -235,4 +235,20 @@ public class RootSessionTest {
         }
         @Override public Process destroyForcibly() { destroy(); return this; }
     }
+
+    @Test public void auditLivenessTracksConnectCloseAndReconnect()throws Exception{
+        FakeShell first=new FakeShell("0",false),second=new FakeShell("0",false);
+        AtomicInteger starts=new AtomicInteger();
+        try(RootSession session=new RootSession(()->starts.getAndIncrement()==0?first:second,1000,1000)){
+            assertFalse(session.isAlive());
+            assertEquals(RootSession.Status.CONNECTED,session.connect().status);
+            assertTrue(session.isAlive());
+            session.close();
+            assertFalse(session.isAlive());
+            assertEquals(RootSession.Status.CONNECTED,session.connect().status);
+            assertTrue(session.isAlive());
+            second.destroy();
+            assertFalse(session.isAlive());
+        }
+    }
 }

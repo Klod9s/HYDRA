@@ -171,4 +171,14 @@ public class SchedulingRestoreHistoryTest {
         h.observe(HardwareSnapshot.parse(""));
         assertTrue(h.get(TOP,CPUSET).uncertain);
     }
+
+    @Test public void plannedClampCompanionAllowsOwnedDisjointRestore(){
+        SchedulingRestoreHistory h=new SchedulingRestoreHistory();
+        h.record(CLAMP,UCLAMP_MIN,applied("60.00","10.00"));
+        HardwareSnapshot s=snapshot("0-7","0-6","0-6","10.00","20.00","walt","614400","95","500","364800 614400 1075200 2016000");
+        HardwareSnapshot.Device d=CpusetTransaction.find(s,CLAMP);
+        assertFalse(SchedulingRestoreHistory.eligible(s,d,UCLAMP_MIN,h.get(CLAMP,UCLAMP_MIN)));
+        assertTrue(SchedulingRestoreHistory.eligible(s,d,UCLAMP_MIN,h.get(CLAMP,UCLAMP_MIN),"max"));
+        assertFalse(SchedulingRestoreHistory.eligible(s,d,UCLAMP_MIN,h.get(CLAMP,UCLAMP_MIN),"50.00"));
+    }
 }

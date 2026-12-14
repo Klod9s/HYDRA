@@ -79,4 +79,19 @@ public class CoreEditStateTest {
         assertNotNull(CpusetTransaction.find(unsupported,CpuHotplugTransaction.INFO));
         assertEquals(original.pageReadMillis,unsupported.pageReadMillis);
     }
+
+    @Test public void rejectedRestoreRetainsVerifiedOriginalMask(){
+        CoreEditState state=new CoreEditState();
+        HardwareSnapshot original=snapshot(true),changed=snapshot(false);
+        assertTrue(state.stage(original,REDUCED));
+        assertTrue(state.submit(original,REDUCED,false));
+        state.reconcile(changed,true,false,false,"CPU hotplug / cores: APPLIED — 1/1 verified");
+        assertTrue(state.submit(changed,ALL,true));
+        state.reconcile(changed,true,false,false,"CPU hotplug / cores: REJECTED — no write");
+        assertEquals(new TreeSet<>(ALL),state.restoreTarget(changed));
+        assertEquals(1,state.restoreCount(changed));
+        assertTrue(state.submit(changed,ALL,true));
+        state.reconcile(changed,true,false,false,"CPU hotplug / cores: UNCERTAIN");
+        assertEquals(0,state.restoreCount(changed));
+    }
 }

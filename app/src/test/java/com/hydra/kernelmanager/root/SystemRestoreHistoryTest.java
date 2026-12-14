@@ -173,4 +173,14 @@ public class SystemRestoreHistoryTest {
         assertTrue(h.get(VM,DIRTY_EXPIRE).uncertain);
     }
 
+
+    @Test public void plannedDirtyCompanionAllowsOwnedRestoreOnly(){
+        SystemRestoreHistory h=new SystemRestoreHistory();
+        h.record(VM,DIRTY_RATIO,applied("20","40"));
+        HardwareSnapshot.Device d=SystemRestoreHistory.find(snapshot("60","40","30","0","[none] bfq","512"),VM);
+        assertFalse(SystemRestoreHistory.eligible(d,DIRTY_RATIO,h.get(VM,DIRTY_RATIO)));
+        assertTrue(SystemRestoreHistory.eligible(d,DIRTY_RATIO,h.get(VM,DIRTY_RATIO),10));
+        assertFalse(SystemRestoreHistory.eligible(d,DIRTY_RATIO,h.get(VM,DIRTY_RATIO),20));
+        assertFalse(SystemRestoreHistory.eligible(d,DIRTY_RATIO,new CpuRestoreHistory.Entry("20","40",true),10));
+    }
 }

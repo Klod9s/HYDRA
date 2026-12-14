@@ -176,4 +176,22 @@ public class GpuAdapterCatalogTest {
         assertEquals(busReal,c.candidates.get(1).canonicalPath);
         assertEquals(Adapter.UNKNOWN,c.candidates.get(1).adapter);
     }
+
+    @Test public void auditGpuSuffixesRemainDistinctFromBusDomains(){
+        String path="/sys/class/devfreq/mali-g78";
+        String real="/sys/devices/platform/mali-g78/devfreq/mali-g78";
+        assertEquals(State.CANDIDATE,catalog(valid(path,real,"mali")).state);
+        assertNull(catalog(valid("/sys/class/devfreq/gpu-bus","/sys/devices/platform/gpu-bus/devfreq/gpu-bus","mali")).preferred);
+    }
+    @Test public void kgslRefreshRetainsCanonicalAliasIdentity(){
+        String alias="/sys/class/devfreq/kgsl-3d0";
+        HardwareSnapshot before=HardwareSnapshot.parse(valid(alias,KGSL_REAL,"kgsl")+valid(KGSL,KGSL_REAL,"kgsl"));
+        HardwareSnapshot fresh=HardwareSnapshot.parse(valid(KGSL,KGSL_REAL,"kgsl")
+                .replace(row(KGSL,"canonical_path",KGSL_REAL),"")
+                .replace(row(KGSL,"driver","kgsl"),""));
+        HardwareSnapshot merged=before.refreshed(fresh,"GPU",null);
+        assertEquals(State.CANDIDATE,inspect(merged).state);
+        assertEquals(KGSL,inspect(merged).preferred.path);
+        assertEquals(State.CANDIDATE,inspect(before).state);
+    }
 }

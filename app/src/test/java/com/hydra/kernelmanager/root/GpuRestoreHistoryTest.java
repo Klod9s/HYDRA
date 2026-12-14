@@ -97,4 +97,14 @@ public class GpuRestoreHistoryTest {
         assertFalse(GpuRestoreHistory.eligible(snapshot("/sys/class/devfreq/kgsl-busmon",264000000,873000000,"msm-adreno-tz").gpu.get(0),MAX,h.get(MAX)));
         assertTrue(GpuRestoreHistory.eligible(snapshot(PATH,264000000,873000000,"msm-adreno-tz").gpu.get(0),MAX,h.get(MAX)));
     }
+
+    @Test public void plannedOppositeAllowsDisjointRestoreButDoesNotAuthorizeStandaloneWrite(){
+        GpuRestoreHistory h=new GpuRestoreHistory();
+        h.record(GpuLimitTransaction.Limit.MIN,applied(510000000,264000000));
+        HardwareSnapshot.Device d=snapshot(PATH,264000000,362000000,"msm-adreno-tz").gpu.get(0);
+        assertFalse(GpuRestoreHistory.eligible(d,MIN,h.get(MIN)));
+        assertTrue(GpuRestoreHistory.eligible(d,MIN,h.get(MIN),644000000L));
+        assertFalse(GpuRestoreHistory.eligible(d,MIN,h.get(MIN),600000000L));
+        assertFalse(GpuRestoreHistory.eligible(d,MIN,new CpuRestoreHistory.Entry("510000000","264000000",true),644000000L));
+    }
 }

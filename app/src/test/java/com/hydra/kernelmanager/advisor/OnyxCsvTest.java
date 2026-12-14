@@ -76,4 +76,21 @@ public class OnyxCsvTest {
         for(int i=0;i<254;i++)body.append(",Extra ").append(i);
         OnyxCsv.read(csv(body.toString()),null);
     }
+
+    @Test public void auditIndexedReadersMatchNamedReadersWithReorderedColumns()throws Exception{
+        List<OnyxCsv.Row> rows=new ArrayList<>();
+        OnyxCsv.read(csv(META+"Power Valid,FPS,App,Time,CPU 3 (%),Power (W),Time (ms)\n"
+                +"1,60,game,00:00,42,-1,100\n"
+                +"0,90,game,00:01,N/A,-2,1100\n"),rows::add);
+        assertEquals(2,rows.size());
+        for(OnyxCsv.Row row:rows){
+            assertEquals(row.number("FPS"),row.number(row.columnIndex("fps")),0);
+            assertEquals(row.percent("CPU 3 (%)"),row.percent(row.columnIndex("cpu 3 (%)")),0);
+            assertEquals(row.power(),row.power(row.columnIndex("Power (W)"),row.columnIndex("Power Valid")),0);
+            assertEquals(row.text("App"),row.text(row.columnIndex("app")));
+            assertTrue(Double.isNaN(row.number(row.columnIndex("missing"))));
+        }
+        assertEquals(-1,rows.get(0).power(),0);
+        assertTrue(Double.isNaN(rows.get(1).power()));
+    }
 }

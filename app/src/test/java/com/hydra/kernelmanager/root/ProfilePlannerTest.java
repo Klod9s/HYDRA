@@ -223,4 +223,38 @@ public class ProfilePlannerTest {
         assertNotNull(ProfilePlanner.unrestorableCpuBaseline(base,normal));
     }
 
+
+    @Test public void auditDirtyRatiosPlanBothDisjointDirections(){
+        String lower=VM+"/dirty_background_ratio",upper=VM+"/dirty_ratio";
+        Map<String,String> values=new LinkedHashMap<>();
+        values.put(lower,"30");values.put(upper,"40");
+        ProfilePlanner.Review raise=ProfilePlanner.review(memory(),TuningProfile.create("Raise","onyx",values));
+        assertTrue(raise.blocked.toString(),raise.blocked.isEmpty());
+        assertEquals(2,raise.changes.size());
+        assertEquals(upper,raise.changes.get(0).key);
+        assertEquals(lower,raise.changes.get(1).key);
+        values.put(lower,"4");values.put(upper,"8");
+        ProfilePlanner.Review lowerRange=ProfilePlanner.review(memory(),TuningProfile.create("Lower","onyx",values));
+        assertTrue(lowerRange.blocked.toString(),lowerRange.blocked.isEmpty());
+        assertEquals(2,lowerRange.changes.size());
+        assertEquals(lower,lowerRange.changes.get(0).key);
+        assertEquals(upper,lowerRange.changes.get(1).key);
+    }
+    @Test public void auditGpuPlanOrdersDisjointRanges(){
+        String lo=GpuLimitTransaction.PATH+"/min_freq",hi=GpuLimitTransaction.PATH+"/max_freq";
+        String table="264000000 400000000 600000000 800000000";
+        Map<String,String> values=new LinkedHashMap<>();
+        values.put(lo,"600000000");values.put(hi,"800000000");
+        ProfilePlanner.Review raise=ProfilePlanner.review(gpu("264000000","400000000",table,true),TuningProfile.create("Raise GPU","onyx",values));
+        assertTrue(raise.blocked.toString(),raise.blocked.isEmpty());
+        assertEquals(2,raise.changes.size());
+        assertEquals(hi,raise.changes.get(0).key);
+        assertEquals(lo,raise.changes.get(1).key);
+        values.put(lo,"264000000");values.put(hi,"400000000");
+        ProfilePlanner.Review lower=ProfilePlanner.review(gpu("600000000","800000000",table,true),TuningProfile.create("Lower GPU","onyx",values));
+        assertTrue(lower.blocked.toString(),lower.blocked.isEmpty());
+        assertEquals(2,lower.changes.size());
+        assertEquals(lo,lower.changes.get(0).key);
+        assertEquals(hi,lower.changes.get(1).key);
+    }
 }

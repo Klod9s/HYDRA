@@ -152,14 +152,16 @@ public final class OnyxCsv {
                 if(c==-1){
                     if(quoted)throw new IOException("Unclosed CSV quote");
                     if(!started)return null;
-                    cells.add(cell.toString());return cells;
+                    cells.add(cell.toString());
+                    if(cells.size()>MAX_COLUMNS)throw new IOException("Too many CSV columns");
+                    return cells;
                 }
                 started=true;
                 if(++length>MAX_RECORD)throw new IOException("CSV record too large");
                 if(quoted){
                     if(c=='"'){
                         int n=in.read();
-                        if(n=='"'){cell.append('"');length++;}
+                        if(n=='"'){cell.append('"');if(++length>MAX_RECORD)throw new IOException("CSV record too large");}
                         else{quoted=false;closed=true;if(n!=-1)in.unread(n);}
                     }else cell.append((char)c);
                     continue;

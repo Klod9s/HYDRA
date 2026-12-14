@@ -1591,7 +1591,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         Runnable update=()->{
             int count=0;
-            List<RootController.BatchItem> restoreSelection=restore?new ArrayList<>():Collections.emptyList();
+            List<RootController.BatchItem> restoreSelection=restore?new ArrayList<>():java.util.Collections.emptyList();
             boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false;
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;

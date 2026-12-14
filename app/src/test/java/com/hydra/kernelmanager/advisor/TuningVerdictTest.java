@@ -22,6 +22,12 @@ public class TuningVerdictTest {
     private SessionStatistics stable(int fps,double watts)throws Exception{
         return session("game",fps,watts,1000.0/fps,"0",true);
     }
+    @Test public void guidedBaselineFlagsMissingEvidenceBeforeRetest()throws Exception{
+        assertNull(GuidedTrial.recordingWarning(stable(60,-4)));
+        assertNotNull(GuidedTrial.recordingWarning(stable(60,4)));
+        assertNotNull(GuidedTrial.recordingWarning(session("game",60,-4,16.67,"0",false)));
+        assertNotNull(GuidedTrial.recordingWarning(session("game",60,-4,16.67,"3",true)));
+    }
     @Test public void lowerPowerWithRetainedPerformanceIsEfficiencyImprovement()throws Exception{
         SessionComparison c=SessionComparison.assess(stable(60,-5),stable(60,-4));
         assertEquals(EFFICIENCY_IMPROVED,c.verdict.status);

@@ -204,12 +204,134 @@ public final class AdvisorActivity extends AppCompatActivity {
             });
         });
     }
+    private android.content.SharedPreferences trialPrefs(){
+        return getSharedPreferences("advisor_guided_trial",MODE_PRIVATE);
+    }
+    private GuidedTrial activeTrial(){
+        String saved=trialPrefs().getString("active",null);
+        if(saved==null)return null;
+        try{
+            GuidedTrial trial=GuidedTrial.decode(saved);
+            if(OnyxSessionSource.validId(trial.file))return trial;
+        }catch(IllegalArgumentException invalid){android.util.Log.w("HydraAdvisor","Unreadable trial",invalid);}
+        trialPrefs().edit().remove("active").apply();
+        Toast.makeText(this,"Unable to restore trial tracking. Profiles are unchanged.",Toast.LENGTH_LONG).show();
+        return null;
+    }
+    private void chooseProfile(java.util.function.Consumer<TuningProfile> action){
+        String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+        List<TuningProfile> compatible=new ArrayList<>();
+        try{
+            for(TuningProfile profile:new ProfileStore(this).list())
+                if(device.equals(profile.device))compatible.add(profile);
+        }catch(RuntimeException e){
+            Toast.makeText(this,message(e),Toast.LENGTH_LONG).show();return;
+        }
+        if(compatible.isEmpty()){
+            Toast.makeText(this,"No compatible saved profiles. Create a new profile first.",Toast.LENGTH_LONG).show();return;
+        }
+        String[] labels=new String[compatible.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=compatible.get(i).name;
+        androidx.appcompat.app.AlertDialog chooser=new MaterialAlertDialogBuilder(this)
+                .setTitle("Choose saved profile").setItems(labels,(dialog,index)->action.accept(compatible.get(index)))
+                .setNegativeButton("Cancel",null).create();
+        chooser.show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
+    }
+    private void offerTrial(OnyxSessionSource.Entry entry,SessionStatistics stats,KernelRecord record,
+                            SessionRecommendations.Objective goal,TuningProfile profile){
+        String issue=GuidedTrial.baselineIssue(record,profile);
+        if(issue!=null){
+            new MaterialAlertDialogBuilder(this).setTitle("Guided trial unavailable").setMessage(issue)
+                    .setPositiveButton("OK",null).show();return;
+        }
+        GuidedTrial previous=activeTrial();
+        String prompt="Use "+remoteChoice(entry).title()+" as the baseline for "+profile.name+"?\n\n"+
+                goal.name()+" · "+String.format(Locale.US,"%.1f min",stats.session.durationSeconds/60)+
+                "\nApply the profile manually before recording again.";
+        String warning=GuidedTrial.recordingWarning(stats);
+        if(warning!=null)prompt+="\n\nMetrics only. A full verdict needs a new baseline. "+warning;
+        if(previous!=null)prompt+="\n\nThis replaces tracking for "+previous.profile.name+". Saved profiles and recordings stay intact.";
+        new MaterialAlertDialogBuilder(this).setTitle("Start guided trial?").setMessage(prompt)
+                .setNegativeButton("Later",null).setPositiveButton(previous==null?"Start trial":"Replace trial",(d,w)->{
+                    try{
+                        GuidedTrial trial=new GuidedTrial(entry.id,entry.modifiedMs,entry.sizeBytes,GuidedTrial.id(stats),
+                                System.currentTimeMillis(),stats.session.durationSeconds,goal,profile);
+                        trialPrefs().edit().putString("active",trial.encode()).apply();
+                        comparing=false;load(true);
+                    }catch(IllegalArgumentException e){showError(message(e));}
+                }).show();
+    }
+    private void finishTrial(GuidedTrial trial){
+        new MaterialAlertDialogBuilder(this).setTitle("End trial tracking?")
+                .setMessage("Profiles and recordings stay saved. Applied settings stay active until you restore them manually.")
+                .setNegativeButton("Cancel",null).setPositiveButton("End trial",(d,w)->{
+                    if(trial.encode().equals(trialPrefs().getString("active",null)))trialPrefs().edit().remove("active").apply();
+                    renderHistory();
+                }).show();
+    }
+    private void showTrial(GuidedTrial trial){
+        LinearLayout card=panel("Guided trial · "+trial.profile.name);
+        description(card,trial.objective.name()+" · Baseline "+date(trial.modified));
+        try{
+            if(!AdvisorTrialProfile.stillCurrent(trial.profile,new ProfileStore(this).list())){
+                description(card,"Profile changed or was deleted. Start a new trial with the saved settings.");
+                card.addView(textAction("End trial",()->finishTrial(trial)));return;
+            }
+        }catch(RuntimeException e){description(card,message(e));}
+        description(card,"1. Apply the profile in Home → Manage profiles. Keep HYDRA connected.");
+        description(card,String.format(Locale.US,"2. Record the same scene unplugged in ONYX for %.1f min. Match brightness, FPS cap and starting temperature.",trial.duration/60));
+        card.addView(button("Choose retest",()->chooseRetest(trial)));
+        card.addView(textAction("End trial",()->finishTrial(trial)));
+    }
+    private void chooseRetest(GuidedTrial trial){
+        List<OnyxSessionSource.Entry> entries=new ArrayList<>();
+        List<String> labels=new ArrayList<>();
+        for(OnyxSessionSource.Entry e:remote)if(trial.eligible(e.id,e.modifiedMs)){
+            entries.add(e);labels.add(remoteChoice(e).title()+"\n"+date(e.modifiedMs));
+        }
+        if(entries.isEmpty()){
+            new MaterialAlertDialogBuilder(this).setTitle("Waiting for a new recording")
+                    .setMessage("Finish a new ONYX recording after starting the trial, then refresh history.")
+                    .setNegativeButton("Close",null).setPositiveButton("Refresh",(d,w)->load(true)).show();return;
+        }
+        new MaterialAlertDialogBuilder(this).setTitle("Choose retest")
+                .setItems(labels.toArray(new String[0]),(d,index)->{
+                    OnyxSessionSource.Entry entry=entries.get(index);
+                    new MaterialAlertDialogBuilder(this).setTitle("Same test conditions?")
+                            .setMessage("Confirm the same scene, graphics, FPS cap, brightness and similar starting temperature.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Compare",(dialog,w)->compareTrial(trial,entry)).show();
+                }).setNegativeButton("Cancel",null).show();
+    }
+    private void compareTrial(GuidedTrial trial,OnyxSessionSource.Entry entry){
+        if(busy||!trial.eligible(entry.id,entry.modifiedMs))return;
+        OnyxSessionSource.Entry original=new OnyxSessionSource.Entry(trial.file,trial.modified,trial.size);
+        begin("Checking recordings and profile settings…");
+        worker.execute(()->{
+            try{
+                SessionStatistics first,second;
+                try(InputStream in=onyx.open(original)){first=SessionStatistics.read(in);}
+                try(InputStream in=onyx.open(entry)){second=SessionStatistics.read(in);}
+                KernelRecord base=RecordingProvider.history(this,first),test=RecordingProvider.history(this,second);
+                String issue=trial.check(GuidedTrial.id(first),GuidedTrial.id(second),base,test);
+                if(!RecordingProvider.startedAfter(this,second,trial.started)&&issue==null)
+                    issue="Record a new session after starting the trial.";
+                if(!localIdentity().matches(first.session.metadata)||!localIdentity().matches(second.session.metadata))
+                    issue="Device or kernel differs from the trial.";
+                if(!AdvisorTrialProfile.stillCurrent(trial.profile,new ProfileStore(this).list()))
+                    issue="The saved profile changed. Start a new trial.";
+                final String problem=issue;
+                post(()->renderComparison(remoteChoice(original),remoteChoice(entry),first,second,trial,problem));
+            }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
+        });
+    }
     private void renderHistory(){
         detail=false;
         // Returning from a comparison (or a failed read) retains the baseline and
         // lets the next distinct session launch a new comparison immediately.
         if(comparing)tuned=null;
         content.removeAllViews();scroll.scrollTo(0,0);
+        GuidedTrial active=activeTrial();
+        if(active!=null&&!comparing)showTrial(active);
         LinearLayout intro=panel("Performance Advisor");
         description(intro,comparing?"Select a baseline recording, then a tuned recording.":"Open a session for analysis or compare two recordings.");
         if(comparing){
@@ -340,13 +462,29 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private void renderComparison(SessionChoice a,SessionChoice b,SessionStatistics first,SessionStatistics second){
+        renderComparison(a,b,first,second,null,null);
+    }
+    private void renderComparison(SessionChoice a,SessionChoice b,SessionStatistics first,SessionStatistics second,
+                                  GuidedTrial trial,String issue){
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
-        LinearLayout p=panel("Session comparison");
+        LinearLayout p=panel(trial==null?"Session comparison":"Trial · "+trial.profile.name);
         description(p,"Baseline · "+a.title());description(p,"Tuned · "+b.title());
         SessionComparison comparison=SessionComparison.assess(first,second);
-        showTuningVerdict(p,comparison.verdict);
+        if(trial!=null){
+            description(p,trial.objective.name()+" · "+trial.profile.values.size()+" profile settings");
+            if(issue==null){
+                description(p,"Profile matched at start and stop. Mid-session changes can go undetected.");
+                showTuningVerdict(p,comparison.verdict);
+                description(p,trial.guidance(comparison.verdict.status));
+            }else{
+                p.addView(text("Inconclusive",16,R.color.hydra_on_surface,true));
+                description(p,issue);
+            }
+            p.addView(button("Repeat trial",()->load(true)));
+            p.addView(textAction("End trial",()->finishTrial(trial)));
+        }else showTuningVerdict(p,comparison.verdict);
         if(comparison.performanceComparable){
-            description(p,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
+            if(trial==null)description(p,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
         }else{
             description(p,"Inconclusive · recording checks did not pass.");
             for(String reason:comparison.blockers)description(p,reason);
@@ -358,6 +496,11 @@ public final class AdvisorActivity extends AppCompatActivity {
         comparisonRow(p,"0.1% low",first.pointOnePercentLow,second.pointOnePercentLow," FPS",comparison.pointLowChange);
         comparisonRow(p,"Discharge",SessionRecommendations.canEvaluateDischarge(first)?first.averageDischargeWatts:Double.NaN,
                 SessionRecommendations.canEvaluateDischarge(second)?second.averageDischargeWatts:Double.NaN," W",comparison.powerChange);
+        if(trial!=null){
+            SessionStatistics.Metric startTemp=first.metrics.get("Temperature (°C)"),endTemp=second.metrics.get("Temperature (°C)");
+            if(startTemp!=null&&endTemp!=null)
+                comparisonRow(p,"Average battery temperature",startTemp.average,endTemp.average," °C",Double.NaN);
+        }
         comparisonRow(p,"FPS/W",SessionRecommendations.canEvaluateDischarge(first)?first.fpsPerWatt:Double.NaN,
                 SessionRecommendations.canEvaluateDischarge(second)?second.fpsPerWatt:Double.NaN,"",comparison.efficiencyChange);
         if(comparison.powerComparable)
@@ -366,7 +509,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             description(p,"Frame pacing comparison unavailable or incomplete; captured lows alone cannot establish equivalent pacing.");
         description(p,"Changes are observational, not proof of tuning effectiveness.");
         showCpuWorkload(comparison.cpuWorkload);
-        content.addView(button("Swap baseline and tuned",()->{
+        if(trial==null)content.addView(button("Swap baseline and tuned",()->{
             baseline=b;tuned=a;renderComparison(b,a,second,first);
         }));
         content.addView(button("Back to sessions",this::renderHistory));
@@ -490,16 +633,16 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private interface Opener {InputStream open()throws IOException;}
-    private void openRemote(OnyxSessionSource.Entry e){preview(remoteChoice(e).title(),"ONYX · Read-only",()->onyx.open(e),null);}
-    private void openLocal(ImportedSessionStore.Entry e){preview(localChoice(e).title(),"Imported · HYDRA",()->imports.open(e),e);}
-    private void preview(String name,String source,Opener opener,ImportedSessionStore.Entry localEntry){
+    private void openRemote(OnyxSessionSource.Entry e){preview(remoteChoice(e).title(),"ONYX · Read-only",()->onyx.open(e),null,e);}
+    private void openLocal(ImportedSessionStore.Entry e){preview(localChoice(e).title(),"Imported · HYDRA",()->imports.open(e),e,null);}
+    private void preview(String name,String source,Opener opener,ImportedSessionStore.Entry localEntry,OnyxSessionSource.Entry entry){
         begin("Reading session…");
         worker.execute(()->{
             try(InputStream in=opener.open()){
                 SessionStatistics stats=SessionStatistics.read(in);
                 KernelRecord record=localEntry==null&&localIdentity().matches(stats.session.metadata)
                         ?RecordingProvider.load(this,stats):KernelRecord.EMPTY;
-                post(()->renderPreview(name,source,stats,localEntry,record));
+                post(()->renderPreview(name,source,stats,localEntry,record,entry));
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
     }
@@ -516,7 +659,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         content.addView(toggle);
         body.setPadding(dp(12),0,dp(12),dp(10));content.addView(body);
     }
-    private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry,KernelRecord record){
+    private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry,KernelRecord record,OnyxSessionSource.Entry entry){
         OnyxCsv.Summary s=stats.session;
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout p=panel("Session overview");
@@ -535,7 +678,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         SessionStatistics.Metric batteryTemp=stats.metrics.get("Temperature (°C)");
         summaryMetric(summary,"Battery temp",batteryTemp==null?Double.NaN:batteryTemp.average,"°C");
         p.addView(summary);
-        new RecommendationView(panel("Recommendations"),stats,record).start();
+        new RecommendationView(panel("Recommendations"),stats,record,entry).start();
         LinearLayout findings=column();
         for(int i=0;i<stats.findings.findings.size();i++){
             SessionFindings.Finding finding=stats.findings.findings.get(i);
@@ -567,6 +710,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                 toggle.setText(open?"Hide kernel readings":"Show kernel readings");
             });
             kernel.addView(toggle);kernel.addView(rows);
+            if(entry!=null&&record.paired&&stats.session.durationSeconds>=120){
+                kernel.addView(button("Test saved profile",()->chooseProfile(
+                        profile->offerTrial(entry,stats,record,advisorObjective,profile))));
+            }
         }
         foldDetails("Kernel configuration",kernel);
         LinearLayout advanced=column();advanced.setVisibility(View.GONE);
@@ -667,7 +814,9 @@ public final class AdvisorActivity extends AppCompatActivity {
         HardwareSnapshot checked;
         boolean checking;
         final KernelRecord record;
-        RecommendationView(LinearLayout panel,SessionStatistics stats,KernelRecord record){
+        final OnyxSessionSource.Entry entry;
+        RecommendationView(LinearLayout panel,SessionStatistics stats,KernelRecord record,OnyxSessionSource.Entry entry){
+            this.entry=entry;
             this.record=record;
             this.panel=panel;this.stats=stats;
             objectives=new LinearLayout(AdvisorActivity.this);objectives.setGravity(Gravity.CENTER_VERTICAL);
@@ -853,23 +1002,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void chooseExisting(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective){
             if(checking||!alive()||trials.isEmpty())return;
-            String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-            List<TuningProfile> compatible=new ArrayList<>();
-            try{
-                for(TuningProfile profile:new ProfileStore(AdvisorActivity.this).list())
-                    if(device.equals(profile.device))compatible.add(profile);
-            }catch(RuntimeException e){
-                Toast.makeText(AdvisorActivity.this,message(e),Toast.LENGTH_LONG).show();return;
-            }
-            if(compatible.isEmpty()){
-                Toast.makeText(AdvisorActivity.this,"No compatible saved profiles. Create a new profile first.",Toast.LENGTH_LONG).show();return;
-            }
-            String[] labels=new String[compatible.size()];
-            for(int i=0;i<labels.length;i++)labels[i]=compatible.get(i).name;
-            androidx.appcompat.app.AlertDialog chooser=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setTitle("Choose existing profile").setItems(labels,(dialog,index)->review(trials,objective,compatible.get(index)))
-                    .setNegativeButton("Cancel",null).create();
-            chooser.show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
+            chooseProfile(profile->review(trials,objective,profile));
         }
         void review(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective,TuningProfile existing){
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
@@ -993,6 +1126,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     if(!persisted)throw new IllegalStateException("Saved profile readback failed");
                     android.util.Log.i("HydraAdvisor",(existing==null?"Profile saved":"Profile updated")+" and verified; settings="+profile.values.size());
                     setChecking(false);dialog.dismiss();
+                    if(entry!=null&&record.paired)offerTrial(entry,stats,record,objective,profile);
                     showResult();description(result,(existing==null?"Saved: ":"Updated: ")+profile.name+". Open Home → Manage profiles to review and apply it.");
                     Toast.makeText(AdvisorActivity.this,(existing==null?"Profile saved":"Profile updated")+" · "+profile.values.size()+" settings",Toast.LENGTH_SHORT).show();
                 }catch(RuntimeException e){

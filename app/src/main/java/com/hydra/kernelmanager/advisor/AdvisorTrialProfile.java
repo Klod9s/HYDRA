@@ -90,7 +90,7 @@ final class AdvisorTrialProfile {
         TuningProfile selected=createSelected(existing.name,device,reviewed,snapshot);
         Map<String,String> merged=ProfileDraft.merge(existing.values,selected.values);
         if(merged.size()>TuningProfile.MAX_SETTINGS)
-            throw new IllegalArgumentException("Updated profile exceeds 64 settings");
+            throw new IllegalArgumentException("Updated profile exceeds "+TuningProfile.MAX_SETTINGS+" settings");
         ProfileDraft.validatePairs(merged);
         return new TuningProfile(existing.id,existing.name,existing.device,merged);
     }

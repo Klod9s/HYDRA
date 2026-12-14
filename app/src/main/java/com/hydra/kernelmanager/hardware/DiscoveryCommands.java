@@ -50,14 +50,16 @@ public final class DiscoveryCommands {
             "for k in min_freq max_freq governor; do if [ -w \"$p/$k\" ]; then v=yes; else v=no; fi; " +
             "emit GPU \"$p\" \"$k\"_writable \"$v\"; done; fi; fi; ";
     // Metadata probes run only on explicit GPU discovery, not the existing KGSL refresh path.
-    private static final String GPU_IDENTITY =
+    /** Shared identity probe for discovery and Advisor's recording boundaries. */
+    public static final String GPU_IDENTITY_PROBE =
             "gpu_identity() { gi_path=\"$1\"; gi_real=; gi_driver=; " +
             "gi_real=$(readlink -f \"$gi_path\" 2>/dev/null) || gi_real=; " +
             "case \"$gi_real\" in /sys/devices/*/devfreq/*) ;; *) gi_real=;; esac; " +
             "if [ -L \"$gi_path/device/driver\" ]; then gi_driver=$(readlink -f \"$gi_path/device/driver\" 2>/dev/null); fi; " +
             "if [ -z \"$gi_driver\" ] && [ -n \"$gi_real\" ]; then gi_parent=${gi_real%/devfreq/*}; " +
             "if [ -L \"$gi_parent/driver\" ]; then gi_driver=$(readlink -f \"$gi_parent/driver\" 2>/dev/null); fi; fi; " +
-            "case \"$gi_driver\" in /sys/bus/*/drivers/*) gi_driver=${gi_driver##*/};; *) gi_driver=;; esac; }; " +
+            "case \"$gi_driver\" in /sys/bus/*/drivers/*) gi_driver=${gi_driver##*/};; *) gi_driver=;; esac; }; ";
+    private static final String GPU_IDENTITY = GPU_IDENTITY_PROBE +
             "gpu_meta() { [ -n \"$gi_real\" ] && emit GPU \"$1\" canonical_path \"$gi_real\"; " +
             "[ -n \"$gi_driver\" ] && emit GPU \"$1\" driver \"$gi_driver\"; :; }; " +
             "gpu_access() { for ga_node in min_freq max_freq governor; do " +
@@ -74,6 +76,9 @@ public final class DiscoveryCommands {
             "i=$((i+1)); [ \"$i\" -le 16 ] || break; " +
             "v=$(printf '%.240s' \"$line\"); [ -n \"$v\" ] && emit GPU \"$vp\" \"${vn}_line_$i\" \"$v\"; done); " +
             "done; done; :";
+    // Candidate discovery is intentionally broad; GpuAdapterCatalog validates driver,
+    // canonical endpoint, units and writable fields before any recommendation.
+    public static final String GPU_SCAN_PATTERN = "*[gG][pP][uU]*|*[mM][aA][lL][iI]*|*[kK][gG][sS][lL]*|*[aA][dD][rR][eE][nN][oO]*|*3[dD]0*|*[gG]3[dD]*|*[xX][cC][lL][iI][pP][sS][eE]*|*[pP][vV][rR]*|*[pP][oO][wW][eE][rR][vV][rR]*|*[pP][aA][nN][fF][rR][oO][sS][tT]*|*[pP][aA][nN][tT][hH][oO][rR]*|*[sS][gG][pP][uU]*|*[kK][bB][aA][sS][eE]*|*[pP][vV][rR][sS][rR][vV][kK][mM]*|*[aA][mM][dD][gG][pP][uU]*";
     public static final String GPU = GPU_KGSL + GPU_IDENTITY +
             "kgsl_real=; p=/sys/class/kgsl/kgsl-3d0/devfreq; if [ -d \"$p\" ]; then gpu_identity \"$p\"; kgsl_real=\"$gi_real\"; gpu_meta \"$p\"; fi; " +
             "gpu_count=0; for p in /sys/class/devfreq/*; do [ -d \"$p\" ] || continue; " +
@@ -81,7 +86,7 @@ public final class DiscoveryCommands {
             "emit GPU /sys/class/devfreq scan_status truncated; break; fi; " +
             "gpu_identity \"$p\"; gpu_name=; if [ -r \"$p/name\" ]; then IFS= read -r gpu_name < \"$p/name\" 2>/dev/null; fi; " +
             "n=\"$gi_real $p $gi_driver $gpu_name\"; case \"$n\" in " +
-            "*[gG][pP][uU]*|*[mM][aA][lL][iI]*|*[kK][gG][sS][lL]*|*[aA][dD][rR][eE][nN][oO]*|*3[dD]0*|*[gG]3[dD]*|*[xX][cC][lL][iI][pP][sS][eE]*|*[pP][vV][rR]*|*[pP][oO][wW][eE][rR][vV][rR]*|*panfrost*|*panthor*|*sgpu*|*kbase*|*pvrsrvkm*) " +
+            GPU_SCAN_PATTERN + ") " +
             "if [ -n \"$kgsl_real\" ] && [ \"$gi_real\" = \"$kgsl_real\" ]; then continue; fi; " +
             "emit GPU \"$p\" interface devfreq; gpu_meta \"$p\"; fields GPU \"$p\" name governor available_governors " +
             "available_frequencies min_freq max_freq cur_freq; gpu_access \"$p\";; esac; done; " + GPU_VENDOR_REPORTS;

@@ -33,3 +33,9 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Local installer and audit scratch files
+/Install_Update2.bat
+/hydra-pass*.patch
+/onyx_fixes_and_optimizations.patch
+/FETCH_HEAD

@@ -226,7 +226,7 @@ final class AdvisorPlan {
             if(!selected.add(item.key))return "Duplicate setting. Reopen the session.";
             values.put(item.key,item.after);
         }
-        if(values.size()>TuningProfile.MAX_SETTINGS)return "A profile holds up to 64 settings.";
+        if(values.size()>TuningProfile.MAX_SETTINGS)return "A profile holds up to "+TuningProfile.MAX_SETTINGS+" settings.";
         try{ProfileDraft.validatePairs(values);}
         catch(IllegalArgumentException e){return e.getMessage();}
         boolean mask=false,cpu=false;

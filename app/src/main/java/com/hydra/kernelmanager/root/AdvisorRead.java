@@ -35,6 +35,9 @@ final class AdvisorRead {
         "emit \"@$d/reads\" \"$reads\"; emit \"@$d/sectors\" \"$sectors\"; fi; done; " +
         "for k in memory io cpu; do if [ -r /proc/pressure/$k ]; then " +
         "read -r kind a b c total < /proc/pressure/$k; [ \"$kind\" = some ] && emit \"@$k\" \"${total#total=}\"; fi; done; " +
+        // Raw CPU time counters for independent endpoint diagnostics (no polling).
+        "cpu_count=0; while read -r cpu rest; do case \"$cpu\" in cpu) continue;; cpu[0-9]*) " +
+        "cpu_count=$((cpu_count+1)); [ \"$cpu_count\" -le 128 ] || break; emit \"@cpu_stat/$cpu\" \"$rest\";; *) break;; esac; done < /proc/stat; " +
         "while read -r k n rest; do case \"$k\" in pswpin|pswpout|pgmajfault) emit \"@$k\" \"$n\";; esac; done < /proc/vmstat; " +
         "while read -r name type size used rest; do case \"$name\" in */zram[0-9]*) emit \"@$name/used_kb\" \"$used\";; esac; done < /proc/swaps; : ) 2>/dev/null";
 }

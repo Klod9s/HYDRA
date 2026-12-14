@@ -86,6 +86,37 @@ public final class RecordingProvider extends ContentProvider {
         if(SystemClock.elapsedRealtime()-requested>3000)live="";
         return new KernelRecord(first,last,live,stats.session.durationSeconds);
     }
+    /** Read all local boundaries together and reuse one current kernel snapshot.
+     * Never performs root work while holding the boundary-file lock. */
+    static List<KernelRecord> loadBatch(Context c,List<SessionStatistics> sessions){
+        if(sessions.size()<BatchAnalysis.MIN||sessions.size()>BatchAnalysis.MAX)
+            throw new IllegalArgumentException("Choose 2–6 recordings.");
+        List<String> first=new ArrayList<>(),last=new ArrayList<>();
+        boolean any=false;
+        synchronized(LOCK){
+            File dir=directory(c);
+            for(SessionStatistics stats:sessions){
+                String id=stats.session.metadata.get("Meta HYDRA recording");
+                String start=KernelRecord.validId(id)?read(new File(dir,id+".start")):"";
+                String stop=KernelRecord.validId(id)?read(new File(dir,id+".stop")):"";
+                first.add(start);last.add(stop);
+                any|=!start.isEmpty()&&!stop.isEmpty();
+            }
+        }
+        String live="";
+        if(any){
+            long requested=SystemClock.elapsedRealtime();
+            live=readLive(c,requested);
+            if(SystemClock.elapsedRealtime()-requested>3000)live="";
+        }
+        List<KernelRecord> records=new ArrayList<>();
+        for(int i=0;i<sessions.size();i++){
+            records.add(first.get(i).isEmpty()&&last.get(i).isEmpty()?KernelRecord.EMPTY:
+                    new KernelRecord(first.get(i),last.get(i),live,sessions.get(i).session.durationSeconds));
+        }
+        return records;
+    }
+
     @Override public String getType(Uri uri){return null;}
     @Override public Cursor query(Uri uri,String[] p,String s,String[] a,String order){return null;}
     @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}

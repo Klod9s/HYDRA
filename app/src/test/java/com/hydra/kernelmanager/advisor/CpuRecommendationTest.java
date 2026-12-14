@@ -653,4 +653,67 @@ public class CpuRecommendationTest {
         assertTrue(report.missing.stream().anyMatch(line->line.contains("Memory pressure counters")));
         assertTrue(report.missing.stream().anyMatch(line->line.contains("I/O pressure counters")));
     }
+
+    private SessionStatistics batchSession(String id,Rows rows)throws Exception{
+        StringBuilder csv=new StringBuilder(HEADER.replace("PERFORMANCE READINGS",
+                "Meta HYDRA recording,"+id+"\nPERFORMANCE READINGS").trim()).append(",GPU Frequency (MHz)\n");
+        for(int second=0;second<=180;second++)
+            csv.append(second).append(',').append(second*1000).append(',').append(rows.at(second))
+                    .append(',').append(second%10==0?600:400).append('\n');
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+    private String batchLight(int second){
+        return stable(second).replace(",70,1800,",",25,1400,");
+    }
+    private static final String ID_ONE="11111111-1111-4111-8111-111111111111";
+    private static final String ID_TWO="22222222-2222-4222-8222-222222222222";
+    private static final String BATCH_SETTINGS=ROOT+"0/scaling_max_freq\t2000000\n"
+            +ROOT+"2/scaling_max_freq\t2000000\n"+GpuLimitTransaction.PATH+"/max_freq\t600000000\n";
+    private BatchAnalysis batch(SessionStatistics a,SessionStatistics b,KernelRecord first,KernelRecord second){
+        return new BatchAnalysis(Arrays.asList(a,b),Arrays.asList(first,second),Arrays.asList("First","Second"));
+    }
+    @Test public void batchKeepsTheWholeUnitedPlanAndUsesExistingApplyValidation()throws Exception{
+        SessionStatistics a=batchSession(ID_ONE,this::batchLight),b=batchSession(ID_TWO,this::batchLight);
+        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
+        BatchAnalysis batch=batch(a,b,r,r);
+        assertTrue(batch.blockers(LOCAL).toString(),batch.blockers(LOCAL).isEmpty());
+        HardwareSnapshot hw=allHardware(true);
+        BatchAnalysis.Plan p=batch.assess(LOCAL,BALANCED,hw);
+        assertEquals(2,p.items.size());
+        assertEquals(2,p.applyChanges(p.items,"test",hw).size());
+        assertEquals(2,p.profile(p.items,null,"Batch","test",hw).values.size());
+        assertEquals(1,p.profile(java.util.Collections.singletonList(p.items.get(0)),null,"Subset","test",hw).values.size());
+        try{
+            batch.assess(LOCAL,BALANCED,allHardware(false)).applyChanges(p.items,"test",allHardware(false));
+            fail("A stale GPU target must block the selected plan");
+        }catch(IllegalArgumentException expected){}
+    }
+    @Test public void batchDoesNotVoteAwayPressureOrAcceptConflictingBaselines()throws Exception{
+        SessionStatistics a=batchSession(ID_ONE,this::batchLight),b=batchSession(ID_TWO,this::pressure);
+        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
+        assertTrue(batch(a,b,r,r).assess(LOCAL,BATTERY,allHardware(true)).items.isEmpty());
+        SessionStatistics duplicate=batchSession(ID_ONE,this::batchLight);
+        assertFalse(batch(a,duplicate,r,r).blockers(LOCAL).isEmpty());
+        assertFalse(batch(a,b,r,KernelRecord.EMPTY).blockers(LOCAL).isEmpty());
+        KernelRecord changed=boundaries(BATCH_SETTINGS.replace("2000000","1800000"),"","");
+        assertFalse(batch(a,b,r,changed).blockers(LOCAL).isEmpty());
+        try{
+            batch(a,b,r,r).refreshed(Arrays.asList(r,changed));
+            fail("Modified boundaries must block application");
+        }catch(IllegalArgumentException expected){}
+    }
+    @Test public void batchIntersectsCompletePlansNotIndividualCandidates()throws Exception{
+        AdvisorPlan full=new AdvisorPlan(allHeadroom("-4"),LOCAL,KernelRecord.EMPTY,BALANCED,allHardware(true));
+        assertEquals(2,full.items.size());
+        AdvisorPlan.Item first=full.items.get(0),second=full.items.get(1);
+        assertEquals(1,BatchAnalysis.common(Arrays.asList(full.items,java.util.Collections.singletonList(first))).size());
+        assertTrue(BatchAnalysis.common(Arrays.asList(java.util.Collections.singletonList(first),
+                java.util.Collections.singletonList(second))).isEmpty());
+        SessionRecommendations.Trial original=first.limit;
+        AdvisorPlan.Item conflicting=new AdvisorPlan.Item(new SessionRecommendations.Trial(
+                original.direction,original.key,original.targetLabel,original.expected,original.requested+1000,
+                original.reason,original.risk,original.confidence,false));
+        assertTrue(BatchAnalysis.common(Arrays.asList(java.util.Collections.singletonList(first),
+                java.util.Collections.singletonList(conflicting))).isEmpty());
+    }
 }

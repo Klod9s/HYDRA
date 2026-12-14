@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.HardwareSnapshot.Page;
+import com.hydra.kernelmanager.profiles.TuningProfile;
+import com.hydra.kernelmanager.root.RootController;
+import java.util.*;
+
+/** Conservative multi-recording plan: never pool samples across boundaries or
+ * average away a bottleneck. The common plan must be a subset of every complete
+ * united plan, including its shared CPU/GPU exposure budget and conflict checks. */
+final class BatchAnalysis {
+    static final int MIN=2,MAX=6;
+    final List<SessionStatistics> sessions;
+    final List<KernelRecord> records;
+    final List<String> names;
+    BatchAnalysis(List<SessionStatistics> sessions,List<KernelRecord> records,List<String> names){
+        if(sessions.size()<MIN||sessions.size()>MAX||records.size()!=sessions.size()||names.size()!=sessions.size())
+            throw new IllegalArgumentException("Choose 2–6 recordings.");
+        this.sessions=Collections.unmodifiableList(new ArrayList<>(sessions));
+        this.records=Collections.unmodifiableList(new ArrayList<>(records));
+        this.names=Collections.unmodifiableList(new ArrayList<>(names));
+    }
+    BatchAnalysis refreshed(List<KernelRecord> current){
+        if(current.size()!=records.size())throw new IllegalArgumentException("Recording boundaries unavailable.");
+        for(int i=0;i<records.size();i++){
+            KernelRecord old=records.get(i),fresh=current.get(i);
+            if(!fresh.comparable()||!old.start.equals(fresh.start)||!old.stop.equals(fresh.stop))
+                throw new IllegalArgumentException("Recording "+(i+1)+": original boundaries or current settings unavailable. Reopen the batch.");
+        }
+        return new BatchAnalysis(sessions,current,names);
+    }
+    private static Map<String,String> settings(Map<String,String> raw){
+        Map<String,String> out=new TreeMap<>();
+        for(Map.Entry<String,String> e:raw.entrySet())if(e.getKey().startsWith("/"))out.put(e.getKey(),e.getValue());
+        return out;
+    }
+    List<String> blockers(SessionRecommendations.Identity identity){
+        List<String> errors=new ArrayList<>();
+        Set<String> ids=new HashSet<>();
+        Map<String,String> baseline=settings(records.get(0).start);
+        Map<String,String> live=settings(records.get(0).live);
+        for(int i=0;i<sessions.size();i++){
+            String prefix="Recording "+(i+1)+": ";
+            SessionStatistics s=sessions.get(i);KernelRecord r=records.get(i);
+            String id=s.session.metadata.get("Meta HYDRA recording");
+            if(!KernelRecord.validId(id)||!ids.add(id))errors.add(prefix+"Missing or duplicate local recording identity.");
+            if(identity==null||!identity.matches(s.session.metadata))errors.add(prefix+"Device, ROM or kernel does not match.");
+            if(!r.comparable())errors.add(prefix+"Paired local kernel snapshots and current readings are required.");
+            else if(!baseline.equals(settings(r.start))||!baseline.equals(settings(r.stop)))
+                errors.add(prefix+"Kernel settings differ across recordings or at a recording boundary.");
+            else if(!live.equals(settings(r.live)))errors.add(prefix+"Current readings are inconsistent.");
+            SessionStatistics.Metric thermal=s.metrics.get("Thermal Status");
+            if(thermal==null||thermal.coverage<.8||thermal.min<0||thermal.max>2
+                    ||SessionRecommendations.has(s,SessionFindings.Kind.THERMAL_PRESSURE)
+                    ||SessionRecommendations.has(s,SessionFindings.Kind.THERMAL_DEGRADATION))
+                errors.add(prefix+"Reliable low thermal status is required.");
+            if(s.sustainedPositivePower!=sessions.get(0).sustainedPositivePower)
+                errors.add(prefix+"Possible charging state differs; use matched conditions.");
+            // Pairwise checks also catch differences that a comparison to only the
+            // first recording could miss (e.g. duration spread).
+            for(int j=0;j<i;j++){
+                SessionComparison comparison=SessionComparison.assess(sessions.get(j),s);
+                if(!comparison.performanceComparable)
+                    errors.add(prefix+"Compared with "+(j+1)+": "+String.join(" ",comparison.blockers));
+            }
+        }
+        return errors;
+    }
+    EnumSet<Page> pages(SessionRecommendations.Identity identity,SessionRecommendations.Objective objective){
+        EnumSet<Page> pages=EnumSet.noneOf(Page.class);
+        for(int i=0;i<sessions.size();i++){
+            SessionStatistics s=sessions.get(i);
+            pages.addAll(SessionRecommendations.pages(s,identity,objective));
+            pages.addAll(KernelTrials.pages(s,identity,records.get(i),objective));
+            SchedulingAdvice.addPages(pages,s);
+        }
+        return pages;
+    }
+    static boolean same(AdvisorPlan.Item a,AdvisorPlan.Item b){
+        return a.key.equals(b.key)&&a.before.equals(b.before)&&a.after.equals(b.after)&&a.label.equals(b.label);
+    }
+    static List<AdvisorPlan.Item> common(List<List<AdvisorPlan.Item>> plans){
+        if(plans.isEmpty())return Collections.emptyList();
+        List<AdvisorPlan.Item> result=new ArrayList<>(plans.get(0));
+        for(int i=1;i<plans.size();i++){
+            List<AdvisorPlan.Item> other=plans.get(i);
+            result.removeIf(item->other.stream().noneMatch(candidate->same(item,candidate)));
+        }
+        return result;
+    }
+    Plan assess(SessionRecommendations.Identity identity,SessionRecommendations.Objective objective,HardwareSnapshot hw){
+        List<String> errors=blockers(identity);
+        if(!errors.isEmpty())return new Plan(Collections.emptyList(),errors,Collections.emptyList());
+        List<AdvisorPlan> plans=new ArrayList<>();
+        List<List<AdvisorPlan.Item>> candidates=new ArrayList<>();
+        for(int i=0;i<sessions.size();i++){
+            AdvisorPlan p=new AdvisorPlan(sessions.get(i),identity,records.get(i),objective,hw);
+            plans.add(p);candidates.add(p.items);
+        }
+        List<AdvisorPlan.Item> common=common(candidates);
+        Map<String,String> withheld=new LinkedHashMap<>();
+        for(int i=0;i<plans.size();i++){
+            for(AdvisorPlan.Item item:plans.get(i).items)
+                if(common.stream().noneMatch(accepted->same(item,accepted)))
+                    withheld.putIfAbsent(item.key,item.label+": Not supported at the identical target in every combined plan.");
+            for(String reason:plans.get(i).retained)
+                withheld.putIfAbsent(reason,reason);
+        }
+        List<String> notes=new ArrayList<>(withheld.values());
+        for(int i=0;i<plans.size();i++){
+            AdvisorPlan p=plans.get(i);
+            if(p.items.isEmpty())notes.add("Recording "+(i+1)+": "+p.frequencies.message);
+            if(!SessionRecommendations.canEvaluateDischarge(sessions.get(i)))
+                notes.add("Recording "+(i+1)+": "+SessionRecommendations.powerCaveat(sessions.get(i)));
+            for(String note:p.extra.notes)notes.add("Recording "+(i+1)+": "+note);
+            for(String note:p.scheduling.checks)notes.add("Recording "+(i+1)+": "+note);
+        }
+        return new Plan(plans,notes,common);
+    }
+    static final class Plan {
+        final List<AdvisorPlan> plans;
+        final List<String> notes;
+        final List<AdvisorPlan.Item> items;
+        Plan(List<AdvisorPlan> plans,List<String> notes,List<AdvisorPlan.Item> items){
+            this.plans=Collections.unmodifiableList(new ArrayList<>(plans));
+            this.notes=Collections.unmodifiableList(new ArrayList<>(notes));
+            this.items=Collections.unmodifiableList(new ArrayList<>(items));
+        }
+        private void requireCommon(List<AdvisorPlan.Item> selected){
+            if(selected.isEmpty()||plans.isEmpty())throw new IllegalArgumentException("No common plan. Reopen the batch.");
+            for(AdvisorPlan.Item item:selected)
+                if(items.stream().noneMatch(candidate->same(item,candidate)))
+                    throw new IllegalArgumentException(item.label+" no longer agrees across recordings. Review again.");
+        }
+        TuningProfile profile(List<AdvisorPlan.Item> selected,TuningProfile existing,String name,String device,HardwareSnapshot hw){
+            requireCommon(selected);
+            // Additional saved changes (including memory or I/O) were not part of
+            // the united plan. Preserve them only if they match the current state.
+            if(existing!=null)for(Map.Entry<String,String> entry:existing.values.entrySet()){
+                if(selected.stream().anyMatch(i->i.key.equals(entry.getKey())))continue;
+                if(!entry.getValue().equals(RootController.batchValue(hw,entry.getKey())))
+                    throw new IllegalArgumentException("Existing profile changes unreviewed settings. Save a new profile instead.");
+            }
+            TuningProfile result=null;
+            for(AdvisorPlan p:plans){
+                TuningProfile checked=p.profile(selected,existing,name,device,hw);
+                if(result==null)result=checked;
+                else if(!result.values.equals(checked.values))throw new IllegalArgumentException("Combined profile no longer agrees.");
+            }
+            return result;
+        }
+        List<RootController.BatchItem> applyChanges(List<AdvisorPlan.Item> selected,String device,HardwareSnapshot hw){
+            requireCommon(selected);
+            List<RootController.BatchItem> result=null;
+            for(AdvisorPlan p:plans){
+                List<RootController.BatchItem> checked=p.applyChanges(selected,device,hw);
+                if(result==null)result=checked;
+            }
+            return result;
+        }
+    }
+}

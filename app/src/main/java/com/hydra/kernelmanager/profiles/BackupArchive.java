@@ -5,13 +5,16 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
 import java.security.MessageDigest;
+import java.security.DigestInputStream;
+import java.security.DigestOutputStream;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 /** Versioned, bounded full-app interchange. Contains no live kernel state or commands. */
 public final class BackupArchive {
     private static final String MAGIC_V1="HYDRA-BACKUP-1", MAGIC="HYDRA-BACKUP-2";
-    public static final int MAX_BYTES=3*1024*1024;
+    // Allow every permitted profile plus bounded assignments, ranks and metadata.
+    public static final int MAX_BYTES=TuningProfile.MAX_PROFILES*TuningProfile.MAX_ENCODED+1024*1024;
     public final List<TuningProfile> profiles;
     public final Map<String,String> assignments;
     public final ProfilePriority priority;
@@ -50,13 +53,15 @@ public final class BackupArchive {
         this.delayEnabled=delayEnabled;this.delaySeconds=delaySeconds;this.nightMode=nightMode;this.style=style;
         this.appliedToast=appliedToast;
     }
-    private static byte[] digest(byte[] data){
-        try{return MessageDigest.getInstance("SHA-256").digest(data);}
+    private static MessageDigest digest(){
+        try{return MessageDigest.getInstance("SHA-256");}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
     public byte[] encode()throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        DataOutputStream out=new DataOutputStream(bytes);
+        MessageDigest checksum=digest();
+        DigestOutputStream hashed=new DigestOutputStream(bytes,checksum);
+        DataOutputStream out=new DataOutputStream(hashed);
         out.writeUTF(MAGIC);out.writeInt(profiles.size());
         for(TuningProfile profile:profiles){
             byte[] data=profile.encode().getBytes(StandardCharsets.UTF_8);
@@ -70,9 +75,9 @@ public final class BackupArchive {
         out.writeBoolean(delayEnabled);out.writeInt(delaySeconds);out.writeInt(nightMode);out.writeUTF(style);
         out.writeBoolean(appliedToast);
         out.flush();
-        byte[] payload=bytes.toByteArray();
-        if(payload.length+32>MAX_BYTES)throw new IOException("Backup too large");
-        bytes.write(digest(payload));return bytes.toByteArray();
+        if(bytes.size()+32>MAX_BYTES)throw new IOException("Backup too large");
+        hashed.on(false);out.write(checksum.digest());out.flush();
+        return bytes.toByteArray();
     }
     private static int count(DataInputStream in,int max)throws IOException{
         int n=in.readInt();if(n<0 || n>max)throw new IOException("Invalid backup count");return n;
@@ -80,20 +85,30 @@ public final class BackupArchive {
     private static boolean flag(DataInputStream in)throws IOException{
         int n=in.readUnsignedByte();if(n>1)throw new IOException("Invalid backup flag");return n==1;
     }
+    /** Bound the input without retaining the whole encoded archive in memory. */
+    private static final class BoundedInput extends FilterInputStream {
+        private int remaining=MAX_BYTES;
+        BoundedInput(InputStream in){super(in);}
+        @Override public int read()throws IOException{
+            int value=in.read();
+            if(value>=0){if(remaining==0)throw new IOException("Backup too large");remaining--;}
+            return value;
+        }
+        @Override public int read(byte[] data,int offset,int count)throws IOException{
+            if(count==0)return 0;
+            if(remaining==0)return read()==-1?-1:0;
+            int n=in.read(data,offset,Math.min(count,remaining));
+            if(n==0)throw new IOException("Unreadable backup");
+            if(n>0)remaining-=n;
+            return n;
+        }
+    }
     public static BackupArchive read(InputStream input)throws IOException{
         if(input==null)throw new IOException("Cannot open backup");
-        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-        byte[] buf=new byte[8192];int n;
-        while((n=input.read(buf))!=-1){
-            if(n==0 || n>MAX_BYTES-bytes.size())throw new IOException("Backup too large or unreadable");
-            bytes.write(buf,0,n);
-        }
-        byte[] all=bytes.toByteArray();
-        if(all.length<=32)throw new IOException("Incomplete backup");
-        byte[] payload=Arrays.copyOf(all,all.length-32);
-        if(!MessageDigest.isEqual(digest(payload),Arrays.copyOfRange(all,all.length-32,all.length)))
-            throw new IOException("Backup checksum mismatch");
-        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload))){
+        MessageDigest checksum=digest();
+        DigestInputStream hashed=new DigestInputStream(new BoundedInput(new BufferedInputStream(input)),checksum);
+        DataInputStream in=new DataInputStream(hashed);
+        try{
             String version=in.readUTF();
             if(!MAGIC.equals(version)&&!MAGIC_V1.equals(version))throw new IOException("Unsupported backup version");
             List<TuningProfile> profiles=new ArrayList<>();
@@ -112,6 +127,9 @@ public final class BackupArchive {
             for(int i=0;i<rankCount;i++)order.add(in.readUTF());
             BackupArchive result=new BackupArchive(profiles,links,new ProfilePriority(enabled,order),
                     flag(in),in.readInt(),in.readInt(),in.readUTF(),MAGIC.equals(version)&&flag(in));
+            hashed.on(false);
+            byte[] saved=new byte[32];in.readFully(saved);
+            if(!MessageDigest.isEqual(checksum.digest(),saved))throw new IOException("Backup checksum mismatch");
             if(in.read()!=-1)throw new IOException("Unexpected backup data");
             return result;
         }catch(IllegalArgumentException e){throw new IOException("Invalid backup records",e);}

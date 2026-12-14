@@ -716,4 +716,36 @@ public class CpuRecommendationTest {
         assertTrue(BatchAnalysis.common(Arrays.asList(java.util.Collections.singletonList(first),
                 java.util.Collections.singletonList(conflicting))).isEmpty());
     }
+
+    @Test public void batchWithholdsMemoryAndIoTrialsWhenOneRecordingLacksTheirEvidence()throws Exception{
+        Rows varying=second->batchLight(second).replace("game,120,",second<90?"game,120,":"game,75,");
+        SessionStatistics a=batchSession(ID_ONE,varying),b=batchSession(ID_TWO,varying);
+        assertTrue(SessionRecommendations.has(a,SessionFindings.Kind.FPS_VARIATION));
+        assertFalse(SessionRecommendations.has(a,SessionFindings.Kind.CPU_PRESSURE));
+        String vm="/proc/sys/vm",queue="/sys/block/sda/queue";
+        String settings=vm+"/swappiness\t120\n"+queue+"/scheduler\t[none] mq-deadline\n"+queue+"/read_ahead_kb\t1024\n";
+        String io="IO\t"+queue+"\t";
+        HardwareSnapshot hw=HardwareSnapshot.parse("MEM\t"+vm+"\tswappiness\t120\nMEM\t"+vm+"\tswappiness_writable\tyes\n"
+                +io+"scheduler\t[none] mq-deadline\n"+io+"scheduler_writable\tyes\n"+io+"read_ahead_kb\t1024\n"+io+"read_ahead_kb_writable\tyes\n");
+        String first="@memory\t0\n@io\t0\n@pswpin\t0\n@pswpout\t0\n@/dev/block/zram0/used_kb\t0\n@/sys/block/sda/reads\t0\n@/sys/block/sda/sectors\t0\n";
+        String last="@memory\t3600000\n@io\t7200000\n@pswpin\t4000\n@pswpout\t5000\n@/dev/block/zram0/used_kb\t800\n@/sys/block/sda/reads\t5000\n@/sys/block/sda/sectors\t20000\n";
+        KernelRecord pressure=boundaries(settings,first,last),quiet=boundaries(settings,first,first);
+        BatchAnalysis.Plan agreed=batch(a,b,pressure,pressure).assess(LOCAL,BALANCED,hw);
+        assertTrue(agreed.notes.toString(),agreed.items.stream().anyMatch(item->item.key.equals(vm+"/swappiness")));
+        assertTrue(agreed.items.stream().anyMatch(item->item.key.startsWith(queue+"/")));
+        assertEquals(1,agreed.items.stream().filter(item->item.key.startsWith(queue+"/")).count());
+        assertTrue(batch(a,b,pressure,quiet).assess(LOCAL,BALANCED,hw).items.isEmpty());
+    }
+    @Test public void batchRejectsDifferentAppsChargingAndThermalConditions()throws Exception{
+        SessionStatistics first=batchSession(ID_ONE,this::batchLight);
+        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
+        for(Rows rows:Arrays.<Rows>asList(
+                second->batchLight(second).replace("game,","other,"),
+                second->batchLight(second).replace(",-4,1",",4,1"),
+                second->batchLight(second).replace(",0,-4,1",",3,-4,1"))){
+            BatchAnalysis batch=batch(first,batchSession(ID_TWO,rows),r,r);
+            assertFalse(batch.blockers(LOCAL).isEmpty());
+            assertTrue(batch.assess(LOCAL,BALANCED,allHardware(true)).items.isEmpty());
+        }
+    }
 }

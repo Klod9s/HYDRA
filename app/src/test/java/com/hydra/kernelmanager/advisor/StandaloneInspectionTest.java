@@ -46,4 +46,12 @@ public class StandaloneInspectionTest {
         assertTrue(r.matches(key,"300000000"));
         assertTrue(r.allows(key));
     }
+    @Test public void pressureOnlyDeviceStillGetsReadOnlyReport(){
+        StandaloneInspection.Report r=StandaloneInspection.assess(
+                new StandaloneInspection.Sample(1000,"@memory\t0\n"),
+                new StandaloneInspection.Sample(61000,"@memory\t1800000\n"));
+        assertEquals("",r.problem);
+        assertTrue(r.readings.stream().anyMatch(s->s.contains("3.00%")));
+        assertTrue(r.advice.get(0).contains("no setting trial"));
+    }
 }

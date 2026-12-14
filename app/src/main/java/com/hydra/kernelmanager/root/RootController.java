@@ -3,6 +3,7 @@ package com.hydra.kernelmanager.root;
 
 import androidx.lifecycle.LiveData;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.profiles.TuningProfile;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import java.util.concurrent.ExecutorService;
@@ -139,7 +140,7 @@ public final class RootController extends ViewModel {
         if (current==null || current.busy || !current.connected || snapshot==null
                 || current.snapshot!=snapshot || item==null) return false;
         stagedItems();
-        if (!staged.containsKey(item.key) && staged.size()>=64) return false;
+        if (!staged.containsKey(item.key) && staged.size()>=TuningProfile.MAX_SETTINGS) return false;
         stagedSnapshot=snapshot;
         staged.put(item.key,item);
         return true;
@@ -187,7 +188,7 @@ public final class RootController extends ViewModel {
         if (automaticMode!=automatic) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
-                || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>64) return false;
+                || snapshot==null || current.snapshot!=snapshot || items==null || items.isEmpty() || items.size()>TuningProfile.MAX_SETTINGS) return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || item.key==null || !keys.add(item.key)) return false;
         if(!SchedutilTransaction.compatibleBatchKeys(keys))return false;
@@ -773,7 +774,7 @@ public final class RootController extends ViewModel {
                     addRestore(out,d.path+"/"+SchedulingRestoreHistory.node(d.path,field),entry,(c,f)->c.restoreSchedulingValue(f,d.path,field,entry));
             }
         out.sort(java.util.Comparator.comparingInt(i->i.key.endsWith("/scaling_governor")?1:0));
-        return out.size()>64?new java.util.ArrayList<>(out.subList(0,64)):out;
+        return out.size()>TuningProfile.MAX_SETTINGS?new java.util.ArrayList<>(out.subList(0,TuningProfile.MAX_SETTINGS)):out;
     }
 
     private static java.util.List<HardwareSnapshot.Device> SystemRestoreHistoryDevices(HardwareSnapshot snapshot) {

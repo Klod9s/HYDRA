@@ -7,7 +7,7 @@ import java.util.*;
 
 /** Sparse, typed profile. No executable commands or unrestricted paths. */
 public final class TuningProfile {
-    public static final int MAX_SETTINGS=64, MAX_PROFILES=32, MAX_ENCODED=65536;
+    public static final int MAX_SETTINGS=256, MAX_PROFILES=128, MAX_ENCODED=256*1024;
     public final String id,name,device;
     public final Map<String,String> values;
     public TuningProfile(String id,String name,String device,Map<String,String> values) {

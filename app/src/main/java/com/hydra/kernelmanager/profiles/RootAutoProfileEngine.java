@@ -172,7 +172,9 @@ final class RootAutoProfileEngine {
     private void clearPendingCpu(){pendingProfile=null;pendingCpu.reset();}
     private void waitForPendingCpu(TuningProfile target,long delay){
         retryTarget=target;inFlight=true;
-        report("VERIFYING "+target.name+" · Waiting for effective CPU limits");
+        String msg="VERIFYING "+target.name+" · Waiting for effective CPU limits";
+        if(stopping&&!finished&&msg.equals(lastStatus))status.accept("STOPPING Verifying CPU limits…");
+        else report(msg);
         Log.i("HydraRootProfiles","Read-only CPU verification in "+delay+" ms");
         main.postDelayed(retryLater,delay);
     }

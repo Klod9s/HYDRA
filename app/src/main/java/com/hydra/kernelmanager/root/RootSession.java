@@ -53,7 +53,7 @@ public final class RootSession implements AutoCloseable {
     private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
     private boolean directReadDisabled;
     private int directReadFailures;
-    synchronized boolean isAlive(){return process!=null && process.isAlive();}
+    boolean isAlive(){Process p=process;return p!=null && p.isAlive();}
     private String discoveryApk;
     private ManualDiscoveryClient manualClient;
     private boolean manualTransportUnavailable;
@@ -105,7 +105,7 @@ public final class RootSession implements AutoCloseable {
     }
     private final java.util.Set<String> shellWritePaths=new java.util.HashSet<>();
     private final long connectMs, commandMs;
-    private Process process;
+    private volatile Process process;
     private long commandCount;
     synchronized long commandCount() { return commandCount; }
     private BufferedWriter writer;

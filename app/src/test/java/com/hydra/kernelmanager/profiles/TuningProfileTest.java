@@ -69,4 +69,17 @@ public class TuningProfileTest {
             catch(IllegalArgumentException expected) {}
         }
     }
+
+    @Test public void expandedSettingsLimitPreservesStoredAndExchangeFormats(){
+        java.util.Map<String,String> values=new java.util.LinkedHashMap<>();
+        for(int i=0;i<TuningProfile.MAX_SETTINGS;i++)
+            values.put("/sys/devices/system/cpu/cpufreq/policy"+i+"/scaling_max_freq","2000000");
+        TuningProfile p=TuningProfile.create("Large","phone",values);
+        assertEquals(256,p.values.size());
+        assertEquals(values,TuningProfile.decode(p.encode()).values);
+        assertEquals(values,TuningProfile.decodeStored(p.encodeStored()).values);
+        values.put("/sys/devices/system/cpu/cpufreq/policy256/scaling_max_freq","2000000");
+        try{TuningProfile.create("Overflow","phone",values);fail("Accepted too many settings");}
+        catch(IllegalArgumentException expected){}
+    }
 }

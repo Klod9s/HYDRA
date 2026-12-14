@@ -3,6 +3,7 @@ package com.hydra.kernelmanager.root;
 
 import com.hydra.kernelmanager.hardware.DiscoveryCommands;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.profiles.TuningProfile;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -45,6 +46,8 @@ public final class RootSession implements AutoCloseable {
     }
 
     private static final int MAX_LINES = 128, MAX_CHARS = 16384;
+    // Allow two companion readbacks per typed setting; shell batches stay bounded.
+    static final int MAX_VERIFICATION_NODES = TuningProfile.MAX_SETTINGS * 3;
     private final ProcessFactory factory;
     private final boolean allowDirect;
     private boolean directRoot(){return allowDirect && android.os.Process.myUid()==0;}
@@ -1518,7 +1521,7 @@ public final class RootSession implements AutoCloseable {
         return verifyBatchValues(snapshot,expected,false);
     }
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic) {
-        if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>256)
+        if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>MAX_VERIFICATION_NODES)
             return new Result(Status.CONNECTED,"Invalid final batch verification request.");
         if (process==null || !process.isAlive()) {
             close(); return new Result(Status.DISCONNECTED,"Root disconnected during batch.");

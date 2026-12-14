@@ -1821,6 +1821,14 @@ public final class RootSession implements AutoCloseable {
         return values;
     }
 
+    synchronized String advisorRead(long eventMs) {
+        if (process==null || !process.isAlive() || android.os.SystemClock.elapsedRealtime()-eventMs>3000) return "";
+        try {
+            Reply reply=transactionCommand(AdvisorRead.COMMAND);
+            return reply.code==0 ? reply.output : "";
+        } catch (IOException unavailable) { return ""; }
+    }
+
     private Reply transactionCommand(String command) throws IOException {
         try {
             return execute(command, commandMs);

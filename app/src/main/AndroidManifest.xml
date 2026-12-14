@@ -31,6 +31,8 @@
         <service android:name=".profiles.AutoProfileService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled foreground app detection for switching root kernel tuning profiles" />
         </service>
+        <provider android:name=".advisor.RecordingProvider" android:authorities="com.hydra.kernelmanager.advisor"
+            android:exported="true" android:permission="com.hydra.kernelmanager.permission.READ_FOREGROUND" />
         <service android:name=".profiles.ForegroundBridgeService" android:exported="true"
             android:permission="com.hydra.kernelmanager.permission.READ_FOREGROUND" />
         <service android:name=".profiles.AutoProfileTileService" android:exported="true"

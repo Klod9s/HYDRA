@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.advisor;
+
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.*;
+import com.hydra.kernelmanager.HydraApplication;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
+
+/** Private local snapshots. ONYX can signal an edge, never fetch settings or submit commands. */
+public final class RecordingProvider extends ContentProvider {
+    private static final String ONYX="com.onyx.perfmonitor";
+    private static final String PERMISSION="com.hydra.kernelmanager.permission.READ_FOREGROUND";
+    private static final Object LOCK=new Object();
+    private static final int MAX_BYTES=65536;
+    @Override public boolean onCreate(){return true;}
+
+    @Override public Bundle call(String method,String id,Bundle args){
+        Context context=getContext();
+        String[] packages=context.getPackageManager().getPackagesForUid(Binder.getCallingUid());
+        if(packages==null||packages.length!=1||!ONYX.equals(packages[0])
+                ||context.checkCallingPermission(PERMISSION)!=PackageManager.PERMISSION_GRANTED
+                ||!CompanionTrust.trusted(context,ONYX))throw new SecurityException("Trusted ONYX required");
+        if(!KernelRecord.validId(id)||args==null||!("start".equals(method)||"stop".equals(method)))return null;
+        long time=args.getLong("elapsed",-1);
+        long caller=Binder.clearCallingIdentity();
+        try{
+            synchronized(LOCK){
+                long now=SystemClock.elapsedRealtime();
+                if(time<0||time>now||now-time>3000)return null;
+                File dir=directory(context),file=new File(dir,id+"."+method);
+                if(file.exists())return null;
+                String raw=readLive(context,time);
+                long end=SystemClock.elapsedRealtime();
+                if(raw.isEmpty()||end-time>3000){
+                    android.util.Log.i("HydraAdvisor",method+" snapshot unavailable or delayed");
+                    return null;
+                }
+                byte[] data=("@elapsed\t"+end+"\n"+raw).getBytes(StandardCharsets.UTF_8);
+                if(data.length>MAX_BYTES||(!dir.isDirectory()&&!dir.mkdirs()))return null;
+                File[] files=dir.listFiles();
+                if(files!=null&&files.length>=200){
+                    Arrays.sort(files,Comparator.comparingLong(File::lastModified));
+                    for(int i=0;i<=files.length-200;i++)files[i].delete();
+                }
+                Files.write(file.toPath(),data);
+                android.util.Log.i("HydraAdvisor",method+" snapshot saved in "+(end-time)+" ms");
+            }
+        }catch(IOException|RuntimeException ignored){ /* Recording continues independently. */ }
+        finally{Binder.restoreCallingIdentity(caller);}
+        return null;
+    }
+    private static File directory(Context c){return new File(c.getNoBackupFilesDir(),"advisor-v1");}
+    private static String readLive(Context c,long time){
+        return ((HydraApplication)c.getApplicationContext()).rootController().advisorRead(time);
+    }
+    private static String read(File file){
+        try{
+            if(file.isFile()&&file.length()<=MAX_BYTES)return new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8);
+        }catch(IOException ignored){}
+        return "";
+    }
+    static KernelRecord load(Context c,SessionStatistics stats){
+        String id=stats.session.metadata.get("Meta HYDRA recording");
+        if(!KernelRecord.validId(id))return KernelRecord.EMPTY;
+        String first,last;
+        synchronized(LOCK){
+            File dir=directory(c);
+            first=read(new File(dir,id+".start"));
+            last=read(new File(dir,id+".stop"));
+        }
+        if(first.isEmpty()&&last.isEmpty())return KernelRecord.EMPTY;
+        return new KernelRecord(first,last,readLive(c,SystemClock.elapsedRealtime()),stats.session.durationSeconds);
+    }
+    @Override public String getType(Uri uri){return null;}
+    @Override public Cursor query(Uri uri,String[] p,String s,String[] a,String order){return null;}
+    @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}
+    @Override public int delete(Uri uri,String s,String[] a){throw new UnsupportedOperationException();}
+    @Override public int update(Uri uri,ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
+}

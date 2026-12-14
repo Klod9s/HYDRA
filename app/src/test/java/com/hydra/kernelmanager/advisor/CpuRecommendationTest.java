@@ -387,4 +387,66 @@ public class CpuRecommendationTest {
         assertEquals(2,advice.checks.size());
         assertNull(advice.clamp);
     }
+
+    private KernelRecord boundaries(String settings,String before,String after){
+        return new KernelRecord(settings+"@elapsed\t1000\n"+before,settings+"@elapsed\t181000\n"+after,settings,180);
+    }
+    @Test public void snapshotPairingAndCounterReset(){
+        String field="/proc/sys/vm/swappiness\t120\n";
+        KernelRecord valid=boundaries(field,"@io\t1000\n@memory\t10\n","@io\t3601000\n@memory\t1\n");
+        assertTrue(valid.comparable());
+        assertEquals(2.0,valid.pressure("io"),.001);
+        assertTrue(Double.isNaN(valid.pressure("memory")));
+        assertFalse(new KernelRecord(field+"@elapsed\t1000",field+"@elapsed\t13000",field,180).paired);
+        assertFalse(boundaries(field,"/sys/block/zram0/disksize\t1000\n","").comparable());
+        assertFalse(new KernelRecord(field+"@elapsed\t1000",field+"@elapsed\t181000",field.replace("120","100"),180).comparable());
+        assertTrue(KernelRecord.validId(java.util.UUID.randomUUID().toString()));
+        assertFalse(KernelRecord.validId("../not-a-record"));
+    }
+    @Test public void activePerPolicyRatesAndDynamicGovernorAreSeparateTrials()throws Exception{
+        SessionStatistics stats=read(this::pressure);
+        for(String governor:new String[]{"schedutil","walt","powersave"}){
+            String path=ROOT+"0",node=governor.equals("walt")?"up_rate_limit_us":"rate_limit_us";
+            String group=path+"/"+governor,field=path+"/scaling_governor";
+            String cpu="CPU\t"+path+"\t",dir="SCHED\t"+group+"\t";
+            String fields=cpu+"related_cpus\t0 1 2\n"+cpu+"scaling_driver\tqcom\n"+cpu+"scaling_governor\t"+governor+"\n"
+                    +cpu+"scaling_available_governors\tpowersave schedutil walt\n"+dir+node+"\t20000\n"+dir+node+"_writable\tyes\n";
+            HardwareSnapshot hw=HardwareSnapshot.parse(fields);
+            String raw="@"+path+"/governor_writable\tyes\n"+path+"/related_cpus\t0 1 2\n"+field+"\t"+governor+"\n"+group+"/"+node+"\t20000\n";
+            KernelRecord r=boundaries(raw,"","");
+            KernelTrials trials=KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw);
+            assertEquals(governor,1,trials.options.size());
+            KernelTrials.Option trial=trials.options.get(0);
+            assertEquals(governor.equals("powersave")?"schedutil":"10000",trial.after);
+            assertEquals(1,trial.validate(hw,"Single","device").values.size());
+            assertTrue(KernelTrials.assess(stats,LOCAL,boundaries(raw,"/sys/a\t1\n","/sys/a\t2\n"),PERFORMANCE,hw).options.isEmpty());
+            assertTrue(KernelTrials.assess(stats,LOCAL,r,BATTERY,hw).options.isEmpty());
+        }
+    }
+    @Test public void memoryAndStorageRequireIndependentPressureAndTraffic()throws Exception{
+        SessionStatistics stats=read(this::pressure);
+        String vm="/proc/sys/vm",queue="/sys/block/sda/queue";
+        String settings=vm+"/swappiness\t120\n"+queue+"/scheduler\t[none] mq-deadline\n"+queue+"/read_ahead_kb\t1024\n";
+        String io="IO\t"+queue+"\t";
+        String nodes="MEM\t"+vm+"\tswappiness\t120\nMEM\t"+vm+"\tswappiness_writable\tyes\n"
+                +io+"scheduler\t[none] mq-deadline\n"+io+"scheduler_writable\tyes\n"+io+"read_ahead_kb\t1024\n"+io+"read_ahead_kb_writable\tyes\n";
+        HardwareSnapshot hw=HardwareSnapshot.parse(nodes);
+        String first="@memory\t0\n@io\t0\n@pswpin\t0\n@pswpout\t0\n@/dev/block/zram0/used_kb\t0\n@/sys/block/sda/reads\t0\n@/sys/block/sda/sectors\t0\n";
+        String last="@memory\t3600000\n@io\t7200000\n@pswpin\t4000\n@pswpout\t5000\n@/dev/block/zram0/used_kb\t800\n@/sys/block/sda/reads\t5000\n@/sys/block/sda/sectors\t20000\n";
+        KernelRecord r=boundaries(settings,first,last);
+        KernelTrials trials=KernelTrials.assess(stats,LOCAL,r,BALANCED,hw);
+        assertEquals(3,trials.options.size());
+        Set<String> values=new HashSet<>();
+        for(KernelTrials.Option trial:trials.options)values.add(trial.after);
+        assertEquals(new HashSet<>(Arrays.asList("110","768","mq-deadline")),values);
+        assertEquals(2,KernelTrials.assess(stats,LOCAL,boundaries(settings,first,last.replace("zram0","other")),BALANCED,hw).options.size());
+        assertTrue(KernelTrials.assess(stats,LOCAL,boundaries(settings,first,first),BALANCED,hw).options.isEmpty());
+        assertTrue(KernelTrials.assess(stats,null,r,BALANCED,hw).options.isEmpty());
+        assertTrue(KernelTrials.assess(stats,LOCAL,r,BALANCED,HardwareSnapshot.parse(nodes.replace("yes","no"))).options.isEmpty());
+        assertTrue(KernelTrials.assess(read(this::stable),LOCAL,r,BALANCED,hw).options.isEmpty());
+        try{
+            trials.options.get(0).validate(HardwareSnapshot.parse(nodes.replace("120","100")),"Test","device");
+            fail();
+        }catch(IllegalArgumentException expected){}
+    }
 }

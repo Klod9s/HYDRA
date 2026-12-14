@@ -1,0 +1,18 @@
+# Advisor v2 device test
+
+Use the experimental/advisor-v2 branch in both projects. Build the two APKs with the same signing certificate or follow the pinned companion setup in COMPANION_SIGNING.md. Keep both installed under the same Android user.
+
+1. Open HYDRA, confirm root is connected, and finish any staged changes. A cold Quick Settings start of automatic profiles alone may leave the UI root session disconnected.
+2. Run `adb logcat -v time -s HydraAdvisor`. Start an ONYX recording from the dashboard, play for at least two minutes, and stop. Expect start and stop snapshot messages. Repeat using the overlay.
+3. In HYDRA Advisor, open the shared ONYX entry. Expand **Kernel configuration** and check start, stop and current settings. Changed values appear first. Matching endpoints cannot rule out mid-session changes. A profile switch as the game opens or closes can legitimately produce different settings.
+4. Check an older session or an imported CSV. Live-only frequency and scheduling analysis should remain available. No local snapshot should be inferred from a filename or an imported token.
+5. Disconnect HYDRA before a new recording. ONYX should still save the session. With only one boundary present, expect a partial record and paused trials. Reconnect before repeating.
+6. On a supported device, review a single suggested change. Saving creates a separate profile without applying it. Change the target through normal controls before saving and verify the stale target is rejected. Apply manually only after review. Compare the same scene with the same brightness, frame cap, charger state and starting temperature. Restore the baseline between trials.
+
+## Evidence and limits
+
+ONYX sends a random UUID and monotonic event time on a bounded worker. HYDRA checks caller identity and permission and reads a fixed list using its existing root shell. No additional background sampler runs. The UUID goes in CSV metadata. Kernel values stay in HYDRA private no-backup storage, with at most 200 boundary files under normal operation. Events delayed over three seconds are discarded. A force-stop, missing root process or busy root operation can leave incomplete readings.
+
+New profile suggestions require a local matching identity, paired readings, unchanged configuration, adequate session duration and low thermal status. Each proposed value must pass the ordinary profile planner. Governor changes require offered alternatives. WALT and schedutil rate trials use per-policy controls only. Global CPU boost is diagnostic. GPU governor trials require an identified device and an unlocked frequency range.
+
+Memory and I/O screening uses system-wide Linux pressure stall totals. One percent stalled time plus frame pacing or FPS variation triggers analysis. Swappiness trials require active zRAM, at least ten pages per second in each swap direction, and current swappiness of at least 100. The experimental step is ten points lower. No zRAM resizing or swap reset occurs. Queue trials require at least 1,000 completed reads on the disk. Smaller read-ahead trials require mean read size at most 32 KiB and read-ahead of at least 512 KiB. An available mq-deadline scheduler may be compared with none. Other apps can cause these counters to increase. They cannot establish which operation caused a dropped frame.

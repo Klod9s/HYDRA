@@ -26,6 +26,11 @@ public final class RootController extends ViewModel {
     private final RootSession session = new RootSession();
     private final CpuRestoreHistory restoreHistory = new CpuRestoreHistory();
     private final DiagnosticLog diagnosticLog=new DiagnosticLog();
+    /** Binder/analysis worker only. Never connects or changes the reviewed UI snapshot. */
+    public String advisorRead(long eventMs) {
+        State current=state.getValue();
+        return current!=null && current.connected && !current.busy ? session.advisorRead(eventMs) : "";
+    }
     public String diagnosticLog(){return diagnosticLog.report();}
     public void clearDiagnosticLog(){diagnosticLog.clear();}
     private final GpuRestoreHistory gpuRestoreHistory = new GpuRestoreHistory();

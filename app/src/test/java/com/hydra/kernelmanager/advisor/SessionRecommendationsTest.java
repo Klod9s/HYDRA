@@ -226,4 +226,19 @@ public class SessionRecommendationsTest {
         HardwareSnapshot fixed=HardwareSnapshot.parse(fields+gpu+"governor\tperformance\n");
         assertEquals(1,SchedulingAdvice.assess(stats,LOCAL,fixed,SessionRecommendations.Objective.BATTERY).checks.size());
     }
+    @Test public void gpuGovernorRequiresKnownDynamicChoiceAndUnlockedRange()throws Exception{
+        String gpu="GPU\t"+GpuLimitTransaction.PATH+"\t";
+        String fields=gpu+"min_freq\t400000000\n"+gpu+"max_freq\t600000000\n"
+                +gpu+"available_frequencies\t400000000 550000000 600000000\n"+gpu+"governor\tperformance\n"
+                +gpu+"available_governors\tperformance msm-adreno-tz\n"+gpu+"governor_writable\tyes\n";
+        String path=GpuLimitTransaction.PATH;
+        String raw=path+"/min_freq\t400000000\n"+path+"/max_freq\t600000000\n"+path+"/governor\tperformance\n";
+        KernelRecord pair=new KernelRecord(raw+"@elapsed\t0",raw+"@elapsed\t180000",raw,180);
+        SessionStatistics stats=read(META,this::stable);
+        KernelTrials result=KernelTrials.assess(stats,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(fields));
+        assertEquals(1,result.options.size());
+        assertEquals("msm-adreno-tz",result.options.get(0).after);
+        for(String bad:new String[]{fields.replace("yes","no"),fields.replace("msm-adreno-tz","custom"),fields.replace("400000000","600000000")})
+            assertTrue(KernelTrials.assess(stats,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(bad)).options.isEmpty());
+    }
 }

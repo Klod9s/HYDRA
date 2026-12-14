@@ -21,11 +21,16 @@ final class AdvisorTrialProfile {
         SessionRecommendations.Direction direction=null;
         for(SessionRecommendations.Trial item:reviewed){
             if(item==null)throw new IllegalArgumentException("Invalid selected recommendation");
-            String requested=Long.toString(item.requested);
+            String requested=item.encoded(item.requested);
             HardwareSnapshot.Page page=TuningProfile.page(item.key);
             if(!TuningProfile.valid(item.key,requested)||!snapshot.loaded(page))
                 throw new IllegalArgumentException(item.targetLabel+": hardware data unavailable");
-            if(page==HardwareSnapshot.Page.CPU&&item.key.endsWith("/scaling_max_freq")){
+            if(item.clamp()){
+                SessionRecommendations.Trial fresh=SchedulingAdvice.candidate(snapshot,item.direction==SessionRecommendations.Direction.RAISE);
+                if(reviewed.size()!=1||fresh==null||!fresh.key.equals(item.key)
+                        ||fresh.expected!=item.expected||fresh.requested!=item.requested)
+                    throw new IllegalArgumentException("Top-app clamp changed or unavailable. Review the trial again.");
+            }else if(page==HardwareSnapshot.Page.CPU&&item.key.endsWith("/scaling_max_freq")){
                 String path=item.key.substring(0,item.key.lastIndexOf('/'));
                 HardwareSnapshot.Device policy=null;
                 for(HardwareSnapshot.Device d:snapshot.cpu)if(d.path.equals(path)){policy=d;break;}
@@ -80,6 +85,8 @@ final class AdvisorTrialProfile {
      * app mappings and unrelated settings stay intact. No kernel writes. */
     static TuningProfile updateSelected(TuningProfile existing,String device,
             List<SessionRecommendations.Trial> reviewed,HardwareSnapshot snapshot){
+        if(reviewed!=null&&reviewed.stream().anyMatch(t->t!=null&&t.clamp()))
+            throw new IllegalArgumentException("Save a top-app trial as a separate profile");
         if(existing==null||!existing.device.equals(device))
             throw new IllegalArgumentException("Choose a compatible existing profile");
         TuningProfile selected=createSelected(existing.name,device,reviewed,snapshot);

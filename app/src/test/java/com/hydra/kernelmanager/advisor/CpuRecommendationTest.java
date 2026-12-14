@@ -330,4 +330,61 @@ public class CpuRecommendationTest {
         }
         assertEquals(original,existing.values);
     }
+
+    private String clamp(String min,String max){
+        String g="SCHED\t/dev/cpuctl/top-app\t";
+        return g+"leaf\tyes\n"+g+"cpu.uclamp.min\t"+min+"\n"+g+"cpu.uclamp.max\t"+max+"\n"
+                +g+"cpu.uclamp.min_writable\tyes\n"+g+"cpu.uclamp.max_writable\tyes\n";
+    }
+    private HardwareSnapshot scheduling(String extra){
+        return HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000 2200000")
+                +policy(2,"2","1000000","2000000","1000000 1800000 2000000 2200000")+extra);
+    }
+    @Test public void pressureRelaxesClampEvenWithoutHigherClock()throws Exception{
+        HardwareSnapshot hw=HardwareSnapshot.parse(policy(0,"0 1 2","1000000","2000000","1000000 1800000 2000000")+clamp("0","95.50"));
+        SessionStatistics stats=read(this::pressure);
+        SessionRecommendations.Trial trial=SchedulingAdvice.assess(stats,LOCAL,hw,PERFORMANCE).clamp;
+        assertNotNull(trial);
+        assertEquals("95.50%",trial.display(trial.expected));
+        assertEquals("max",trial.encoded(trial.requested));
+        assertEquals("max",AdvisorTrialProfile.createSelected("Clamp","test",Arrays.asList(trial),hw).values.get("/dev/cpuctl/top-app/cpu.uclamp.max"));
+        for(String changed:new String[]{clamp("0","90"),clamp("0","95.50").replace("max_writable\tyes","max_writable\tno")}){
+            try{
+                AdvisorTrialProfile.createSelected("Clamp","test",Arrays.asList(trial),scheduling(changed));
+                fail();
+            }catch(IllegalArgumentException expected){}
+        }
+    }
+    @Test public void batteryFloorRequiresAllCoresLightAndStable()throws Exception{
+        HardwareSnapshot hw=scheduling(clamp("17","max"));
+        SessionStatistics light=allHeadroom("-4");
+        SessionRecommendations.Trial trial=SchedulingAdvice.assess(light,LOCAL,hw,BATTERY).clamp;
+        assertNotNull(trial);
+        assertEquals("15.00",AdvisorTrialProfile.createSelected("Clamp","test",Arrays.asList(trial),hw).values.get(trial.key));
+        assertNull(SchedulingAdvice.assess(light,LOCAL,hw,BALANCED).clamp);
+        assertNull(SchedulingAdvice.assess(read(this::stable),LOCAL,hw,BATTERY).clamp);
+        assertNull(SchedulingAdvice.assess(light,LOCAL,scheduling(clamp("0","max")),BATTERY).clamp);
+    }
+    @Test public void schedulingRejectsUntrustedOrUnsupportedTargets()throws Exception{
+        SessionStatistics slow=read(this::pressure);
+        String v1=clamp("0","80"),v2=v1.replace("/dev/cpuctl","/sys/fs/cgroup");
+        String verified=v2+"SCHED\t/sys/fs/cgroup/top-app\tcgroup2_verified\tyes\nSCHED\t/sys/fs/cgroup/top-app\tcgroup.type\tdomain\n";
+        assertNotNull(SchedulingAdvice.assess(slow,LOCAL,scheduling(verified),PERFORMANCE).clamp);
+        for(String bad:new String[]{v2,v1+verified,v1.replace("leaf\tyes","leaf\tno"),v1.replace("max_writable\tyes","max_writable\tno"),
+                clamp("90","80"),clamp("0","max"),clamp("0","bad"),v1.replace("top-app","foreground")})
+            assertNull(SchedulingAdvice.assess(slow,LOCAL,scheduling(bad),PERFORMANCE).clamp);
+        assertNull(SchedulingAdvice.assess(slow,null,scheduling(v1),PERFORMANCE).clamp);
+        assertNull(SchedulingAdvice.assess(slow,LOCAL,scheduling(v1),BATTERY).clamp);
+        assertNull(SchedulingAdvice.assess(read(i->pressure(i).replace(",1800,0,-4,1",",1800,3,-4,1")),LOCAL,scheduling(v1),PERFORMANCE).clamp);
+    }
+    @Test public void cpusetAndGovernorAreChecksOnly()throws Exception{
+        String mask="SCHED\t/dev/cpuset/top-app\t";
+        HardwareSnapshot hw=scheduling("CPU\t"+ROOT+"0\tscaling_governor\tpowersave\n"
+                +"SCHED\t/sys/devices/system/cpu\tpossible\t0-2\nSCHED\t/sys/devices/system/cpu\tonline\t0-2\n"
+                +"SCHED\t/dev/cpuset\tcpus\t0-2\nSCHED\t/dev/cpuset\teffective_cpus\t0-2\n"
+                +mask+"leaf\tyes\n"+mask+"cpus_writable\tyes\n"+mask+"cpus\t0-1\n"+mask+"effective_cpus\t0-1\n");
+        SchedulingAdvice advice=SchedulingAdvice.assess(read(this::pressure),LOCAL,hw,PERFORMANCE);
+        assertEquals(2,advice.checks.size());
+        assertNull(advice.clamp);
+    }
 }

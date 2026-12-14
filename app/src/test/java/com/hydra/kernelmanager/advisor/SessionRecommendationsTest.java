@@ -216,4 +216,14 @@ public class SessionRecommendationsTest {
         SessionStatistics stats=read(META,i->i<90?stable(i):"game,75,SF Counter,ROOT,45,600,98,0,-4,1");
         assertEquals(SessionRecommendations.Status.NOT_ELIGIBLE,SessionRecommendations.assess(stats,LOCAL,supported()).status);
     }
+    @Test public void governorAdviceUsesOnlyTheIdentifiedGpu()throws Exception{
+        SessionStatistics stats=read(META,this::stable);
+        String gpu="GPU\t"+GpuLimitTransaction.PATH+"\t";
+        String fields=gpu+"min_freq\t400000000\n"+gpu+"max_freq\t600000000\n"
+                +gpu+"available_frequencies\t400000000 550000000 600000000\n";
+        HardwareSnapshot unrelated=HardwareSnapshot.parse(fields+"GPU\t/sys/class/devfreq/memory\tgovernor\tperformance\n");
+        assertTrue(SchedulingAdvice.assess(stats,LOCAL,unrelated,SessionRecommendations.Objective.BATTERY).checks.isEmpty());
+        HardwareSnapshot fixed=HardwareSnapshot.parse(fields+gpu+"governor\tperformance\n");
+        assertEquals(1,SchedulingAdvice.assess(stats,LOCAL,fixed,SessionRecommendations.Objective.BATTERY).checks.size());
+    }
 }

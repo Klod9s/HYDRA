@@ -684,6 +684,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(preliminary.status!=SessionRecommendations.Status.CHECK_HARDWARE){
                 description(result,preliminary.message);return;
             }
+            SchedulingAdvice.addPages(pages,stats);
             if(current(checked)){showResult();return;}
             String unavailable=blocker();
             if(unavailable!=null){failure(unavailable);return;}
@@ -703,6 +704,18 @@ public final class AdvisorActivity extends AppCompatActivity {
         void showResult(){
             result.removeAllViews();
             SessionRecommendations recommendation=SessionRecommendations.assess(stats,identity,checked,advisorObjective);
+            SchedulingAdvice advice=SchedulingAdvice.assess(stats,identity,checked,advisorObjective);
+            for(String check:advice.checks)description(result,check);
+            if(advice.clamp!=null){
+                SessionRecommendations.Trial trial=advice.clamp;
+                result.addView(text(trial.targetLabel+" · "+trial.display(trial.expected)+" → "+trial.display(trial.requested),
+                        15,R.color.hydra_on_surface,true));
+                description(result,trial.reason+" "+trial.risk);
+                description(result,"Test separately with the same scene and compare FPS, temperature and discharge unplugged.");
+                result.addView(button("Review separate trial",()->review(Collections.singletonList(trial),advisorObjective,null)));
+                line(result);
+                result.addView(text("Frequency limits",15,R.color.hydra_on_surface,true));
+            }
             if(recommendation.trials.isEmpty()){
                 description(result,recommendation.message);
                 showSkipped(recommendation);
@@ -889,9 +902,9 @@ public final class AdvisorActivity extends AppCompatActivity {
                     labels.addView(text(trial.targetLabel.substring(shortLabel.length()+2,trial.targetLabel.length()-1),12,R.color.hydra_muted,false));
                 row.addView(labels,new LinearLayout.LayoutParams(0,-2,1f));
                 LinearLayout values=column();values.setGravity(Gravity.END);
-                values.addView(text(format(trial.mhz(trial.requested)," MHz"),15,R.color.hydra_on_surface,true));
-                String previous=existing==null?"from "+format(trial.mhz(trial.expected)," MHz"):
-                        existing.values.containsKey(trial.key)?"Saved: "+format(trial.mhz(Long.parseLong(existing.values.get(trial.key)))," MHz"):
+                values.addView(text(trial.display(trial.requested),15,R.color.hydra_on_surface,true));
+                String previous=existing==null?"from "+trial.display(trial.expected):
+                        existing.values.containsKey(trial.key)?"Saved: "+trial.display(Long.parseLong(existing.values.get(trial.key))):
                                 "New setting";
                 values.addView(text(previous,12,R.color.hydra_muted,false));
                 row.addView(values,new LinearLayout.LayoutParams(-2,-2));
@@ -953,7 +966,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             dialog.setCancelable(false);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(false);
-            status.setText("Revalidating selected limits…");
+            status.setText("Revalidating selected settings…");
             // Refresh selected hardware only. Other cached pages cannot block a
             // valid selected setting merely because an unrelated read failed.
             boolean accepted=controller.prepareProfilePages(selectedPages,snapshot->{
@@ -969,7 +982,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 try{
                     for(SessionRecommendations.Trial item:reviewed){
                         String live=RootController.batchValue(snapshot,item.key);
-                        if(!Long.toString(item.expected).equals(live))
+                        if(!item.encoded(item.expected).equals(live))
                             android.util.Log.i("HydraAdvisor","Save-time limit drift: "+item.targetLabel
                                     +" reviewed="+item.expected+" live="+live+" target="+item.requested);
                     }

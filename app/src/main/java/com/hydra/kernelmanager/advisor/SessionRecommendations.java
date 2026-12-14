@@ -37,7 +37,7 @@ public final class SessionRecommendations {
         public final String key;
         public final String targetLabel;
         public final Confidence confidence;
-        /** Native kernel units: CPU kHz, GPU Hz. Never a recorded historical limit. */
+        /** Native kernel units: CPU kHz, GPU Hz, uclamp hundredths of a percent. Never a recorded historical limit. */
         public final long expected,requested;
         public final String reason,risk;
         /** The candidate is at or above the recorded peak, not proven savings. */
@@ -45,13 +45,24 @@ public final class SessionRecommendations {
         private Trial(Direction direction,long expected,long requested,String reason,String risk,boolean unusedHeadroom){
             this(direction,GpuLimitTransaction.PATH+"/max_freq","GPU",expected,requested,reason,risk,Confidence.MODERATE,unusedHeadroom);
         }
-        private Trial(Direction direction,String key,String label,long expected,long requested,String reason,String risk,Confidence confidence,boolean unusedHeadroom){
+        Trial(Direction direction,String key,String label,long expected,long requested,String reason,String risk,Confidence confidence,boolean unusedHeadroom){
             this.direction=direction;this.expected=expected;this.requested=requested;
             this.key=key;this.targetLabel=label;this.confidence=confidence;
-            if(!TuningProfile.valid(key,Long.toString(requested)))throw new IllegalArgumentException("Unsupported trial");
+            if(!TuningProfile.valid(key,encoded(requested)))throw new IllegalArgumentException("Unsupported trial");
             this.reason=reason;this.risk=risk;this.unusedHeadroom=unusedHeadroom;
         }
+        boolean clamp(){return TuningProfile.page(key)==HardwareSnapshot.Page.UCLAMP;}
+        String encoded(long value){
+            if(!clamp())return Long.toString(value);
+            if(value==10000&&direction==Direction.RAISE)return "max";
+            return String.format(Locale.US,"%.2f",value/100.0);
+        }
+        String display(long value){
+            if(clamp())return String.format(Locale.US,"%.2f%%",value/100.0);
+            return new java.text.DecimalFormat("#,##0.##",java.text.DecimalFormatSymbols.getInstance(Locale.US)).format(mhz(value))+" MHz";
+        }
         public String shortReason(){
+            if(clamp())return reason;
             boolean cpu=TuningProfile.page(key)==HardwareSnapshot.Page.CPU;
             if(direction==Direction.RAISE)
                 return cpu?"Busy core near its cap during FPS drops; GPU had headroom.":"GPU saturation near its cap during FPS drops.";
@@ -117,7 +128,7 @@ public final class SessionRecommendations {
     private static SessionRecommendations result(Status status,String message){
         return new SessionRecommendations(status,message,Collections.emptyList());
     }
-    private static boolean has(SessionStatistics stats,SessionFindings.Kind kind){
+    static boolean has(SessionStatistics stats,SessionFindings.Kind kind){
         for(SessionFindings.Finding finding:stats.findings.findings)if(finding.kind==kind)return true;
         return false;
     }

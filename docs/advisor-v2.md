@@ -40,3 +40,18 @@ HYDRA regenerates the plan using fresh hardware readings and checks the merged p
 For stable light workloads, compare WALT hispeed and RTG steps against each policy’s measured demand. Battery can additionally test a higher hispeed load, a slightly longer up or schedutil interval, a lower GPU minimum or a narrower top-app mask. The mask trial requires a unique highest-clock singleton policy, light load on every core, at least four CPUs and low peak and average usage on the removed core. Core frequency alone cannot establish energy savings. Restore the baseline if touch response, frame pacing or temperature worsens.
 
 A later change in global WALT sched_boost alone allows per-policy threshold and timing trials with consistent policy readings. Changes between recording boundaries still suppress them. Existing paired snapshots are sufficient for these checks.
+
+## A7 standalone workload check
+
+From Advisor history, select **Standalone workload check**, capture the baseline, run a representative workload for 30 seconds to one hour, then return and select Finish check. Only two bounded root snapshots are taken. No ONYX installation, FPS inference, background sampler, or automatic setting writes are required. Results show per-core non-idle time and available CPU/memory/I/O pressure, swap activity, and endpoint setting changes. Missing settings do not hide readable counters; they prevent setting-specific advice. Manual swappiness/read-ahead trials are conditional on measured pressure, unchanged settings and supporting counters. Use the normal HYDRA controls to verify support before applying. CPU averages alone cannot establish suitable clocks, cpusets or clamps. Activity recreation or cancellation discards the check.
+
+## A9 compatibility and safety
+
+- GPU boundary collection shares the hardware discovery identity probe and case-insensitive candidate pattern, including numbered devfreq aliases and non-Qualcomm interfaces. Known KGSL aliases are deduplicated. The existing GPU adapter, unit, identity and profile write checks remain authoritative; vendor-only or ambiguous interfaces are not automatically enabled for writes.
+- The snapshot collector stops before exceeding the root transport output limit. Boundary files are published atomically, late live evidence is rejected, and Advisor actions with paired recordings refresh current kernel settings and verify the original boundaries again before the normal profile preflight. Leaving Advisor does not interrupt an in-flight bounded root read.
+- Session analysis avoids repeated per-core key construction, temporary analysis arrays and exceptions for common unavailable cells; the original numeric parser and recommendation thresholds are preserved. CSV record and column limits also apply at end-of-file.
+- Record a fresh session after upgrading: older boundary files may lack newly recognized GPU paths or contain duplicate aliases, so related trials can be conservatively withheld.
+
+Host checks: shell syntax and simulated devfreq/pressure/counter fixtures, including oversized output recovery, passed. Java 11 compilation and 39 assertion checks for the actual snapshot, standalone and CSV sources passed. These are not a full Android Gradle build, device regression, or measured battery-overhead benchmark.
+
+Device regression: check standalone start/finish, cancellation and rotation; both ONYX recording entry points; imported and old sessions; all Advisor objectives and comparison; Apply/Save/Update with settings changed after opening a recording; missing root and partial snapshots; and supported non-KGSL hardware where available. Run the full unit, lint and build checks before merging.

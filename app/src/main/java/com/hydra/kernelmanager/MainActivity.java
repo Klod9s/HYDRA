@@ -220,9 +220,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     @Override protected void onCreate(Bundle state) {
-        classic = true; // One monochrome interface, matching ONYX Minimal.
-        setTheme(R.style.Theme_Hydra_Classic);
-        getDelegate().setLocalNightMode(Appearance.nightMode(this));
+        classic = true; // Preserve existing control layout and behavior in both appearances.
+        setTheme(Appearance.activityTheme(this));
+        getDelegate().setLocalNightMode(Appearance.effectiveNightMode(this));
         super.onCreate(state);
         if (state != null) {
             selected = state.getInt("section", HOME);
@@ -271,7 +271,8 @@ public final class MainActivity extends AppCompatActivity {
                 .setAppearanceLightNavigationBars(light);
 
         LinearLayout root = vertical();
-        root.setBackgroundColor(color(R.color.hydra_surface));
+        if(Appearance.signatureTheme(this))root.setBackground(com.hydra.kernelmanager.ui.SignatureStyle.page(this));
+        else root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER);
         header.setPadding(0,dp(8),0,dp(8));
@@ -4108,10 +4109,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private android.graphics.drawable.GradientDrawable roundedSurface(int fill,int stroke,int radius) {
-        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(fill); bg.setCornerRadius(dp(radius));
-        if (stroke!=0) bg.setStroke(dp(1),stroke);
-        return bg;
+        return com.hydra.kernelmanager.ui.SignatureStyle.surface(this,fill,stroke,radius);
     }
 
     private int tone(int base,float fraction) {
@@ -5152,14 +5150,21 @@ public final class MainActivity extends AppCompatActivity {
 
     private void renderSettings() {
         heading("Settings", "");
-        LinearLayout night = panel("Color mode");
-        int mode = Appearance.nightMode(this);
-        menuChoice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
-                () -> changeNight(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM));
-        menuChoice(night, "Light", mode == AppCompatDelegate.MODE_NIGHT_NO,
-                () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
-        menuChoice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
-                () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
+        boolean signature=Appearance.signatureTheme(this);
+        LinearLayout appearance=panel("Appearance");
+        menuChoice(appearance,"Minimalist",!signature,()->changeAppearance(Appearance.CLASSIC));
+        menuChoice(appearance,"Signature",signature,()->changeAppearance(Appearance.SIGNATURE));
+        if(signature)settingsInfo(appearance,"Signature uses a dark steel-blue palette. Your Minimalist color mode is retained.");
+        else{
+            LinearLayout night = panel("Color mode");
+            int mode = Appearance.nightMode(this);
+            menuChoice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+                    () -> changeNight(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM));
+            menuChoice(night, "Light", mode == AppCompatDelegate.MODE_NIGHT_NO,
+                    () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
+            menuChoice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
+                    () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
+        }
         renderBootProfileSettings();
         LinearLayout backup=panel("Backup & restore");
         settingsInfo(backup,"Profiles, app assignments, priority, restoration and appearance.");
@@ -5297,7 +5302,8 @@ public final class MainActivity extends AppCompatActivity {
             restoreProgress.dismiss();
             restoreProgress=null;
             cachedTabs.clear();
-            getDelegate().setLocalNightMode(Appearance.nightMode(this));
+            if(Appearance.signatureTheme(this)!=Appearance.signatureSelected(this)){recreate();return;}
+            getDelegate().setLocalNightMode(Appearance.effectiveNightMode(this));
             render();
         }
     }
@@ -5414,6 +5420,11 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void changeAppearance(String style){
+        if(Appearance.SIGNATURE.equals(style)==Appearance.signatureTheme(this))return;
+        if(Appearance.setStyle(this,style))recreate();
+    }
+
     private void changeNight(int value) {
         if (value == Appearance.nightMode(this)) return;
         if(!Appearance.setNightMode(this, value))return;
@@ -5431,7 +5442,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setTextSize(14);button.setTypeface(Typeface.DEFAULT,Typeface.NORMAL);button.setLetterSpacing(0f);
         button.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         outlineButton(button,checked);
-        button.setCornerRadius(dp(6));
+        button.setCornerRadius(dp(com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,10)));
         button.setMinHeight(dp(48));
         button.setPadding(dp(12),dp(9),dp(12),dp(9));
         button.setInsetTop(0);button.setInsetBottom(0);
@@ -5454,9 +5465,10 @@ public final class MainActivity extends AppCompatActivity {
     private void outlineButton(MaterialButton button,boolean checked) {
         int ink=color(R.color.hydra_on_surface),surface=color(R.color.hydra_card);
         int disabled=androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100);
+        int accent=Appearance.signatureTheme(this)?color(R.color.hydra_primary):ink;
         button.setBackgroundTintList(ColorStateList.valueOf(checked?
-                androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_surface),ink,.10f):surface));
-        button.setStrokeColor(ColorStateList.valueOf(checked?ink:color(R.color.hydra_outline)));
+                androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_surface),accent,.10f):surface));
+        button.setStrokeColor(ColorStateList.valueOf(checked?accent:color(R.color.hydra_outline)));
         button.setStrokeWidth(dp(1));
         button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
                 new int[]{disabled,ink}));
@@ -5476,7 +5488,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private LinearLayout panel(String title) {
         MaterialCardView card = new MaterialCardView(this);
-        card.setRadius(dp(6));
+        int radius=com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,14);
+        card.setRadius(dp(radius));
         card.setCardElevation(0);
         card.setCardBackgroundColor(color(R.color.hydra_card));
         card.setStrokeWidth(dp(classic ? 1 : 0));
@@ -5485,6 +5498,7 @@ public final class MainActivity extends AppCompatActivity {
         String anchor=nextAnchor(title);
         body.setTag(anchor);
         groupAnchors.put(anchor,card);
+        if(Appearance.signatureTheme(this))body.setBackground(roundedSurface(color(R.color.hydra_card),0,radius));
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
         TextView sectionTitle=label(title,14,R.color.hydra_on_surface,true);
         body.addView(sectionTitle);
@@ -5518,6 +5532,6 @@ public final class MainActivity extends AppCompatActivity {
         return view;
     }
 
-    private int color(int res) { return ContextCompat.getColor(this, res); }
+    private int color(int res) { return Appearance.color(this,res); }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

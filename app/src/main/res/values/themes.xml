@@ -1,4 +1,5 @@
 <resources>
+    <attr name="hydraSignatureUi" format="boolean" />
     <style name="Theme.Hydra" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/hydra_primary</item>
         <item name="colorOnPrimary">@color/hydra_on_primary</item>
@@ -32,5 +33,21 @@
         <item name="colorControlNormal">@color/hydra_muted</item>
         <item name="android:colorBackground">@color/hydra_surface</item>
         <item name="android:windowBackground">@color/hydra_surface</item>
+    </style>
+    <style name="Theme.Hydra.Signature" parent="Theme.Hydra.Classic">
+        <item name="hydraSignatureUi">true</item>
+        <item name="colorPrimary">@color/hydra_signature_primary</item>
+        <item name="colorOnPrimary">@color/hydra_signature_on_primary</item>
+        <item name="colorSecondary">@color/hydra_signature_primary</item>
+        <item name="colorOnSecondary">@color/hydra_signature_on_primary</item>
+        <item name="colorSurface">@color/hydra_signature_card</item>
+        <item name="colorOnSurface">@color/hydra_signature_on_surface</item>
+        <item name="colorControlActivated">@color/hydra_signature_primary</item>
+        <item name="colorControlNormal">@color/hydra_signature_muted</item>
+        <item name="colorAccent">@color/hydra_signature_primary</item>
+        <item name="android:colorBackground">@color/hydra_signature_surface</item>
+        <item name="android:windowBackground">@color/hydra_signature_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

@@ -23,7 +23,14 @@ require(companionPin.isEmpty() || companionPin.matches(Regex("[0-9A-F]{64}"))) {
     "ONYX_CERT_SHA256 must be a SHA-256 signing certificate digest (64 hex digits)."
 }
 
+// Keep ordinary debug tests available; opt into the actual signed release for companion integration.
+val releaseInstrumentation = providers.gradleProperty("hydraReleaseInstrumentation").orNull == "true"
+require(!releaseInstrumentation || hasReleaseSigning) {
+    "Release instrumentation requires all four HYDRA release signing environment variables."
+}
+
 android {
+    testBuildType = if (releaseInstrumentation) "release" else "debug"
     namespace = "com.hydra.kernelmanager"
     compileSdk { version = release(37) }
     defaultConfig {

@@ -55,7 +55,7 @@ The **HYDRA Profiles** Quick Settings tile lets you toggle automatic profiles wi
 
 Kernel settings are device-wide, not isolated to an app. A normal stop attempts to restore the captured values; abrupt termination, external writers or a failed transaction may leave settings changed. Manual Restore is available only for eligible tracked originals, not factory defaults.
 
-Apply on boot is a separate opt-in feature for eligible reviewed profiles. Leave it disabled until the configuration has been tested on your device. Unsupported or manual-only controls are excluded.
+Apply on boot is a separate opt-in feature for eligible reviewed profiles. Leave it disabled until the configuration has been tested on your device. Unsupported or manual-only controls are excluded. If a boot write starts and HYDRA cannot record final verification, the next boot turns this feature off. Review the saved profile before enabling it again. This safeguard cannot detect crashes after successful verification.
 
 ## ONYX integration
 

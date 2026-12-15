@@ -20,7 +20,8 @@ public final class BootProfileService extends Service {
     private BootProfileSettings settings;
     private TuningProfile profile;
     private int boot=-1;
-    private boolean started,owned,finished,destroyed,connecting,operation;
+    private boolean started,owned,connecting,operation;
+    private volatile boolean finished,destroyed;
     private final Runnable start=this::apply;
     private final Observer<RootController.State> connection=this::connected;
 
@@ -47,7 +48,7 @@ public final class BootProfileService extends Service {
         }catch(RuntimeException ex){finish("Skipped: "+ex.getClass().getSimpleName());}
         return START_NOT_STICKY;
     }
-    private boolean current(){return !destroyed&&!finished&&settings.authorized(profile,boot);}
+    private boolean current(){return !destroyed&&!finished&&settings.authorized(boot);}
     private void apply(){
         if(!current()){finish("Skipped: authorization changed");return;}
         if(RestoreGate.busy()||new BackupStore(this).recoveryPending()||getPackageManager().isSafeMode()){
@@ -79,6 +80,9 @@ public final class BootProfileService extends Service {
             ProfilePlanner.Review review=ProfilePlanner.reviewAutomatic(snapshot,profile);
             if(!review.blocked.isEmpty()){finish("Skipped: incompatible settings ("+review.blocked.size()+")");return;}
             if(review.changes.isEmpty()){verify();return;}
+            // Only clear this durable marker after independent final verification.
+            // If the service dies first, the next boot will disarm the profile.
+            if(!settings.beginWrites(boot)){finish("Skipped: could not authorize and record boot writes");return;}
             operation=true;
             if(!root.runAutomaticBatch(snapshot,review.changes,this::current,success->{
                 operation=false;
@@ -92,6 +96,9 @@ public final class BootProfileService extends Service {
         operation=true;
         if(!root.verifyProfileForLaunch(profile,this::current,success->{
             operation=false;
+            if(success && (!current() || !settings.verified(boot))){
+                finish("Stopped: boot authorization changed or verification could not be recorded");return;
+            }
             finish(success?"Applied and verified: "+profile.name:"Failed: final verification; current values retained");
         })){operation=false;finish("Failed: final verification unavailable");}
     }
@@ -115,7 +122,7 @@ public final class BootProfileService extends Service {
         // In-flight callbacks release the reservation only after the root worker stops.
         if(!finished){
             finished=true;
-            if(settings!=null)settings.status("Interrupted: no retry until next boot");
+            if(settings!=null)settings.status("Interrupted: unverified writes prevent automatic retry");
         }
         release();super.onDestroy();
     }

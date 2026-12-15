@@ -24,7 +24,7 @@ public final class AutoProfileTileService extends TileService {
     private static final Runnable STOP_TIMEOUT=()->{stopPending=false;requestSync();};
     private ProfileTileState lastState;
     static void startDelivered(){
-        startPending=false;MAIN.removeCallbacks(START_TIMEOUT);
+        startPending=false;MAIN.removeCallbacks(START_TIMEOUT);requestSync();
     }
     static void requestSync(){
         if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(AutoProfileTileService::requestSync);return;}

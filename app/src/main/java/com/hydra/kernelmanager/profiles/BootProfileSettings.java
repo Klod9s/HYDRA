@@ -11,7 +11,9 @@ import com.hydra.kernelmanager.model.DeviceInfo;
 /** Local-only explicit consent, bound to a reviewed immutable profile and ROM. */
 public final class BootProfileSettings {
     private static final String PREFS="boot_profile_v1";
+    private static final String APPLYING="applying_boot";
     private final Context app;
+    private volatile String claimedProfile;
     private final SharedPreferences prefs;
     public BootProfileSettings(Context context){
         app=context.getApplicationContext();
@@ -69,31 +71,58 @@ public final class BootProfileSettings {
         return prefs.edit().putString("profile",profile.encodeStored())
                 .putString("preferred_profile",profile.encodeStored())
                 .putString("fingerprint",Build.FINGERPRINT).putInt("configured_boot",boot)
-                .putString("status","Armed for the next reboot").commit();
+                .remove(APPLYING).putString("status","Armed for the next reboot").commit();
     }
-    public boolean disable(){
+    public boolean disable(){return disarm("Off");}
+    private boolean disarm(String reason){
         TuningProfile armed=selected();
         SharedPreferences.Editor edit=prefs.edit().remove("profile").remove("fingerprint").remove("configured_boot")
-                .putString("status","Off");
+                .remove(APPLYING).putString("status",reason);
         if(armed!=null)edit.putString("preferred_profile",armed.encodeStored());
         return edit.commit();
     }
     public String status(){return prefs.getString("status","Off");}
     void status(String text){prefs.edit().putString("status",text).apply();android.util.Log.i("HydraBoot",text);}
-    public boolean authorized(TuningProfile profile,int boot){
-        TuningProfile saved=selected();
-        return saved!=null&&profile!=null&&saved.encode().equals(profile.encode())
-                &&compatible(profile)&&boot>=0&&boot==bootCount();
+    // A service cannot survive a reboot. Check the exact stored consent on every
+    // worker step, including revocation or re-arming the same profile this boot.
+    boolean authorized(int boot){
+        int configured=prefs.getInt("configured_boot",-1);
+        return claimedProfile!=null && configured>=0 && configured<boot
+                && prefs.getInt("attempt",-1)==boot
+                && claimedProfile.equals(prefs.getString("profile",null))
+                && Build.FINGERPRINT.equals(prefs.getString("fingerprint",""));
+    }
+    boolean beginWrites(int boot){
+        return authorized(boot) && prefs.edit().putInt(APPLYING,boot).commit();
+    }
+    boolean verified(int boot){
+        if(!authorized(boot))return false;
+        int applying=prefs.getInt(APPLYING,-1);
+        return applying==-1 || (applying==boot && prefs.edit().remove(APPLYING).commit());
+    }
+    static boolean unfinished(int applying,int boot){
+        return applying>=0 && boot>applying;
+    }
+    private boolean canStart(int boot){
+        int applying=prefs.getInt(APPLYING,-1);
+        if(unfinished(applying,boot)){
+            disarm("Off · Previous boot write was not verified. Review the profile before enabling again.");
+            return false;
+        }
+        return applying<0 && mayClaim(prefs.getInt("configured_boot",-1),prefs.getInt("attempt",-1),boot);
     }
     synchronized TuningProfile claim(){
-        int boot=bootCount();TuningProfile profile=selected();
-        if(!mayClaim(prefs.getInt("configured_boot",-1),prefs.getInt("attempt",-1),boot)||profile==null)return null;
+        int boot=bootCount();
+        if(!canStart(boot))return null;
+        TuningProfile profile=selected();
+        if(profile==null)return null;
         // Commit before any root operation, including interrupted or failed runs.
         if(!prefs.edit().putInt("attempt",boot).putString("status","Boot attempt started").commit())return null;
         if(!compatible(profile)){status("Skipped: device or ROM changed. Select profile again.");return null;}
+        claimedProfile=prefs.getString("profile",null);
         return profile;
     }
     boolean pending(){
-        return enabled()&&mayClaim(prefs.getInt("configured_boot",-1),prefs.getInt("attempt",-1),bootCount());
+        return enabled()&&canStart(bootCount());
     }
 }

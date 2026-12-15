@@ -21,8 +21,11 @@ final class ForegroundDumpParser {
         if (raw==null) return "";
         String top="", resumed="";
         boolean ambiguous=false;
-        for (String line:raw.split("\\r?\\n")) {
-            String s=line.trim();
+        for (int start=0;start<raw.length();) {
+            int end=raw.indexOf('\n',start);
+            if(end<0)end=raw.length();
+            String s=raw.substring(start,end).trim();
+            start=end+1;
             boolean isTop=s.startsWith("topResumedActivity=") || s.startsWith("mTopResumedActivity=");
             boolean isResumed=s.startsWith("mResumedActivity:") || s.startsWith("mResumedActivity=")
                     || s.startsWith("ResumedActivity:");

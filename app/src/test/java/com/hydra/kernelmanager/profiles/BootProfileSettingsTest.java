@@ -20,4 +20,11 @@ public class BootProfileSettingsTest {
         assertFalse(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
                 Collections.singletonMap("/sys/class/devfreq/gpu/governor","simple_ondemand"))));
     }
+    @Test public void unfinishedWritesDisarmOnlyOnALaterBoot(){
+        assertFalse(BootProfileSettings.unfinished(-1,12)); // upgrade or verified
+        assertFalse(BootProfileSettings.unfinished(11,11)); // still running
+        assertFalse(BootProfileSettings.unfinished(11,-1));
+        assertTrue(BootProfileSettings.unfinished(11,12));
+        assertTrue(BootProfileSettings.unfinished(11,18));
+    }
 }

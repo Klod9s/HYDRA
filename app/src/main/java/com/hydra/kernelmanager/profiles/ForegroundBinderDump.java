@@ -50,8 +50,13 @@ final class ForegroundBinderDump {
             ByteArrayOutputStream output = new ByteArrayOutputStream(4096);
             while (true) {
                 long remaining = deadline - SystemClock.elapsedRealtime();
-                if (remaining <= 0 || Os.poll(fds, (int) remaining) <= 0)
-                    return error("direct dump pipe timeout");
+                try {
+                    if (remaining <= 0 || Os.poll(fds, (int) remaining) <= 0)
+                        return error("direct dump pipe timeout");
+                } catch (android.system.ErrnoException e) {
+                    if (e.errno == OsConstants.EINTR) continue; // retain the original deadline
+                    throw e;
+                }
                 if ((poll.revents & (OsConstants.POLLIN | OsConstants.POLLHUP)) == 0)
                     return error("direct dump pipe poll error " + poll.revents);
                 int n = Os.read(poll.fd, scratch, 0, scratch.length);

@@ -52,4 +52,20 @@ public class AutoProfileConfigTest {
         assertEquals(256,AutoProfilePlan.assignedKeys(decoded.profiles,links,"device").size());
         assertEquals(values,AutoProfilePlan.fromBaseline(decoded.profiles,links,"device","com.hydra.kernelmanager",values).fallback.values);
     }
+    @Test public void helperShutdownSendsEofEvenWhenSignallingIsDenied(){
+        StringBuilder closed=new StringBuilder();
+        Process child=new Process(){
+            public OutputStream getOutputStream(){return new ByteArrayOutputStream(){
+                @Override public void close(){closed.append("stdin ");}};}
+            public InputStream getInputStream(){return new ByteArrayInputStream(new byte[0]){
+                @Override public void close(){closed.append("stdout ");}};}
+            public InputStream getErrorStream(){return new ByteArrayInputStream(new byte[0]){
+                @Override public void close(){closed.append("stderr");}};}
+            public void destroy(){closed.append("signal ");throw new SecurityException();}
+            public int waitFor(){throw new AssertionError();}
+            public int exitValue(){throw new AssertionError();}
+        };
+        AutoProfileService.closeChild(child);
+        assertEquals("stdin signal stdout stderr",closed.toString());
+    }
 }

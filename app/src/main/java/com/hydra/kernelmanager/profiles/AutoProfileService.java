@@ -29,7 +29,7 @@ public final class AutoProfileService extends Service {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService commands=Executors.newSingleThreadExecutor();
     private RootController root;
-    private volatile Process process;
+    private final java.util.concurrent.atomic.AtomicReference<Process> process=new java.util.concurrent.atomic.AtomicReference<>();
     private volatile BufferedWriter output;
     private volatile boolean closing;
     private boolean stopping,owned;
@@ -78,16 +78,7 @@ public final class AutoProfileService extends Service {
                 resume=new AutoProfileResume(this);
                 finish("Off · restart cancelled",false);return START_NOT_STICKY;
             }
-            if(!stopping){
-                stopping=true;
-                ForegroundBridgeService.invalidate();
-                stopService(new Intent(this,ForegroundBridgeService.class));
-                if(resume!=null && !resume.disable()){
-                    finish("Error · could not revoke restart authorization",true);return START_NOT_STICKY;
-                }
-                update("Stopping…");main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
-                resetStopTimeout();sendStop();
-            }
+            if(!stopping)beginStop("Stopping…");
             return START_NOT_STICKY;
         }
         if(closing){
@@ -166,14 +157,26 @@ public final class AutoProfileService extends Service {
                     RootForegroundHelper.class.getName()+" "+pid+" "+ticks+
                     (saved==null?" 0 0":" "+saved.pid+" "+saved.ticks);
             Process child=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
-            process=child;
-            if(closing){child.destroy();return;}
+            process.set(child);
+            if(closing){closeChild(process.getAndSet(null));return;}
             output=new BufferedWriter(new OutputStreamWriter(child.getOutputStream(),StandardCharsets.UTF_8));
             Thread reader=new Thread(()->read(child),"HydraRootStatus");reader.setDaemon(true);reader.start();
             output.write(RestorationGrace.command(delay));output.write(priority.command());output.flush();
             if(saved!=null){output.write("RESUME "+saved.baseline.encodeStored());output.write('\n');}
             initial.write(output);
-        }catch(Exception e){main.post(()->finish("Error · root helper start failed",true));}
+        }catch(Exception e){
+            main.post(()->finish("Error · root helper start failed",true));
+            closeChild(process.getAndSet(null));
+        }
+    }
+    // Called off the main thread. Closing stdin signals EOF even when su owns
+    // the process and the app cannot signal it directly.
+    static void closeChild(Process child){
+        if(child==null)return;
+        try{child.getOutputStream().close();}catch(IOException ignored){}
+        try{child.destroyForcibly();}catch(RuntimeException ignored){}
+        try{child.getInputStream().close();}catch(IOException ignored){}
+        try{child.getErrorStream().close();}catch(IOException ignored){}
     }
     private static String quote(String s){return "'"+s.replace("'","'\\''")+"'";}
     private void read(Process child){
@@ -237,10 +240,16 @@ public final class AutoProfileService extends Service {
             });
             update("Updating assignments");
         }catch(RuntimeException e){
-            stopping=true;
-            if(resume!=null && !resume.disable()){finish("Error · could not revoke restart authorization",true);return;}
-            update("Invalid assignments · "+e.getMessage());resetStopTimeout();sendStop();
+            beginStop("Stopping · Invalid assignments · "+e.getMessage());
         }
+    }
+    private void beginStop(String reason){
+        stopping=true;
+        main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
+        ForegroundBridgeService.invalidate();
+        stopService(new Intent(this,ForegroundBridgeService.class));
+        if(resume!=null && !resume.disable()){finish("Error · could not revoke restart authorization",true);return;}
+        update(reason);resetStopTimeout();sendStop();
     }
     private void sendDelay(){
         if(closing || stopping)return;
@@ -292,15 +301,10 @@ public final class AutoProfileService extends Service {
         if(profiles!=null)profiles.unregisterOnSharedPreferenceChangeListener(changed);
         if(assignments!=null)assignments.unregisterOnSharedPreferenceChangeListener(changed);
         if(delaySettings!=null)delaySettings.unregisterOnSharedPreferenceChangeListener(delayChanged);
-        Process child=process;
+        Process child=process.getAndSet(null);
         // EOF tells the helper to terminate. Never wait on a pipe on the UI thread.
         if(child!=null){
-            Thread cleanup=new Thread(()->{
-                child.destroyForcibly();
-                try{child.getOutputStream().close();}catch(IOException ignored){}
-                try{child.getInputStream().close();}catch(IOException ignored){}
-                try{child.getErrorStream().close();}catch(IOException ignored){}
-            },"HydraProfileClose");
+            Thread cleanup=new Thread(()->closeChild(child),"HydraProfileClose");
             cleanup.setDaemon(true);cleanup.start();
         }
         commands.shutdownNow();

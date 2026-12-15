@@ -133,8 +133,7 @@ final class AdvisorPlan {
             cost.add(stats.findings.gpuDemand,duration,item.limit.requested/1e6,utilization);
         }else{
             for(HardwareSnapshot.Device cpu:hw.cpu)if(item.key.equals(cpu.path+"/scaling_max_freq")){
-                List<Integer> cores=com.hydra.kernelmanager.hardware.SchedulingPresentation.cpuList(
-                        cpu.value("related_cpus").trim().replaceAll("\\s+",","));
+                List<Integer> cores=com.hydra.kernelmanager.hardware.SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));
                 if(cores.isEmpty())break;
                 for(int core:cores)cost.add(stats.findings.cpuDemand.get(core),duration,item.limit.requested/1000.0,utilization);
                 return cost;

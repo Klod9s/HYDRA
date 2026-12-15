@@ -134,4 +134,9 @@ public class SchedulingPresentationTest {
         HardwareSnapshot cpuOnly=HardwareSnapshot.empty().loadedPage(HardwareSnapshot.Page.CPU,raw);
         assertTrue(SchedulingPresentation.activeGovernorCards(cpuOnly,policy,"schedutil").isEmpty());
     }
+    @Test public void policySeparatorsDoNotRelaxCpusetMasks(){
+        assertEquals(java.util.Arrays.asList(0,1,2,3),SchedulingPresentation.policyCpuList("0, 1, 2 3"));
+        assertTrue(SchedulingPresentation.policyCpuList("0,,1").isEmpty());
+        assertTrue(SchedulingPresentation.cpuList("0, 1").isEmpty());
+    }
 }

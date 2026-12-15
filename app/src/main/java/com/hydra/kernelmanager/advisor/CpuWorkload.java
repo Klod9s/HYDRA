@@ -22,32 +22,25 @@ final class CpuWorkload {
     static final class Collector {
         final int[] ids;
         final double[] busy,clockBusy,clockIntegral,clockTime;
-        final String[] usageKeys,frequencyKeys;
         double seconds;
         Collector(int[] ids){
             this.ids=ids.clone();
-            usageKeys=new String[ids.length];frequencyKeys=new String[ids.length];
-            for(int i=0;i<ids.length;i++){
-                usageKeys[i]="cpu "+ids[i]+" (%)";
-                frequencyKeys[i]="cpu "+ids[i]+" frequency (mhz)";
-            }
             busy=new double[ids.length];clockBusy=new double[ids.length];
             clockIntegral=new double[ids.length];clockTime=new double[ids.length];
         }
-        void accept(OnyxCsv.Row a,OnyxCsv.Row b,double dt){
+        void accept(double[] previous,double[] current,double[] previousClock,double[] currentClock,double dt){
             if(ids.length==0||!(dt>0&&dt<=2))return;
             // All recorded cores must be observed on the same intervals. Missing
             // values are never treated as idle or given a separate denominator.
-            for(String name:usageKeys){
-                if(!Double.isFinite(a.percent(name))||!Double.isFinite(b.percent(name)))return;
+            for(int i=0;i<ids.length;i++){
+                if(!Double.isFinite(previous[i])||!Double.isFinite(current[i]))return;
             }
             seconds+=dt;
             for(int i=0;i<ids.length;i++){
-                String name=usageKeys[i],freq=frequencyKeys[i];
-                double u0=a.percent(name)/100,u1=b.percent(name)/100;
+                double u0=previous[i]/100,u1=current[i]/100;
                 double weight=(u0+u1)*.5*dt;
                 busy[i]+=weight;
-                double f0=a.number(freq),f1=b.number(freq);
+                double f0=previousClock[i],f1=currentClock[i];
                 if(f0>0&&f0<=10000&&f1>0&&f1<=10000){
                     clockTime[i]+=dt;clockBusy[i]+=weight;
                     clockIntegral[i]+=(u0*f0+u1*f1)*.5*dt;

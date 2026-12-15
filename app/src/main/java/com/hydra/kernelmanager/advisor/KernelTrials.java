@@ -91,7 +91,7 @@ final class KernelTrials {
         for(Device cpu:hw.cpu){
             String path=cpu.path,gov=cpu.value("scaling_governor");
             if(!r.matches(path+"/scaling_governor",gov)||!r.matches(path+"/related_cpus",cpu.value("related_cpus")))continue;
-            List<Integer> cores=SchedulingPresentation.cpuList(cpu.value("related_cpus").trim().replaceAll("\\s+",","));
+            List<Integer> cores=SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));
             if(cores.isEmpty())continue;
             boolean busy=false,light=true;
             for(int core:cores){
@@ -100,7 +100,7 @@ final class KernelTrials {
                 if(e==null||!(e.stableLowCoverage>=.90))light=false;
             }
             if(pressure ? !busy : !light)continue;
-            String policy=path.substring(path.lastIndexOf('/')+1);
+            String policy=SessionRecommendations.cpuPolicyName(cpu);
             if((pressure?"powersave":"performance").equals(gov)&&r.matches("@"+path+"/governor_writable","yes")){
                 List<String> choices=CpuGovernorTransaction.available(cpu.value("scaling_available_governors"));
                 for(String target:new String[]{"schedutil","walt"})if(choices.contains(target)){
@@ -202,7 +202,7 @@ final class KernelTrials {
             long peak=number(cpu.value("cpuinfo_max_freq"));
             if(peak<=0||!r.matches(cpu.path+"/related_cpus",cpu.value("related_cpus")))return;
             if(peak<highest)continue;
-            List<Integer> ids=SchedulingPresentation.cpuList(cpu.value("related_cpus").trim().replaceAll("\\s+",","));
+            List<Integer> ids=SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));
             candidate=peak>highest&&ids.size()==1?ids.get(0):-1;
             highest=peak;
         }
@@ -229,7 +229,7 @@ final class KernelTrials {
         if(!gpu.minWritable||gpu.unit!=GpuAdapterCatalog.Unit.HZ||!has(s,GPU_HEADROOM)||s.findings.gpuDemand.coverage(s.session.durationSeconds)<.9)return;
         SessionStatistics.Metric clocks=s.metrics.get("GPU Frequency (MHz)");
         if(clocks==null||clocks.min*1e6<gpu.min*.98||clocks.max*1e6>gpu.max*1.02
-                ||s.findings.stableLowGpuMeanMhz*1e6>gpu.min*1.15)return;
+                ||!(s.findings.stableLowGpuMeanMhz*1e6<=gpu.min*1.15))return;
         long next=-1;
         for(long step:gpu.steps)if(step<gpu.min)next=Math.max(next,step);
         if(next>=gpu.min*.75&&s.findings.gpuDemand.required(.95,.8)*1e6<=next)

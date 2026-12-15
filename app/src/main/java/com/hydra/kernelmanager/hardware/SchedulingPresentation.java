@@ -79,10 +79,13 @@ public final class SchedulingPresentation {
     }
 
     /** cpufreq exposes related_cpus as whitespace-separated IDs; cpuset uses ranges. */
+    public static List<Integer> policyCpuList(String raw) {
+        if (raw==null || raw.length()>8192) return Collections.emptyList();
+        return cpuList(raw.trim().replaceAll("\\s*,\\s*",",").replaceAll("\\s+",","));
+    }
+
     public static String policyCores(String raw) {
-        if (raw==null || raw.length()>8192) return "Unavailable";
-        String normalized=raw.trim().replaceAll("\\s*,\\s*",",").replaceAll("\\s+",",");
-        List<Integer> cpus=cpuList(normalized);
+        List<Integer> cpus=policyCpuList(raw);
         if (cpus.isEmpty()) return "Unavailable";
         StringBuilder out=new StringBuilder();
         for (int i=0;i<cpus.size();) {

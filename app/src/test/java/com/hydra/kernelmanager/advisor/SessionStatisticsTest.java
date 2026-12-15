@@ -73,4 +73,13 @@ public class SessionStatisticsTest {
         assertTrue(Double.isNaN(s.metrics.get("GPU Load (%)").average));
         assertTrue(Double.isNaN(s.onePercentLow));assertTrue(Double.isNaN(s.fpsPerWatt));
     }
+    @Test public void missingFrameCellsAndEmptySeparatorsAreNotMalformedSamples()throws Exception{
+        String header="Time,Time (ms),App,FPS,FPS Source,Frame Intervals (ms)\n";
+        SessionStatistics s=read(header,"00:00,0,game,120,SF Counter,-\n"+
+                "00:01,1000,game,120,SF Counter,n/a\n00:02,2000,game,120,SF Counter,Unavailable\n"+
+                "00:03,3000,game,120,SF Counter,;8;; ;10;\n");
+        assertEquals(2,s.frameCount);
+        assertEquals(0,s.invalidIntervals);
+        assertEquals(3,read(header,"00:00,0,game,120,SF Counter,0;bad;NaN\n").invalidIntervals);
+    }
 }

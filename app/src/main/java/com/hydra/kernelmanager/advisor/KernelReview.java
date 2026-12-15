@@ -34,16 +34,20 @@ final class KernelReview {
             return;
         }
         if(hw!=null){
-            for(HardwareSnapshot.Device d:hw.scheduling){
-                for(Map.Entry<String,String> field:d.fields.entrySet()){
-                    String name=field.getKey();
-                    if(name.endsWith("_writable"))access.put(d.path+"/"+name.substring(0,name.length()-9),field.getValue());
+            for(List<HardwareSnapshot.Device> devices:Arrays.asList(hw.scheduling,hw.cpu,hw.gpu,hw.memory,hw.storage)){
+                for(HardwareSnapshot.Device d:devices){
+                    if("no".equals(d.value("global_boost_writable")))
+                        access.put("/sys/devices/system/cpu/cpufreq/boost","no");
+                    for(Map.Entry<String,String> field:d.fields.entrySet()){
+                        String name=field.getKey();
+                        if(name.endsWith("_writable"))access.put(d.path+"/"+name.substring(0,name.length()-9),field.getValue());
+                    }
                 }
             }
             if(hw.cpu.isEmpty())missing.add("CPU policies: No policy data for this recording.");
             for(HardwareSnapshot.Device cpu:hw.cpu){
                 String path=cpu.path;
-                String name="CPU "+path.substring(path.lastIndexOf('/')+1).replace("policy","policy ");
+                String name=cpuPolicyName(cpu);
                 String gov=cpu.value("scaling_governor");
                 report(path+"/scaling_governor",name+" governor","No supported switch justified for this objective.");
                 if("walt".equals(gov)||"schedutil".equals(gov)){
@@ -68,9 +72,17 @@ final class KernelReview {
         }
         String group=null,clampPath=null;
         for(String key:record.keys()){
-            if(key.endsWith("/top-app/cpus")||key.endsWith("/top-app/cpuset.cpus"))group=key;
-            if(key.endsWith("/top-app/cpu.uclamp.min"))clampPath=key.substring(0,key.lastIndexOf('/'));
+            if((key.endsWith("/top-app/cpus")||key.endsWith("/top-app/cpuset.cpus"))
+                    && (group==null||offered.contains(key)))group=key;
+            if(key.endsWith("/top-app/cpu.uclamp.min")||key.endsWith("/top-app/cpu.uclamp.max")){
+                String path=key.substring(0,key.lastIndexOf('/'));
+                if(clampPath==null||offered.contains(key))clampPath=path;
+            }
         }
+        // A live trial identifies the selected hierarchy even when both were recorded.
+        if(clamp!=null)clampPath=clamp.key.substring(0,clamp.key.lastIndexOf('/'));
+        for(KernelTrials.Option option:trials.options)
+            if(option.key.endsWith("/top-app/cpus")||option.key.endsWith("/top-app/cpuset.cpus"))group=option.key;
         report(group,"Top-app cpuset","Restricting cores requires Battery mode, light load across all cores and an idle high-performance core.");
         report(clampPath==null?null:clampPath+"/cpu.uclamp.min","Top-app uclamp min","Only a positive floor can be reduced for Battery.");
         report(clampPath==null?null:clampPath+"/cpu.uclamp.max","Top-app uclamp max","Requires CPU pressure and room to raise the ceiling.");

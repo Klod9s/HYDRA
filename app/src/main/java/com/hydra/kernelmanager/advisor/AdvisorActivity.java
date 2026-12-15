@@ -379,7 +379,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(body,"Only HYDRA's display name changes. Reset to use the source name.");
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Rename session").setView(body)
                 .setNegativeButton("Cancel",null).setNeutralButton("Reset",null).setPositiveButton("Save",null).create();
-        dialog.show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
+        trackDialog(dialog).show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!names.save(choice.key,choice.sourceName,input.getText().toString())){input.setError("Could not save name");return;}
             dialog.dismiss();renderHistory();
@@ -418,7 +418,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     try(InputStream in=choice.opener.open()){statistics.add(SessionStatistics.read(in));}
                     titles.add(choice.title());
                 }
-                List<KernelRecord> records=guardedRootRead(()->RecordingProvider.loadBatch(this,statistics),Collections.emptyList());
+                List<KernelRecord> records=guardedRootRead(()->RecordingProvider.loadBatch(getApplicationContext(),statistics),Collections.emptyList());
                 if(records.size()!=statistics.size())throw new IOException("Kernel readings unavailable. Retry with HYDRA connected to root.");
                 BatchAnalysis batch=new BatchAnalysis(statistics,records,titles);
                 post(()->renderBatch(batch));
@@ -1140,7 +1140,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 final BatchAnalysis previous=batch;
                 worker.execute(()->{
                     try{
-                        List<KernelRecord> readings=guardedRootRead(()->RecordingProvider.loadBatch(AdvisorActivity.this,previous.sessions),Collections.emptyList());
+                        List<KernelRecord> readings=guardedRootRead(()->RecordingProvider.loadBatch(getApplicationContext(),previous.sessions),Collections.emptyList());
                         BatchAnalysis updated=previous.refreshed(readings);
                         runOnUiThread(()->{
                             if(!alive())return;
@@ -1160,7 +1160,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 // the reviewed trial. Never perform shell reads on the UI thread.
                 worker.execute(()->{
                     KernelRecord updated;
-                    try{updated=guardedRootRead(()->RecordingProvider.load(AdvisorActivity.this,stats),KernelRecord.EMPTY);}
+                    try{updated=guardedRootRead(()->RecordingProvider.load(getApplicationContext(),stats),KernelRecord.EMPTY);}
                     catch(RuntimeException failure){updated=KernelRecord.EMPTY;}
                     final KernelRecord verified=updated;
                     runOnUiThread(()->{

@@ -133,10 +133,12 @@ public final class SessionRecommendations {
     }
     static String cpuPolicyLabel(HardwareSnapshot.Device d){
         if(d==null)return "";
-        String name=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
+        return cpuPolicyName(d)+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
+    }
+    static String cpuPolicyName(HardwareSnapshot.Device d){
+        return com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(d.path)
                 ?"Legacy CPU "+d.path.substring("/sys/devices/system/cpu/cpu".length(),d.path.length()-"/cpufreq".length())
-                :"CPU policy "+d.path.substring(d.path.lastIndexOf("policy")+6);
-        return name+" (cores "+SchedulingPresentation.policyCores(d.value("related_cpus"))+")";
+                :"CPU "+d.path.substring(d.path.lastIndexOf('/')+1).replace("policy","policy ");
     }
     private static SessionRecommendations result(Status status,String message){
         return new SessionRecommendations(status,message,Collections.emptyList());
@@ -251,8 +253,7 @@ public final class SessionRecommendations {
                 if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(hardware,d.path)==null)
                     return result(Status.NO_SUPPORTED_TRIAL,"Legacy CPU policy identity is ambiguous or incomplete.");
             }else if(!d.path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})"))continue;
-            String normalized=d.value("related_cpus").trim().replaceAll("\\s*,\\s*",",").replaceAll("\\s+",",");
-            List<Integer> cores=SchedulingPresentation.cpuList(normalized);
+            List<Integer> cores=SchedulingPresentation.policyCpuList(d.value("related_cpus"));
             if(cores.isEmpty())return result(Status.NO_SUPPORTED_TRIAL,"CPU policy topology is incomplete.");
             for(int core:cores)if(owners.put(core,d.path)!=null)
                 return result(Status.NO_SUPPORTED_TRIAL,"Overlapping CPU policies prevent a reliable core mapping.");

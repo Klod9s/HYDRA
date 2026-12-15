@@ -74,4 +74,9 @@ public class SessionFindingsTest {
         assertTrue(has(gaps,SessionFindings.Kind.INSUFFICIENT_DATA));
         assertFalse(has(gaps,SessionFindings.Kind.GPU_HEADROOM));
     }
+    @Test public void alreadyHotSessionDoesNotDenyThermalEvidence()throws Exception{
+        SessionFindings s=read(120,i->row(i<60?120:75,"65","40","30",3,65,"sensor"));
+        assertTrue(has(s,SessionFindings.Kind.THERMAL_PRESSURE));
+        assertFalse(has(s,SessionFindings.Kind.LIMITATION_UNCLEAR));
+    }
 }

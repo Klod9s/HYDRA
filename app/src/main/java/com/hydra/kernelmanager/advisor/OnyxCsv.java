@@ -53,9 +53,11 @@ public final class OnyxCsv {
             if(!valid.isEmpty())return "1".equals(valid)?p:Double.NaN;
             return p==-1?Double.NaN:p;
         }
+        static boolean missing(String value){
+            return value.isEmpty()||"Unavailable".equalsIgnoreCase(value)||"N/A".equalsIgnoreCase(value)||"-".equals(value);
+        }
         private static double parseNumber(String value){
-            // Absent or common unavailable cells need no exception allocation.
-            if(value.isEmpty()||"Unavailable".equalsIgnoreCase(value)||"N/A".equalsIgnoreCase(value)||"-".equals(value))return Double.NaN;
+            if(missing(value))return Double.NaN;
             try{double d=Double.parseDouble(value);return Double.isFinite(d)?d:Double.NaN;}
             catch(NumberFormatException e){return Double.NaN;}
         }
@@ -80,8 +82,7 @@ public final class OnyxCsv {
     /** Does not close the caller's stream. Rows are delivered in file order. */
     public static Summary read(InputStream input,RowConsumer consumer)throws IOException{
         if(input==null)throw new IOException("Session unavailable");
-        CsvReader csv=new CsvReader(new BufferedReader(new InputStreamReader(
-                new LimitedInput(input),StandardCharsets.UTF_8),8192));
+        CsvReader csv=new CsvReader(new InputStreamReader(new LimitedInput(input),StandardCharsets.UTF_8));
         Map<String,String> metadata=new LinkedHashMap<>();
         List<String> cells=csv.next();
         if(cells==null || cells.size()!=1 || !"\uFEFFSESSION INFO".equals(cells.get(0))
@@ -156,15 +157,28 @@ public final class OnyxCsv {
     }
     /** RFC-style quoted cells, doubled quotes, and multiline summary records. */
     private static final class CsvReader {
-        final PushbackReader in;
-        CsvReader(Reader in){this.in=new PushbackReader(in,1);}
+        private final Reader in;
+        private final char[] buffer=new char[8192];
+        private int position,limit;
+        CsvReader(Reader in){this.in=in;}
+        private int read()throws IOException{
+            if(position>=limit){
+                if(limit<0)return -1;
+                limit=in.read(buffer);
+                position=0;
+                if(limit<0)return -1;
+            }
+            return buffer[position++];
+        }
+        // Lookahead only consumes one character, even across a buffer refill.
+        private void unread(){position--;}
         List<String> next()throws IOException{
             List<String> cells=new ArrayList<>();
             StringBuilder cell=new StringBuilder();
             boolean quoted=false,closed=false,started=false;
             int length=0;
             for(;;){
-                int c=in.read();
+                int c=read();
                 if(c==-1){
                     if(quoted)throw new IOException("Unclosed CSV quote");
                     if(!started)return null;
@@ -176,9 +190,9 @@ public final class OnyxCsv {
                 if(++length>MAX_RECORD)throw new IOException("CSV record too large");
                 if(quoted){
                     if(c=='"'){
-                        int n=in.read();
+                        int n=read();
                         if(n=='"'){cell.append('"');if(++length>MAX_RECORD)throw new IOException("CSV record too large");}
-                        else{quoted=false;closed=true;if(n!=-1)in.unread(n);}
+                        else{quoted=false;closed=true;if(n!=-1)unread();}
                     }else cell.append((char)c);
                     continue;
                 }
@@ -186,7 +200,7 @@ public final class OnyxCsv {
                     cells.add(cell.toString());
                     if(cells.size()>MAX_COLUMNS)throw new IOException("Too many CSV columns");
                     if(c!=','){
-                        if(c=='\r'){int n=in.read();if(n!=-1 && n!='\n')in.unread(n);}
+                        if(c=='\r'){int n=read();if(n!=-1 && n!='\n')unread();}
                         return cells;
                     }
                     cell.setLength(0);closed=false;continue;

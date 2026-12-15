@@ -210,10 +210,12 @@ public final class SessionStatistics {
             if(gap)gapRows++;
             int before=frames.count;
             String encoded=r.text(cIntervals);
-            for(int start=0;start<encoded.length();){
+            if(!OnyxCsv.Row.missing(encoded))for(int start=0;start<encoded.length();){
                 int end=encoded.indexOf(';',start);if(end<0)end=encoded.length();
                 try{
-                    double ms=Double.parseDouble(encoded.substring(start,end));
+                    String token=encoded.substring(start,end).trim();
+                    if(token.isEmpty()){start=end+1;continue;}
+                    double ms=Double.parseDouble(token);
                     if(!Double.isFinite(ms)||ms<=0)invalidFrames++;
                     else if(ms>10000)longFrames++;
                     else{

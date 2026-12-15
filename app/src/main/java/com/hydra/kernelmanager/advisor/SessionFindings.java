@@ -64,7 +64,8 @@ public final class SessionFindings {
         final Map<Integer,WorkloadDemand> cpuDemand=new TreeMap<>();
         final WorkloadDemand gpuDemand=new WorkloadDemand();
         int[] cores;
-        String[] usageKeys,frequencyKeys;
+        int[] usageColumns,frequencyColumns;
+        double[] lastUsage,lastFrequency,usage,frequency;
         double[] lowClock,busyClock;
         final double[] temps=new double[SENSORS.length];
         CpuWorkload.Collector workload;
@@ -76,13 +77,22 @@ public final class SessionFindings {
                 ArrayList<Integer> ids=new ArrayList<>();
                 for(int i=0;i<128;i++)if(r.hasColumn("CPU "+i+" (%)"))ids.add(i);
                 cores=new int[ids.size()];for(int i=0;i<cores.length;i++)cores[i]=ids.get(i);
-                usageKeys=new String[cores.length];frequencyKeys=new String[cores.length];
+                usageColumns=new int[cores.length];frequencyColumns=new int[cores.length];
+                lastUsage=new double[cores.length];lastFrequency=new double[cores.length];
+                usage=new double[cores.length];frequency=new double[cores.length];
                 lowClock=new double[cores.length];busyClock=new double[cores.length];
                 for(int i=0;i<cores.length;i++){
-                    usageKeys[i]="cpu "+cores[i]+" (%)";
-                    frequencyKeys[i]="cpu "+cores[i]+" frequency (mhz)";
+                    usageColumns[i]=r.columnIndex("cpu "+cores[i]+" (%)");
+                    frequencyColumns[i]=r.columnIndex("cpu "+cores[i]+" frequency (mhz)");
                 }
                 workload=new CpuWorkload.Collector(cores);
+            }
+            // Rotate on every row, including rejected intervals. Never bridge a gap.
+            double[] swap=lastUsage;lastUsage=usage;usage=swap;
+            swap=lastFrequency;lastFrequency=frequency;frequency=swap;
+            for(int i=0;i<cores.length;i++){
+                usage[i]=r.percent(usageColumns[i]);
+                frequency[i]=r.number(frequencyColumns[i]);
             }
             OnyxCsv.Row p=previous;previous=r;
             if(p==null||overflow)return;
@@ -104,17 +114,16 @@ public final class SessionFindings {
             double q0=gpuFrequency(p),q1=gpuFrequency(r);
             boolean gpuFrequency=Double.isFinite(q0)&&Double.isFinite(q1);
             gpuDemand.add(g0,q0,g1,q1,dt);
-            workload.accept(p,r,dt);
+            workload.accept(lastUsage,usage,lastFrequency,frequency,dt);
             boolean cpuValid=false,cpuBusy=false;
             Arrays.fill(lowClock,Double.NaN);Arrays.fill(busyClock,Double.NaN);
             for(int ci=0;ci<cores.length;ci++){
                 int core=cores[ci];
-                String key=usageKeys[ci];
-                double c0=p.percent(key),c1=r.percent(key);
+                double c0=lastUsage[ci],c1=usage[ci];
                 if(!Double.isFinite(c0)||!Double.isFinite(c1))continue;
                 cpuValid=true;
                 if(c0>=90&&c1>=90)cpuBusy=true;
-                double qCpu0=p.number(frequencyKeys[ci]),qCpu1=r.number(frequencyKeys[ci]);
+                double qCpu0=lastFrequency[ci],qCpu1=frequency[ci];
                 if(!(qCpu0>0&&qCpu0<=10000&&qCpu1>0&&qCpu1<=10000))continue;
                 cpuDemand.computeIfAbsent(core,k->new WorkloadDemand()).add(c0,qCpu0,c1,qCpu1,dt);
                 if(c0<=50&&c1<=50)lowClock[ci]=(qCpu0+qCpu1)*.5;
@@ -239,7 +248,7 @@ public final class SessionFindings {
                         "The slowest 1% of captured frames correspond to "+num(stats.onePercentLow)
                                 +" FPS, well below the captured average rate. The recording does not establish the cause."));
             }
-            if(slow>=20&&!gpuPressure&&!cpuPressure&&!thermalDecline){
+            if(slow>=20&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline){
                 out.add(new Finding(Kind.LIMITATION_UNCLEAR,"Cause of slower periods unclear",
                         "The recorded signals do not establish a CPU, GPU or thermal explanation. Avoid guessing kernel changes."));
             }

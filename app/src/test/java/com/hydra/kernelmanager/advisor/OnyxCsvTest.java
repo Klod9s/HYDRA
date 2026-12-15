@@ -93,4 +93,14 @@ public class OnyxCsvTest {
         assertEquals(-1,rows.get(0).power(),0);
         assertTrue(Double.isNaN(rows.get(1).power()));
     }
+    @Test public void quotedTextAndLookaheadSurviveBufferRefills()throws Exception{
+        String prefix=META+"Time,App,FPS,Notes\r\n00:00,game,60,\"";
+        for(int offset=-2;offset<=2;offset++){
+            String pad="a".repeat(8192-prefix.length()+offset);
+            List<OnyxCsv.Row> rows=new ArrayList<>();
+            OnyxCsv.read(csv(prefix+pad+"\"\"x\"\r00:01,game,61,\"ok\""),rows::add);
+            assertEquals(pad+"\"x",rows.get(0).text("Notes"));
+            assertEquals("ok",rows.get(1).text("Notes"));
+        }
+    }
 }

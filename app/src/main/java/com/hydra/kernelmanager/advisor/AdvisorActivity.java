@@ -69,8 +69,8 @@ public final class AdvisorActivity extends AppCompatActivity {
     private SessionRecommendations.Objective advisorObjective=SessionRecommendations.Objective.BALANCED;
 
     @Override protected void onCreate(Bundle state){
-        setTheme(R.style.Theme_Hydra_Classic);
-        getDelegate().setLocalNightMode(Appearance.nightMode(this));
+        setTheme(Appearance.activityTheme(this));
+        getDelegate().setLocalNightMode(Appearance.effectiveNightMode(this));
         super.onCreate(state);
         onyx=new OnyxSessionSource(this);
         imports=new ImportedSessionStore(this);
@@ -82,7 +82,9 @@ public final class AdvisorActivity extends AppCompatActivity {
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK)!=android.content.res.Configuration.UI_MODE_NIGHT_YES;
         WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightStatusBars(light);
         WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(light);
-        LinearLayout root=column();root.setBackgroundColor(color(R.color.hydra_surface));
+        LinearLayout root=column();
+        if(Appearance.signatureTheme(this))root.setBackground(com.hydra.kernelmanager.ui.SignatureStyle.page(this));
+        else root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(8),dp(4),dp(12),dp(4));
         ImageButton back=headerIcon(R.drawable.ic_back,"Back",this::backToHistory);
@@ -132,7 +134,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         finally{synchronized(rootReadLifecycle){rootReadInProgress=false;}}
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private int color(int id){return ContextCompat.getColor(this,id);}
+    private int color(int id){return Appearance.color(this,id);}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private TextView text(String s,int size,int res,boolean bold){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color(res));
@@ -155,7 +157,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private MaterialButton button(String label,Runnable action){
         MaterialButton b=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        b.setText(label);b.setAllCaps(false);b.setTextSize(14);b.setCornerRadius(dp(6));
+        b.setText(label);b.setAllCaps(false);b.setTextSize(14);b.setCornerRadius(dp(com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,10)));
         b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.NORMAL);b.setLetterSpacing(0f);
         b.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
         b.setStrokeWidth(dp(1));b.setElevation(0);b.setStateListAnimator(null);
@@ -176,8 +178,8 @@ public final class AdvisorActivity extends AppCompatActivity {
     private LinearLayout panel(String title){return panel(content,title);}
     private LinearLayout panel(LinearLayout parent,String title){
         LinearLayout p=column();p.setPadding(dp(12),dp(12),dp(12),dp(12));
-        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
-        bg.setColor(color(R.color.hydra_card));bg.setCornerRadius(dp(6));bg.setStroke(dp(1),color(R.color.hydra_outline));p.setBackground(bg);
+        int radius=com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,14);
+        p.setBackground(com.hydra.kernelmanager.ui.SignatureStyle.surface(this,color(R.color.hydra_card),color(R.color.hydra_outline),radius));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);parent.addView(p,lp);
         p.addView(text(title,14,R.color.hydra_on_surface,true));return p;
     }

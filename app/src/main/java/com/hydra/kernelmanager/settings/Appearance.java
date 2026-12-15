@@ -3,11 +3,14 @@ package com.hydra.kernelmanager.settings;
 
 import android.content.Context;
 import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.content.ContextCompat;
+import com.hydra.kernelmanager.R;
 
 public final class Appearance {
     private static final String PREFS = "hydra_appearance";
     public static final String MATERIAL = "material";
     public static final String CLASSIC = "classic";
+    public static final String SIGNATURE = "signature";
     private Appearance() {}
 
     public static String style(Context context) {
@@ -15,10 +18,39 @@ public final class Appearance {
                 .getString("style", MATERIAL);
     }
 
-    public static void setStyle(Context context, String style) {
-        if(com.hydra.kernelmanager.profiles.RestoreGate.busy())return;
+    public static boolean setStyle(Context context, String style) {
+        if(com.hydra.kernelmanager.profiles.RestoreGate.busy())return false;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("style", CLASSIC.equals(style) ? CLASSIC : MATERIAL).apply();
+                .putString("style", SIGNATURE.equals(style) ? SIGNATURE : CLASSIC.equals(style) ? CLASSIC : MATERIAL).apply();
+        return true;
+    }
+
+    // Both legacy styles continue to use the existing Minimalist presentation.
+    public static boolean signatureSelected(Context context) {
+        return SIGNATURE.equals(style(context));
+    }
+    public static int activityTheme(Context context) {
+        return signatureSelected(context) ? R.style.Theme_Hydra_Signature : R.style.Theme_Hydra_Classic;
+    }
+    public static int effectiveNightMode(Context context) {
+        return signatureSelected(context) ? AppCompatDelegate.MODE_NIGHT_YES : nightMode(context);
+    }
+    /** Use the applied theme, not mutable preferences, while drawing an existing view. */
+    public static boolean signatureTheme(Context context) {
+        android.util.TypedValue value=new android.util.TypedValue();
+        return context.getTheme().resolveAttribute(R.attr.hydraSignatureUi,value,true) && value.data!=0;
+    }
+    public static int color(Context context,int id) {
+        if(signatureTheme(context)){
+            if(id==R.color.hydra_primary)id=R.color.hydra_signature_primary;
+            else if(id==R.color.hydra_on_primary)id=R.color.hydra_signature_on_primary;
+            else if(id==R.color.hydra_surface)id=R.color.hydra_signature_surface;
+            else if(id==R.color.hydra_on_surface)id=R.color.hydra_signature_on_surface;
+            else if(id==R.color.hydra_card)id=R.color.hydra_signature_card;
+            else if(id==R.color.hydra_muted)id=R.color.hydra_signature_muted;
+            else if(id==R.color.hydra_outline)id=R.color.hydra_signature_outline;
+        }
+        return ContextCompat.getColor(context,id);
     }
 
     public static int nightMode(Context context) {

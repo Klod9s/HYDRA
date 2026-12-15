@@ -12,7 +12,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 
-/** Requires both debug APKs signed with the same key and a saved ONYX session. */
+/** Requires mutually trusted installed ONYX and HYDRA APKs and a saved ONYX session.
+ * For official separately signed APKs, use -PhydraReleaseInstrumentation=true.
+ */
 @RunWith(AndroidJUnit4.class)
 public class OnyxSessionSourceInstrumentedTest {
     private Context context(){return InstrumentationRegistry.getInstrumentation().getTargetContext();}

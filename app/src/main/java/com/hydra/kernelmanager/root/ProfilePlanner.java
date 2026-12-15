@@ -114,14 +114,13 @@ public final class ProfilePlanner {
                     GpuLimitTransaction.Limit limit="min_freq".equals(node)?GpuLimitTransaction.Limit.MIN:GpuLimitTransaction.Limit.MAX;
                     GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(d);
                     long before=Long.parseLong(current),after=Long.parseLong(desired);
-                    // An inherited baseline value may already be effective even when
-                    // the current opposite bound leaves just one valid choice, or
-                    // the node is no longer writable. Do not require write capability
-                    // for an unchanged automatic entry; still verify both live bounds.
-                    if(automatic && before==after && caps.supported() && caps.choices(limit).contains(after))
-                        return new Target(key,current,desired,(controller,fresh)->false);
                     Long oppositeNum=plannedOpposite==null?null:number(plannedOpposite);
                     long ceiling=RootController.batchGpuCeiling(s);
+                    // A pinned limit needs no write. Verify the table and companion
+                    // even when only one choice remains or the limit is read-only.
+                    if(before==after && caps.choices(limit,oppositeNum).contains(after)
+                            && (automatic || RootController.batchGpuFrequencyReviewed(s,after,ceiling)))
+                        return new Target(key,current,desired,(controller,fresh)->false);
                     if (!caps.canEdit(limit,oppositeNum) || !caps.choices(limit,oppositeNum).contains(after) ||
                             !RootController.batchGpuFrequencyReviewed(s,after,ceiling)) return null;
                     action=(c,f)->(c.automaticMode()?RootController.automaticGpuTargetAllowed(f,key,desired):
@@ -177,6 +176,11 @@ public final class ProfilePlanner {
         return new Target(key,current,desired,action);
     }
     private static void capture(HardwareSnapshot s,Map<String,String> out,String path,String node) {
+        // Capture offers editable controls only, unlike read-only verification.
+        if(GpuLimitTransaction.PATH.equals(path) && ("min_freq".equals(node)||"max_freq".equals(node))){
+            GpuLimitTransaction.Limit limit="min_freq".equals(node)?GpuLimitTransaction.Limit.MIN:GpuLimitTransaction.Limit.MAX;
+            if(!GpuLimitTransaction.inspect(find(s.gpu,path)).canEdit(limit))return;
+        }
         String key=path+"/"+node;
         String value=RootController.batchValue(s,key);
         if (target(s,key,value)!=null) out.put(key,value);

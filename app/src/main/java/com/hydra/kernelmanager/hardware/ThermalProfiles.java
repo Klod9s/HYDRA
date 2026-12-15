@@ -31,7 +31,7 @@ public final class ThermalProfiles {
                 writable="yes".equals(d.value("profile_writable"));
             }else if(XIAOMI.equals(d.path)){
                 String id=d.value("sconfig"),t=d.value("board_sensor_temp");
-                if(id.matches("[0-9]{1,8}"))scenario=id;
+                if(id.matches("-?[0-9]{1,8}"))scenario=id;
                 if(t.matches("-?[0-9]{1,8}"))temp=t;
             }
         }

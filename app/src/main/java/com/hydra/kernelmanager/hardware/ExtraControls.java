@@ -197,7 +197,9 @@ public final class ExtraControls {
             if(keys!=null&&!keys.contains(BASE+"/"+spec.id))continue;
             if(count++==18){out.add(batch.append(":").toString());batch=new StringBuilder();count=1;}
             String tag=BASE+"/"+spec.id;
-            batch.append("if v=$(").append(readCommand(spec)).append(" 2>/dev/null) && [ -n \"$v\" ]; then ")
+            batch.append("if ");
+            if(spec.kind!=Kind.DOZE)batch.append("[ -r ").append(quote(spec.path)).append(" ] && ");
+            batch.append("v=$(").append(readCommand(spec)).append(" 2>/dev/null) && [ -n \"$v\" ]; then ")
                  .append("printf 'EXTRA\\t%s\\tvalue\\t%s\\n' ").append(quote(tag)).append(" \"$v\"; ");
             if(spec.kind==Kind.DOZE)batch.append("printf 'EXTRA\\t%s\\twritable\\tyes\\n' ").append(quote(tag)).append("; ");
             else if(spec.kind!=Kind.READ_ONLY)

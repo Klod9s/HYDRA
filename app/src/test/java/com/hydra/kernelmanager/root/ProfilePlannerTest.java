@@ -349,4 +349,17 @@ public class ProfilePlannerTest {
         selected.removeIf(item->item.key.endsWith("/scaling_min_freq"));
         assertNull(ProfilePlanner.selectionProblem(s,selected));
     }
+    @Test public void pinnedKgslLimitsCanBeReviewedWithoutOfferingAnImpossibleEdit(){
+        String path=GpuLimitTransaction.PATH;
+        for(String hz:new String[]{"264000000","600000000"}){
+            HardwareSnapshot s=gpu(hz,hz,"264000000 400000000 600000000",true);
+            String key=path+(hz.startsWith("2")?"/min_freq":"/max_freq");
+            TuningProfile same=TuningProfile.create("Pinned","onyx",Collections.singletonMap(key,hz));
+            assertEquals(Collections.singletonList(key),ProfilePlanner.review(s,same).unchanged);
+            assertNotNull(ProfilePlanner.launchExpected(s,same));
+            assertFalse(ProfilePlanner.capture(s).containsKey(key));
+            TuningProfile changed=TuningProfile.create("Change","onyx",Collections.singletonMap(key,"400000000"));
+            assertEquals(Collections.singletonList(key),ProfilePlanner.review(s,changed).blocked);
+        }
+    }
 }

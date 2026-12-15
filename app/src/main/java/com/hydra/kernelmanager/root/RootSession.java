@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.hydra.kernelmanager.root;
 
+import com.hydra.kernelmanager.hardware.CpuBoost;
 import com.hydra.kernelmanager.hardware.DiscoveryCommands;
 import com.hydra.kernelmanager.hardware.ExtraControls;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
@@ -1807,10 +1808,11 @@ public final class RootSession implements AutoCloseable {
                         try{
                             DirectGovernorDiscovery.Kind kind=DirectGovernorDiscovery.FILES.kind(node);
                             values[i]=kind==DirectGovernorDiscovery.Kind.MISSING?"Absent":
-                                    kind==DirectGovernorDiscovery.Kind.REGULAR?DirectKernelIo.read(node):"Unavailable";
+                                    kind==DirectGovernorDiscovery.Kind.REGULAR?readBoostNode(node):CpuBoost.UNKNOWN;
                         }catch(IOException | RuntimeException unavailable){values[i]="Unavailable";}
                     }else values[i]=DirectKernelIo.read(path);
                 }
+                directReadFailures=0;
                 return values;
             }catch(SecurityException ex){
                 directReadDisabled=true;
@@ -1827,8 +1829,7 @@ public final class RootSession implements AutoCloseable {
             String path=paths[i];
             if(com.hydra.kernelmanager.hardware.CpuBoost.optionalPath(path)){
                 String node=com.hydra.kernelmanager.hardware.CpuBoost.actualPath(path);
-                command.append("if [ ! -e '").append(node).append("' ]; then v=Absent; else v=$(/system/bin/cat '")
-                        .append(node).append("' 2>/dev/null) || v=Unavailable; fi; [ -n \"$v\" ] || v=Unavailable; ");
+                command.append(boostReadCommand(node));
             }else command.append("v=$(/system/bin/cat '").append(path).append("' 2>/dev/null) || exit 1; ");
             command.append("printf '%s\\t%s\\n' '").append(i).append("' \"$v\"; ");
         }
@@ -1836,6 +1837,22 @@ public final class RootSession implements AutoCloseable {
         Reply reply=transactionCommand(command.toString());
         if (reply.code!=0) throw new IOException("Batched kernel read failed.");
         return parseReadBatch(reply.output,paths.length);
+    }
+
+    static String readBoostNode(String node)throws IOException{
+        boolean table=node.endsWith("/"+CpuBoost.TABLE);
+        String value=table?DirectKernelIo.readOptionalTable(node):DirectKernelIo.read(node);
+        if(value.indexOf('\t')>=0)return CpuBoost.UNKNOWN;
+        return value.isEmpty()?CpuBoost.EMPTY:value;
+    }
+
+    static String boostReadCommand(String node){
+        if(!CpuBoost.optionalPath(node))throw new IllegalArgumentException("Invalid boost node");
+        String empty=node.endsWith("/"+CpuBoost.TABLE)?CpuBoost.EMPTY:CpuBoost.UNKNOWN;
+        // Keep each optional value on one field even if a vendor node is malformed.
+        return "if [ ! -e '"+node+"' ]; then v=Absent; elif v=$(/system/bin/cat '"+node+"' 2>/dev/null); then "+
+                "case \"$v\" in *[[:cntrl:]]*) v=Unavailable;; *[![:space:]]*) :;; *) v="+empty+";; esac; "+
+                "else v=Unavailable; fi; ";
     }
 
     static boolean validTransactionPath(String path){
@@ -1887,10 +1904,12 @@ public final class RootSession implements AutoCloseable {
     }
 
     synchronized String advisorRead(long eventMs) {
-        if (process==null || !process.isAlive() || android.os.SystemClock.elapsedRealtime()-eventMs>3000) return "";
+        if (!isAlive() || AdvisorRead.remaining(eventMs,android.os.SystemClock.elapsedRealtime())==0) return "";
         try {
+            // The caller stops waiting at its deadline. Once sent, drain the reply
+            // through its marker under the normal shell timeout before reusing it.
             Reply reply=transactionCommand(AdvisorRead.COMMAND);
-            return reply.code==0 ? reply.output : "";
+            return reply.code==0 && android.os.SystemClock.elapsedRealtime()-eventMs<=3000 ? reply.output : "";
         } catch (IOException unavailable) { return ""; }
     }
 

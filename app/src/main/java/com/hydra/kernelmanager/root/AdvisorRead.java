@@ -6,6 +6,11 @@ import com.hydra.kernelmanager.hardware.DiscoveryCommands;
 /** Fixed read set. No paths, values or shell fragments are supplied by ONYX. */
 final class AdvisorRead {
     private AdvisorRead() {}
+    static long remaining(long eventMs,long now){
+        if(eventMs<0 || eventMs>now)return 0;
+        long budget=3000L-(now-eventMs);
+        return budget<500L?0:budget;
+    }
     static final String COMMAND =
         "( LC_ALL=C; export LC_ALL; budget=0; emit() { budget=$((budget+${#1}+${#2}+2)); [ \"$budget\" -le 14000 ] || exit 2; printf '%s\\t%s\\n' \"$1\" \"$2\"; }; " +
         "sample() { for file in \"$@\"; do [ -r \"$file\" ] || continue; " +

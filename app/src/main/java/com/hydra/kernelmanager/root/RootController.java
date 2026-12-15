@@ -29,14 +29,13 @@ public final class RootController extends ViewModel {
     private final DiagnosticLog diagnosticLog=new DiagnosticLog();
     /** Binder/analysis worker only. Never connects or changes the reviewed UI snapshot. */
     public String advisorRead(long eventMs) {
-        long remaining=3000L-(android.os.SystemClock.elapsedRealtime()-eventMs);
+        long remaining=AdvisorRead.remaining(eventMs,android.os.SystemClock.elapsedRealtime());
         if(remaining<=0 || worker.isShutdown())return "";
         State current=state.getValue();
         if(current==null || !current.connected || current.busy)return "";
         java.util.concurrent.Future<String> future;
         try{
             future=worker.submit(()->{
-                if(android.os.SystemClock.elapsedRealtime()-eventMs>3000L)return "";
                 State live=state.getValue();
                 if(live==null || !live.connected || live.busy)return "";
                 String raw=session.advisorRead(eventMs);
@@ -1182,6 +1181,7 @@ public final class RootController extends ViewModel {
     }
     public boolean selectThermalProfile(HardwareSnapshot snapshot,com.hydra.kernelmanager.hardware.ThermalProfiles reviewed,String target){
         if(!coreControlReady(snapshot)||reviewed==null||reviewed!=thermalProfiles||!reviewed.canSelect(target))return false;
+        failedPages.clear();
         submit("Changing thermal profile…",()->{
             RootSession.Result result=session.changeThermalProfile(reviewed,target);
             thermalProfiles=result.snapshot==null?null:com.hydra.kernelmanager.hardware.ThermalProfiles.from(result.snapshot);
@@ -1617,8 +1617,7 @@ public final class RootController extends ViewModel {
             try{
                 SchedutilTransaction.Result result=session.schedutil(expected,path,requested,restore);
                 HardwareSnapshot snapshot=result.snapshot;
-                RootSession.Result connection=session.test();
-                boolean connected=connection.status==RootSession.Status.CONNECTED;
+                boolean connected=session.isAlive();
                 if(!connected||result.status==CpuLimitTransaction.Status.UNCERTAIN)snapshot=null;
                 if(snapshot!=null&&result.status==CpuLimitTransaction.Status.APPLIED)
                     schedutilUndo=new SchedutilUndo(snapshot,path,result.original);

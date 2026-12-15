@@ -23,4 +23,9 @@ public class ThermalProfilesTest {
                 prefix+"profile_writable\tyes\n"));
         assertFalse(p.writable);
     }
+    @Test public void negativeVendorScenarioIsObservationOnly(){
+        ThermalProfiles p=ThermalProfiles.from(HardwareSnapshot.parse("SCHED\t"+ThermalProfiles.XIAOMI+"\tsconfig\t-1\n"));
+        assertEquals("-1",p.scenario);
+        assertFalse(p.canSelect("-1"));
+    }
 }

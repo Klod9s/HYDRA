@@ -12,7 +12,7 @@ final class ManualDiscoveryClient implements AutoCloseable {
     private final Process process;
     private final BufferedWriter input;
     private final ArrayBlockingQueue<Reply> replies=new ArrayBlockingQueue<>(2);
-    private final Thread reader;
+    private final Thread reader,stderrReader;
     private static final int MAX_REPLY=ManualGovernorDiscovery.MAX_OUTPUT+2;
     private static final class Reply {
         final String frame;
@@ -24,8 +24,8 @@ final class ManualDiscoveryClient implements AutoCloseable {
     ManualDiscoveryClient(Process process){
         this.process=process;
         input=new BufferedWriter(new OutputStreamWriter(process.getOutputStream(),StandardCharsets.UTF_8));
-        Thread err=new Thread(this::drainErrors,"HydraManualDiscoveryStderr");
-        err.setDaemon(true);err.start();
+        stderrReader=new Thread(this::drainErrors,"HydraManualDiscoveryStderr");
+        stderrReader.setDaemon(true);stderrReader.start();
         reader=new Thread(this::read,"HydraManualDiscoveryReader");
         reader.setDaemon(true);reader.start();
     }
@@ -77,12 +77,12 @@ final class ManualDiscoveryClient implements AutoCloseable {
         finally{replies.offer(new Reply(null));}
     }
     @Override public void close(){
-        // Closing stdin permits normal EOF shutdown. The child has its own
-        // independent idle deadline if su retains a forwarded pipe.
-        try{input.close();}catch(IOException ignored){}
+        reader.interrupt();
+        stderrReader.interrupt();
+        try{process.destroyForcibly();}catch(RuntimeException ignored){}
+        // Never flush a partially written command into a failing helper.
+        try{process.getOutputStream().close();}catch(IOException ignored){}
         try{process.getInputStream().close();}catch(IOException ignored){}
         try{process.getErrorStream().close();}catch(IOException ignored){}
-        process.destroyForcibly();
-        reader.interrupt();
     }
 }

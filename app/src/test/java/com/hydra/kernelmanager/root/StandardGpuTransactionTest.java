@@ -172,4 +172,13 @@ public class StandardGpuTransactionTest {
         assertEquals(REJECTED,StandardGpuTransaction.run(io,a,MAX,"600000000",false).status);
         assertEquals(0,io.writes);
     }
+    @Test public void draftCanMoveBothBoundsWithoutChangingLiveWriteChoices(){
+        HardwareSnapshot low=snapshot("200000000","400000000","simple_ondemand","mali",REAL,TABLE,true);
+        assertTrue(StandardGpuTransaction.draftChoices(low,MIN,800000000L).contains("600000000"));
+        assertFalse(StandardGpuTransaction.choices(low,MIN).contains("600000000"));
+        assertTrue(StandardGpuTransaction.draftChoices(low,MAX,600000000L).contains("800000000"));
+        assertFalse(StandardGpuTransaction.draftChoices(low,MAX,600000000L).contains("400000000"));
+        assertTrue(StandardGpuTransaction.choices(low,MAX,600000000L).isEmpty());
+        assertTrue(StandardGpuTransaction.draftChoices(low,MAX,123456L).isEmpty());
+    }
 }

@@ -63,6 +63,11 @@ public class UclampTransactionTest {
         assertTrue(UclampTransaction.choices(d,MIN).contains("12.50"));
         assertTrue(UclampTransaction.choices(d,MIN).contains("42.25"));
         assertFalse(UclampTransaction.choices(d,MIN).contains("45.00"));
+        assertTrue(UclampTransaction.choices(d,MIN,"80.00").contains("45.00"));
+        assertFalse(UclampTransaction.choices(d,MIN,"80.00").contains("85.00"));
+        assertTrue(UclampTransaction.choices(d,MIN,"invalid").isEmpty());
+        assertFalse(UclampTransaction.choices(d,MAX,"60.00").contains("42.25"));
+        assertTrue(UclampTransaction.choices(d,MAX,"60.00").contains("65.00"));
         assertTrue(UclampTransaction.choices(d,MAX).contains("max"));
         assertFalse(UclampTransaction.choices(d,MAX).contains("10.00"));
     }

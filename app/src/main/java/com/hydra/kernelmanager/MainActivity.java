@@ -808,8 +808,8 @@ public final class MainActivity extends AppCompatActivity {
                 String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
                 if((state.detail.startsWith("CPU hotplug / ")||state.detail.startsWith("CPU boost / "))&&!applied&&!isFinishing()&&!isDestroyed()){
-                    new MaterialAlertDialogBuilder(this).setTitle(state.detail.startsWith("CPU boost / ")?"CPU boost":"CPU core control")
-                            .setMessage(state.detail.split("\n",2)[0]).setPositiveButton("OK",null).show();
+                    activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(state.detail.startsWith("CPU boost / ")?"CPU boost":"CPU core control")
+                            .setMessage(state.detail.split("\n",2)[0]).setPositiveButton("OK",null).show());
                 }else Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
             }
         }
@@ -1227,14 +1227,14 @@ public final class MainActivity extends AppCompatActivity {
     private void disconnectWithPendingWarning() { confirmPendingDiscard("Disconnect root?",rootController::disconnect); }
     private void confirmPendingDiscard(String title,Runnable action) {
         if (rootController.stagedItems().isEmpty()&&!rootController.hasPendingCoreEdits()) { action.run(); return; }
-        new MaterialAlertDialogBuilder(this).setTitle(title)
+        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(title)
                 .setMessage("This discards pending edits without writing them.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Continue",(d,w)->{
                     rootController.clearStaged();rootController.discardCoreEdits();
                     updateHeader(rootController.state().getValue());
                     action.run();
-                }).show();
+                }).show());
     }
 
     private void confirmDiscardPendingEdits() {
@@ -1264,7 +1264,7 @@ public final class MainActivity extends AppCompatActivity {
                         return;
                     }
                     rootController.clearStaged();rootController.discardCoreEdits();
-                    if(pageKey()==20)renderPreservingPosition();else updateHeader(current);
+                    if(pageKey()==20||pageKey()==25)renderPreservingPosition();else updateHeader(current);
                     requestActivePage();
                 }).create();
         dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
@@ -1859,7 +1859,7 @@ public final class MainActivity extends AppCompatActivity {
             String message="Manual only. Select cores, then Apply. Restore returns to the original verified mask in this app session. CPU0 and at least two online cores are protected. Each offline write checks Cpuset dependencies. Core changes can invalidate CPU policy restore history.";
             HardwareSnapshot.Device device=CpusetTransaction.find(data,CpuHotplugTransaction.INFO);
             if(device!=null)message+="\n\n"+device.fields.toString();
-            new MaterialAlertDialogBuilder(this).setTitle("CPU core control").setMessage(message).setPositiveButton("OK",null).show();
+            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("CPU core control").setMessage(message).setPositiveButton("OK",null).show());
         });
         header.addView(info,new LinearLayout.LayoutParams(dp(32),dp(40)));
         body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
@@ -2078,14 +2078,14 @@ public final class MainActivity extends AppCompatActivity {
         binaryToggle(body,name,"1".equals(value),boostUiReady(currentSnapshot()),enabled->{
             HardwareSnapshot snapshot=currentSnapshot();
             if(!boostUiReady(snapshot)||!value.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return;
-            new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
+            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
                     .setMessage("0".equals(target)&&path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
                             ?"Lower affected maximum frequencies to verified ordinary steps, disable policy boost switches, then disable global boost. Minimum limits are not changed. If any step fails, stop and retain verified changes."
                             :"Uses the kernel's own boost switch. Available frequency steps may change. HYDRA does not override thermal limits.")
                     .setNegativeButton("Cancel",null).setPositiveButton("1".equals(target)?"Enable":"Disable",(dialog,which)->{
                         if(!boostUiReady(snapshot)||!rootController.changeCpuBoost(snapshot,path,value,target))
                             Toast.makeText(this,"State changed or pending edits exist. Review and try again.",Toast.LENGTH_LONG).show();
-                    }).show();
+                    }).show());
         });
     }
 
@@ -2347,11 +2347,13 @@ public final class MainActivity extends AppCompatActivity {
             for(StandardGpuTransaction.Field field:StandardGpuTransaction.Field.values()){
                 String key=candidate.path+"/"+field.node;
                 String current=StandardGpuTransaction.current(snapshot,field);
-                List<String> values=StandardGpuTransaction.choices(snapshot,field);
-                if(!TuningProfile.standardGpuKey(key)||!values.contains(current)||values.size()<2){
-                    metric(body,standardGpuFieldName(field),standardGpuDisplay(field,current));continue;
-                }
+                Long bound=field==StandardGpuTransaction.Field.GOVERNOR?null:
+                        draftFrequency(candidate.path+(field==StandardGpuTransaction.Field.MIN?"/max_freq":"/min_freq"));
+                List<String> values=StandardGpuTransaction.draftChoices(snapshot,field,bound);
                 String saved=pendingValue(key);
+                if(!TuningProfile.standardGpuKey(key)||values.size()<2){
+                    metric(body,standardGpuFieldName(field),standardGpuDisplay(field,saved==null?current:saved));continue;
+                }
                 MaterialButton edit=choice(body,standardGpuFieldName(field)+"  •  "+standardGpuDisplay(field,saved==null?current:saved),false,
                         ()->selectStandardGpuProfile(snapshot,field,key,values,current));
                 splitControl(edit,standardGpuFieldName(field),standardGpuDisplay(field,saved==null?current:saved));
@@ -2377,14 +2379,14 @@ public final class MainActivity extends AppCompatActivity {
         if(previous!=null){
             MaterialButton undo=choice(body,"Restore previous governor · "+previous,false,()->{
                 if(!standardGpuReady(snapshot)||!previous.equals(rootController.standardGpuPreviousGovernor(snapshot)))return;
-                new MaterialAlertDialogBuilder(this).setTitle("Restore previous governor")
+                activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Restore previous governor")
                         .setMessage("Return to "+previous+"? The GPU interface and current values will be verified again.")
                         .setNegativeButton("Cancel",null)
                         .setPositiveButton("Restore",(d,w)->{
                             if(standardGpuReady(snapshot)&&previous.equals(rootController.standardGpuPreviousGovernor(snapshot))
                                     &&!rootController.applyStandardGpu(snapshot,StandardGpuTransaction.Field.GOVERNOR,previous))
                                 Toast.makeText(this,"State changed. Refresh GPU and try again.",Toast.LENGTH_LONG).show();
-                        }).show();
+                        }).show());
             });
             undo.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
         }
@@ -2406,14 +2408,13 @@ public final class MainActivity extends AppCompatActivity {
         String[] options=new String[values.size()];
         for(int i=0;i<options.length;i++)options[i]=standardGpuDisplay(field,values.get(i));
         int initial=pendingIndex(key,values,values.indexOf(current));
-        if(initial<0)return;
         int[] chosen={initial};
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle("GPU — "+standardGpuFieldName(field))
                 .setSingleChoiceItems(options,initial,(d,w)->chosen[0]=w)
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Done",(d,w)->{
-                    if(editingProfile!=null)stageOrApply(snapshot,key,current,values.get(chosen[0]),(c,f)->false);
+                    if(editingProfile!=null&&chosen[0]>=0)stageOrApply(snapshot,key,current,values.get(chosen[0]),(c,f)->false);
                 }).create();
         dialog.show();styleValuePicker(dialog,initial);
     }
@@ -2447,7 +2448,7 @@ public final class MainActivity extends AppCompatActivity {
                     String warning=field==StandardGpuTransaction.Field.GOVERNOR?
                             "Record the original governor. You can reselect it manually if it remains available.":
                             "The kernel may expose effective limits rather than the original request. Reapplying the old displayed value may not restore the previous policy.";
-                    new MaterialAlertDialogBuilder(this).setTitle("Experimental GPU write")
+                    activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Experimental GPU write")
                             .setMessage(standardGpuFieldName(field)+": "+standardGpuDisplay(field,current)+" → "+
                                     standardGpuDisplay(field,requested)+"\n\n"+warning+
                                     "\n\nNo automatic retry or rollback. This device has not been verified by HYDRA.")
@@ -2455,7 +2456,7 @@ public final class MainActivity extends AppCompatActivity {
                             .setPositiveButton("Apply now",(confirm,w)->{
                                 if(standardGpuReady(snapshot)&&!rootController.applyStandardGpu(snapshot,field,requested))
                                     Toast.makeText(this,"State changed. Refresh GPU and try again.",Toast.LENGTH_LONG).show();
-                            }).show();
+                            }).show());
                 }).create();
         dialog.show();
         styleValuePicker(dialog,initial);
@@ -2583,7 +2584,7 @@ public final class MainActivity extends AppCompatActivity {
                     long requested = choices.get(selectedIndex[0]);
                     
                     if (requested != current && ceiling > 0 && requested > ceiling) {
-                        new MaterialAlertDialogBuilder(this)
+                        activeDialogs.add(new MaterialAlertDialogBuilder(this)
                                 .setTitle("Above reported KGSL limit")
                                 .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
                                         + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
@@ -2591,7 +2592,7 @@ public final class MainActivity extends AppCompatActivity {
                                 .setNegativeButton("Cancel", null)
                                 .setPositiveButton(applyLabel(), (confirm, button) ->
                                         submitGpuFrequency(snapshot, limit, current, requested))
-                                .show();
+                                .show());
                     } else submitGpuFrequency(snapshot, limit, current, requested);
                 })
                 .create();
@@ -2869,14 +2870,15 @@ public final class MainActivity extends AppCompatActivity {
             UclampTransaction.Setting other=setting==UclampTransaction.Setting.MIN
                     ? UclampTransaction.Setting.MAX : UclampTransaction.Setting.MIN;
             String expected=UclampTransaction.normalize(setting,group.value(setting.node));
-            String companion=UclampTransaction.normalize(other,group.value(other.node));
-            List<String> choices=UclampTransaction.choices(group,setting);
+            String planned=editingProfile==null?null:pendingValue(group.path+"/"+other.node);
+            String companion=UclampTransaction.normalize(other,planned==null?group.value(other.node):planned);
+            List<String> choices=UclampTransaction.choices(group,setting,planned);
             String name=setting==UclampTransaction.Setting.MIN?"Minimum utilization":"Maximum utilization";
             MaterialButton edit=choice(body,name+"  •  "+UclampTransaction.display(setting,expected),false,
                     () -> selectUclamp(currentSnapshot(),group.path,setting,name,expected,companion,choices));
         bindPending(edit,group.path+"/"+setting.node);
             edit.setEnabled(state!=null && state.connected && !state.busy && state.snapshot==snapshot
-                    && choices.size()>1 && choices.contains(expected));
+                    && choices.size()>1 && (editingProfile!=null||choices.contains(expected)));
         }
     }
 
@@ -2893,7 +2895,9 @@ public final class MainActivity extends AppCompatActivity {
         int initial=UclampTransaction.hundredths(setting,pending==null?expected:pending);
         showLinearPicker(basename(path)+" — "+name,low,high,initial,100,"%",n->{
             String requested=UclampTransaction.normalize(setting,java.math.BigDecimal.valueOf(n,2).toPlainString());
-            if(!UclampTransaction.permits(setting,expected,companion,requested))return false;
+            // A draft can move both bounds beyond the live range. Only the
+            // final pair matters here. The planner validates each actual write.
+            if(!UclampTransaction.permits(setting,editingProfile==null?expected:requested,companion,requested))return false;
             return stageOrApply(snapshot,key,expected,requested,(c,fresh)->c.applyUclamp(fresh,path,setting,expected,companion,requested));
         });
     }
@@ -2995,7 +2999,7 @@ public final class MainActivity extends AppCompatActivity {
                 String initial=pending!=null&&com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,pending)?pending:value;
                 if(com.hydra.kernelmanager.hardware.ExtraControls.isBinary(spec)){
                     String next=com.hydra.kernelmanager.hardware.ExtraControls.toggled(spec,initial,!com.hydra.kernelmanager.hardware.ExtraControls.on(initial));
-                    stageExtra(data,spec,value,next);
+                    if(!stageExtra(data,spec,value,next))Toast.makeText(this,"State changed. Refresh Extras.",Toast.LENGTH_SHORT).show();
                 }else if(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER){
                     showLinearPicker(spec.label,spec.min,spec.max,Integer.parseInt(initial),1,"",
                         n->stageExtra(data,spec,value,Integer.toString(n)));
@@ -3006,11 +3010,18 @@ public final class MainActivity extends AppCompatActivity {
                     int initialIndex=options.indexOf(initial);
                     final int[] chosen={initialIndex};
                     androidx.appcompat.app.AlertDialog picker=new MaterialAlertDialogBuilder(this).setTitle(spec.label)
-                        .setSingleChoiceItems(names,initialIndex,(dialog,which)->chosen[0]=which)
+                        .setSingleChoiceItems(names,initialIndex,(dialog,which)->{
+                            chosen[0]=which;
+                            ((androidx.appcompat.app.AlertDialog)dialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                                    .setEnabled(which!=initialIndex);
+                        })
                         .setNegativeButton("Cancel",null).setPositiveButton(applyLabel(),null).create();
                     picker.show();styleValuePicker(picker,initialIndex);
-                    picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
+                    android.widget.Button done=picker.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                    done.setEnabled(false);
+                    done.setOnClickListener(v->{
                         if(chosen[0]>=0&&stageExtra(data,spec,value,options.get(chosen[0])))picker.dismiss();
+                        else Toast.makeText(this,"State changed. Refresh Extras.",Toast.LENGTH_SHORT).show();
                     });
                 }
             });
@@ -3184,12 +3195,12 @@ public final class MainActivity extends AppCompatActivity {
                             Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
                     };
                     if (setting == ZramTransaction.Setting.SIZE)
-                        new MaterialAlertDialogBuilder(this)
+                        activeDialogs.add(new MaterialAlertDialogBuilder(this)
                                 .setTitle("Initialize ZRAM?")
                                 .setMessage("This initializes the blank device without activating swap. "
                                         + "The size and algorithm cannot be changed again without a reset, which HYDRA does not perform.")
                                 .setNegativeButton("Cancel",null)
-                                .setPositiveButton("Initialize",(confirm,button)->submit.run()).show();
+                                .setPositiveButton("Initialize",(confirm,button)->submit.run()).show());
                     else submit.run();
                 }).create();
         dialog.show();
@@ -3299,13 +3310,13 @@ public final class MainActivity extends AppCompatActivity {
     private void confirmExperimentalQueue(HardwareSnapshot snapshot,String path,String name,
             SystemTuningTransaction.Setting setting,String current,String requested){
         if(!experimentalQueueReady(snapshot)||current.equals(requested))return;
-        new MaterialAlertDialogBuilder(this).setTitle("Experimental storage write")
+        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Experimental storage write")
                 .setMessage(path+"\n"+name+": "+queueSettingDisplay(setting,current)+" → "+queueSettingDisplay(setting,requested)
                         +"\n\nManual only. This can affect I/O latency and throughput. HYDRA verifies the current scheduler, access and effective read-back. No automatic retry or rollback.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply now",(confirm,which)->{
                     if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,path,setting,current,requested))
                         Toast.makeText(this,"State changed. Refresh Storage and try again.",Toast.LENGTH_LONG).show();
-                }).show();
+                }).show());
 
     }
     private void addStorageControl(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device,
@@ -3400,13 +3411,13 @@ public final class MainActivity extends AppCompatActivity {
         details(body,java.util.Collections.singletonList(d));
     }
     private void confirmIoTunable(HardwareSnapshot snapshot,HardwareSnapshot.Device d,SystemTuningTransaction.Setting setting,String current,String requested){
-        new MaterialAlertDialogBuilder(this).setTitle(setting.label)
+        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(setting.label)
                 .setMessage(d.path+"\n"+ioSchedulerName+" · "+current+" → "+requested+
                         "\n\nManual change. HYDRA checks the active scheduler and verifies effective read-back.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply",(dialog,which)->{
                     if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,d.path,setting,current,requested))
                         Toast.makeText(this,"State changed. Refresh Storage.",Toast.LENGTH_SHORT).show();
-                }).show();
+                }).show());
     }
 
     private void selectStorageValue(HardwareSnapshot snapshot, String queue, String name,
@@ -3490,18 +3501,21 @@ public final class MainActivity extends AppCompatActivity {
             String name, SystemTuningTransaction.Setting setting, String suffix) {
         RootController.State state = rootController.state().getValue();
         String current = device.value(setting.node);
-        List<String> choices = SystemTuningTransaction.memoryChoices(device, setting);
+        String other=setting==SystemTuningTransaction.Setting.DIRTY_RATIO?"dirty_background_ratio":
+                setting==SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO?"dirty_ratio":null;
+        String planned=editingProfile==null||other==null?null:pendingValue(device.path+"/"+other);
+        List<String> choices = SystemTuningTransaction.memoryChoices(device,setting,planned==null?null:Integer.valueOf(planned));
         String display = "Unavailable".equals(current) ? current : current + suffix;
         MaterialButton button = choice(body, name + "  •  " + display, false,
                 () -> selectMemoryValue(currentSnapshot(), name, setting, current, choices, suffix));
         bindPending(button,device.path+"/"+setting.node);
         button.setEnabled(state != null && state.connected && !state.busy && state.snapshot == snapshot
-                && choices.size() > 1 && choices.contains(current));
+                && choices.size() > 1 && (editingProfile!=null||choices.contains(current)));
     }
 
     private void selectMemoryValue(HardwareSnapshot snapshot,String name,SystemTuningTransaction.Setting setting,
             String current,List<String> choices,String suffix){
-        if(!choices.contains(current) || choices.size()<2)return;
+        if((editingProfile==null&&!choices.contains(current)) || choices.size()<2)return;
         String key=SystemTuningTransaction.VM+"/"+setting.node;
         String pending=pendingValue(key);
         showLinearPicker(name,Integer.parseInt(choices.get(0)),Integer.parseInt(choices.get(choices.size()-1)),
@@ -3619,10 +3633,10 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton export=choice(body,"Export TXT",false,()->{
             RootController.State latest=rootController.state().getValue();
             if(latest!=null&&latest.busy)return;
-            new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
+            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
                     .setMessage("Includes device and ROM details, detected kernel paths, access checks and recent operation logs. Review the file before sharing; profile or app names may appear in logs. No serial number or account information is intentionally collected.")
                     .setNegativeButton("Cancel",null)
-                    .setPositiveButton("Export",(d,w)->exportSupportReport()).show();
+                    .setPositiveButton("Export",(d,w)->exportSupportReport()).show());
         });
         export.setEnabled(state==null||!state.busy);
         choice(body,"View log",false,this::showDiagnosticLog);
@@ -4260,9 +4274,9 @@ public final class MainActivity extends AppCompatActivity {
                     } catch(RuntimeException e) { profileError(e); }
                 };
                 if (moved==0) save.run();
-                else new MaterialAlertDialogBuilder(this).setTitle("Move "+moved+" app(s)?")
+                else activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Move "+moved+" app(s)?")
                         .setMessage("These apps will use "+profile.name+" instead of their previous profiles.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Move",(d,w)->save.run()).show();
+                        .setNegativeButton("Cancel",null).setPositiveButton("Move",(d,w)->save.run()).show());
             });
         } catch(RuntimeException e) { profileError(e); }
     }
@@ -4522,7 +4536,8 @@ public final class MainActivity extends AppCompatActivity {
         }catch(RuntimeException ex){profileError(ex);}
     }
 
-    private void startAutomaticProfiles() {
+    private void startAutomaticProfiles() {startAutomaticProfiles(true);}
+    private void startAutomaticProfiles(boolean promptForNotifications) {
         if(new BackupStore(this).recoveryPending()){
             Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
         }
@@ -4534,7 +4549,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         try { AutoProfilePlan.assignedKeys(profiles().list(),assignments().list(),profileDevice()); }
         catch(RuntimeException e) { profileError(e);return; }
-        if (android.os.Build.VERSION.SDK_INT>=33 &&
+        if (promptForNotifications && android.os.Build.VERSION.SDK_INT>=33 &&
                 checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
             pendingAutomaticStart=true;
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFICATION_PERMISSION);
@@ -4552,7 +4567,8 @@ public final class MainActivity extends AppCompatActivity {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults);
         if(requestCode==NOTIFICATION_PERMISSION && pendingAutomaticStart) {
             pendingAutomaticStart=false;
-            if(!isFinishing() && !isDestroyed()) launchAutomaticProfiles();
+            // Notification access is optional. A cancelled request has no result.
+            if(grantResults.length>0 && !isFinishing() && !isDestroyed())startAutomaticProfiles(false);
         }
     }
 
@@ -4717,9 +4733,9 @@ public final class MainActivity extends AppCompatActivity {
             Toast.makeText(this,"Connect root and stop automatic profiles before editing.",Toast.LENGTH_LONG).show();return;
         }
         if(!rootController.stagedItems().isEmpty()){
-            new MaterialAlertDialogBuilder(this).setTitle("Pending manual edits")
+            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Pending manual edits")
                     .setMessage("Apply or discard the existing manual edits before entering profile editor.")
-                    .setPositiveButton("OK",null).show();return;
+                    .setPositiveButton("OK",null).show());return;
         }
         editingProfile=profile;profileDraft=new ProfileDraft(profile.values);
         cachedTabs.clear();previousCards=java.util.Collections.emptyMap();cardBindings.clear();
@@ -4746,9 +4762,9 @@ public final class MainActivity extends AppCompatActivity {
     private void confirmExitProfileEditor(Runnable after){
         if(editingProfile==null){after.run();return;}
         if(profileDraft.values().equals(editingProfile.values)){endProfileEditor();after.run();return;}
-        new MaterialAlertDialogBuilder(this).setTitle("Discard profile draft?")
+        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Discard profile draft?")
                 .setMessage("Saved profile and live kernel values will remain unchanged.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Discard",(d,w)->{endProfileEditor();after.run();}).show();
+                .setNegativeButton("Cancel",null).setPositiveButton("Discard",(d,w)->{endProfileEditor();after.run();}).show());
     }
     private void chooseProfileSaveTarget(Map<String,String> changes){
         try{
@@ -4777,10 +4793,10 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         if (!rootController.stagedItems().isEmpty()) {
-            new MaterialAlertDialogBuilder(this).setTitle("Pending changes")
+            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Pending changes")
                     .setMessage("Save pending edits as a profile, or apply them before capturing current settings.")
                     .setNegativeButton("Back",(d,w)->showProfiles())
-                    .setPositiveButton("Save pending",(d,w)->createFromPending(existing)).show();
+                    .setPositiveButton("Save pending",(d,w)->createFromPending(existing)).show());
             return;
         }
         HardwareSnapshot.Page[] pages={
@@ -5400,7 +5416,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void changeNight(int value) {
         if (value == Appearance.nightMode(this)) return;
-        Appearance.setNightMode(this, value);
+        if(!Appearance.setNightMode(this, value))return;
         getDelegate().setLocalNightMode(value);
         // A mode change matching the current configuration may not recreate the Activity.
         render();

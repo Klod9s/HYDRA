@@ -165,6 +165,8 @@ public class SystemTuningTransactionTest {
         assertEquals("2",SystemTuningTransaction.memoryChoices(d,DIRTY_RATIO).get(0));
         assertEquals(java.util.Collections.singletonList("1"),
                 SystemTuningTransaction.memoryChoices(d,DIRTY_BACKGROUND_RATIO));
+        assertTrue(SystemTuningTransaction.memoryChoices(d,DIRTY_BACKGROUND_RATIO,50).contains("49"));
+        assertFalse(SystemTuningTransaction.memoryChoices(d,DIRTY_BACKGROUND_RATIO,50).contains("50"));
         assertTrue(SystemTuningTransaction.memoryChoices(d,SCHEDULER).isEmpty());
         assertTrue(SystemTuningTransaction.memoryChoices(null,SWAPPINESS).isEmpty());
     }

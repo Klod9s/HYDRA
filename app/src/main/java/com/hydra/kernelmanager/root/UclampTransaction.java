@@ -74,18 +74,24 @@ public final class UclampTransaction {
                 && compatible(d.value(Setting.MIN.node),d.value(Setting.MAX.node));
     }
     public static List<String> choices(HardwareSnapshot.Device d,Setting setting) {
+        return choices(d,setting,null);
+    }
+    public static List<String> choices(HardwareSnapshot.Device d,Setting setting,String plannedOpposite) {
         if(!editable(d,setting))return Collections.emptyList();
         String min=normalize(Setting.MIN,d.value(Setting.MIN.node));
         String max=normalize(Setting.MAX,d.value(Setting.MAX.node));
         if (!compatible(min,max)) return Collections.emptyList();
         String current=setting==Setting.MIN?min:max;
-        String other=setting==Setting.MIN?max:min;
+        String other=plannedOpposite!=null?plannedOpposite:(setting==Setting.MIN?max:min);
+        Setting opposite=setting==Setting.MIN?Setting.MAX:Setting.MIN;
+        if(!valid(opposite,other))return Collections.emptyList();
+        int boundary=hundredths(opposite,other);
+        int low=setting==Setting.MIN?0:boundary,high=setting==Setting.MIN?boundary:10000;
         TreeSet<Integer> values=new TreeSet<>();
-        for (int n=0;n<=10000;n+=500)
-            if (permits(setting,current,other,format(setting,n))) values.add(n);
-        values.add(hundredths(setting,current));
-        int boundary=hundredths(setting==Setting.MIN?Setting.MAX:Setting.MIN,other);
-        if (permits(setting,current,other,format(setting,boundary))) values.add(boundary);
+        for(int n=0;n<=10000;n+=500)if(n>=low&&n<=high)values.add(n);
+        int observed=hundredths(setting,current);
+        if(observed>=low&&observed<=high)values.add(observed);
+        values.add(boundary);
         List<String> out=new ArrayList<>();
         for (int n:values) out.add(format(setting,n));
         return Collections.unmodifiableList(out);

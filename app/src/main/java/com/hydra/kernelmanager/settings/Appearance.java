@@ -29,9 +29,10 @@ public final class Appearance {
         return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
     }
 
-    public static void setNightMode(Context context, int mode) {
-        if(com.hydra.kernelmanager.profiles.RestoreGate.busy())return;
+    public static boolean setNightMode(Context context, int mode) {
+        if(com.hydra.kernelmanager.profiles.RestoreGate.busy())return false;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putInt("night", mode).apply();
+        return true;
     }
 }

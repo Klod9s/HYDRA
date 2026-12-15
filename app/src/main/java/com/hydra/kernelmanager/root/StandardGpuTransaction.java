@@ -57,6 +57,9 @@ public final class StandardGpuTransaction {
         }
         List<String> choices(Field field){return choices(field,null);}
         List<String> choices(Field field,Long plannedOpposite){
+            return choices(field,plannedOpposite,false);
+        }
+        List<String> choices(Field field,Long plannedOpposite,boolean draft){
             if(!governors.contains(governor))return Collections.emptyList();
             if(field==Field.GOVERNOR){
                 return "yes".equals(device.value("governor_writable"))&&governors.contains(governor)?
@@ -73,6 +76,9 @@ public final class StandardGpuTransaction {
                     out.add(Long.toString(step));
             }
             // No zero/unlimited or non-table bounds in this initial contract.
+            // A draft may move the entire range. Still require an exact live
+            // step, and retain the stronger intermediate check in the planner.
+            if(draft && plannedOpposite!=null && choices(field).contains(value(field)))return out;
             return out.contains(value(field))?out:Collections.emptyList();
         }
     }
@@ -112,6 +118,11 @@ public final class StandardGpuTransaction {
         Live live=inspect(snapshot);
         return live==null||field==null?Collections.emptyList():
                 Collections.unmodifiableList(new ArrayList<>(live.choices(field,plannedOpposite)));
+    }
+    public static List<String> draftChoices(HardwareSnapshot snapshot,Field field,Long plannedOpposite){
+        Live live=inspect(snapshot);
+        return live==null||field==null?Collections.emptyList():
+                Collections.unmodifiableList(new ArrayList<>(live.choices(field,plannedOpposite,true)));
     }
     /** Fixed typed command; caller still needs fresh validation and read-back. */
     static String guardedWriteCommand(HardwareSnapshot snapshot,Field field,String path,String requested){

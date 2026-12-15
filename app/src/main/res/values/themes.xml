@@ -48,6 +48,5 @@
         <item name="android:colorBackground">@color/hydra_signature_surface</item>
         <item name="android:windowBackground">@color/hydra_signature_surface</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

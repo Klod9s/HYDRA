@@ -32,7 +32,7 @@ public final class BackupArchive {
                 assignments==null || assignments.size()>AppAssignments.MAX_ASSIGNMENTS ||
                 priority==null || delaySeconds<1 || delaySeconds>60 ||
                 (nightMode!=-1 && nightMode!=1 && nightMode!=2) ||
-                !("classic".equals(style)||"material".equals(style)))
+                !("classic".equals(style)||"material".equals(style)||"signature".equals(style)))
             throw new IllegalArgumentException("Invalid backup settings or limits");
         Set<String> ids=new HashSet<>(),names=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         List<TuningProfile> copy=new ArrayList<>(profiles);

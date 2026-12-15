@@ -14,7 +14,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.AppCompatEditText;
-import androidx.core.content.ContextCompat;
+import com.hydra.kernelmanager.settings.Appearance;
 import androidx.core.graphics.ColorUtils;
 import com.hydra.kernelmanager.R;
 
@@ -22,12 +22,9 @@ import com.hydra.kernelmanager.R;
 public final class ProfileDialogStyle {
     private ProfileDialogStyle(){}
     private static int dp(Context context,int n){return Math.round(n*context.getResources().getDisplayMetrics().density);}
-    private static int color(Context context,int id){return ContextCompat.getColor(context,id);}
+    private static int color(Context context,int id){return Appearance.color(context,id);}
     private static GradientDrawable surface(Context context,int fill,int stroke){
-        GradientDrawable bg=new GradientDrawable();
-        bg.setColor(fill);bg.setCornerRadius(dp(context,6));
-        if(stroke!=0)bg.setStroke(dp(context,1),stroke);
-        return bg;
+        return SignatureStyle.surface(context,fill,stroke,SignatureStyle.corner(context,6,14));
     }
     public static void surface(AlertDialog dialog){
         Context context=dialog.getContext();

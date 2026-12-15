@@ -19,6 +19,16 @@ public class BackupArchiveTest {
         assertArrayEquals(source.encode(),copy.encode());assertEquals(Arrays.asList(a.id,b.id),copy.priority.order);
         assertEquals(17,copy.delaySeconds);assertEquals(2,copy.nightMode);
     }
+    @Test public void signatureAppearanceRoundTripsWithMinimalNightPreference()throws Exception{
+        BackupArchive source=new BackupArchive(Collections.emptyList(),Collections.emptyMap(),
+                new ProfilePriority(false,Collections.emptyList()),true,5,1,"signature");
+        BackupArchive copy=BackupArchive.read(new ByteArrayInputStream(source.encode()));
+        assertEquals("signature",copy.style);
+        assertEquals(1,copy.nightMode);
+        assertArrayEquals(source.encode(),copy.encode());
+        assertEquals("signature",BackupArchive.plan(archive(Collections.emptyList(),Collections.emptyMap()),
+                copy,false,"phone","com.hydra.app").result.style);
+    }
     @Test public void emptyBackupRoundTrip()throws Exception{
         BackupArchive empty=archive(Collections.emptyList(),Collections.emptyMap());
         assertArrayEquals(empty.encode(),BackupArchive.read(new ByteArrayInputStream(empty.encode())).encode());

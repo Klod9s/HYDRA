@@ -23,14 +23,17 @@ public class ReadBatchTest {
         java.nio.file.Path dir=java.nio.file.Files.createTempDirectory("hydra");
         java.nio.file.Path table=dir.resolve("scaling_boost_frequencies"),toggle=dir.resolve("boost");
         try{
+            // Model Android sysfs paths even when the test runs on Windows.
+            String tablePath=table.toString().replace(java.io.File.separatorChar,'/');
+            String togglePath=toggle.toString().replace(java.io.File.separatorChar,'/');
             java.nio.file.Files.createFile(table);
             java.nio.file.Files.createFile(toggle);
-            assertEquals("None",RootSession.readBoostNode(table.toString()));
-            try{RootSession.readBoostNode(toggle.toString());fail();}catch(java.io.IOException expected){}
+            assertEquals("None",RootSession.readBoostNode(tablePath));
+            try{RootSession.readBoostNode(togglePath);fail();}catch(java.io.IOException expected){}
             java.nio.file.Files.write(table,"100 200".getBytes());
-            assertEquals("100 200",RootSession.readBoostNode(table.toString()));
+            assertEquals("100 200",RootSession.readBoostNode(tablePath));
             java.nio.file.Files.write(table,"100\t200\n".getBytes());
-            assertEquals("Unavailable",RootSession.readBoostNode(table.toString()));
+            assertEquals("Unavailable",RootSession.readBoostNode(tablePath));
         }finally{
             java.nio.file.Files.deleteIfExists(table);
             java.nio.file.Files.deleteIfExists(toggle);

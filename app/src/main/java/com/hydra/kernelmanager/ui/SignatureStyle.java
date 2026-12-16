@@ -1,37 +1,106 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.hydra.kernelmanager.ui;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import androidx.core.content.ContextCompat;
+import android.view.View;
+import android.view.Window;
+import android.widget.ImageView;
+import android.widget.Toast;
+import androidx.appcompat.app.AlertDialog;
+import com.google.android.material.snackbar.Snackbar;
 import com.hydra.kernelmanager.R;
 import com.hydra.kernelmanager.settings.Appearance;
 
-/** Presentation only: static drawables, no animations, polling, or background work. */
+/** Presentation only. Resolve colors from the theme applied to this window. */
 public final class SignatureStyle {
-    private SignatureStyle(){}
-    public static int corner(Context context,int minimal,int signature){
-        return Appearance.signatureTheme(context)?signature:minimal;
+    private SignatureStyle() {}
+
+    public static int corner(Context context, int minimal, int signature) {
+        return Appearance.signatureTheme(context) ? signature : minimal;
     }
-    private static int dp(Context context,int n){
-        return Math.round(n*context.getResources().getDisplayMetrics().density);
+
+    private static int dp(Context context, int n) {
+        return Math.round(n * context.getResources().getDisplayMetrics().density);
     }
-    public static GradientDrawable page(Context context){
-        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{
-                Appearance.color(context,R.color.hydra_surface),
-                ContextCompat.getColor(context,R.color.hydra_signature_page_bottom)});
-        return d;
+
+    public static int accent(Context context) {
+        return Appearance.color(context, Appearance.signatureTheme(context)
+                ? R.color.hydra_primary : R.color.hydra_on_surface);
     }
-    /** Cards and dialogs share one restrained, static steel-blue glass surface. */
-    public static GradientDrawable surface(Context context,int fill,int stroke,int radius){
-        boolean signature=Appearance.signatureTheme(context);
-        GradientDrawable d=new GradientDrawable();
-        if(signature && fill==Appearance.color(context,R.color.hydra_card)){
+
+    public static ColorStateList choiceTint(Context context) {
+        if (!Appearance.signatureTheme(context)) return ColorStateList.valueOf(accent(context));
+        return new ColorStateList(new int[][]{{-android.R.attr.state_enabled},
+                {android.R.attr.state_checked}, {}}, new int[]{
+                Appearance.color(context, R.color.hydra_outline), accent(context),
+                Appearance.color(context, R.color.hydra_muted)});
+    }
+
+    public static ImageView wordmark(Context context) {
+        ImageView logo = new ImageView(context);
+        if (Appearance.signatureTheme(context)) {
+            logo.setImageResource(R.drawable.hydra_signature_logo);
+        } else {
+            logo.setImageResource(R.drawable.ic_hydra_wordmark);
+            logo.setImageTintList(ColorStateList.valueOf(Appearance.color(context, R.color.hydra_on_surface)));
+        }
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setContentDescription("HYDRA");
+        return logo;
+    }
+
+    public static Drawable page(Context context) {
+        return new SignatureSurface(context, 0);
+    }
+
+    public static Drawable panel(Context context) {
+        if (Appearance.signatureTheme(context)) return new SignatureSurface(context, dp(context, 14));
+        return surface(context, Appearance.color(context, R.color.hydra_card),
+                Appearance.color(context, R.color.hydra_outline), 6);
+    }
+
+    public static GradientDrawable surface(Context context, int fill, int stroke, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        if (Appearance.signatureTheme(context) && fill == Appearance.color(context, R.color.hydra_card)) {
             d.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
-            d.setColors(new int[]{fill,ContextCompat.getColor(context,R.color.hydra_signature_card_bottom)});
-        }else d.setColor(fill);
-        d.setCornerRadius(dp(context,radius));
-        if(stroke!=0)d.setStroke(dp(context,1),stroke);
+            d.setColors(new int[]{fill, context.getColor(R.color.hydra_signature_card_bottom)});
+        } else d.setColor(fill);
+        d.setCornerRadius(dp(context, radius));
+        if (stroke != 0) d.setStroke(dp(context, 1), stroke);
         return d;
+    }
+
+    /** Wait for button callbacks to dismiss their dialog before choosing the visible window. */
+    public static void notice(Activity owner, Iterable<AlertDialog> dialogs, CharSequence text, int duration) {
+        if (owner.isFinishing() || owner.isDestroyed() || !Appearance.signatureTheme(owner)) {
+            Toast.makeText(owner.getApplicationContext(), text, duration).show();
+            return;
+        }
+        owner.getWindow().getDecorView().post(() -> {
+            Window window = owner.getWindow();
+            for (AlertDialog dialog : dialogs) {
+                Window candidate = dialog.getWindow();
+                if (dialog.isShowing() && candidate != null && candidate.getDecorView().hasWindowFocus()) {
+                    window = candidate;
+                    break;
+                }
+            }
+            View host = window.findViewById(android.R.id.content);
+            if (owner.isFinishing() || owner.isDestroyed() || host == null || !host.isShown()
+                    || host.getWindowVisibility() != View.VISIBLE) {
+                Toast.makeText(owner.getApplicationContext(), text, duration).show();
+                return;
+            }
+            Snackbar bar = Snackbar.make(host, text,
+                    duration == Toast.LENGTH_LONG ? Snackbar.LENGTH_LONG : Snackbar.LENGTH_SHORT);
+            bar.setTextMaxLines(5);
+            bar.setTextColor(Appearance.color(owner, R.color.hydra_on_surface));
+            bar.getView().setBackground(panel(owner));
+            bar.show();
+        });
     }
 }

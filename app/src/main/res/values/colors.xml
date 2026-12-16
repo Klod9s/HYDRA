@@ -6,14 +6,16 @@
     <color name="hydra_card">#FAFAFA</color>
     <color name="hydra_muted">#595959</color>
     <color name="hydra_outline">#D4D4D4</color>
-    <!-- ONYX-inspired steel-blue Signature palette; independent of Minimalist day/night. -->
-    <color name="hydra_signature_primary">#78BAFF</color>
-    <color name="hydra_signature_on_primary">#0D1726</color>
-    <color name="hydra_signature_surface">#0D121A</color>
-    <color name="hydra_signature_on_surface">#F3F7FC</color>
-    <color name="hydra_signature_card">#162030</color>
-    <color name="hydra_signature_muted">#9BAEC2</color>
-    <color name="hydra_signature_outline">#405B79</color>
-    <color name="hydra_signature_page_bottom">#070C14</color>
-    <color name="hydra_signature_card_bottom">#0F1622</color>
+    <!-- HYDRA Signature -->
+    <color name="hydra_signature_primary">#2CFF05</color>
+    <color name="hydra_signature_on_primary">#061003</color>
+    <color name="hydra_signature_surface">#080B08</color>
+    <color name="hydra_signature_on_surface">#F3F8F2</color>
+    <color name="hydra_signature_card">#162B16</color>
+    <color name="hydra_signature_muted">#B1BFAF</color>
+    <color name="hydra_signature_outline">#41683B</color>
+    <color name="hydra_signature_page_bottom">#040604</color>
+    <color name="hydra_signature_card_bottom">#0B160C</color>
+    <color name="hydra_signature_ripple">#292CFF05</color>
+    <color name="hydra_signature_selection">#4D2CFF05</color>
 </resources>

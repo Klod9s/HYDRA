@@ -66,6 +66,8 @@ import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
 import com.hydra.kernelmanager.model.DeviceInfo;
 import com.hydra.kernelmanager.settings.Appearance;
+import com.hydra.kernelmanager.ui.SignatureStyle;
+import com.hydra.kernelmanager.ui.ProfileDialogStyle;
 
 public final class MainActivity extends AppCompatActivity {
     private static final int HOME = 1, CPU = 2, GPU = 3, SYSTEM = 4, SETTINGS = 5;
@@ -219,6 +221,10 @@ public final class MainActivity extends AppCompatActivity {
         return body;
     }
 
+    private void showNotice(CharSequence message, int duration) {
+        SignatureStyle.notice(this, activeDialogs, message, duration);
+    }
+
     @Override protected void onCreate(Bundle state) {
         classic = true; // Preserve existing control layout and behavior in both appearances.
         setTheme(Appearance.activityTheme(this));
@@ -271,17 +277,18 @@ public final class MainActivity extends AppCompatActivity {
                 .setAppearanceLightNavigationBars(light);
 
         LinearLayout root = vertical();
-        if(Appearance.signatureTheme(this))root.setBackground(com.hydra.kernelmanager.ui.SignatureStyle.page(this));
+        if(Appearance.signatureTheme(this))root.setBackground(SignatureStyle.page(this));
         else root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER);
-        header.setPadding(0,dp(8),0,dp(8));
-        android.widget.ImageView wordmark=new android.widget.ImageView(this);
-        wordmark.setImageResource(R.drawable.ic_hydra_wordmark);
-        wordmark.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-        wordmark.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-        wordmark.setContentDescription("HYDRA");
-        header.addView(wordmark,new LinearLayout.LayoutParams(dp(120),dp(32)));
+        boolean signatureHeader=Appearance.signatureTheme(this);
+        boolean compact=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
+        int logoWidth=signatureHeader?(compact?128:176):120;
+        int logoHeight=signatureHeader?(compact?42:58):32;
+        int padding=dp(signatureHeader?2:8);
+        header.setPadding(0,padding,0,padding);
+        if(signatureHeader)header.setBackgroundColor(android.graphics.Color.BLACK);
+        header.addView(SignatureStyle.wordmark(this),new LinearLayout.LayoutParams(dp(logoWidth),dp(logoHeight)));
         root.addView(header,new LinearLayout.LayoutParams(-1,-2));
         addChromeDivider(root);
         categoryTabs=new com.google.android.material.tabs.TabLayout(this);
@@ -289,7 +296,7 @@ public final class MainActivity extends AppCompatActivity {
         categoryTabs.setTabTextColors(color(R.color.hydra_muted),color(R.color.hydra_primary));
         categoryTabs.setSelectedTabIndicatorColor(color(R.color.hydra_primary));
         categoryTabs.setTabIndicatorFullWidth(false);
-        categoryTabs.setTabRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)));
+        categoryTabs.setTabRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(SignatureStyle.accent(this),24)));
         categoryTabs.setVisibility(View.GONE);
         categoryTabs.addOnTabSelectedListener(new com.google.android.material.tabs.TabLayout.OnTabSelectedListener() {
             @Override public void onTabSelected(com.google.android.material.tabs.TabLayout.Tab tab) {
@@ -315,7 +322,7 @@ public final class MainActivity extends AppCompatActivity {
         restoreFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
         restoreFab.setImageResource(R.drawable.ic_restore_tuning);
         restoreFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
-        restoreFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        restoreFab.setImageTintList(ColorStateList.valueOf(SignatureStyle.accent(this)));
         restoreFab.setOnClickListener(v->showRestoreReview());
         floatingActions.addView(restoreFab,new LinearLayout.LayoutParams(-2,-2));
         applyFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
@@ -419,7 +426,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private boolean blockCoreNavigation(){
         if(!rootController.hasPendingCoreEdits())return false;
-        Toast.makeText(this,"Apply or discard pending CPU core edits first.",Toast.LENGTH_SHORT).show();
+        showNotice("Apply or discard pending CPU core edits first.", Toast.LENGTH_SHORT);
         return true;
     }
 
@@ -704,7 +711,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setText("");button.setContentDescription(description);button.setTooltipText(description);
         button.setIconResource(drawable);button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
         button.setIconTint(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
+                new int[]{color(R.color.hydra_muted),SignatureStyle.accent(this)}));
         button.setIconSize(dp(24));button.setIconPadding(0);button.setPadding(0,0,0,0);
         button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(0);button.setMinimumHeight(0);
         button.setInsetTop(0);button.setInsetBottom(0);button.setGravity(Gravity.CENTER);
@@ -796,7 +803,7 @@ public final class MainActivity extends AppCompatActivity {
         // Otherwise verify each page against its current dependencies when opened.
         if (!state.connected || state.snapshot==null) cachedTabs.clear();
         if (!state.busy && state.detail.contains("Pending edits changed externally:"))
-            Toast.makeText(this,"Some pending values changed outside HYDRA. Review your edits.",Toast.LENGTH_LONG).show();
+            showNotice("Some pending values changed outside HYDRA. Review your edits.", Toast.LENGTH_LONG);
         boolean operation=isWriteDetail(state.detail);
         if (operation && !state.busy) {
             boolean completed=previous!=null && previous.busy;
@@ -809,9 +816,9 @@ public final class MainActivity extends AppCompatActivity {
                 String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
                 if((state.detail.startsWith("CPU hotplug / ")||state.detail.startsWith("CPU boost / "))&&!applied&&!isFinishing()&&!isDestroyed()){
-                    activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(state.detail.startsWith("CPU boost / ")?"CPU boost":"CPU core control")
+                    trackAlert(new MaterialAlertDialogBuilder(this).setTitle(state.detail.startsWith("CPU boost / ")?"CPU boost":"CPU core control")
                             .setMessage(state.detail.split("\n",2)[0]).setPositiveButton("OK",null).show());
-                }else Toast.makeText(this,message,Toast.LENGTH_SHORT).show();
+                }else showNotice(message, Toast.LENGTH_SHORT);
             }
         }
         if (renderedState!=state) {
@@ -884,7 +891,7 @@ public final class MainActivity extends AppCompatActivity {
             try{profileDraft.put(key,to);}
             catch(IllegalArgumentException ex){profileError(ex);return false;}
             renderPreservingPosition();
-            Toast.makeText(this,"Profile draft updated",Toast.LENGTH_SHORT).show();
+            showNotice("Profile draft updated", Toast.LENGTH_SHORT);
             return true;
         }
         boolean wasEmpty=rootController.stagedItems().isEmpty();
@@ -895,7 +902,7 @@ public final class MainActivity extends AppCompatActivity {
             if(wasEmpty!=rootController.stagedItems().isEmpty()&&pageKey()==20){
                 renderPreservingPosition();requestActivePage();
             }else updateHeader(rootController.state().getValue());
-            Toast.makeText(this,java.util.Objects.equals(from,to)?"Pending edit removed":"Pending — tap Apply to write",Toast.LENGTH_SHORT).show();
+            showNotice(java.util.Objects.equals(from,to)?"Pending edit removed":"Pending — tap Apply to write", Toast.LENGTH_SHORT);
         }
         return accepted;
     }
@@ -918,7 +925,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         @Override public boolean performClick() {
             if (getTag() instanceof PendingLabel && rootController!=null && rootController.automaticMode()) {
-                Toast.makeText(MainActivity.this,"Stop automatic switching before manual tuning.",Toast.LENGTH_SHORT).show();
+                showNotice("Stop automatic switching before manual tuning.", Toast.LENGTH_SHORT);
                 return true;
             }
             return super.performClick();
@@ -1228,7 +1235,7 @@ public final class MainActivity extends AppCompatActivity {
     private void disconnectWithPendingWarning() { confirmPendingDiscard("Disconnect root?",rootController::disconnect); }
     private void confirmPendingDiscard(String title,Runnable action) {
         if (rootController.stagedItems().isEmpty()&&!rootController.hasPendingCoreEdits()) { action.run(); return; }
-        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(title)
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle(title)
                 .setMessage("This discards pending edits without writing them.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Continue",(d,w)->{
@@ -1261,14 +1268,14 @@ public final class MainActivity extends AppCompatActivity {
                             ||coreCount!=rootController.coreEdits().pendingCount(snapshot)
                             ||!coreTarget.equals(rootController.coreEdits().desired(snapshot))){
                         updateHeader(current);
-                        Toast.makeText(this,"Pending edits changed. Review them again.",Toast.LENGTH_SHORT).show();
+                        showNotice("Pending edits changed. Review them again.", Toast.LENGTH_SHORT);
                         return;
                     }
                     rootController.clearStaged();rootController.discardCoreEdits();
                     if(pageKey()==20||pageKey()==25)renderPreservingPosition();else updateHeader(current);
                     requestActivePage();
                 }).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
     }
 
     private void showApplyReview() {
@@ -1309,7 +1316,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(label("No kernel settings are applied.",12,R.color.hydra_muted,false));
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Save profile").setView(body)
                 .setNegativeButton("Cancel",null).create();
-        holder[0].show();minimalDialogSurface(holder[0]);styleDialogActions(holder[0]);
+        holder[0].show();styleDialog(holder[0]);
     }
 
     private void saveDraftWithAllCurrentSettings(TuningProfile original,ProfileDraft draft,Map<String,String> selectedValues){
@@ -1321,33 +1328,33 @@ public final class MainActivity extends AppCompatActivity {
         if(!rootController.prepareProfilePages(pages,fresh->{
             if(isFinishing()||isDestroyed()||editingProfile!=original||profileDraft!=draft)return;
             if(!selectedValues.equals(draft.values())){
-                Toast.makeText(this,"Draft changed. Open save again.",Toast.LENGTH_SHORT).show();return;
+                showNotice("Draft changed. Open save again.", Toast.LENGTH_SHORT);return;
             }
             if(fresh==null||currentSnapshot()!=fresh){
-                Toast.makeText(this,"Could not read all settings. Retry or save edited settings only.",Toast.LENGTH_LONG).show();return;
+                showNotice("Could not read all settings. Retry or save edited settings only.", Toast.LENGTH_LONG);return;
             }
             for(HardwareSnapshot.Page page:pages)if(!fresh.loaded(page)){
-                Toast.makeText(this,"Could not read all settings. Retry or save edited settings only.",Toast.LENGTH_LONG).show();return;
+                showNotice("Could not read all settings. Retry or save edited settings only.", Toast.LENGTH_LONG);return;
             }
             Map<String,String> candidates=ProfileDraft.withCurrentOptions(selectedValues,ProfilePlanner.capture(fresh,pages));
             persistProfileDraft(original,draft,candidates);
-        }))Toast.makeText(this,"Root is not ready. Retry or save edited settings only.",Toast.LENGTH_LONG).show();
+        }))showNotice("Root is not ready. Retry or save edited settings only.", Toast.LENGTH_LONG);
     }
 
     private void persistProfileDraft(TuningProfile original,ProfileDraft draft,Map<String,String> values){
         if(isFinishing()||isDestroyed()||editingProfile!=original||profileDraft!=draft)return;
         try{
             if(values.size()>TuningProfile.MAX_SETTINGS){
-                Toast.makeText(this,"All settings exceed the "+TuningProfile.MAX_SETTINGS+" setting profile limit. Save edited settings only.",Toast.LENGTH_LONG).show();return;
+                showNotice("All settings exceed the "+TuningProfile.MAX_SETTINGS+" setting profile limit. Save edited settings only.", Toast.LENGTH_LONG);return;
             }
             ProfileDraft.validatePairs(values);
             boolean current=false;
             for(TuningProfile stored:profiles().list())
                 if(stored.id.equals(original.id)&&stored.encode().equals(original.encode())){current=true;break;}
-            if(!current){Toast.makeText(this,"Profile changed. Reopen it before saving.",Toast.LENGTH_LONG).show();return;}
+            if(!current){showNotice("Profile changed. Reopen it before saving.", Toast.LENGTH_LONG);return;}
             TuningProfile profile=new TuningProfile(original.id,original.name,original.device,values);
-            if(!profiles().save(profile)){Toast.makeText(this,"Could not save profile",Toast.LENGTH_LONG).show();return;}
-            Toast.makeText(this,"Profile saved",Toast.LENGTH_SHORT).show();
+            if(!profiles().save(profile)){showNotice("Could not save profile", Toast.LENGTH_LONG);return;}
+            showNotice("Profile saved", Toast.LENGTH_SHORT);
             endProfileEditor();selectNavigation(HOME);showProfiles();
         }catch(RuntimeException e){profileError(e);}
     }
@@ -1367,20 +1374,26 @@ public final class MainActivity extends AppCompatActivity {
                     if(currentSnapshot()!=snapshot)return;
                     if(w==0)showBatchReview(snapshot,regular,true);else restoreCores.run();
                 }).setNegativeButton("Cancel",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
     }
 
     private int dialogBorder() {
         return color(R.color.hydra_outline);
     }
 
-    private void minimalDialogSurface(androidx.appcompat.app.AlertDialog dialog) {
-        if(dialog!=null)activeDialogs.add(dialog);
-        com.hydra.kernelmanager.ui.ProfileDialogStyle.surface(dialog);
+    // Keep native Material dialogs in Minimalist, including nested confirmations.
+    private void trackAlert(androidx.appcompat.app.AlertDialog dialog) {
+        activeDialogs.add(dialog);
+        if(Appearance.signatureTheme(this))ProfileDialogStyle.decorate(dialog);
     }
 
-    private android.graphics.drawable.Drawable minimalSelection(boolean selected) {
-        int surface=color(R.color.hydra_surface),ink=color(R.color.hydra_on_surface);
+    private void styleDialog(androidx.appcompat.app.AlertDialog dialog) {
+        activeDialogs.add(dialog);
+        ProfileDialogStyle.decorate(dialog);
+    }
+
+    private android.graphics.drawable.Drawable selectionBackground(boolean selected) {
+        int surface=color(R.color.hydra_surface),ink=SignatureStyle.accent(this);
         android.graphics.drawable.GradientDrawable fill=selected?roundedSurface(
                 androidx.core.graphics.ColorUtils.blendARGB(surface,ink,.10f),ink,6):null;
         return new android.graphics.drawable.RippleDrawable(
@@ -1388,13 +1401,8 @@ public final class MainActivity extends AppCompatActivity {
                 fill,roundedSurface(android.graphics.Color.WHITE,0,6));
     }
 
-    private void styleDialogActions(androidx.appcompat.app.AlertDialog dialog) {
-        com.hydra.kernelmanager.ui.ProfileDialogStyle.actions(dialog);
-    }
-
     private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog,int initial) {
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
+        styleDialog(dialog);
         android.widget.ListView list=dialog.getListView();
         if (list==null) return;
         android.widget.ListAdapter original=list.getAdapter();
@@ -1421,7 +1429,7 @@ public final class MainActivity extends AppCompatActivity {
                     row.setMinimumHeight(dp(52));
                     title=label("",15,R.color.hydra_on_surface,false);
                     row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
-                    marker=label("",17,R.color.hydra_on_surface,true);
+                    marker=label("",17,R.color.hydra_primary,true);
                     marker.setGravity(Gravity.CENTER);
                     row.addView(marker,new LinearLayout.LayoutParams(dp(24),-2));
                     wrapper=new android.widget.FrameLayout(MainActivity.this);
@@ -1430,8 +1438,9 @@ public final class MainActivity extends AppCompatActivity {
                     wrapper.setTag(new View[]{row,title,marker});
                 }
                 boolean active=activePosition[0]==position;
-                row.setBackground(minimalSelection(active));
+                row.setBackground(selectionBackground(active));
                 title.setText(getItem(position));
+                title.setTextColor(active?SignatureStyle.accent(MainActivity.this):color(R.color.hydra_on_surface));
                 title.setTypeface(null,active?android.graphics.Typeface.BOLD:android.graphics.Typeface.NORMAL);
                 marker.setText(active?"✓":"");
                 return wrapper;
@@ -1458,12 +1467,12 @@ public final class MainActivity extends AppCompatActivity {
 
     private void showBatchReview(HardwareSnapshot snapshot,List<RootController.BatchItem> items,boolean restore) {
         if (items.isEmpty()) {
-            Toast.makeText(this,restore?"Nothing to restore":"No pending changes",Toast.LENGTH_SHORT).show();
+            showNotice(restore?"Nothing to restore":"No pending changes", Toast.LENGTH_SHORT);
             return;
         }
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(18),dp(20),dp(18));
-        body.addView(label(restore?"Restore":"Apply",22,R.color.hydra_on_surface,true));
+        body.addView(label(restore?"Restore":"Apply",22,R.color.hydra_primary,true));
         LinearLayout toolbar=new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         MaterialButton select=headerAction(toolbar,"Clear all","Toggle all settings",()->{});
@@ -1510,9 +1519,9 @@ public final class MainActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(dp(64));
             row.setPadding(dp(6),dp(6),dp(10),dp(6));
-            row.setBackground(minimalSelection(true));
+            row.setBackground(selectionBackground(true));
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
-            styleMonochromeCheck(check);
+            styleCheck(check);
             check.setChecked(true);
             check.setContentDescription(name+", "+change+(gpuWarning?", above reported GPU maximum":""));
             row.addView(check,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -1556,13 +1565,13 @@ public final class MainActivity extends AppCompatActivity {
             b.setTextSize(14);
             b.setGravity(Gravity.CENTER);
         }
-        outlineButton(confirm,false);
+        outlineButton(confirm,Appearance.signatureTheme(this));
         LinearLayout.LayoutParams actionParams=new LinearLayout.LayoutParams(-1,-2);
         actionParams.topMargin=dp(14);
         body.addView(actions,actionParams);
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setView(body).create();
         dialog.show();
-        minimalDialogSurface(dialog);
+        styleDialog(dialog);
         cancel.setOnClickListener(v->dialog.dismiss());
         confirm.setOnClickListener(v->{
             java.util.ArrayList<RootController.BatchItem> selectedItems=new java.util.ArrayList<>();
@@ -1570,19 +1579,19 @@ public final class MainActivity extends AppCompatActivity {
             if (selectedItems.isEmpty()) return;
             String problem=ProfilePlanner.selectionProblem(snapshot,selectedItems);
             if (problem!=null) {
-                Toast.makeText(this,problem,Toast.LENGTH_SHORT).show();
+                showNotice(problem, Toast.LENGTH_SHORT);
                 return;
             }
             dialog.dismiss();
             boolean accepted=restore?rootController.runRestoreBatch(snapshot,selectedItems):rootController.runBatch(snapshot,selectedItems);
             if (!accepted)
-                Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show();
+                showNotice("State changed. Reopen review.", Toast.LENGTH_SHORT);
         });
         final MaterialButton saveButton=save;
         if (!restore) {
             save.setOnClickListener(v->{
                 if (currentSnapshot()!=snapshot) {
-                    Toast.makeText(this,"State changed. Reopen review.",Toast.LENGTH_SHORT).show(); return;
+                    showNotice("State changed. Reopen review.", Toast.LENGTH_SHORT); return;
                 }
                 Map<String,String> values=new java.util.LinkedHashMap<>();
                 for (int i=0;i<items.size();i++)
@@ -1614,7 +1623,7 @@ public final class MainActivity extends AppCompatActivity {
             selectedCount.setText(count+" of "+items.size()+" selected");
             String problem=ProfilePlanner.selectionProblem(snapshot,selection);
             confirm.setEnabled(count>0&&!(schedutil&&governorChange)&&problem==null);
-            for (int k=0;k<checks.size();k++) rows.get(k).setBackground(minimalSelection(checks.get(k).isChecked()));
+            for (int k=0;k<checks.size();k++) rows.get(k).setBackground(selectionBackground(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
             if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
@@ -1762,7 +1771,7 @@ public final class MainActivity extends AppCompatActivity {
         attachPanelInfo(body,()->{
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                     .setTitle(name).setMessage(message).setPositiveButton("OK",null).create();
-            dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+            dialog.show();styleDialog(dialog);
             TextView text=dialog.findViewById(android.R.id.message);
             if(text!=null)text.setTextIsSelectable(true);
         });
@@ -1779,7 +1788,7 @@ public final class MainActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle(title).setMessage(message.toString()).setPositiveButton("OK",null).create();
         dialog.show();
-        minimalDialogSurface(dialog);styleDialogActions(dialog);
+        styleDialog(dialog);
         TextView text=dialog.findViewById(android.R.id.message);
         if(text!=null)text.setTextIsSelectable(true);
     }
@@ -1846,7 +1855,7 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton refresh=compactIcon(header,R.drawable.ic_core_refresh,"Refresh CPU core control",()->{
             HardwareSnapshot live=currentSnapshot();
             if(!coreUiReady(live)||!rootController.loadCoreControl(live))
-                Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+                showNotice("Stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);
         });
         refresh.setIconSize(dp(17));
         refresh.setLayoutParams(new LinearLayout.LayoutParams(dp(40),dp(40)));
@@ -1860,7 +1869,7 @@ public final class MainActivity extends AppCompatActivity {
             String message="Manual only. Select cores, then Apply. Restore returns to the original verified mask in this app session. CPU0 and at least two online cores are protected. Each offline write checks Cpuset dependencies. Core changes can invalidate CPU policy restore history.";
             HardwareSnapshot.Device device=CpusetTransaction.find(data,CpuHotplugTransaction.INFO);
             if(device!=null)message+="\n\n"+device.fields.toString();
-            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("CPU core control").setMessage(message).setPositiveButton("OK",null).show());
+            trackAlert(new MaterialAlertDialogBuilder(this).setTitle("CPU core control").setMessage(message).setPositiveButton("OK",null).show());
         });
         header.addView(info,new LinearLayout.LayoutParams(dp(32),dp(40)));
         body.addView(header,0,new LinearLayout.LayoutParams(-1,-2));
@@ -1917,7 +1926,7 @@ public final class MainActivity extends AppCompatActivity {
         CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);
         Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(live,desired);
         if(!coreDraftUiReady(snapshot)||reviewed==null||!reviewed.sameTopology(live)||plan==null||plan.isEmpty()){
-            Toast.makeText(this,"Core state changed or manual tuning is unavailable. Refresh hardware.",Toast.LENGTH_LONG).show();return;
+            showNotice("Core state changed or manual tuning is unavailable. Refresh hardware.", Toast.LENGTH_LONG);return;
         }
         StringBuilder summary=new StringBuilder();
         for(Map.Entry<Integer,Boolean> item:plan.entrySet())
@@ -1928,9 +1937,9 @@ public final class MainActivity extends AppCompatActivity {
                 .setMessage(summary.toString()).setNegativeButton("Cancel",null)
                 .setPositiveButton(restore?"Restore":"Apply",(d,w)->{
                     if(!coreDraftUiReady(snapshot)||!rootController.applyReviewedCoreMask(snapshot,desired,restore))
-                        Toast.makeText(this,"State changed. Refresh hardware.",Toast.LENGTH_SHORT).show();
+                        showNotice("State changed. Refresh hardware.", Toast.LENGTH_SHORT);
                 }).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
     }
 
     private void openGovernorSettings(String policy,String name){
@@ -2029,7 +2038,7 @@ public final class MainActivity extends AppCompatActivity {
                     .setPositiveButton(applyLabel(),(dlg,which)->{
                         String requested=values.get(selected[0]);
                         if(!stageOrApply(snapshot,key,current,requested,(controller,fresh)->controller.applyLegacyCpu(fresh,d,node,current,requested)))
-                            Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
+                            showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                     }).create();
             dialog.show();styleValuePicker(dialog,initial);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
@@ -2079,13 +2088,13 @@ public final class MainActivity extends AppCompatActivity {
         binaryToggle(body,name,"1".equals(value),boostUiReady(currentSnapshot()),enabled->{
             HardwareSnapshot snapshot=currentSnapshot();
             if(!boostUiReady(snapshot)||!value.equals(com.hydra.kernelmanager.hardware.CpuBoost.switchValue(snapshot,path)))return;
-            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
+            trackAlert(new MaterialAlertDialogBuilder(this).setTitle(("1".equals(target)?"Enable ":"Disable ")+name.toLowerCase(java.util.Locale.ROOT)+"?")
                     .setMessage("0".equals(target)&&path.equals(com.hydra.kernelmanager.hardware.CpuBoost.ROOT+"/boost")
                             ?"Lower affected maximum frequencies to verified ordinary steps, disable policy boost switches, then disable global boost. Minimum limits are not changed. If any step fails, stop and retain verified changes."
                             :"Uses the kernel's own boost switch. Available frequency steps may change. HYDRA does not override thermal limits.")
                     .setNegativeButton("Cancel",null).setPositiveButton("1".equals(target)?"Enable":"Disable",(dialog,which)->{
                         if(!boostUiReady(snapshot)||!rootController.changeCpuBoost(snapshot,path,value,target))
-                            Toast.makeText(this,"State changed or pending edits exist. Review and try again.",Toast.LENGTH_LONG).show();
+                            showNotice("State changed or pending edits exist. Review and try again.", Toast.LENGTH_LONG);
                     }).show());
         });
     }
@@ -2179,7 +2188,7 @@ public final class MainActivity extends AppCompatActivity {
                     String requested = choices.get(selectedIndex[0]);
                     
                     if (!stageOrApply(snapshot,GovernorTunableTransaction.ROOT+"policy"+policy+"/scaling_governor",current,requested,(c,fresh)->c.applyCpuGovernor(fresh,policy,current,requested)))
-                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                        showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                 })
                 .create();
         dialog.show();
@@ -2214,7 +2223,7 @@ public final class MainActivity extends AppCompatActivity {
         int currentIndex = choices.values.indexOf(choices.current);
         if(options.length==0)return;
         if(currentIndex<0 && editingProfile==null)
-            Toast.makeText(this,"Current limit is not a listed step. It may not be restorable after changing it.",Toast.LENGTH_LONG).show();
+            showNotice("Current limit is not a listed step. It may not be restorable after changing it.", Toast.LENGTH_LONG);
         final int initial=pendingIndex(GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"),choices.values,currentIndex);
         final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
@@ -2230,7 +2239,7 @@ public final class MainActivity extends AppCompatActivity {
                     long requested = choices.values.get(selectedIndex[0]);
                     
                     boolean accepted = stageOrApply(snapshot,GovernorTunableTransaction.ROOT+"policy"+choices.policy+(limit==CpuLimitTransaction.Limit.MIN?"/scaling_min_freq":"/scaling_max_freq"),Long.toString(choices.current),Long.toString(requested),(c,fresh)->c.applyCpuLimit(fresh,choices.policy,limit,choices.current,requested));
-                    if (!accepted) Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                    if (!accepted) showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                 })
                 .create();
         dialog.show();
@@ -2380,13 +2389,13 @@ public final class MainActivity extends AppCompatActivity {
         if(previous!=null){
             MaterialButton undo=choice(body,"Restore previous governor · "+previous,false,()->{
                 if(!standardGpuReady(snapshot)||!previous.equals(rootController.standardGpuPreviousGovernor(snapshot)))return;
-                activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Restore previous governor")
+                trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Restore previous governor")
                         .setMessage("Return to "+previous+"? The GPU interface and current values will be verified again.")
                         .setNegativeButton("Cancel",null)
                         .setPositiveButton("Restore",(d,w)->{
                             if(standardGpuReady(snapshot)&&previous.equals(rootController.standardGpuPreviousGovernor(snapshot))
                                     &&!rootController.applyStandardGpu(snapshot,StandardGpuTransaction.Field.GOVERNOR,previous))
-                                Toast.makeText(this,"State changed. Refresh GPU and try again.",Toast.LENGTH_LONG).show();
+                                showNotice("State changed. Refresh GPU and try again.", Toast.LENGTH_LONG);
                         }).show());
             });
             undo.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
@@ -2422,7 +2431,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean standardGpuReady(HardwareSnapshot snapshot){
         if(snapshot==null||currentSnapshot()!=snapshot||editingProfile!=null||pendingAutomaticStart
                 ||AutoProfileService.isActive()||rootController.automaticMode()||!rootController.stagedItems().isEmpty()){
-            Toast.makeText(this,"Stop automatic profiles and finish pending edits, then refresh GPU.",Toast.LENGTH_LONG).show();
+            showNotice("Stop automatic profiles and finish pending edits, then refresh GPU.", Toast.LENGTH_LONG);
             return false;
         }
         return true;
@@ -2449,14 +2458,14 @@ public final class MainActivity extends AppCompatActivity {
                     String warning=field==StandardGpuTransaction.Field.GOVERNOR?
                             "Record the original governor. You can reselect it manually if it remains available.":
                             "The kernel may expose effective limits rather than the original request. Reapplying the old displayed value may not restore the previous policy.";
-                    activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Experimental GPU write")
+                    trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Experimental GPU write")
                             .setMessage(standardGpuFieldName(field)+": "+standardGpuDisplay(field,current)+" → "+
                                     standardGpuDisplay(field,requested)+"\n\n"+warning+
                                     "\n\nNo automatic retry or rollback. This device has not been verified by HYDRA.")
                             .setNegativeButton("Cancel",null)
                             .setPositiveButton("Apply now",(confirm,w)->{
                                 if(standardGpuReady(snapshot)&&!rootController.applyStandardGpu(snapshot,field,requested))
-                                    Toast.makeText(this,"State changed. Refresh GPU and try again.",Toast.LENGTH_LONG).show();
+                                    showNotice("State changed. Refresh GPU and try again.", Toast.LENGTH_LONG);
                             }).show());
                 }).create();
         dialog.show();
@@ -2523,7 +2532,7 @@ public final class MainActivity extends AppCompatActivity {
                     String requested = choices.get(selectedIndex[0]);
                     
                     if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+"/governor",current,requested,(c,fresh)->c.applyGpuGovernor(fresh,current,requested)))
-                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                        showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                 }).create();
         dialog.show();
         styleValuePicker(dialog,initial);
@@ -2585,7 +2594,7 @@ public final class MainActivity extends AppCompatActivity {
                     long requested = choices.get(selectedIndex[0]);
                     
                     if (requested != current && ceiling > 0 && requested > ceiling) {
-                        activeDialogs.add(new MaterialAlertDialogBuilder(this)
+                        trackAlert(new MaterialAlertDialogBuilder(this)
                                 .setTitle("Above reported KGSL limit")
                                 .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
                                         + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
@@ -2606,14 +2615,14 @@ public final class MainActivity extends AppCompatActivity {
             long current, long requested) {
         final long reviewedCeiling=RootController.batchGpuCeiling(snapshot);
         if (editingProfile==null && requested!=current && !RootController.batchGpuFrequencyReviewed(snapshot,requested,reviewedCeiling)) {
-            Toast.makeText(this,"GPU interface unavailable. Scan again.",Toast.LENGTH_SHORT).show();
+            showNotice("GPU interface unavailable. Scan again.", Toast.LENGTH_SHORT);
             return;
         }
         if (!stageOrApply(snapshot,GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),
                 Long.toString(current),Long.toString(requested),
                 (c,fresh)->RootController.batchGpuFrequencyReviewed(fresh,requested,reviewedCeiling)
                         && c.applyGpuLimit(fresh,limit,current,requested)))
-            Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
+            showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
     }
 
     private void showScheduling(HardwareSnapshot data) {
@@ -2804,7 +2813,7 @@ public final class MainActivity extends AppCompatActivity {
                     if(stageOrApply(currentSnapshot(),key,expected,requested,
                             (c,fresh)->c.applyGovernorTunable(fresh,d.path,setting,expected,requested))){
                         cachedTabs.remove(20);renderPreservingPosition();
-                    }else Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                    }else showNotice("State changed. Scan and reopen.", Toast.LENGTH_SHORT);
                 });
                 continue;
             }
@@ -2826,7 +2835,7 @@ public final class MainActivity extends AppCompatActivity {
         if(setting==GovernorTunableTransaction.Setting.PREDICTIVE_LOAD){
             String requested="1".equals(initialValue)?"0":"1";
             if(!stageOrApply(snapshot,key,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested)))
-                Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                showNotice("State changed. Scan and reopen.", Toast.LENGTH_SHORT);
             return;
         }
         if(!GovernorTunableTransaction.frequency(setting)){
@@ -2857,7 +2866,7 @@ public final class MainActivity extends AppCompatActivity {
                     String requested=choices.get(selected[0]);
                     
                     if (!stageOrApply(snapshot,path+"/"+setting.node,expected,requested,(c,fresh)->c.applyGovernorTunable(fresh,path,setting,expected,requested)))
-                        Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+                        showNotice("State changed. Scan and reopen.", Toast.LENGTH_SHORT);
                 }).create();
         dialog.show();
         styleValuePicker(dialog,initial);
@@ -2915,10 +2924,10 @@ public final class MainActivity extends AppCompatActivity {
         if (allowed.isEmpty()) body.addView(label("Read-only or unavailable",13,R.color.hydra_muted,false));
     }
 
-    private void styleMonochromeCheck(com.google.android.material.checkbox.MaterialCheckBox check){
+    private void styleCheck(com.google.android.material.checkbox.MaterialCheckBox check){
         check.setButtonTintList(new ColorStateList(new int[][]{
                 new int[]{android.R.attr.state_checked},new int[]{}},
-                new int[]{color(R.color.hydra_on_surface),color(R.color.hydra_muted)}));
+                new int[]{SignatureStyle.accent(this),color(R.color.hydra_muted)}));
         check.setButtonIconTintList(ColorStateList.valueOf(color(R.color.hydra_surface)));
     }
 
@@ -2937,9 +2946,9 @@ public final class MainActivity extends AppCompatActivity {
             if(i%2==0){coreRow=new LinearLayout(this);list.addView(coreRow,new LinearLayout.LayoutParams(-1,-2));}
             com.google.android.material.checkbox.MaterialCheckBox check=new com.google.android.material.checkbox.MaterialCheckBox(this);
             check.setText("CPU "+cpu);check.setTextColor(color(R.color.hydra_on_surface));
-            styleMonochromeCheck(check);
+            styleCheck(check);
             check.setChecked(original.contains(cpu));check.setMinHeight(dp(48));
-            check.setBackground(minimalSelection(check.isChecked()));checks.add(check);
+            check.setBackground(selectionBackground(check.isChecked()));checks.add(check);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1f);
             lp.setMargins(dp(2),0,dp(2),dp(4));coreRow.addView(check,lp);
         }
@@ -2955,17 +2964,17 @@ public final class MainActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle(basename(path)+" — Allowed CPUs").setView(body)
                 .setNegativeButton("Cancel",null).setPositiveButton("Done",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
         Runnable update=()->dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
                 .setEnabled(CpusetTransaction.permits(path,allowed,mask.get()));
         for(com.google.android.material.checkbox.MaterialCheckBox check:checks)
-            check.setOnCheckedChangeListener((v,checked)->{check.setBackground(minimalSelection(checked));update.run();});
+            check.setOnCheckedChangeListener((v,checked)->{check.setBackground(selectionBackground(checked));update.run();});
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             String requested=mask.get();
             if(!CpusetTransaction.permits(path,allowed,requested))return;
             if(editingProfile==null && requested.equals(initial)){dialog.dismiss();return;}
             if(stageOrApply(snapshot,path+"/"+CpusetTransaction.node(path),expected,requested,(c,fresh)->c.applyCpuset(fresh,path,expected,requested)))dialog.dismiss();
-            else Toast.makeText(this,"State changed. Scan and reopen.",Toast.LENGTH_SHORT).show();
+            else showNotice("State changed. Scan and reopen.", Toast.LENGTH_SHORT);
         });
         update.run();
     }
@@ -3000,7 +3009,7 @@ public final class MainActivity extends AppCompatActivity {
                 String initial=pending!=null&&com.hydra.kernelmanager.hardware.ExtraControls.valid(spec,node,pending)?pending:value;
                 if(com.hydra.kernelmanager.hardware.ExtraControls.isBinary(spec)){
                     String next=com.hydra.kernelmanager.hardware.ExtraControls.toggled(spec,initial,!com.hydra.kernelmanager.hardware.ExtraControls.on(initial));
-                    if(!stageExtra(data,spec,value,next))Toast.makeText(this,"State changed. Refresh Extras.",Toast.LENGTH_SHORT).show();
+                    if(!stageExtra(data,spec,value,next))showNotice("State changed. Refresh Extras.", Toast.LENGTH_SHORT);
                 }else if(spec.kind==com.hydra.kernelmanager.hardware.ExtraControls.Kind.INTEGER){
                     showLinearPicker(spec.label,spec.min,spec.max,Integer.parseInt(initial),1,"",
                         n->stageExtra(data,spec,value,Integer.toString(n)));
@@ -3022,7 +3031,7 @@ public final class MainActivity extends AppCompatActivity {
                     done.setEnabled(false);
                     done.setOnClickListener(v->{
                         if(chosen[0]>=0&&stageExtra(data,spec,value,options.get(chosen[0])))picker.dismiss();
-                        else Toast.makeText(this,"State changed. Refresh Extras.",Toast.LENGTH_SHORT).show();
+                        else showNotice("State changed. Refresh Extras.", Toast.LENGTH_SHORT);
                     });
                 }
             });
@@ -3164,14 +3173,14 @@ public final class MainActivity extends AppCompatActivity {
     private void selectZramValue(HardwareSnapshot snapshot, String path, String name,
             ZramTransaction.Setting setting, String current, List<String> choices) {
         if(editingProfile!=null){
-            Toast.makeText(this,"ZRAM initialization cannot be saved in a profile.",Toast.LENGTH_SHORT).show();return;
+            showNotice("ZRAM initialization cannot be saved in a profile.", Toast.LENGTH_SHORT);return;
         }
         if (rootController.automaticMode()) {
-            Toast.makeText(this,"Stop automatic switching before manual tuning.",Toast.LENGTH_SHORT).show(); return;
+            showNotice("Stop automatic switching before manual tuning.", Toast.LENGTH_SHORT); return;
         }
         if (choices.isEmpty() || current == null) return;
         if (!rootController.stagedItems().isEmpty()) {
-            Toast.makeText(this,"Apply or discard pending edits before configuring ZRAM.",Toast.LENGTH_LONG).show();
+            showNotice("Apply or discard pending edits before configuring ZRAM.", Toast.LENGTH_LONG);
             return;
         }
         String[] options = new String[choices.size()];
@@ -3193,10 +3202,10 @@ public final class MainActivity extends AppCompatActivity {
                     String requested = choices.get(selected[0]);
                     Runnable submit = () -> {
                         if (!rootController.configureZram(snapshot,path,setting,current,requested))
-                            Toast.makeText(this,"State changed. Scan or reopen the selector.",Toast.LENGTH_SHORT).show();
+                            showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                     };
                     if (setting == ZramTransaction.Setting.SIZE)
-                        activeDialogs.add(new MaterialAlertDialogBuilder(this)
+                        trackAlert(new MaterialAlertDialogBuilder(this)
                                 .setTitle("Initialize ZRAM?")
                                 .setMessage("This initializes the blank device without activating swap. "
                                         + "The size and algorithm cannot be changed again without a reset, which HYDRA does not perform.")
@@ -3262,7 +3271,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean experimentalQueueReady(HardwareSnapshot snapshot){
         if(snapshot==null || currentSnapshot()!=snapshot || editingProfile!=null || pendingAutomaticStart
                 || AutoProfileService.isActive() || rootController.automaticMode() || !rootController.stagedItems().isEmpty()){
-            Toast.makeText(this,"Stop automatic profiles, finish pending edits and refresh Storage.",Toast.LENGTH_LONG).show();
+            showNotice("Stop automatic profiles, finish pending edits and refresh Storage.", Toast.LENGTH_LONG);
             return false;
         }
         return true;
@@ -3311,12 +3320,12 @@ public final class MainActivity extends AppCompatActivity {
     private void confirmExperimentalQueue(HardwareSnapshot snapshot,String path,String name,
             SystemTuningTransaction.Setting setting,String current,String requested){
         if(!experimentalQueueReady(snapshot)||current.equals(requested))return;
-        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Experimental storage write")
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Experimental storage write")
                 .setMessage(path+"\n"+name+": "+queueSettingDisplay(setting,current)+" → "+queueSettingDisplay(setting,requested)
                         +"\n\nManual only. This can affect I/O latency and throughput. HYDRA verifies the current scheduler, access and effective read-back. No automatic retry or rollback.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply now",(confirm,which)->{
                     if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,path,setting,current,requested))
-                        Toast.makeText(this,"State changed. Refresh Storage and try again.",Toast.LENGTH_LONG).show();
+                        showNotice("State changed. Refresh Storage and try again.", Toast.LENGTH_LONG);
                 }).show());
 
     }
@@ -3412,12 +3421,12 @@ public final class MainActivity extends AppCompatActivity {
         details(body,java.util.Collections.singletonList(d));
     }
     private void confirmIoTunable(HardwareSnapshot snapshot,HardwareSnapshot.Device d,SystemTuningTransaction.Setting setting,String current,String requested){
-        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle(setting.label)
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle(setting.label)
                 .setMessage(d.path+"\n"+ioSchedulerName+" · "+current+" → "+requested+
                         "\n\nManual change. HYDRA checks the active scheduler and verifies effective read-back.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply",(dialog,which)->{
                     if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,d.path,setting,current,requested))
-                        Toast.makeText(this,"State changed. Refresh Storage.",Toast.LENGTH_SHORT).show();
+                        showNotice("State changed. Refresh Storage.", Toast.LENGTH_SHORT);
                 }).show());
     }
 
@@ -3452,7 +3461,7 @@ public final class MainActivity extends AppCompatActivity {
                     String requested = choices.get(selected[0]);
                     
                     if (!stageOrApply(snapshot,queue+"/"+setting.node,current,requested,(c,fresh)->c.applyStorageSetting(fresh,queue,setting,current,requested)))
-                        Toast.makeText(this, "State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT).show();
+                        showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                 }).create();
         dialog.show();
         styleValuePicker(dialog,initial);
@@ -3532,7 +3541,7 @@ public final class MainActivity extends AppCompatActivity {
     private android.widget.Button linearStepButton(LinearLayout row,String symbol,String description){
         android.widget.Button button=new androidx.appcompat.widget.AppCompatButton(this);
         button.setText(symbol);button.setAllCaps(false);
-        int ink=color(R.color.hydra_on_surface);
+        int ink=SignatureStyle.accent(this);
         button.setTextColor(new ColorStateList(
                 new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
                 new int[]{androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100),ink}));
@@ -3583,7 +3592,7 @@ public final class MainActivity extends AppCompatActivity {
         slider.setContentDescription(title+" slider");body.addView(slider,new LinearLayout.LayoutParams(-1,dp(48)));
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(title)
                 .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Done",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
         if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         final boolean[] syncing={false};
         java.util.function.Supplier<Integer> read=()->com.hydra.kernelmanager.settings.LinearPickerValue.parse(
@@ -3613,7 +3622,7 @@ public final class MainActivity extends AppCompatActivity {
             Integer n=read.get();if(n==null)return;
             if(editingProfile==null && n==initial){dialog.dismiss();return;}
             if(submit.test(n))dialog.dismiss();
-            else Toast.makeText(this,"Value unavailable or state changed. Reopen the setting.",Toast.LENGTH_SHORT).show();
+            else showNotice("Value unavailable or state changed. Reopen the setting.", Toast.LENGTH_SHORT);
         });
         update.run();body.setFocusableInTouchMode(true);body.requestFocus();
     }
@@ -3634,7 +3643,7 @@ public final class MainActivity extends AppCompatActivity {
         MaterialButton export=choice(body,"Export TXT",false,()->{
             RootController.State latest=rootController.state().getValue();
             if(latest!=null&&latest.busy)return;
-            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
+            trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
                     .setMessage("Includes device and ROM details, detected kernel paths, access checks and recent operation logs. Review the file before sharing; profile or app names may appear in logs. No serial number or account information is intentionally collected.")
                     .setNegativeButton("Cancel",null)
                     .setPositiveButton("Export",(d,w)->exportSupportReport()).show());
@@ -3643,7 +3652,7 @@ public final class MainActivity extends AppCompatActivity {
         choice(body,"View log",false,this::showDiagnosticLog);
         MaterialButton thermal=choice(body,"Thermal profiles",false,()->{
             if(!rootController.inspectThermalProfiles(currentSnapshot()))
-                Toast.makeText(this,"Stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+                showNotice("Stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);
         });
         splitControl(thermal,"Thermal profiles","Open",false);
         thermal.setEnabled(coreUiReady(currentSnapshot()));
@@ -3660,7 +3669,7 @@ public final class MainActivity extends AppCompatActivity {
             out.flush();
         }catch(Exception e){
             staged.delete();
-            Toast.makeText(this,"Could not prepare diagnostics",Toast.LENGTH_SHORT).show();
+            showNotice("Could not prepare diagnostics", Toast.LENGTH_SHORT);
             return;
         }
         pendingDiagnosticFile=cacheName;
@@ -3672,7 +3681,7 @@ public final class MainActivity extends AppCompatActivity {
         catch(android.content.ActivityNotFoundException e){
             pendingDiagnosticFile=null;
             staged.delete();
-            Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
+            showNotice("No document picker available", Toast.LENGTH_SHORT);
         }
     }
 
@@ -3685,14 +3694,14 @@ public final class MainActivity extends AppCompatActivity {
             MaterialButton button=choice(body,name,name.equals(profiles.current),()->{
                 HardwareSnapshot live=currentSnapshot();
                 if(!boostUiReady(live)||!rootController.selectThermalProfile(live,profiles,name))
-                    Toast.makeText(this,"Profile changed or pending edits exist. Review again.",Toast.LENGTH_LONG).show();
+                    showNotice("Profile changed or pending edits exist. Review again.", Toast.LENGTH_LONG);
                 holder[0].dismiss();
             });
             button.setEnabled(profiles.canSelect(name)&&boostUiReady(currentSnapshot()));
         }
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Thermal profiles").setView(body)
                 .setPositiveButton("Close",null).create();
-        holder[0].show();minimalDialogSurface(holder[0]);styleDialogActions(holder[0]);
+        holder[0].show();styleDialog(holder[0]);
     }
 
     private void showDiagnosticLog(){
@@ -3709,9 +3718,9 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton("Verify CPU",(d,w)->{
                     HardwareSnapshot live=currentSnapshot();
                     if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
-                        Toast.makeText(this,"Connect root, stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();
+                        showNotice("Connect root, stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);
                 }).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
         dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
                 .setEnabled(coreUiReady(currentSnapshot()));
         scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
@@ -3783,7 +3792,6 @@ public final class MainActivity extends AppCompatActivity {
         }
         Uri uri = data.getData();
         android.content.ContentResolver resolver = getContentResolver();
-        Context app = getApplicationContext();
         new Thread(() -> {
             boolean success = false;
             try (java.io.InputStream in = new java.io.FileInputStream(staged);
@@ -3799,7 +3807,7 @@ public final class MainActivity extends AppCompatActivity {
             finally { staged.delete(); }
             final boolean saved = success;
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() ->
-                    Toast.makeText(app, saved ? "Diagnostics saved" : "Could not save diagnostics", Toast.LENGTH_SHORT).show());
+                    showNotice(saved ? "Diagnostics saved" : "Could not save diagnostics", Toast.LENGTH_SHORT));
         }, "HydraDiagnosticExport").start();
     }
 
@@ -3815,7 +3823,7 @@ public final class MainActivity extends AppCompatActivity {
     private void profileError(RuntimeException e) {
         android.util.Log.w("HydraProfiles","Profile operation failed: "+e.getClass().getSimpleName()+": "+e.getMessage());
         String message=e instanceof IllegalArgumentException?e.getMessage():"Profile storage unavailable";
-        Toast.makeText(this,message==null?"Profile operation failed":message,Toast.LENGTH_LONG).show();
+        showNotice(message==null?"Profile operation failed":message, Toast.LENGTH_LONG);
     }
 
     private void renderProfiles() {
@@ -3877,8 +3885,7 @@ public final class MainActivity extends AppCompatActivity {
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Profiles").setView(body)
                 .setNegativeButton("Close",null).create();
         holder[0].show();
-        minimalDialogSurface(holder[0]);
-        styleDialogActions(holder[0]);
+        styleDialog(holder[0]);
     }
 
     private boolean canApplySavedProfile(TuningProfile profile){
@@ -3890,7 +3897,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void confirmProfileApply(TuningProfile profile,androidx.appcompat.app.AlertDialog list){
         if(!canApplySavedProfile(profile)){
-            Toast.makeText(this,"Connect root, stop automatic profiles and finish pending edits first.",Toast.LENGTH_LONG).show();return;
+            showNotice("Connect root, stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);return;
         }
         androidx.appcompat.app.AlertDialog confirm=new MaterialAlertDialogBuilder(this)
                 .setTitle("Apply "+profile.name+"?")
@@ -3898,11 +3905,11 @@ public final class MainActivity extends AppCompatActivity {
                         " to the live kernel? Settings affect the device globally.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply",(d,w)->{
                     if(!canApplySavedProfile(profile)){
-                        Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_SHORT).show();return;
+                        showNotice("Profile state changed. Try again.", Toast.LENGTH_SHORT);return;
                     }
                     list.dismiss();applyProfileDirect(profile);
                 }).create();
-        confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
+        confirm.show();styleDialog(confirm);
     }
 
     private void confirmProfileDelete(TuningProfile profile,androidx.appcompat.app.AlertDialog list){
@@ -3912,14 +3919,14 @@ public final class MainActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                     try{
                         if(!profiles().delete(profile)){
-                            Toast.makeText(this,"Could not delete profile. It may have changed.",Toast.LENGTH_SHORT).show();return;
+                            showNotice("Could not delete profile. It may have changed.", Toast.LENGTH_SHORT);return;
                         }
                         if(!assignments().removeProfile(profile.id))
-                            Toast.makeText(this,"Profile deleted; stale assignments can be removed in App profiles.",Toast.LENGTH_LONG).show();
+                            showNotice("Profile deleted; stale assignments can be removed in App profiles.", Toast.LENGTH_LONG);
                         list.dismiss();showProfiles();
                     }catch(RuntimeException e){profileError(e);}
                 }).create();
-        confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
+        confirm.show();styleDialog(confirm);
     }
 
     private AppAssignments assignments() {
@@ -3932,7 +3939,7 @@ public final class MainActivity extends AppCompatActivity {
                 .setType("*/*");
         try { startActivityForResult(intent,IMPORT_PROFILE); }
         catch (android.content.ActivityNotFoundException e) {
-            Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
+            showNotice("No document picker available", Toast.LENGTH_SHORT);
         }
     }
 
@@ -3944,7 +3951,7 @@ public final class MainActivity extends AppCompatActivity {
         try { startActivityForResult(intent,EXPORT_PROFILE); }
         catch (android.content.ActivityNotFoundException e) {
             pendingProfileExport=null;
-            Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();
+            showNotice("No document picker available", Toast.LENGTH_SHORT);
         }
     }
 
@@ -3954,11 +3961,10 @@ public final class MainActivity extends AppCompatActivity {
         if (result!=RESULT_OK || data==null || data.getData()==null) return;
         final Uri uri=data.getData();
         if (!"content".equals(uri.getScheme())) {
-            Toast.makeText(this,"Unsupported document URI",Toast.LENGTH_SHORT).show();
+            showNotice("Unsupported document URI", Toast.LENGTH_SHORT);
             return;
         }
         final android.content.ContentResolver resolver=getContentResolver();
-        final Context app=getApplicationContext();
         new Thread(()->{
             try {
                 if (request==IMPORT_PROFILE) {
@@ -3974,12 +3980,12 @@ public final class MainActivity extends AppCompatActivity {
                     try (OutputStream out=resolver.openOutputStream(uri,"wt")) {
                         ProfileExchange.write(out,TuningProfile.decode(payload));
                     }
-                    runOnUiThread(()->Toast.makeText(app,"Profile exported",Toast.LENGTH_SHORT).show());
+                    runOnUiThread(()->showNotice("Profile exported", Toast.LENGTH_SHORT));
                 }
             } catch (Exception e) {
                 android.util.Log.w("HydraProfiles","Profile document failed: "+e.getClass().getSimpleName());
-                runOnUiThread(()->Toast.makeText(app,request==IMPORT_PROFILE?
-                        "Invalid or unreadable profile file":"Could not export profile",Toast.LENGTH_LONG).show());
+                runOnUiThread(()->showNotice(request==IMPORT_PROFILE?
+                        "Invalid or unreadable profile file":"Could not export profile", Toast.LENGTH_LONG));
             }
         },"HydraProfileDocument").start();
     }
@@ -4014,14 +4020,13 @@ public final class MainActivity extends AppCompatActivity {
                 .setTitle("Import profile").setView(body).setNegativeButton("Cancel",null)
                 .setPositiveButton("Save copy",null).create();
         dialog.show();
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
+        styleDialog(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=name.getText()==null?"":name.getText().toString().trim();
             try {
                 TuningProfile copy=ProfileExchange.copyForImport(imported,title);
                 if (!profiles().save(copy)) {
-                    Toast.makeText(this,"Could not save profile",Toast.LENGTH_LONG).show(); return;
+                    showNotice("Could not save profile", Toast.LENGTH_LONG); return;
                 }
                 dialog.dismiss(); showProfiles();
             } catch(IllegalArgumentException e) { name.setError(e.getMessage()); }
@@ -4034,7 +4039,7 @@ public final class MainActivity extends AppCompatActivity {
             List<TuningProfile> others=new java.util.ArrayList<>(profiles().list());
             others.removeIf(p->p.id.equals(left.id));
             if (others.isEmpty()) {
-                Toast.makeText(this,"Create or import another profile first.",Toast.LENGTH_SHORT).show();
+                showNotice("Create or import another profile first.", Toast.LENGTH_SHORT);
                 showProfileActions(left); return;
             }
             String[] names=new String[others.size()];
@@ -4045,14 +4050,14 @@ public final class MainActivity extends AppCompatActivity {
             for (TuningProfile other:others) {
                 TextView row=label(other.name,15,R.color.hydra_on_surface,false);
                 row.setPadding(dp(14),dp(14),dp(14),dp(14));
-                row.setBackground(minimalSelection(false));
+                row.setBackground(selectionBackground(false));
                 row.setOnClickListener(v->{holder[0].dismiss();showProfileComparison(left,other);});
                 body.addView(row,new LinearLayout.LayoutParams(-1,-2));
             }
             ScrollView scroll=new ScrollView(this);scroll.addView(body);
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Compare with").setView(scroll)
                     .setNegativeButton("Back",(d,w)->showProfileActions(left)).create();
-            holder[0].show();minimalDialogSurface(holder[0]);styleDialogActions(holder[0]);
+            holder[0].show();styleDialog(holder[0]);
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -4078,7 +4083,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(420),dp(Math.max(1,changed)*70))));
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Compare profiles").setView(body)
                 .setNegativeButton("Back",(d,w)->chooseComparison(left)).setPositiveButton("Done",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
     }
 
     private Map<String,String> launcherApps() {
@@ -4109,7 +4114,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private android.graphics.drawable.GradientDrawable roundedSurface(int fill,int stroke,int radius) {
-        return com.hydra.kernelmanager.ui.SignatureStyle.surface(this,fill,stroke,radius);
+        return SignatureStyle.surface(this,fill,stroke,radius);
     }
 
     private int tone(int base,float fraction) {
@@ -4142,7 +4147,7 @@ public final class MainActivity extends AppCompatActivity {
             lp.setMarginStart(dp(10)); lp.setMarginEnd(dp(8));
             addView(labels,lp);
             check=new com.google.android.material.checkbox.MaterialCheckBox(MainActivity.this);
-            styleMonochromeCheck(check);
+            styleCheck(check);
             check.setClickable(false); check.setFocusable(false);
             check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             check.setVisibility(selectable?VISIBLE:GONE);
@@ -4160,7 +4165,7 @@ public final class MainActivity extends AppCompatActivity {
             icon.setImageDrawable(appIcon(pkg));
             title.setText(name); subtitle.setText(detail);
             check.setChecked(selected);
-            setBackground(minimalSelection(selected && selectable));
+            setBackground(selectionBackground(selected && selectable));
             setContentDescription(name+", "+detail+(selectable?(selected?", selected":", not selected"):""));
         }
     }
@@ -4250,8 +4255,7 @@ public final class MainActivity extends AppCompatActivity {
                     .setView(body).setNegativeButton("Cancel",(d,w)->showAppProfiles())
                     .setPositiveButton("Done",null).create();
             dialog.show();
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
+        styleDialog(dialog);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
                 java.util.Set<String> chosen=new java.util.HashSet<>(selectedApps);
                 int moved=0;
@@ -4265,14 +4269,14 @@ public final class MainActivity extends AppCompatActivity {
                         for (TuningProfile p:profiles().list())
                             if (p.id.equals(profile.id) && p.device.equals(profileDevice())) stillExists=true;
                         if (!stillExists || !assignments().replaceMembership(profile.id,reviewed,chosen)) {
-                            Toast.makeText(this,"Assignments changed. Reopen the picker.",Toast.LENGTH_LONG).show();
+                            showNotice("Assignments changed. Reopen the picker.", Toast.LENGTH_LONG);
                             dialog.dismiss(); showAppProfiles(); return;
                         }
                         dialog.dismiss(); showAppProfiles();
                     } catch(RuntimeException e) { profileError(e); }
                 };
                 if (moved==0) save.run();
-                else activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Move "+moved+" app(s)?")
+                else trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Move "+moved+" app(s)?")
                         .setMessage("These apps will use "+profile.name+" instead of their previous profiles.")
                         .setNegativeButton("Cancel",null).setPositiveButton("Move",(d,w)->save.run()).show());
             });
@@ -4321,7 +4325,7 @@ public final class MainActivity extends AppCompatActivity {
                 try{
                     ProfilePriority latest=AutoProfileSettings.priority(this,profiles().list());
                     if(!AutoProfileSettings.savePriority(this,!latest.enabled,latest.order)){
-                        Toast.makeText(this,"Could not save priority",Toast.LENGTH_LONG).show();return;
+                        showNotice("Could not save priority", Toast.LENGTH_LONG);return;
                     }
                     holder[0].dismiss();showAppProfiles();
                 }catch(RuntimeException ex){profileError(ex);}
@@ -4356,8 +4360,7 @@ public final class MainActivity extends AppCompatActivity {
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("App profiles").setView(body)
                     .setNegativeButton("Close",null).create();
             holder[0].show();
-        minimalDialogSurface(holder[0]);
-        styleDialogActions(holder[0]);
+        styleDialog(holder[0]);
         } catch(RuntimeException e) { profileError(e); }
     }
 
@@ -4371,7 +4374,7 @@ public final class MainActivity extends AppCompatActivity {
         info.setOnClickListener(v->{
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                     .setTitle(title).setMessage(description).setPositiveButton("OK",null).create();
-            dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+            dialog.show();styleDialog(dialog);
         });
         row.addView(info,new LinearLayout.LayoutParams(dp(40),dp(48)));
         toggle.setContentDescription(title);row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
@@ -4412,7 +4415,7 @@ public final class MainActivity extends AppCompatActivity {
                 @Override public RankRow onCreateViewHolder(android.view.ViewGroup parent,int type){
                     LinearLayout row=new LinearLayout(MainActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);
                     row.setLayoutParams(new androidx.recyclerview.widget.RecyclerView.LayoutParams(-1,dp(60)));
-                    row.setPadding(dp(8),dp(4),dp(8),dp(4));row.setBackground(minimalSelection(false));
+                    row.setPadding(dp(8),dp(4),dp(8),dp(4));row.setBackground(selectionBackground(false));
                     TextView grip=label("≡",26,R.color.hydra_muted,true);grip.setGravity(Gravity.CENTER);
                     grip.setContentDescription("Drag to reorder profile");
                     android.widget.FrameLayout handleSlot=new android.widget.FrameLayout(MainActivity.this);
@@ -4526,23 +4529,23 @@ public final class MainActivity extends AppCompatActivity {
                             List<String> fresh=ProfilePriority.normalize(order,profiles().list());
                             if(!AutoProfileSettings.savePriorityAndDelay(this,toggle.isChecked(),fresh,
                                     delayToggle.isChecked(),delaySlider.getProgress()+1))
-                                Toast.makeText(this,"Could not save priority",Toast.LENGTH_LONG).show();
+                                showNotice("Could not save priority", Toast.LENGTH_LONG);
                             showAppProfiles();
                         }catch(RuntimeException ex){profileError(ex);}
                     }).create();
-            dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+            dialog.show();styleDialog(dialog);
         }catch(RuntimeException ex){profileError(ex);}
     }
 
     private void startAutomaticProfiles() {startAutomaticProfiles(true);}
     private void startAutomaticProfiles(boolean promptForNotifications) {
         if(new BackupStore(this).recoveryPending()){
-            Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
+            showNotice("Backup recovery pending. Restart HYDRA first.", Toast.LENGTH_LONG);return;
         }
         RootController.State state=rootController.state().getValue();
         if (state==null || state.busy || !state.connected || state.snapshot==null ||
                 rootController.hasPendingCoreEdits() || !rootController.stagedItems().isEmpty() || rootController.automaticMode()) {
-            Toast.makeText(this,"Connect root and clear pending edits first.",Toast.LENGTH_LONG).show();
+            showNotice("Connect root and clear pending edits first.", Toast.LENGTH_LONG);
             return;
         }
         try { AutoProfilePlan.assignedKeys(profiles().list(),assignments().list(),profileDevice()); }
@@ -4583,14 +4586,13 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();
             try {
                 if (assignments().remove(pkg)) showAppProfiles();
-                else Toast.makeText(this,"Could not remove assignment",Toast.LENGTH_SHORT).show();
+                else showNotice("Could not remove assignment", Toast.LENGTH_SHORT);
             } catch(RuntimeException e) { profileError(e); }
         });
         holder[0]=new MaterialAlertDialogBuilder(this).setTitle(name).setView(body)
                 .setNegativeButton("Back",(d,w)->showAppProfiles()).create();
         holder[0].show();
-        minimalDialogSurface(holder[0]);
-        styleDialogActions(holder[0]);
+        styleDialog(holder[0]);
     }
 
     private void verifyAndLaunchApp(String pkg,TuningProfile profile) {
@@ -4599,8 +4601,8 @@ public final class MainActivity extends AppCompatActivity {
         if (!rootController.verifyProfileForLaunch(profile,success->{
             if (success) launchVerifiedApp(pkg,profile);
             else if (!isFinishing() && !isDestroyed())
-                Toast.makeText(this,"Profile not fully verified. App not launched.",Toast.LENGTH_LONG).show();
-        })) Toast.makeText(this,"Profile state changed. App not launched.",Toast.LENGTH_LONG).show();
+                showNotice("Profile not fully verified. App not launched.", Toast.LENGTH_LONG);
+        })) showNotice("Profile state changed. App not launched.", Toast.LENGTH_LONG);
     }
 
     private void launchVerifiedApp(String pkg,TuningProfile profile) {
@@ -4608,21 +4610,21 @@ public final class MainActivity extends AppCompatActivity {
             return;
         try {
             if (!profile.id.equals(assignments().list().get(pkg))) {
-                Toast.makeText(this,"App assignment changed; not launched",Toast.LENGTH_LONG).show(); return;
+                showNotice("App assignment changed; not launched", Toast.LENGTH_LONG); return;
             }
             boolean unchanged=false;
             for (TuningProfile saved:profiles().list()) if (saved.id.equals(profile.id))
                 unchanged=saved.encode().equals(profile.encode());
             if (!unchanged) {
-                Toast.makeText(this,"Profile changed; not launched",Toast.LENGTH_LONG).show(); return;
+                showNotice("Profile changed; not launched", Toast.LENGTH_LONG); return;
             }
             Intent intent=getPackageManager().getLaunchIntentForPackage(pkg);
             if (intent==null || intent.getComponent()==null || !pkg.equals(intent.getComponent().getPackageName())) {
-                Toast.makeText(this,"App is no longer launchable",Toast.LENGTH_LONG).show(); return;
+                showNotice("App is no longer launchable", Toast.LENGTH_LONG); return;
             }
             startActivity(intent);
         } catch(RuntimeException e) {
-            Toast.makeText(this,"Could not launch assigned app",Toast.LENGTH_LONG).show();
+            showNotice("Could not launch assigned app", Toast.LENGTH_LONG);
         }
     }
 
@@ -4652,7 +4654,7 @@ public final class MainActivity extends AppCompatActivity {
         });
         LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setPadding(dp(20),dp(10),dp(12),0);
-        TextView title=label(profile.name,22,R.color.hydra_on_surface,true);
+        TextView title=label(profile.name,22,R.color.hydra_primary,true);
         title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
         android.widget.EditText name=profileNameField(profile.name);
@@ -4715,8 +4717,7 @@ public final class MainActivity extends AppCompatActivity {
         holder[0]=new MaterialAlertDialogBuilder(this).setCustomTitle(titleRow).setView(body)
                 .setNegativeButton("Back",null).create();
         holder[0].show();
-        minimalDialogSurface(holder[0]);
-        styleDialogActions(holder[0]);
+        styleDialog(holder[0]);
         if(holder[0].getWindow()!=null)holder[0].getWindow().setSoftInputMode(
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         holder[0].getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->{
@@ -4728,10 +4729,10 @@ public final class MainActivity extends AppCompatActivity {
     private void beginProfileEditor(TuningProfile profile){
         if(blockCoreNavigation())return;
         if(!profile.device.equals(profileDevice()) || currentSnapshot()==null || rootController.automaticMode()){
-            Toast.makeText(this,"Connect root and stop automatic profiles before editing.",Toast.LENGTH_LONG).show();return;
+            showNotice("Connect root and stop automatic profiles before editing.", Toast.LENGTH_LONG);return;
         }
         if(!rootController.stagedItems().isEmpty()){
-            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Pending manual edits")
+            trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Pending manual edits")
                     .setMessage("Apply or discard the existing manual edits before entering profile editor.")
                     .setPositiveButton("OK",null).show());return;
         }
@@ -4755,12 +4756,12 @@ public final class MainActivity extends AppCompatActivity {
                     if(editingProfile!=original)return;
                     endProfileEditor();selectNavigation(HOME);showProfiles();
                 }).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
     }
     private void confirmExitProfileEditor(Runnable after){
         if(editingProfile==null){after.run();return;}
         if(profileDraft.values().equals(editingProfile.values)){endProfileEditor();after.run();return;}
-        activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Discard profile draft?")
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Discard profile draft?")
                 .setMessage("Saved profile and live kernel values will remain unchanged.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Discard",(d,w)->{endProfileEditor();after.run();}).show());
     }
@@ -4780,18 +4781,18 @@ public final class MainActivity extends AppCompatActivity {
             }
             body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(280),dp(Math.max(1,list.getChildCount())*52))));
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Save to profile").setView(body).setNegativeButton("Cancel",null).create();
-            holder[0].show();minimalDialogSurface(holder[0]);styleDialogActions(holder[0]);
+            holder[0].show();styleDialog(holder[0]);
         }catch(RuntimeException ex){profileError(ex);}
     }
 
     private void createFromCurrent(TuningProfile existing) {
         HardwareSnapshot snapshot=currentSnapshot();
         if (snapshot==null) {
-            Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
+            showNotice("Root is not ready.", Toast.LENGTH_SHORT);
             return;
         }
         if (!rootController.stagedItems().isEmpty()) {
-            activeDialogs.add(new MaterialAlertDialogBuilder(this).setTitle("Pending changes")
+            trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Pending changes")
                     .setMessage("Save pending edits as a profile, or apply them before capturing current settings.")
                     .setNegativeButton("Back",(d,w)->showProfiles())
                     .setPositiveButton("Save pending",(d,w)->createFromPending(existing)).show());
@@ -4815,31 +4816,30 @@ public final class MainActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel",(d,w)->showProfiles())
                 .setPositiveButton("Continue",null).create();
         dialog.show();
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
+        styleDialog(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             java.util.EnumSet<HardwareSnapshot.Page> requested=java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
             for (int i=0;i<pages.length;i++) if (checked[i]) requested.add(pages[i]);
             if (requested.isEmpty()) {
-                Toast.makeText(this,"Select at least one category.",Toast.LENGTH_SHORT).show();
+                showNotice("Select at least one category.", Toast.LENGTH_SHORT);
                 return;
             }
             if (!rootController.prepareProfilePages(requested,fresh->{
                 if (isFinishing() || isDestroyed()) return;
                 if (fresh==null || currentSnapshot()!=fresh) {
-                    Toast.makeText(this,"Could not load settings. Try again.",Toast.LENGTH_LONG).show();
+                    showNotice("Could not load settings. Try again.", Toast.LENGTH_LONG);
                     showProfiles();
                     return;
                 }
                 Map<String,String> values=ProfilePlanner.capture(fresh,requested);
                 if (values.isEmpty()) {
-                    Toast.makeText(this,"No editable settings in selected categories.",Toast.LENGTH_LONG).show();
+                    showNotice("No editable settings in selected categories.", Toast.LENGTH_LONG);
                     showProfiles();
                     return;
                 }
                 showProfileEditor(existing,values,false);
             })) {
-                Toast.makeText(this,"Root is busy or pending edits exist.",Toast.LENGTH_SHORT).show();
+                showNotice("Root is busy or pending edits exist.", Toast.LENGTH_SHORT);
                 return;
             }
             dialog.dismiss();
@@ -4856,14 +4856,14 @@ public final class MainActivity extends AppCompatActivity {
         for (RootController.BatchItem item:rootController.stagedItems())
             if (TuningProfile.valid(item.key,item.requested)) values.put(item.key,item.requested);
         if (values.isEmpty()) {
-            Toast.makeText(this,"No pending profile settings",Toast.LENGTH_SHORT).show();
+            showNotice("No pending profile settings", Toast.LENGTH_SHORT);
             return;
         }
         showProfileEditor(existing,values,true);
     }
 
     private android.widget.EditText profileNameField(String value) {
-        return com.hydra.kernelmanager.ui.ProfileDialogStyle.nameField(this,value);
+        return ProfileDialogStyle.nameField(this,value);
     }
 
     private void showProfileEditor(TuningProfile existing,Map<String,String> candidates,boolean selectInitially) {
@@ -4902,12 +4902,12 @@ public final class MainActivity extends AppCompatActivity {
             // The selection state already communicates inclusion; avoid redundant New labels.
             check.setText(batchTitle(key)+"\n"+value);
             check.setTextColor(color(R.color.hydra_on_surface));
-            styleMonochromeCheck(check);
+            styleCheck(check);
             check.setPadding(0,dp(6),0,dp(6));
             boolean checked=initiallySelected.contains(key)&&initialCount<TuningProfile.MAX_SETTINGS;
             check.setChecked(checked);
             if(checked)initialCount++;
-            check.setBackground(minimalSelection(check.isChecked()));
+            check.setBackground(selectionBackground(check.isChecked()));
             LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
             rowParams.bottomMargin=dp(5);list.addView(check,rowParams);checks.add(check);
         }
@@ -4918,7 +4918,7 @@ public final class MainActivity extends AppCompatActivity {
         if(reviewOnly){
             LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
             titleRow.setPadding(dp(20),dp(10),dp(12),0);
-            TextView title=label(existing.name,22,R.color.hydra_on_surface,true);
+            TextView title=label(existing.name,22,R.color.hydra_primary,true);
             title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
             closeReview=compactIcon(titleRow,R.drawable.ic_cancel_rename,"Close review",()->{});
@@ -4930,11 +4930,10 @@ public final class MainActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dialog=builder.create();
         dialog.show();
         if(closeReview!=null)closeReview.setOnClickListener(v->dialog.dismiss());
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
+        styleDialog(dialog);
         Runnable update=()->{
             int n=0;
-            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) { if (c.isChecked()) n++; c.setBackground(minimalSelection(c.isChecked())); }
+            for (com.google.android.material.checkbox.MaterialCheckBox c:checks) { if (c.isChecked()) n++; c.setBackground(selectionBackground(c.isChecked())); }
             count.setText(n+" selected / "+TuningProfile.MAX_SETTINGS+" max");
             dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setText(n>=Math.min(keys.size(),TuningProfile.MAX_SETTINGS)?"Clear all":"Select all");
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(n>0 && n<=TuningProfile.MAX_SETTINGS
@@ -4963,13 +4962,13 @@ public final class MainActivity extends AppCompatActivity {
                     boolean current=false;
                     for(TuningProfile stored:profiles().list())
                         if(stored.id.equals(existing.id) && stored.encode().equals(existing.encode()))current=true;
-                    if(!current){Toast.makeText(this,"Profile changed. Reopen it before saving.",Toast.LENGTH_LONG).show();return;}
+                    if(!current){showNotice("Profile changed. Reopen it before saving.", Toast.LENGTH_LONG);return;}
                 }
                 TuningProfile profile=existing==null?TuningProfile.create(title,profileDevice(),selectedValues):
                         new TuningProfile(existing.id,title,existing.device,selectedValues);
-                if (!profiles().save(profile)) { Toast.makeText(this,"Could not save profile",Toast.LENGTH_LONG).show(); return; }
+                if (!profiles().save(profile)) { showNotice("Could not save profile", Toast.LENGTH_LONG); return; }
                 dialog.dismiss();
-                Toast.makeText(this,"Profile saved",Toast.LENGTH_SHORT).show();
+                showNotice("Profile saved", Toast.LENGTH_SHORT);
                 if(onSaved!=null)onSaved.run();
                 else if (selected==HOME) showProfiles();
             } catch(RuntimeException e) { profileError(e); }
@@ -4985,27 +4984,27 @@ public final class MainActivity extends AppCompatActivity {
     /** Apply all saved values on explicit request; preflight is not a confirmation dialog. */
     private void applyProfileDirect(TuningProfile profile) {
         if(rootController.automaticMode()){
-            Toast.makeText(this,"Stop automatic switching before applying a manual profile.",Toast.LENGTH_SHORT).show();return;
+            showNotice("Stop automatic switching before applying a manual profile.", Toast.LENGTH_SHORT);return;
         }
         if(profile==null||!profile.device.equals(profileDevice()))return;
         if(!rootController.stagedItems().isEmpty()){
-            Toast.makeText(this,"Apply or discard pending edits first.",Toast.LENGTH_LONG).show();return;
+            showNotice("Apply or discard pending edits first.", Toast.LENGTH_LONG);return;
         }
         if(!rootController.prepareProfile(profile,snapshot->{
             if(isFinishing()||isDestroyed()||!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))return;
             if(snapshot==null||currentSnapshot()!=snapshot||rootController.automaticMode()||!rootController.stagedItems().isEmpty()){
-                Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_LONG).show();return;
+                showNotice("Profile state changed. Try again.", Toast.LENGTH_LONG);return;
             }
             try{
                 boolean same=false;
                 for(TuningProfile saved:profiles().list())if(saved.id.equals(profile.id)&&saved.encode().equals(profile.encode())){same=true;break;}
-                if(!same){Toast.makeText(this,"Profile changed. Reopen it before applying.",Toast.LENGTH_LONG).show();return;}
+                if(!same){showNotice("Profile changed. Reopen it before applying.", Toast.LENGTH_LONG);return;}
                 ProfilePlanner.Review review=ProfilePlanner.review(snapshot,profile);
                 if(!review.blocked.isEmpty()){
-                    Toast.makeText(this,review.blocked.size()+" incompatible settings. Open Review to inspect them. Nothing applied.",Toast.LENGTH_LONG).show();return;
+                    showNotice(review.blocked.size()+" incompatible settings. Open Review to inspect them. Nothing applied.", Toast.LENGTH_LONG);return;
                 }
                 if(review.changes.isEmpty()){
-                    Toast.makeText(this,"Profile already applied",Toast.LENGTH_SHORT).show();return;
+                    showNotice("Profile already applied", Toast.LENGTH_SHORT);return;
                 }
                 for(RootController.BatchItem item:review.changes){
                     if(item.key.startsWith(GpuLimitTransaction.PATH+"/")&&
@@ -5015,30 +5014,30 @@ public final class MainActivity extends AppCompatActivity {
                     }
                 }
                 if(!rootController.runManualProfileBatch(snapshot,review.changes))
-                    Toast.makeText(this,"Profile state changed. Try again.",Toast.LENGTH_SHORT).show();
+                    showNotice("Profile state changed. Try again.", Toast.LENGTH_SHORT);
             }catch(RuntimeException e){profileError(e);}
-        }))Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
+        }))showNotice("Root is not ready.", Toast.LENGTH_SHORT);
     }
 
     private void reviewProfile(TuningProfile profile,String launchPackage) {
         if (rootController.automaticMode()) {
-            Toast.makeText(this,"Stop automatic switching before applying a manual profile.",Toast.LENGTH_SHORT).show(); return;
+            showNotice("Stop automatic switching before applying a manual profile.", Toast.LENGTH_SHORT); return;
         }
         if (profile==null || !profile.device.equals(profileDevice())) return;
         if (launchPackage!=null && !profile.id.equals(assignments().list().get(launchPackage))) return;
         if (!rootController.stagedItems().isEmpty()) {
-            Toast.makeText(this,"Apply or discard pending edits first.",Toast.LENGTH_LONG).show();
+            showNotice("Apply or discard pending edits first.", Toast.LENGTH_LONG);
             return;
         }
         if (!rootController.prepareProfile(profile,snapshot->{
             if (isFinishing() || isDestroyed()) return;
             if (snapshot==null || currentSnapshot()!=snapshot) {
-                Toast.makeText(this,"Could not check profile. Try again.",Toast.LENGTH_LONG).show();
+                showNotice("Could not check profile. Try again.", Toast.LENGTH_LONG);
                 return;
             }
             ProfilePlanner.Review review=ProfilePlanner.review(snapshot,profile);
             showPreparedProfile(profile,snapshot,review,launchPackage);
-        })) Toast.makeText(this,"Root is not ready.",Toast.LENGTH_SHORT).show();
+        })) showNotice("Root is not ready.", Toast.LENGTH_SHORT);
     }
 
     private void showPreparedProfile(TuningProfile profile,HardwareSnapshot snapshot,ProfilePlanner.Review review,String launchPackage) {
@@ -5063,9 +5062,9 @@ public final class MainActivity extends AppCompatActivity {
                 display+="\nAbove reported KGSL limit";
             check.setText(display);
             check.setTextColor(color(R.color.hydra_on_surface));
-            styleMonochromeCheck(check);
+            styleCheck(check);
             check.setPadding(dp(6),dp(8),dp(6),dp(8));check.setChecked(true);
-            check.setBackground(minimalSelection(true));
+            check.setBackground(selectionBackground(true));
             LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
             rowParams.bottomMargin=dp(5);list.addView(check,rowParams);checks.add(check);
         }
@@ -5083,8 +5082,7 @@ public final class MainActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+"?")
                 .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create();
         dialog.show();
-        minimalDialogSurface(dialog);
-        styleDialogActions(dialog);
+        styleDialog(dialog);
         java.util.function.Supplier<List<RootController.BatchItem>> checkedItems=()->{
             List<RootController.BatchItem> selected=new ArrayList<>();
             for(int i=0;i<checks.size();i++)if(checks.get(i).isChecked())selected.add(review.changes.get(i));
@@ -5096,7 +5094,7 @@ public final class MainActivity extends AppCompatActivity {
             String problem=ProfilePlanner.selectionProblem(snapshot,items);
             feedback.setText(problem==null?guidance:problem);
             for (com.google.android.material.checkbox.MaterialCheckBox c:checks)
-                c.setBackground(minimalSelection(c.isChecked()));
+                c.setBackground(selectionBackground(c.isChecked()));
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(problem==null &&
                     (launchPackage==null?n>0:review.blocked.isEmpty() && n==review.changes.size()));
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setText(launchPackage==null?"Apply ("+n+")":
@@ -5106,7 +5104,7 @@ public final class MainActivity extends AppCompatActivity {
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             List<RootController.BatchItem> items=checkedItems.get();
             if (currentSnapshot()!=snapshot || !rootController.stagedItems().isEmpty()) {
-                Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show(); return;
+                showNotice("State changed. Review profile again.", Toast.LENGTH_SHORT); return;
             }
             if (launchPackage!=null) {
                 if (!review.blocked.isEmpty() || items.size()!=review.changes.size() ||
@@ -5117,11 +5115,11 @@ public final class MainActivity extends AppCompatActivity {
                 if (rootController.runBatch(snapshot,items,success->{
                     if (success) verifyAndLaunchApp(launchPackage,profile);
                     else if (!isFinishing() && !isDestroyed())
-                        Toast.makeText(this,"Profile not fully verified. App not launched.",Toast.LENGTH_LONG).show();
+                        showNotice("Profile not fully verified. App not launched.", Toast.LENGTH_LONG);
                 })) dialog.dismiss();
-                else Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show();
+                else showNotice("State changed. Review profile again.", Toast.LENGTH_SHORT);
             } else if (!items.isEmpty() && rootController.runManualProfileBatch(snapshot,items)) dialog.dismiss();
-            else Toast.makeText(this,"State changed. Review profile again.",Toast.LENGTH_SHORT).show();
+            else showNotice("State changed. Review profile again.", Toast.LENGTH_SHORT);
         });
         update.run();
     }
@@ -5154,7 +5152,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout appearance=panel("Appearance");
         menuChoice(appearance,"Minimalist",!signature,()->changeAppearance(Appearance.CLASSIC));
         menuChoice(appearance,"Signature",signature,()->changeAppearance(Appearance.SIGNATURE));
-        if(signature)settingsInfo(appearance,"Signature uses a dark steel-blue palette. Your Minimalist color mode is retained.");
+        if(signature)settingsInfo(appearance,"Signature uses neon green on black. Your Minimalist color mode is saved.");
         else{
             LinearLayout night = panel("Color mode");
             int mode = Appearance.nightMode(this);
@@ -5205,7 +5203,7 @@ public final class MainActivity extends AppCompatActivity {
         row.addView(separator,new LinearLayout.LayoutParams(dp(1),dp(24)));
         TextView toggle=bootSegment(enabled?"On":"Off",true,()->{
             if(boot.enabled()){
-                if(!boot.disable())Toast.makeText(this,"Could not disable boot profile.",Toast.LENGTH_LONG).show();
+                if(!boot.disable())showNotice("Could not disable boot profile.", Toast.LENGTH_LONG);
                 renderPreservingPosition();
             }else{
                 TuningProfile preferred=boot.preferred();
@@ -5234,7 +5232,7 @@ public final class MainActivity extends AppCompatActivity {
         view.setGravity(Gravity.CENTER_VERTICAL|(toggle?Gravity.CENTER_HORIZONTAL:Gravity.START));
         view.setMinHeight(dp(52));view.setPadding(dp(12),dp(10),dp(12),dp(10));
         view.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)),
+                ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(SignatureStyle.accent(this),24)),
                 null,roundedSurface(android.graphics.Color.WHITE,0,6)));
         view.setFocusable(true);
         view.setOnClickListener(v->action.run());
@@ -5251,7 +5249,7 @@ public final class MainActivity extends AppCompatActivity {
             androidx.appcompat.app.AlertDialog unavailable=new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
                     .setMessage("Create a compatible CPU, GPU, memory or storage profile first. Advanced, legacy, scheduling and Extras controls are excluded from boot application.")
                     .setPositiveButton("OK",null).create();
-            unavailable.show();minimalDialogSurface(unavailable);styleDialogActions(unavailable);return;
+            unavailable.show();styleDialog(unavailable);return;
         }
         String[] names=new String[eligible.size()];
         TuningProfile preferred=boot.preferred();
@@ -5273,7 +5271,7 @@ public final class MainActivity extends AppCompatActivity {
             TuningProfile profile=eligible.get(chosen[0]);picker.dismiss();
             if(arm||boot.enabled())confirmBootProfile(boot,profile);
             else{
-                if(!boot.remember(profile))Toast.makeText(this,"Could not select boot profile.",Toast.LENGTH_LONG).show();
+                if(!boot.remember(profile))showNotice("Could not select boot profile.", Toast.LENGTH_LONG);
                 renderPreservingPosition();
             }
         });
@@ -5284,10 +5282,10 @@ public final class MainActivity extends AppCompatActivity {
                 .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
                     if(rootController.automaticMode()||AutoProfileService.isActive()||pendingAutomaticStart)return;
-                    if(!boot.enable(profile))Toast.makeText(this,"Could not save boot authorization.",Toast.LENGTH_LONG).show();
+                    if(!boot.enable(profile))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);
                     renderPreservingPosition();
                 }).create();
-        confirm.show();minimalDialogSurface(confirm);styleDialogActions(confirm);
+        confirm.show();styleDialog(confirm);
     }
 
     private androidx.appcompat.app.AlertDialog restoreProgress;
@@ -5297,7 +5295,7 @@ public final class MainActivity extends AppCompatActivity {
             restoreProgress=new MaterialAlertDialogBuilder(this).setTitle("Restoring backup")
                     .setMessage("Saving and verifying settings…").setCancelable(false).create();
             restoreProgress.show();
-            minimalDialogSurface(restoreProgress);
+            styleDialog(restoreProgress);
         }else if(!running && restoreProgress!=null){
             restoreProgress.dismiss();
             restoreProgress=null;
@@ -5313,14 +5311,14 @@ public final class MainActivity extends AppCompatActivity {
         if(RestoreGate.busy() || rootController.hasPendingCoreEdits() || AutoProfileService.isActive()
                 || rootController.automaticMode() || pendingAutomaticStart || (state!=null && state.busy)
                 || !rootController.stagedItems().isEmpty() || editingProfile!=null){
-            Toast.makeText(this,"Stop automatic profiles and finish pending edits before restoring.",Toast.LENGTH_LONG).show();return false;
+            showNotice("Stop automatic profiles and finish pending edits before restoring.", Toast.LENGTH_LONG);return false;
         }
         return true;
     }
 
     private void openBackupDocument(boolean importing){
         if(new BackupStore(this).recoveryPending()){
-            Toast.makeText(this,"Backup recovery pending. Restart HYDRA first.",Toast.LENGTH_LONG).show();return;
+            showNotice("Backup recovery pending. Restart HYDRA first.", Toast.LENGTH_LONG);return;
         }
         if(importing && !backupRestoreReady())return;
         if(!importing){
@@ -5332,19 +5330,18 @@ public final class MainActivity extends AppCompatActivity {
         if(!importing)intent.putExtra(Intent.EXTRA_TITLE,"HYDRA-backup-"+new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.US)
                 .format(new java.util.Date())+".hydrabackup");
         try{startActivityForResult(intent,importing?IMPORT_BACKUP:EXPORT_BACKUP);}
-        catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"No document picker available",Toast.LENGTH_SHORT).show();}
+        catch(android.content.ActivityNotFoundException e){showNotice("No document picker available", Toast.LENGTH_SHORT);}
     }
 
     private void handleBackupDocument(int request,int result,Intent data){
         if(result!=RESULT_OK || data==null || data.getData()==null)return;
         Uri uri=data.getData();
-        if(!"content".equals(uri.getScheme())){Toast.makeText(this,"Unsupported document URI",Toast.LENGTH_SHORT).show();return;}
+        if(!"content".equals(uri.getScheme())){showNotice("Unsupported document URI", Toast.LENGTH_SHORT);return;}
         boolean importing=request==IMPORT_BACKUP;
         final BackupArchive captured;
         try{captured=importing?null:new BackupStore(this).capture();}
         catch(RuntimeException ex){profileError(ex);return;}
         android.content.ContentResolver resolver=getContentResolver();
-        Context app=getApplicationContext();
         new Thread(()->{
             try{
                 if(importing){
@@ -5357,11 +5354,11 @@ public final class MainActivity extends AppCompatActivity {
                         if(out==null)throw new java.io.IOException("Cannot open backup");
                         out.write(bytes);out.flush();
                     }
-                    runOnUiThread(()->Toast.makeText(app,"Backup exported",Toast.LENGTH_SHORT).show());
+                    runOnUiThread(()->showNotice("Backup exported", Toast.LENGTH_SHORT));
                 }
             }catch(Exception e){
                 android.util.Log.w("HydraBackup","Backup document failed: "+e.getClass().getSimpleName());
-                runOnUiThread(()->Toast.makeText(app,importing?"Invalid, damaged or unsupported backup":"Could not export backup",Toast.LENGTH_LONG).show());
+                runOnUiThread(()->showNotice(importing?"Invalid, damaged or unsupported backup":"Could not export backup", Toast.LENGTH_LONG));
             }
         },"HydraBackupDocument").start();
     }
@@ -5378,7 +5375,7 @@ public final class MainActivity extends AppCompatActivity {
         android.widget.RadioButton merge=new android.widget.RadioButton(this),replace=new android.widget.RadioButton(this);
         merge.setId(View.generateViewId());replace.setId(View.generateViewId());
         merge.setText("Merge with existing data");replace.setText("Replace existing data");
-        ColorStateList radioTint=ColorStateList.valueOf(color(R.color.hydra_on_surface));
+        ColorStateList radioTint=SignatureStyle.choiceTint(this);
         for(android.widget.RadioButton radio:new android.widget.RadioButton[]{merge,replace}){
             radio.setTextColor(color(R.color.hydra_on_surface));radio.setButtonTintList(radioTint);modes.addView(radio);
         }
@@ -5387,7 +5384,7 @@ public final class MainActivity extends AppCompatActivity {
         summary.setPadding(0,dp(8),0,dp(8));body.addView(summary);
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Review backup")
                 .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Restore",null).create();
-        dialog.show();minimalDialogSurface(dialog);styleDialogActions(dialog);
+        dialog.show();styleDialog(dialog);
         final BackupArchive.Review[] reviewed={null};
         Runnable update=()->{
             boolean replacing=modes.getCheckedRadioButtonId()==replace.getId();
@@ -5442,7 +5439,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setTextSize(14);button.setTypeface(Typeface.DEFAULT,Typeface.NORMAL);button.setLetterSpacing(0f);
         button.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         outlineButton(button,checked);
-        button.setCornerRadius(dp(com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,10)));
+        button.setCornerRadius(dp(SignatureStyle.corner(this,6,10)));
         button.setMinHeight(dp(48));
         button.setPadding(dp(12),dp(9),dp(12),dp(9));
         button.setInsetTop(0);button.setInsetBottom(0);
@@ -5465,14 +5462,14 @@ public final class MainActivity extends AppCompatActivity {
     private void outlineButton(MaterialButton button,boolean checked) {
         int ink=color(R.color.hydra_on_surface),surface=color(R.color.hydra_card);
         int disabled=androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100);
-        int accent=Appearance.signatureTheme(this)?color(R.color.hydra_primary):ink;
+        int accent=SignatureStyle.accent(this);
         button.setBackgroundTintList(ColorStateList.valueOf(checked?
                 androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_surface),accent,.10f):surface));
         button.setStrokeColor(ColorStateList.valueOf(checked?accent:color(R.color.hydra_outline)));
         button.setStrokeWidth(dp(1));
         button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{disabled,ink}));
-        button.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink,24)));
+                new int[]{disabled,checked?accent:ink}));
+        button.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(accent,24)));
         button.setElevation(0);
         button.setStateListAnimator(null);
     }
@@ -5488,19 +5485,19 @@ public final class MainActivity extends AppCompatActivity {
 
     private LinearLayout panel(String title) {
         MaterialCardView card = new MaterialCardView(this);
-        int radius=com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,14);
+        int radius=SignatureStyle.corner(this,6,14);
         card.setRadius(dp(radius));
         card.setCardElevation(0);
         card.setCardBackgroundColor(color(R.color.hydra_card));
-        card.setStrokeWidth(dp(classic ? 1 : 0));
+        card.setStrokeWidth(dp(classic && !Appearance.signatureTheme(this) ? 1 : 0));
         card.setStrokeColor(color(R.color.hydra_outline));
         LinearLayout body = vertical();
         String anchor=nextAnchor(title);
         body.setTag(anchor);
         groupAnchors.put(anchor,card);
-        if(Appearance.signatureTheme(this))body.setBackground(roundedSurface(color(R.color.hydra_card),0,radius));
+        if(Appearance.signatureTheme(this))body.setBackground(SignatureStyle.panel(this));
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView sectionTitle=label(title,14,R.color.hydra_on_surface,true);
+        TextView sectionTitle=label(title,14,R.color.hydra_primary,true);
         body.addView(sectionTitle);
         card.addView(body);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);

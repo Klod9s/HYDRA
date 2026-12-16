@@ -27,7 +27,7 @@ A free, open-source root kernel manager for Android. Modern controls, verified t
 | **Profiles** | Save, edit, compare, import/export and apply compatible settings; assign profiles to apps with configurable priority and restoration delay. |
 | **Automation** | Optional automatic per-app profiles, Quick Settings toggle, and separately authorized apply-on-boot for eligible settings. |
 | **Advisor** | Analyze or compare performance sessions, access trusted ONYX recordings on demand, or import supported session files. Review recommendations before applying any tuning. |
-| **Interface** | Clean monochrome UI, focused tuning pages, staged Apply and Restore, private profile storage, backups and diagnostics. |
+| **Interface** | Choose **Settings → Appearance → Signature** for neon green on black across tuning pages, Advisor and dialogs. Minimalist retains your system, light or dark preference. |
 
 Available controls depend on the kernel, ROM, hardware, root permissions and device-specific restrictions. Missing or unsupported values are not fabricated.
 

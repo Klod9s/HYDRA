@@ -27,6 +27,7 @@ import com.hydra.kernelmanager.ui.ProfileDialogStyle;
 import com.hydra.kernelmanager.model.DeviceInfo;
 import android.os.Build;
 import com.hydra.kernelmanager.settings.Appearance;
+import com.hydra.kernelmanager.ui.SignatureStyle;
 import java.io.*;
 import java.text.DateFormat;
 import java.util.*;
@@ -65,8 +66,20 @@ public final class AdvisorActivity extends AppCompatActivity {
     private boolean more;
     private Uri pendingImport;
     private final Set<androidx.appcompat.app.AlertDialog> activeDialogs=Collections.newSetFromMap(new WeakHashMap<>());
-    private androidx.appcompat.app.AlertDialog trackDialog(androidx.appcompat.app.AlertDialog d){if(d!=null)activeDialogs.add(d);return d;}
+    private void trackAlert(androidx.appcompat.app.AlertDialog dialog){
+        activeDialogs.add(dialog);
+        if(Appearance.signatureTheme(this))ProfileDialogStyle.decorate(dialog);
+    }
+    private void showDialog(androidx.appcompat.app.AlertDialog dialog){
+        activeDialogs.add(dialog);
+        dialog.show();
+        ProfileDialogStyle.decorate(dialog);
+    }
     private SessionRecommendations.Objective advisorObjective=SessionRecommendations.Objective.BALANCED;
+
+    private void showNotice(CharSequence message, int duration) {
+        SignatureStyle.notice(this, activeDialogs, message, duration);
+    }
 
     @Override protected void onCreate(Bundle state){
         setTheme(Appearance.activityTheme(this));
@@ -83,13 +96,13 @@ public final class AdvisorActivity extends AppCompatActivity {
         WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightStatusBars(light);
         WindowCompat.getInsetsController(getWindow(),getWindow().getDecorView()).setAppearanceLightNavigationBars(light);
         LinearLayout root=column();
-        if(Appearance.signatureTheme(this))root.setBackground(com.hydra.kernelmanager.ui.SignatureStyle.page(this));
+        if(Appearance.signatureTheme(this))root.setBackground(SignatureStyle.page(this));
         else root.setBackgroundColor(color(R.color.hydra_surface));
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(8),dp(4),dp(12),dp(4));
         ImageButton back=headerIcon(R.drawable.ic_back,"Back",this::backToHistory);
         header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
+        TextView title=text("Advisor",20,R.color.hydra_primary,true);
         title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",()->load(true));
         header.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -147,7 +160,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         button.setImageResource(icon);button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setPadding(dp(12),dp(12),dp(12),dp(12));
         button.setImageTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
+                new int[]{color(R.color.hydra_muted),SignatureStyle.accent(this)}));
         android.util.TypedValue background=new android.util.TypedValue();
         if(getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,background,true))
             button.setBackgroundResource(background.resourceId);
@@ -157,13 +170,13 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private MaterialButton button(String label,Runnable action){
         MaterialButton b=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        b.setText(label);b.setAllCaps(false);b.setTextSize(14);b.setCornerRadius(dp(com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,10)));
+        b.setText(label);b.setAllCaps(false);b.setTextSize(14);b.setCornerRadius(dp(SignatureStyle.corner(this,6,10)));
         b.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.NORMAL);b.setLetterSpacing(0f);
         b.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
         b.setStrokeWidth(dp(1));b.setElevation(0);b.setStateListAnimator(null);
-        b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)));
+        b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(SignatureStyle.accent(this),24)));
         b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
+                new int[]{color(R.color.hydra_muted),SignatureStyle.accent(this)}));
         b.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
@@ -172,16 +185,15 @@ public final class AdvisorActivity extends AppCompatActivity {
         b.setStrokeWidth(0);b.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
         b.setElevation(0);b.setStateListAnimator(null);b.setLetterSpacing(0f);
         b.setMinWidth(0);b.setMinimumWidth(0);b.setMinHeight(dp(48));b.setGravity(Gravity.CENTER);
-        b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color(R.color.hydra_on_surface),24)));
+        b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(SignatureStyle.accent(this),24)));
         return b;
     }
     private LinearLayout panel(String title){return panel(content,title);}
     private LinearLayout panel(LinearLayout parent,String title){
         LinearLayout p=column();p.setPadding(dp(12),dp(12),dp(12),dp(12));
-        int radius=com.hydra.kernelmanager.ui.SignatureStyle.corner(this,6,14);
-        p.setBackground(com.hydra.kernelmanager.ui.SignatureStyle.surface(this,color(R.color.hydra_card),color(R.color.hydra_outline),radius));
+        p.setBackground(SignatureStyle.panel(this));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);parent.addView(p,lp);
-        p.addView(text(title,14,R.color.hydra_on_surface,true));return p;
+        p.addView(text(title,14,R.color.hydra_primary,true));return p;
     }
     private void description(LinearLayout p,String s){
         TextView t=text(s,13,R.color.hydra_muted,false);t.setPadding(0,dp(5),0,dp(5));p.addView(t);
@@ -274,7 +286,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }else{
             MaterialButton compare=button("Compare sessions",()->{comparing=true;baseline=null;tuned=null;renderHistory();});
             compare.setIconResource(R.drawable.ic_compare_sessions);
-            compare.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+            compare.setIconTint(ColorStateList.valueOf(SignatureStyle.accent(this)));
             compare.setIconSize(dp(20));compare.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
             intro.addView(compare);
             intro.addView(button("Batch analyze",()->{batchMode=true;comparing=false;baseline=null;tuned=null;batchSelected.clear();renderHistory();}));
@@ -297,7 +309,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         importedHeader.addView(importedTitle,new LinearLayout.LayoutParams(0,-2,1f));
         importButton=new ImageButton(this);
         importButton.setImageResource(R.drawable.ic_advisor_add);
-        importButton.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        importButton.setImageTintList(ColorStateList.valueOf(SignatureStyle.accent(this)));
         importButton.setScaleType(ImageView.ScaleType.CENTER);
         importButton.setPadding(0,0,0,0);
         importButton.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -340,7 +352,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         info.addView(text(sub,12,R.color.hydra_muted,false));
         if(batchMode){
             CheckBox box=new CheckBox(this);
-            box.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+            box.setButtonTintList(SignatureStyle.choiceTint(AdvisorActivity.this));
             box.setChecked(batchSelected.containsKey(choice.key));
             batchBoxes.put(choice.key,box);
             box.setContentDescription("Select "+choice.title());
@@ -366,7 +378,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         row.addView(info,new LinearLayout.LayoutParams(0,-2,1f));
         ImageButton rename=new ImageButton(this);
         rename.setImageResource(R.drawable.ic_rename);
-        rename.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+        rename.setImageTintList(ColorStateList.valueOf(SignatureStyle.accent(this)));
         rename.setContentDescription("Rename "+choice.title());rename.setTooltipText("Rename session in HYDRA");
         rename.setBackgroundResource(selectable.resourceId);
         rename.setOnClickListener(v->{if(!busy)renameSession(choice);});
@@ -381,7 +393,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(body,"Only HYDRA's display name changes. Reset to use the source name.");
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Rename session").setView(body)
                 .setNegativeButton("Cancel",null).setNeutralButton("Reset",null).setPositiveButton("Save",null).create();
-        trackDialog(dialog).show();ProfileDialogStyle.surface(dialog);ProfileDialogStyle.actions(dialog);
+        showDialog(dialog);
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!names.save(choice.key,choice.sourceName,input.getText().toString())){input.setError("Could not save name");return;}
             dialog.dismiss();renderHistory();
@@ -395,7 +407,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(busy||!batchMode||!choice.key.startsWith("onyx:")||choice.key.startsWith("onyx:session_imported_"))return;
         if(batchSelected.containsKey(choice.key))batchSelected.remove(choice.key);
         else if(batchSelected.size()<BatchAnalysis.MAX)batchSelected.put(choice.key,choice);
-        else Toast.makeText(this,"Select at most "+BatchAnalysis.MAX+" recordings.",Toast.LENGTH_SHORT).show();
+        else showNotice("Select at most "+BatchAnalysis.MAX+" recordings.", Toast.LENGTH_SHORT);
         updateBatchSelection();
     }
     private void updateBatchSelection(){
@@ -616,7 +628,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private void pick(){
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try{startActivityForResult(intent,IMPORT);}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"No document picker available",Toast.LENGTH_LONG).show();}
+        try{startActivityForResult(intent,IMPORT);}catch(android.content.ActivityNotFoundException e){showNotice("No document picker available", Toast.LENGTH_LONG);}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -639,7 +651,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     }
                 }
                 try(InputStream in=getContentResolver().openInputStream(uri)){imports.save(in,name);}
-                post(()->{Toast.makeText(this,"Session imported",Toast.LENGTH_SHORT).show();load(true);});
+                post(()->{showNotice("Session imported", Toast.LENGTH_SHORT);load(true);});
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
     }
@@ -876,7 +888,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             for(int i=0;i<choices.length;i++){
                 boolean active=SessionRecommendations.Objective.values()[i]==advisorObjective;
                 choices[i].setSelected(active);
-                choices[i].setStrokeColor(ColorStateList.valueOf(color(active?R.color.hydra_on_surface:R.color.hydra_outline)));
+                choices[i].setStrokeColor(ColorStateList.valueOf(active?SignatureStyle.accent(AdvisorActivity.this):color(R.color.hydra_outline)));
                 choices[i].setStrokeWidth(active?dp(2):dp(1));
             }
             result.removeAllViews();
@@ -965,7 +977,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 LinearLayout row=new LinearLayout(AdvisorActivity.this);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 CheckBox box=new CheckBox(AdvisorActivity.this);
-                box.setButtonTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
+                box.setButtonTintList(SignatureStyle.choiceTint(AdvisorActivity.this));
                 box.setContentDescription(item.label+", "+item.transition());
                 box.setChecked(true);boxes.add(box);
                 row.addView(box,new LinearLayout.LayoutParams(dp(44),dp(52)));
@@ -1042,17 +1054,17 @@ public final class AdvisorActivity extends AppCompatActivity {
                 for(TuningProfile profile:new ProfileStore(AdvisorActivity.this).list())
                     if(device.equals(profile.device))compatible.add(profile);
             }catch(RuntimeException e){
-                Toast.makeText(AdvisorActivity.this,message(e),Toast.LENGTH_LONG).show();return;
+                showNotice(message(e), Toast.LENGTH_LONG);return;
             }
             if(compatible.isEmpty()){
-                Toast.makeText(AdvisorActivity.this,"No compatible saved profiles. Create a new profile first.",Toast.LENGTH_LONG).show();return;
+                showNotice("No compatible saved profiles. Create a new profile first.", Toast.LENGTH_LONG);return;
             }
             String[] labels=new String[compatible.size()];
             for(int i=0;i<labels.length;i++)labels[i]=compatible.get(i).name;
             androidx.appcompat.app.AlertDialog chooser=new MaterialAlertDialogBuilder(AdvisorActivity.this)
                     .setTitle("Choose existing profile").setItems(labels,(dialog,index)->review(trials,objective,compatible.get(index),false))
                     .setNegativeButton("Cancel",null).create();
-            trackDialog(chooser).show();ProfileDialogStyle.surface(chooser);ProfileDialogStyle.actions(chooser);
+            showDialog(chooser);
         }
         void review(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective,TuningProfile existing,boolean applyNow){
             if(checking||!alive()||trials.isEmpty()||trials.size()>TuningProfile.MAX_SETTINGS)return;
@@ -1060,7 +1072,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             LinearLayout body=column();body.setPadding(dp(20),dp(6),dp(20),dp(8));
             EditText name=ProfileDialogStyle.nameField(AdvisorActivity.this,"");
             String issue=AdvisorPlan.conflict(reviewed,existing);
-            if(issue!=null){trackDialog(new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show());return;}
+            if(issue!=null){trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show());return;}
             String targetName=reviewed.size()==1?reviewed.get(0).label:"Combined";
             String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
             if(applyNow){
@@ -1085,15 +1097,13 @@ public final class AdvisorActivity extends AppCompatActivity {
             body.addView(saveStatus);
             body.setFocusableInTouchMode(true);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
-            TextView dialogTitle=text(applyNow?"Apply changes?":existing==null?"Save new profile":"Update profile",22,R.color.hydra_on_surface,true);
+            TextView dialogTitle=text(applyNow?"Apply changes?":existing==null?"Save new profile":"Update profile",22,R.color.hydra_primary,true);
             dialogTitle.setPadding(dp(20),dp(18),dp(20),dp(10));
             MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(AdvisorActivity.this);
             builder.setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)
                     .setPositiveButton(applyNow?"Apply":existing==null?"Save":"Update",null);
-            androidx.appcompat.app.AlertDialog dialog=trackDialog(builder.create());
-            dialog.show();
-            ProfileDialogStyle.surface(dialog);
-            ProfileDialogStyle.actions(dialog);
+            androidx.appcompat.app.AlertDialog dialog=builder.create();
+            showDialog(dialog);
             body.requestFocus();
             if(dialog.getWindow()!=null)dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                     |android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -1124,7 +1134,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             dialog.setCancelable(true);
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setEnabled(true);
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(!stale);
-            Toast.makeText(AdvisorActivity.this,reason,Toast.LENGTH_LONG).show();
+            showNotice(reason, Toast.LENGTH_LONG);
         }
         void submit(List<AdvisorPlan.Item> reviewed,SessionRecommendations.Objective objective,String title,
                 TuningProfile existing,androidx.appcompat.app.AlertDialog dialog,TextView status,boolean applyNow){
@@ -1214,8 +1224,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                             if(!alive())return;
                             dialog.dismiss();
                             renderHistory();
-                            if(success)Toast.makeText(AdvisorActivity.this,"Applied and verified",Toast.LENGTH_SHORT).show();
-                            else trackDialog(new MaterialAlertDialogBuilder(AdvisorActivity.this)
+                            if(success)showNotice("Applied and verified", Toast.LENGTH_SHORT);
+                            else trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this)
                                     .setTitle("Could not verify all changes")
                                     .setMessage("Some settings may have changed. Check Home and restore them if needed.")
                                     .setPositiveButton("OK",null).show());
@@ -1244,7 +1254,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     android.util.Log.i("HydraAdvisor",(existing==null?"Profile saved":"Profile updated")+" and verified; settings="+profile.values.size());
                     setChecking(false);dialog.dismiss();
                     showResult();description(result,(existing==null?"Saved: ":"Updated: ")+profile.name+". Open Home → Manage profiles to review and apply it.");
-                    Toast.makeText(AdvisorActivity.this,(existing==null?"Profile saved":"Profile updated")+" · "+profile.values.size()+" settings",Toast.LENGTH_SHORT).show();
+                    showNotice((existing==null?"Profile saved":"Profile updated")+" · "+profile.values.size()+" settings", Toast.LENGTH_SHORT);
                 }catch(RuntimeException e){
                     actionError(dialog,status,message(e),false);
                 }
@@ -1272,7 +1282,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
 
     private void confirmDelete(ImportedSessionStore.Entry entry){
-        trackDialog(new MaterialAlertDialogBuilder(this).setTitle("Delete imported session?")
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Delete imported session?")
                 .setMessage("Only this HYDRA copy will be deleted. ONYX and the original CSV remain untouched.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                     begin("Deleting imported session…");
@@ -1282,5 +1292,5 @@ public final class AdvisorActivity extends AppCompatActivity {
                     });
                 }).show());
     }
-    private void showError(String error){trackDialog(new MaterialAlertDialogBuilder(this).setTitle("Session unavailable").setMessage(error).setPositiveButton("OK",null).show());}
+    private void showError(String error){trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Session unavailable").setMessage(error).setPositiveButton("OK",null).show());}
 }

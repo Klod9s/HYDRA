@@ -1,0 +1,4 @@
+<resources>
+    <!-- Bottom controls in the current window that foreground messages should clear. -->
+    <item name="hydra_notice_anchor" type="id" />
+</resources>

@@ -97,8 +97,14 @@ public final class SignatureStyle {
             }
             Snackbar bar = Snackbar.make(host, text,
                     duration == Toast.LENGTH_LONG ? Snackbar.LENGTH_LONG : Snackbar.LENGTH_SHORT);
+            View anchor = host.findViewById(R.id.hydra_notice_anchor);
+            if (anchor == null && window != owner.getWindow()) {
+                anchor = host.findViewById(androidx.appcompat.R.id.buttonPanel);
+            }
+            if (anchor != null && anchor.isShown()) bar.setAnchorView(anchor);
             bar.setTextMaxLines(5);
             bar.setTextColor(Appearance.color(owner, R.color.hydra_on_surface));
+            bar.getView().setBackgroundTintList(null);
             bar.getView().setBackground(panel(owner));
             bar.show();
         });

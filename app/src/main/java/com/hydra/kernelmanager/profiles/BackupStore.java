@@ -61,6 +61,14 @@ public final class BackupStore {
             new androidx.lifecycle.MutableLiveData<>(false);
     public static androidx.lifecycle.LiveData<Boolean> restoring(){return restoring;}
 
+    // Main thread only. A style change may replace the observing Activity during delivery.
+    private static String restoreNotice;
+    public static String takeRestoreNotice(){
+        String message=restoreNotice;
+        restoreNotice=null;
+        return message;
+    }
+
     /** Called on the main thread. The journal, disk commits, rollback and read-back
      * stay in a single worker task. Other writers are gated until main-thread delivery. */
     public boolean restoreAsync(BackupArchive reviewedLocal,BackupArchive target){
@@ -68,11 +76,13 @@ public final class BackupStore {
         android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
         boolean started=RestoreGate.start(task->new Thread(task,"HydraBackupRestore").start(),main::post,
                 ()->restore(reviewedLocal,target),failure->{
-                    restoring.setValue(false);
                     if(failure!=null)android.util.Log.w("HydraBackup","Restore failed",failure);
                     String message=failure==null?"Backup restored. Automatic profiles remain off.":
                             failure.getMessage()==null?"Restore failed. Review the backup again.":failure.getMessage();
-                    android.widget.Toast.makeText(app,message,android.widget.Toast.LENGTH_LONG).show();
+                    boolean inApp=restoring.hasActiveObservers() && Appearance.signatureSelected(app);
+                    restoreNotice=inApp?message:null;
+                    restoring.setValue(false);
+                    if(!inApp)android.widget.Toast.makeText(app,message,android.widget.Toast.LENGTH_LONG).show();
                 });
         if(started)restoring.setValue(true);
         return started;

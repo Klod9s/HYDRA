@@ -356,6 +356,7 @@ public final class MainActivity extends AppCompatActivity {
 
         addChromeDivider(root);
         LinearLayout nav=new LinearLayout(this);
+        nav.setId(R.id.hydra_notice_anchor);
         nav.setGravity(Gravity.CENTER_VERTICAL);
         nav.setBackgroundColor(color(R.color.hydra_surface));
         String[] tabs={"Home","CPU","GPU","System","Advisor","Settings"};
@@ -1555,6 +1556,7 @@ public final class MainActivity extends AppCompatActivity {
         warningScroll.addView(note,new ScrollView.LayoutParams(-1,-2));
         body.addView(warningScroll,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout actions=new LinearLayout(this);
+        actions.setId(R.id.hydra_notice_anchor);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         MaterialButton cancel=headerAction(actions,"Cancel","Cancel",()->{});
         MaterialButton confirm=headerAction(actions,restore?"Restore":"Apply",restore?"Restore":"Apply",()->{});
@@ -5303,6 +5305,11 @@ public final class MainActivity extends AppCompatActivity {
             if(Appearance.signatureTheme(this)!=Appearance.signatureSelected(this)){recreate();return;}
             getDelegate().setLocalNightMode(Appearance.effectiveNightMode(this));
             render();
+        }
+        // A restored appearance can recreate this screen before the result is displayed.
+        if(!running){
+            String message=BackupStore.takeRestoreNotice();
+            if(message!=null)showNotice(message,Toast.LENGTH_LONG);
         }
     }
 

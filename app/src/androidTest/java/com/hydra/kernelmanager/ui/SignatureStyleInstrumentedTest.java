@@ -81,7 +81,30 @@ public class SignatureStyleInstrumentedTest {
         });
     }
 
-    @Test public void pageHasDirectionalLightAndCardsStayGraphite(){
+    @Test public void aboutFitsNarrowScreensInBothThemesWithoutStartingChecks(){
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+            for(int style:new int[]{R.style.Theme_Hydra_Classic,R.style.Theme_Hydra_Signature}){
+                Context context=new ContextThemeWrapper(target,style);
+                AboutPage page=new AboutPage(context,()->{},message->fail(message));
+                int width=Math.round(288*context.getResources().getDisplayMetrics().density);
+                page.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                page.layout(0,0,width,page.getMeasuredHeight());
+                java.util.ArrayList<View> found=new java.util.ArrayList<>();
+                page.findViewsWithText(found,"Check for updates",View.FIND_VIEWS_WITH_TEXT);
+                assertFalse(found.isEmpty());
+                for(View v:found)assertTrue(v.getWidth()>0 && v.getWidth()<=width);
+                found.clear();
+                page.findViewsWithText(found,"HYDRA Kernel Manager",View.FIND_VIEWS_WITH_TEXT);
+                assertEquals(1,found.size());
+                TextView title=(TextView)found.get(0);
+                assertEquals(Appearance.signatureTheme(context),title.getCompoundDrawablesRelative()[0]!=null);
+            }
+        });
+    }
+
+    @Test public void pageHasDirectionalLightAndSubtleGreenCards(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         Context signature=new ContextThemeWrapper(target,R.style.Theme_Hydra_Signature);
         Bitmap image=Bitmap.createBitmap(360,740,Bitmap.Config.ARGB_8888);
@@ -93,15 +116,18 @@ public class SignatureStyleInstrumentedTest {
             int light=image.getPixel(342,89);
             assertTrue(Color.green(light)>Color.green(image.getPixel(18,89))+12);
             assertTrue(Color.green(light)>Color.green(image.getPixel(342,720))+20);
-            assertTrue(Color.blue(image.getPixel(18,460))>Color.blue(image.getPixel(342,460))+8);
+            assertTrue(Color.blue(image.getPixel(18,460))>Color.blue(image.getPixel(342,460))+4);
             Drawable card=SignatureStyle.card(signature);
             for(Drawable panel:new Drawable[]{card, SignatureStyle.panel(signature)}){
                 image.eraseColor(Color.TRANSPARENT);
                 panel.setBounds(0,0,320,180);
                 panel.draw(canvas);
                 int center=image.getPixel(160,90);
-                assertTrue(Math.abs(Color.green(center)-Color.red(center))<10);
-                assertTrue(Math.abs(Color.green(center)-Color.blue(center))<10);
+                int redGap=Color.green(center)-Color.red(center);
+                int blueGap=Color.green(center)-Color.blue(center);
+                assertTrue(redGap>=7 && redGap<=19);
+                assertTrue(blueGap>=3 && blueGap<=14);
+                assertTrue(Color.green(center)<48);
                 assertTrue(Color.green(image.getPixel(160,0))>Color.green(center));
                 if(panel==card)assertTrue(Color.alpha(center)<255);
                 else assertEquals(255,Color.alpha(center));

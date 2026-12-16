@@ -10,6 +10,11 @@ final class LogoMotion {
 
     private LogoMotion() {}
 
+    static boolean shouldRun(boolean enabled, boolean resumed, boolean visible,
+                             boolean attached, boolean focused, boolean ready) {
+        return enabled && resumed && visible && attached && focused && ready;
+    }
+
     static int glowAlpha(long phase) {
         double angle = (phase % PERIOD_MS) * (2 * Math.PI / PERIOD_MS);
         return (int) Math.round(255 * (.01 + .495 * (1 - Math.cos(angle))));

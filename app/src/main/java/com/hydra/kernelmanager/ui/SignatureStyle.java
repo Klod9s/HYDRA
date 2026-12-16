@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.Window;
 import android.widget.ImageView;
+import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.snackbar.Snackbar;
@@ -48,6 +49,42 @@ public final class SignatureStyle {
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         logo.setContentDescription("HYDRA");
         return logo;
+    }
+
+    public static Drawable icon(Context context, int resource, int size, int tint) {
+        Drawable d = context.getDrawable(resource).mutate();
+        d.setTint(tint);
+        d.setBounds(0, 0, dp(context, size), dp(context, size));
+        return d;
+    }
+
+    public static void section(TextView title) {
+        Context context = title.getContext();
+        if (!Appearance.signatureTheme(context)) return;
+        title.setAllCaps(true);
+        title.setTextSize(13);
+        title.setTextColor(context.getColor(R.color.hydra_signature_heading));
+        Drawable mark = icon(context, R.drawable.ic_section_mark, 12, accent(context));
+        title.setCompoundDrawablesRelative(mark, null, null, null);
+        title.setCompoundDrawablePadding(dp(context, 7));
+    }
+
+    public static int control(Context context) {
+        return Appearance.signatureTheme(context) ? context.getColor(R.color.hydra_signature_control)
+                : Appearance.color(context, R.color.hydra_card);
+    }
+
+    public static Drawable header(Context context) {
+        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{
+                context.getColor(R.color.hydra_signature_card),
+                context.getColor(R.color.hydra_signature_chrome)});
+    }
+
+    public static Drawable glint(Context context) {
+        int green = accent(context);
+        int edge = green & 0x00ffffff;
+        return new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{edge, androidx.core.graphics.ColorUtils.setAlphaComponent(green, 115), edge});
     }
 
     public static Drawable page(Context context) {

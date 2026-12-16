@@ -68,6 +68,7 @@ import com.hydra.kernelmanager.model.DeviceInfo;
 import com.hydra.kernelmanager.settings.Appearance;
 import com.hydra.kernelmanager.ui.SignatureStyle;
 import com.hydra.kernelmanager.ui.HydraLogoView;
+import com.hydra.kernelmanager.ui.AboutPage;
 import com.hydra.kernelmanager.ui.ProfileDialogStyle;
 
 public final class MainActivity extends AppCompatActivity {
@@ -85,6 +86,8 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout content;
     private ScrollView scroll;
     private View wordmark;
+    private AboutPage aboutPage;
+    private boolean resumed;
     private DeviceInfo device;
     private RootController rootController;
     private ProfileStore profileStore;
@@ -285,14 +288,15 @@ public final class MainActivity extends AppCompatActivity {
         header.setGravity(Gravity.CENTER);
         boolean signatureHeader=Appearance.signatureTheme(this);
         boolean compact=getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;
-        int logoWidth=signatureHeader?(compact?128:176):120;
-        int logoHeight=signatureHeader?(compact?42:58):32;
-        int padding=dp(signatureHeader?2:8);
+        int logoWidth=signatureHeader?(compact?128:202):120;
+        int logoHeight=signatureHeader?(compact?42:66):32;
+        int padding=dp(signatureHeader?(compact?2:6):8);
+        if(signatureHeader)header.setBackground(SignatureStyle.header(this));
         header.setPadding(0,padding,0,padding);
         wordmark=SignatureStyle.wordmark(this);
         header.addView(wordmark,new LinearLayout.LayoutParams(dp(logoWidth),dp(logoHeight)));
         root.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        addChromeDivider(root);
+        addBarDivider(root);
         categoryTabs=new com.google.android.material.tabs.TabLayout(this);
         categoryTabs.setBackgroundColor(signatureHeader?android.graphics.Color.TRANSPARENT:color(R.color.hydra_surface));
         categoryTabs.setTabTextColors(color(R.color.hydra_muted),color(R.color.hydra_primary));
@@ -356,18 +360,25 @@ public final class MainActivity extends AppCompatActivity {
         workspace.addView(cancelFab,exitParams);
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1f));
 
-        addChromeDivider(root);
+        addBarDivider(root);
         LinearLayout nav=new LinearLayout(this);
         nav.setId(R.id.hydra_notice_anchor);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        nav.setBackgroundColor(signatureHeader?android.graphics.Color.TRANSPARENT:color(R.color.hydra_surface));
+        nav.setBackgroundColor(signatureHeader?getColor(R.color.hydra_signature_chrome):color(R.color.hydra_surface));
+        int[] icons={R.drawable.ic_nav_home,R.drawable.ic_nav_cpu,R.drawable.ic_nav_gpu,
+                R.drawable.ic_nav_system,R.drawable.ic_nav_advisor,R.drawable.ic_nav_settings};
         String[] tabs={"Home","CPU","GPU","System","Advisor","Settings"};
         int[] targets={HOME,CPU,GPU,SYSTEM,0,SETTINGS};
         for(int i=0;i<tabs.length;i++){
             final int target=targets[i];
             LinearLayout item=vertical();item.setGravity(Gravity.CENTER);
             item.setPadding(dp(2),dp(4),dp(2),dp(4));
-            TextView title=label(tabs[i],12,R.color.hydra_on_surface,true);
+            TextView title=label(tabs[i],signatureHeader?10:12,R.color.hydra_on_surface,true);
+            if(signatureHeader){
+                title.setCompoundDrawablesRelative(null,SignatureStyle.icon(this,icons[i],20,color(R.color.hydra_muted)),null,null);
+                title.setCompoundDrawablePadding(dp(2));
+                title.setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            }
             title.setGravity(Gravity.CENTER);title.setSingleLine(true);
             item.addView(title,new LinearLayout.LayoutParams(-1,-2));
             View indicator=new View(this);
@@ -379,7 +390,7 @@ public final class MainActivity extends AppCompatActivity {
             item.setOnClickListener(v->{if(target==0)openAdvisor();else selectNavigation(target);});
             nav.addView(item,new LinearLayout.LayoutParams(0,-1,1f));
         }
-        root.addView(nav,new LinearLayout.LayoutParams(-1,dp(52)));
+        root.addView(nav,new LinearLayout.LayoutParams(-1,dp(signatureHeader?56:52)));
         refreshNavigationAppearance();
         setContentView(root);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
@@ -389,9 +400,11 @@ public final class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);
+        if(selected==SETTINGS && state!=null && state.getBoolean("about",false))aboutPage=createAbout();
         render();
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){
             @Override public void handleOnBackPressed(){
+                if(aboutPage!=null){selectNavigation(SETTINGS);return;}
                 if(governorPolicyPath!=null){closeGovernorSettings();return;}
                 if(ioQueuePath!=null){closeIoSettings();return;}
                 if(editingProfile!=null){confirmExitProfileEditor(()->selectNavigation(HOME));return;}
@@ -405,6 +418,13 @@ public final class MainActivity extends AppCompatActivity {
         requestActivePage();
     }
 
+    private void addBarDivider(LinearLayout parent){
+        if(!Appearance.signatureTheme(this)){addChromeDivider(parent);return;}
+        View glint=new View(this);
+        glint.setBackground(SignatureStyle.glint(this));
+        parent.addView(glint,new LinearLayout.LayoutParams(-1,dp(1)));
+    }
+
     private void addChromeDivider(LinearLayout parent){
         View divider=new View(this);
         divider.setBackgroundColor(color(R.color.hydra_outline));
@@ -415,7 +435,9 @@ public final class MainActivity extends AppCompatActivity {
         for(int i=0;i<navLabels.length;i++){
             if(navLabels[i]==null)continue;
             boolean active=selected==i+1;
-            navLabels[i].setTextColor(color(active?R.color.hydra_primary:R.color.hydra_muted));
+            int tint=color(active?R.color.hydra_primary:R.color.hydra_muted);
+            navLabels[i].setTextColor(tint);
+            navLabels[i].setCompoundDrawableTintList(ColorStateList.valueOf(tint));
             navIndicators[i].setBackgroundColor(active?color(R.color.hydra_primary):android.graphics.Color.TRANSPARENT);
             ((View)navLabels[i].getParent()).setSelected(active);
         }
@@ -439,7 +461,11 @@ public final class MainActivity extends AppCompatActivity {
         if(editingProfile!=null && (target==HOME || target==SETTINGS)){
             confirmExitProfileEditor(()->selectNavigation(target));return;
         }
-        if(governorPolicyPath!=null||ioQueuePath!=null){
+        if(aboutPage!=null){
+            rememberPage();
+            aboutPage.setResumed(false);
+            aboutPage=null;
+        }else if(governorPolicyPath!=null||ioQueuePath!=null){
             rememberPage();governorPolicyPath=null;governorName=null;ioQueuePath=null;ioSchedulerName=null;
         }else{
             if(target==selected && renderedPage==pageKey())return;
@@ -448,6 +474,20 @@ public final class MainActivity extends AppCompatActivity {
         selected=target;
         refreshNavigationAppearance();
         openPage();
+    }
+
+    @Override protected void onResume(){
+        super.onResume();
+        resumed=true;
+        if(wordmark instanceof HydraLogoView)((HydraLogoView)wordmark).setResumed(true);
+        if(aboutPage!=null)aboutPage.setResumed(true);
+    }
+
+    @Override protected void onPause(){
+        resumed=false;
+        if(wordmark instanceof HydraLogoView)((HydraLogoView)wordmark).setResumed(false);
+        if(aboutPage!=null)aboutPage.setResumed(false);
+        super.onPause();
     }
 
     @Override protected void onStart(){
@@ -470,6 +510,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putInt("section", selected);
+        out.putBoolean("about",aboutPage!=null);
         out.putInt("cpuPage",cpuPage);
         out.putBoolean("combinedPolicies",true);
         out.putString("governorPolicyPath",governorPolicyPath);
@@ -487,6 +528,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private int pageKey() {
+        if(aboutPage!=null)return SETTINGS*10+1;
         if(governorPolicyPath!=null)return 25;
         if(ioQueuePath!=null)return 44;
         return selected*10+(selected==CPU?cpuPage:selected==SYSTEM?systemPage:0);
@@ -694,7 +736,8 @@ public final class MainActivity extends AppCompatActivity {
                 if(ioQueuePath!=null)renderIoSettings();else renderDiscovery(SYSTEM);
                 break;
             case SETTINGS:
-                renderSettings();
+                if(aboutPage!=null)content.addView(aboutPage,new LinearLayout.LayoutParams(-1,-2));
+                else renderSettings();
                 break;
             default:
                 heading("Overview", "");
@@ -3641,10 +3684,10 @@ public final class MainActivity extends AppCompatActivity {
         RootController.State state=rootController.state().getValue();
         LinearLayout body=panel("Hardware diagnostics");
         boolean ready=state!=null&&state.connected&&!state.busy&&!rootController.automaticMode();
-        choice(body,"Collect full diagnostics",false,()->confirmPendingDiscard(
+        actionRow(body,"Collect full diagnostics",R.drawable.ic_activity,()->confirmPendingDiscard(
                 "Collect full diagnostics?",rootController::collectSupportDiagnostics)).setEnabled(ready);
         if(!ready)body.addView(label("Connect root and stop automatic profiles for a full scan. Basic reports are available without root.",12,R.color.hydra_muted,false));
-        MaterialButton export=choice(body,"Export TXT",false,()->{
+        MaterialButton export=actionRow(body,"Export TXT",R.drawable.ic_upload,()->{
             RootController.State latest=rootController.state().getValue();
             if(latest!=null&&latest.busy)return;
             trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
@@ -3653,11 +3696,15 @@ public final class MainActivity extends AppCompatActivity {
                     .setPositiveButton("Export",(d,w)->exportSupportReport()).show());
         });
         export.setEnabled(state==null||!state.busy);
-        choice(body,"View log",false,this::showDiagnosticLog);
+        actionRow(body,"View log",R.drawable.ic_log,this::showDiagnosticLog);
         MaterialButton thermal=choice(body,"Thermal profiles",false,()->{
             if(!rootController.inspectThermalProfiles(currentSnapshot()))
                 showNotice("Stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);
         });
+        if(Appearance.signatureTheme(this)){
+            thermal.setBackgroundTintList(ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+            thermal.setStrokeWidth(0);
+        }
         splitControl(thermal,"Thermal profiles","Open",false);
         thermal.setEnabled(coreUiReady(currentSnapshot()));
     }
@@ -3832,8 +3879,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private void renderProfiles() {
         LinearLayout body=panel("Profiles");
-        choice(body,"Manage profiles",false,this::showProfiles);
-        choice(body,"App profiles",false,this::showAppProfiles);
+        actionRow(body,"Manage profiles",R.drawable.ic_nav_system,this::showProfiles);
+        actionRow(body,"App profiles",R.drawable.ic_profiles,this::showAppProfiles);
     }
 
     private void showProfiles() {
@@ -5133,6 +5180,8 @@ public final class MainActivity extends AppCompatActivity {
         if (state == null) return;
         LinearLayout body = panel("Root access");
         TextView status = label(state.title, 21, R.color.hydra_on_surface, true);
+        if(Appearance.signatureTheme(this) && state.connected && !state.busy)
+            status.setTextColor(color(R.color.hydra_primary));
         status.setPadding(0, dp(8), 0, dp(5));
         body.addView(status);
         if (!state.busy && (!state.connected || state.snapshot==null) && !isWriteDetail(state.detail)) {
@@ -5150,13 +5199,40 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void themeOption(LinearLayout row,String name,boolean active,String style){
+        MaterialButton option=menuChoice(row,name,active,()->changeAppearance(style));
+        option.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
+        option.setGravity(Gravity.CENTER);
+        option.setTypeface(Typeface.DEFAULT_BOLD);
+        option.setCornerRadius(dp(32));
+        option.setTextColor(color(R.color.hydra_on_surface));
+        if(active)option.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_primary)));
+    }
+
+    private MaterialButton actionRow(LinearLayout parent,String name,int icon,Runnable action){
+        if(!Appearance.signatureTheme(this))return choice(parent,name,false,action);
+        if(parent.getChildCount()>1)addChromeDivider(parent);
+        MaterialButton item=menuChoice(parent,name,false,action);
+        item.setPadding(dp(4),dp(10),dp(4),dp(10));
+        item.setIconResource(icon);
+        item.setIconSize(dp(18));
+        item.setIconPadding(dp(10));
+        item.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
+        ((LinearLayout.LayoutParams)item.getLayoutParams()).topMargin=0;
+        return item;
+    }
+
     private void renderSettings() {
         heading("Settings", "");
         boolean signature=Appearance.signatureTheme(this);
-        LinearLayout appearance=panel("Appearance");
-        menuChoice(appearance,"Minimalist",!signature,()->changeAppearance(Appearance.CLASSIC));
-        menuChoice(appearance,"Signature",signature,()->changeAppearance(Appearance.SIGNATURE));
+        LinearLayout appearance=panel(signature?"Theme":"Appearance");
         if(signature){
+            LinearLayout modes=new LinearLayout(this);
+            modes.setBaselineAligned(false);
+            modes.setPadding(0,dp(10),0,dp(6));
+            appearance.addView(modes,new LinearLayout.LayoutParams(-1,-2));
+            themeOption(modes,"Signature",true,Appearance.SIGNATURE);
+            themeOption(modes,"Minimalist",false,Appearance.CLASSIC);
             androidx.appcompat.widget.SwitchCompat motion=new androidx.appcompat.widget.SwitchCompat(this);
             motion.setText("Animate logo");
             motion.setTextSize(14);
@@ -5173,6 +5249,8 @@ public final class MainActivity extends AppCompatActivity {
             appearance.addView(motion,new LinearLayout.LayoutParams(-1,-2));
         }
         else{
+            menuChoice(appearance,"Minimalist",true,()->changeAppearance(Appearance.CLASSIC));
+            menuChoice(appearance,"Signature",false,()->changeAppearance(Appearance.SIGNATURE));
             LinearLayout night = panel("Color mode");
             int mode = Appearance.nightMode(this);
             menuChoice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
@@ -5187,20 +5265,29 @@ public final class MainActivity extends AppCompatActivity {
         settingsInfo(backup,"Profiles, app assignments, priority, restoration and appearance.");
         if(new BackupStore(this).recoveryPending())
             backup.addView(label("Interrupted restore detected. Restart HYDRA to recover saved settings.",13,R.color.hydra_muted,true));
-        choice(backup,"Export backup",false,()->openBackupDocument(false));
-        choice(backup,"Import backup",false,()->openBackupDocument(true));
+        actionRow(backup,"Export backup",R.drawable.ic_upload,()->openBackupDocument(false));
+        actionRow(backup,"Import backup",R.drawable.ic_download,()->openBackupDocument(true));
         RootController.State rootState=rootController.state().getValue();
         LinearLayout advanced=panel("Root & troubleshooting");
         boolean ready=rootState!=null && rootState.connected && !rootState.busy;
-        choice(advanced,"Refresh hardware",false,this::scanWithPendingWarning).setEnabled(ready);
-        choice(advanced,"Disconnect root",false,this::disconnectWithPendingWarning).setEnabled(ready);
-        LinearLayout about=panel("About HYDRA");
-        settingsInfo(about,"Copyright © 2026 Klod9s. GPL-3.0-or-later. You may redistribute and modify this software under the license. No warranty. Source and license: github.com/Klod9s/HYDRA");
-        String appVersion="1.1.0";
-        try{String v=getPackageManager().getPackageInfo(getPackageName(),0).versionName;if(v!=null&&!v.isEmpty())appVersion=v;}
-        catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
-        TextView version=label(appVersion,21,R.color.hydra_on_surface,true);
-        version.setPadding(0,dp(8),0,dp(5));about.addView(version);
+        actionRow(advanced,"Refresh hardware",R.drawable.ic_refresh,this::scanWithPendingWarning).setEnabled(ready);
+        actionRow(advanced,"Disconnect root",R.drawable.ic_power,this::disconnectWithPendingWarning).setEnabled(ready);
+        LinearLayout about=panel("About");
+        actionRow(about,"About HYDRA",R.drawable.ic_nav_about,this::openAbout);
+    }
+
+    private AboutPage createAbout(){
+        return new AboutPage(this,()->selectNavigation(SETTINGS),
+                message->showNotice(message,Toast.LENGTH_LONG));
+    }
+
+    private void openAbout(){
+        if(aboutPage!=null)return;
+        rememberPage();
+        aboutPage=createAbout();
+        pageScrollPositions.remove(pageKey());
+        openPage();
+        aboutPage.setResumed(resumed);
     }
 
     private void renderBootProfileSettings(){
@@ -5484,7 +5571,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void outlineButton(MaterialButton button,boolean checked) {
-        int ink=color(R.color.hydra_on_surface),surface=color(R.color.hydra_card);
+        int ink=color(R.color.hydra_on_surface),surface=SignatureStyle.control(this);
         int disabled=androidx.core.graphics.ColorUtils.setAlphaComponent(ink,100);
         int accent=SignatureStyle.accent(this);
         button.setBackgroundTintList(ColorStateList.valueOf(checked?
@@ -5502,12 +5589,20 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void heading(String title, String subtitle) {
-        content.addView(label(title, 24, R.color.hydra_on_surface, true));
+        boolean signature=Appearance.signatureTheme(this);
+        TextView heading=label(title,signature?20:24,R.color.hydra_on_surface,true);
+        if(signature){
+            int icon=selected==SETTINGS?R.drawable.ic_nav_settings:selected==GPU?R.drawable.ic_nav_gpu:R.drawable.ic_activity;
+            heading.setAllCaps(true);
+            heading.setCompoundDrawablesRelative(SignatureStyle.icon(this,icon,21,color(R.color.hydra_muted)),null,null,null);
+            heading.setCompoundDrawablePadding(dp(10));
+        }
+        content.addView(heading);
         if (!subtitle.isEmpty()) {
             TextView description=label(subtitle,14,R.color.hydra_muted,false);
             description.setPadding(0,dp(4),0,dp(12));
             content.addView(description);
-        } else content.getChildAt(content.getChildCount()-1).setPadding(0,0,0,dp(12));
+        } else heading.setPadding(0,signature?dp(8):0,0,signature?dp(18):dp(12));
     }
 
     private LinearLayout panel(String title) {
@@ -5525,6 +5620,7 @@ public final class MainActivity extends AppCompatActivity {
         if(Appearance.signatureTheme(this))body.setBackground(SignatureStyle.card(this));
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
         TextView sectionTitle=label(title,14,R.color.hydra_on_surface,true);
+        SignatureStyle.section(sectionTitle);
         body.addView(sectionTitle);
         card.addView(body);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);

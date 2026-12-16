@@ -65,13 +65,13 @@ final class SignatureSurface extends Drawable {
                     w * .9f, haze, ColorUtils.setAlphaComponent(haze, 0), CLAMP));
         } else {
             glow.setShader(new RadialGradient(b.left + w * .88f, b.bottom,
-                    Math.max(w, h) * .8f, tint(7), tint(0), CLAMP));
+                    Math.max(w, h) * .8f, tint(10), tint(0), CLAMP));
             edge.set(area);
             float inset = rim.getStrokeWidth() / 2;
             edge.inset(inset, inset);
             rim.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                    new int[]{ColorUtils.setAlphaComponent(light, 84),
-                            ColorUtils.setAlphaComponent(outline, 128), tint(54)},
+                    new int[]{ColorUtils.setAlphaComponent(light, 98),
+                            ColorUtils.setAlphaComponent(outline, 165), tint(64)},
                     new float[]{0f, .55f, 1f}, CLAMP));
         }
     }

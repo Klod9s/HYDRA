@@ -9,15 +9,18 @@
     <!-- HYDRA Signature -->
     <color name="hydra_signature_primary">#2CFF05</color>
     <color name="hydra_signature_on_primary">#061003</color>
-    <color name="hydra_signature_surface">#171B20</color>
-    <color name="hydra_signature_on_surface">#F2F4F5</color>
-    <color name="hydra_signature_card">#242629</color>
-    <color name="hydra_signature_muted">#B1B7BE</color>
-    <color name="hydra_signature_outline">#41474C</color>
-    <color name="hydra_signature_page_bottom">#080A0E</color>
-    <color name="hydra_signature_card_bottom">#17191C</color>
-    <color name="hydra_signature_page_light">#248AD979</color>
-    <color name="hydra_signature_page_haze">#20518391</color>
+    <color name="hydra_signature_surface">#090F0B</color>
+    <color name="hydra_signature_on_surface">#F4F8F4</color>
+    <color name="hydra_signature_card">#1B2820</color>
+    <color name="hydra_signature_muted">#ABBCAF</color>
+    <color name="hydra_signature_outline">#354E3B</color>
+    <color name="hydra_signature_page_bottom">#050805</color>
+    <color name="hydra_signature_card_bottom">#101A14</color>
+    <color name="hydra_signature_page_light">#1B5BE648</color>
+    <color name="hydra_signature_page_haze">#1054C07A</color>
+    <color name="hydra_signature_heading">#9AEE85</color>
+    <color name="hydra_signature_control">#131F18</color>
+    <color name="hydra_signature_chrome">#101914</color>
     <color name="hydra_signature_ripple">#1F2CFF05</color>
     <color name="hydra_signature_selection">#382CFF05</color>
 </resources>

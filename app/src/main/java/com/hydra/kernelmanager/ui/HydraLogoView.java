@@ -53,7 +53,7 @@ public final class HydraLogoView extends View {
     private final RectF bounds = new RectF();
     private final Matrix matrix = new Matrix();
     private LinearGradient shine;
-    private boolean enabled, visible, running;
+    private boolean enabled, resumed, visible, running;
     private long phase, start;
 
     HydraLogoView(Context context) {
@@ -94,6 +94,12 @@ public final class HydraLogoView extends View {
         invalidate();
     }
 
+    /** Pausing the activity must stop ticks even if its window stays visible. */
+    public void setResumed(boolean value) {
+        resumed = value;
+        updateMotion();
+    }
+
     public void setMotionEnabled(boolean animate) {
         enabled = animate;
         updateMotion();
@@ -118,7 +124,8 @@ public final class HydraLogoView extends View {
     }
 
     private void updateMotion() {
-        boolean play = enabled && visible && isAttachedToWindow() && hasWindowFocus() && !bounds.isEmpty();
+        boolean play = LogoMotion.shouldRun(enabled, resumed, visible,
+                isAttachedToWindow(), hasWindowFocus(), !bounds.isEmpty());
         if (running == play) return;
         running = play;
         if (play) {

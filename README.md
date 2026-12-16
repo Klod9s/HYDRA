@@ -27,7 +27,7 @@ A free, open-source root kernel manager for Android. Modern controls, verified t
 | **Profiles** | Save, edit, compare, import/export and apply compatible settings; assign profiles to apps with configurable priority and restoration delay. |
 | **Automation** | Optional automatic per-app profiles, Quick Settings toggle, and separately authorized apply-on-boot for eligible settings. |
 | **Advisor** | Analyze or compare performance sessions, access trusted ONYX recordings on demand, or import supported session files. Review recommendations before applying any tuning. |
-| **Interface** | Choose **Settings → Appearance → Signature** for graphite cards, neon-green accents and a softly lit gradient across tuning pages, Advisor and dialogs. **Animate logo** toggles the sweep and glow. Minimalist retains your system, light or dark preference. |
+| **Interface** | Choose **Settings → Appearance → Signature** for dark green gradients, illuminated headers and neon-green accents across tuning pages, Advisor and dialogs. **Animate logo** controls the sweep and glow. Motion pauses when HYDRA loses focus or leaves the foreground. Minimalist retains your system, light or dark preference. |
 
 Available controls depend on the kernel, ROM, hardware, root permissions and device-specific restrictions. Missing or unsupported values are not fabricated.
 
@@ -80,6 +80,12 @@ HYDRA validates supported settings against live kernel state and reports failed 
 Hardware discovery and diagnostic exports are on demand, with cached snapshots, targeted refreshes and batched root reads. Direct kernel writes are used where supported, with the existing shell fallback on older Android versions. Automatic profiles reuse an event-driven root helper; companion sharing does not add a second foreground detector or a separate persistent helper.
 
 Profiles and app assignments are kept locally. Backup and profile exchange use Android's document picker. The Advisor reads trusted ONYX sessions on demand or uses explicitly imported files. No controlled battery-saving percentage is claimed; combined ONYX/HYDRA benchmarking is deferred until after release.
+
+### App updates
+
+Open **Settings → About HYDRA** to check for a newer release or review release notes. Automatic checks are off by default. If enabled, HYDRA checks when About opens or resumes, waiting six hours after a successful check and 15 minutes between attempts. You can always check manually.
+
+The Internet permission lets HYDRA request public release metadata from GitHub. Version comparison happens locally. The request includes no device readings, profiles, diagnostics or installed version. Leaving About cancels the request. **View release** opens GitHub in your browser. HYDRA never downloads or installs an APK automatically.
 
 ## Hardware diagnostics
 

@@ -5,6 +5,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LogoMotionTest {
+    @Test public void motionRequiresEveryForegroundCondition() {
+        for (int mask = 0; mask < 64; mask++) {
+            assertEquals(mask == 63, LogoMotion.shouldRun((mask & 1) != 0, (mask & 2) != 0,
+                    (mask & 4) != 0, (mask & 8) != 0, (mask & 16) != 0, (mask & 32) != 0));
+        }
+    }
+
     @Test public void breathingLoopsSmoothlyAndPeaksAfterTheSweep() {
         assertEquals(3, LogoMotion.glowAlpha(0));
         assertEquals(255, LogoMotion.glowAlpha(2600));

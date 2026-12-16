@@ -291,8 +291,10 @@ public final class MainActivity extends AppCompatActivity {
         int logoWidth=signatureHeader?(compact?128:202):120;
         int logoHeight=signatureHeader?(compact?42:66):32;
         int padding=dp(signatureHeader?(compact?2:6):8);
+        // The portrait artwork already includes extra space above the lettering.
+        int headerTop=signatureHeader && !compact ? dp(1) : padding;
         if(signatureHeader)header.setBackground(SignatureStyle.header(this));
-        header.setPadding(0,padding,0,padding);
+        header.setPadding(0,headerTop,0,padding);
         wordmark=SignatureStyle.wordmark(this);
         header.addView(wordmark,new LinearLayout.LayoutParams(dp(logoWidth),dp(logoHeight)));
         root.addView(header,new LinearLayout.LayoutParams(-1,-2));
@@ -396,7 +398,9 @@ public final class MainActivity extends AppCompatActivity {
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() |
                     WindowInsetsCompat.Type.displayCutout());
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            // Extend the Signature gradient behind the status bar. Inset the logo exactly once.
+            view.setPadding(safe.left, signatureHeader ? 0 : safe.top, safe.right, safe.bottom);
+            if (signatureHeader) header.setPadding(0, safe.top + headerTop, 0, padding);
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);

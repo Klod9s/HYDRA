@@ -5,7 +5,7 @@ import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.drawable.BitmapDrawable;
+import android.view.View;
 import android.graphics.drawable.Drawable;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -44,13 +44,26 @@ public class SignatureStyleInstrumentedTest {
 
     @Test public void signatureLogoAndDialogActionsUseTheAppliedTheme(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        HydraLogoView.prepare(target.getResources());
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             Context signature=new ContextThemeWrapper(target,R.style.Theme_Hydra_Signature);
             Context minimal=new ContextThemeWrapper(target,R.style.Theme_Hydra_Classic);
-            ImageView logo=SignatureStyle.wordmark(signature);
-            assertTrue(logo.getDrawable() instanceof BitmapDrawable);
-            assertNull(logo.getImageTintList());
-            assertNotNull(SignatureStyle.wordmark(minimal).getImageTintList());
+            View logo=SignatureStyle.wordmark(signature);
+            assertTrue(logo instanceof HydraLogoView);
+            assertNotNull(((ImageView)SignatureStyle.wordmark(minimal)).getImageTintList());
+            logo.layout(0,0,528,174);
+            ((HydraLogoView)logo).setMotionEnabled(false);
+            Bitmap frame=Bitmap.createBitmap(528,174,Bitmap.Config.ARGB_8888);
+            try{
+                logo.draw(new Canvas(frame));
+                assertEquals(0,Color.alpha(frame.getPixel(0,0)));
+                int lit=0;
+                for(int y=0;y<174;y+=4)for(int x=0;x<528;x+=4){
+                    int pixel=frame.getPixel(x,y);
+                    if(Color.alpha(pixel)>100 && Color.green(pixel)>100)lit++;
+                }
+                assertTrue("The logo should remain visible when motion is off",lit>100);
+            }finally{frame.recycle();}
             AlertDialog dialog=new MaterialAlertDialogBuilder(signature)
                     .setTitle("Review").setMessage("Check selected settings")
                     .setPositiveButton("Apply",null).setNegativeButton("Cancel",null).create();
@@ -59,7 +72,7 @@ public class SignatureStyleInstrumentedTest {
             ProfileDialogStyle.decorate(dialog);
             assertTrue(Appearance.signatureTheme(dialog.getContext()));
             TextView title=dialog.findViewById(androidx.appcompat.R.id.alertTitle);
-            assertEquals(0xff2cff05,title.getCurrentTextColor());
+            assertEquals(signature.getColor(R.color.hydra_signature_on_surface),title.getCurrentTextColor());
             assertEquals(0xff2cff05,dialog.getButton(DialogInterface.BUTTON_POSITIVE).getCurrentTextColor());
             assertEquals(signature.getColor(R.color.hydra_signature_on_surface),
                     dialog.getButton(DialogInterface.BUTTON_NEGATIVE).getCurrentTextColor());
@@ -68,20 +81,31 @@ public class SignatureStyleInstrumentedTest {
         });
     }
 
-    @Test public void cardAndDialogSurfaceHasGreenFillAndBrighterRim(){
+    @Test public void pageHasDirectionalLightAndCardsStayGraphite(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         Context signature=new ContextThemeWrapper(target,R.style.Theme_Hydra_Signature);
-        Drawable panel=SignatureStyle.panel(signature);
-        Bitmap image=Bitmap.createBitmap(320,180,Bitmap.Config.ARGB_8888);
+        Bitmap image=Bitmap.createBitmap(360,740,Bitmap.Config.ARGB_8888);
         try{
-            panel.setBounds(0,0,320,180);
-            panel.draw(new Canvas(image));
-            int center=image.getPixel(160,90);
-            assertTrue(Color.green(center)>Color.red(center)+10);
-            assertTrue(Color.green(center)>Color.blue(center)+10);
-            assertTrue(Color.green(image.getPixel(160,0))>Color.green(center));
-        }finally{
-            image.recycle();
-        }
+            Canvas canvas=new Canvas(image);
+            Drawable page=SignatureStyle.page(signature);
+            page.setBounds(0,0,360,740);
+            page.draw(canvas);
+            int light=image.getPixel(342,89);
+            assertTrue(Color.green(light)>Color.green(image.getPixel(18,89))+12);
+            assertTrue(Color.green(light)>Color.green(image.getPixel(342,720))+20);
+            assertTrue(Color.blue(image.getPixel(18,460))>Color.blue(image.getPixel(342,460))+8);
+            Drawable card=SignatureStyle.card(signature);
+            for(Drawable panel:new Drawable[]{card, SignatureStyle.panel(signature)}){
+                image.eraseColor(Color.TRANSPARENT);
+                panel.setBounds(0,0,320,180);
+                panel.draw(canvas);
+                int center=image.getPixel(160,90);
+                assertTrue(Math.abs(Color.green(center)-Color.red(center))<10);
+                assertTrue(Math.abs(Color.green(center)-Color.blue(center))<10);
+                assertTrue(Color.green(image.getPixel(160,0))>Color.green(center));
+                if(panel==card)assertTrue(Color.alpha(center)<255);
+                else assertEquals(255,Color.alpha(center));
+            }
+        }finally{image.recycle();}
     }
 }

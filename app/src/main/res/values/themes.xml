@@ -49,8 +49,8 @@
         <item name="android:windowBackground">@color/hydra_signature_surface</item>
         <item name="colorPrimaryVariant">@color/hydra_signature_card</item>
         <item name="colorOnBackground">@color/hydra_signature_on_surface</item>
-        <item name="android:statusBarColor">@android:color/black</item>
-        <item name="android:navigationBarColor">@color/hydra_signature_surface</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="colorControlHighlight">@color/hydra_signature_ripple</item>
         <item name="android:colorAccent">@color/hydra_signature_primary</item>
         <item name="android:colorControlActivated">@color/hydra_signature_primary</item>

@@ -40,14 +40,11 @@ public final class SignatureStyle {
                 Appearance.color(context, R.color.hydra_muted)});
     }
 
-    public static ImageView wordmark(Context context) {
+    public static View wordmark(Context context) {
+        if (Appearance.signatureTheme(context)) return new HydraLogoView(context);
         ImageView logo = new ImageView(context);
-        if (Appearance.signatureTheme(context)) {
-            logo.setImageResource(R.drawable.hydra_signature_logo);
-        } else {
-            logo.setImageResource(R.drawable.ic_hydra_wordmark);
-            logo.setImageTintList(ColorStateList.valueOf(Appearance.color(context, R.color.hydra_on_surface)));
-        }
+        logo.setImageResource(R.drawable.ic_hydra_wordmark);
+        logo.setImageTintList(ColorStateList.valueOf(Appearance.color(context, R.color.hydra_on_surface)));
         logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         logo.setContentDescription("HYDRA");
         return logo;
@@ -55,6 +52,12 @@ public final class SignatureStyle {
 
     public static Drawable page(Context context) {
         return new SignatureSurface(context, 0);
+    }
+
+    /** Page cards let the backdrop through. Floating windows stay opaque. */
+    public static Drawable card(Context context) {
+        return Appearance.signatureTheme(context)
+                ? new SignatureSurface(context, dp(context, 14), true) : panel(context);
     }
 
     public static Drawable panel(Context context) {

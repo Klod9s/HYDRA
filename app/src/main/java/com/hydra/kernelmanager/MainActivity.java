@@ -67,6 +67,7 @@ import com.google.android.material.card.MaterialCardView;
 import com.hydra.kernelmanager.model.DeviceInfo;
 import com.hydra.kernelmanager.settings.Appearance;
 import com.hydra.kernelmanager.ui.SignatureStyle;
+import com.hydra.kernelmanager.ui.HydraLogoView;
 import com.hydra.kernelmanager.ui.ProfileDialogStyle;
 
 public final class MainActivity extends AppCompatActivity {
@@ -83,6 +84,7 @@ public final class MainActivity extends AppCompatActivity {
     private boolean classic;
     private LinearLayout content;
     private ScrollView scroll;
+    private View wordmark;
     private DeviceInfo device;
     private RootController rootController;
     private ProfileStore profileStore;
@@ -287,12 +289,12 @@ public final class MainActivity extends AppCompatActivity {
         int logoHeight=signatureHeader?(compact?42:58):32;
         int padding=dp(signatureHeader?2:8);
         header.setPadding(0,padding,0,padding);
-        if(signatureHeader)header.setBackgroundColor(android.graphics.Color.BLACK);
-        header.addView(SignatureStyle.wordmark(this),new LinearLayout.LayoutParams(dp(logoWidth),dp(logoHeight)));
+        wordmark=SignatureStyle.wordmark(this);
+        header.addView(wordmark,new LinearLayout.LayoutParams(dp(logoWidth),dp(logoHeight)));
         root.addView(header,new LinearLayout.LayoutParams(-1,-2));
         addChromeDivider(root);
         categoryTabs=new com.google.android.material.tabs.TabLayout(this);
-        categoryTabs.setBackgroundColor(color(R.color.hydra_surface));
+        categoryTabs.setBackgroundColor(signatureHeader?android.graphics.Color.TRANSPARENT:color(R.color.hydra_surface));
         categoryTabs.setTabTextColors(color(R.color.hydra_muted),color(R.color.hydra_primary));
         categoryTabs.setSelectedTabIndicatorColor(color(R.color.hydra_primary));
         categoryTabs.setTabIndicatorFullWidth(false);
@@ -322,7 +324,7 @@ public final class MainActivity extends AppCompatActivity {
         restoreFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
         restoreFab.setImageResource(R.drawable.ic_restore_tuning);
         restoreFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
-        restoreFab.setImageTintList(ColorStateList.valueOf(SignatureStyle.accent(this)));
+        restoreFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         restoreFab.setOnClickListener(v->showRestoreReview());
         floatingActions.addView(restoreFab,new LinearLayout.LayoutParams(-2,-2));
         applyFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
@@ -358,7 +360,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout nav=new LinearLayout(this);
         nav.setId(R.id.hydra_notice_anchor);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        nav.setBackgroundColor(color(R.color.hydra_surface));
+        nav.setBackgroundColor(signatureHeader?android.graphics.Color.TRANSPARENT:color(R.color.hydra_surface));
         String[] tabs={"Home","CPU","GPU","System","Advisor","Settings"};
         int[] targets={HOME,CPU,GPU,SYSTEM,0,SETTINGS};
         for(int i=0;i<tabs.length;i++){
@@ -712,7 +714,7 @@ public final class MainActivity extends AppCompatActivity {
         button.setText("");button.setContentDescription(description);button.setTooltipText(description);
         button.setIconResource(drawable);button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
         button.setIconTint(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),SignatureStyle.accent(this)}));
+                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
         button.setIconSize(dp(24));button.setIconPadding(0);button.setPadding(0,0,0,0);
         button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(0);button.setMinimumHeight(0);
         button.setInsetTop(0);button.setInsetBottom(0);button.setGravity(Gravity.CENTER);
@@ -1473,7 +1475,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(18),dp(20),dp(18));
-        body.addView(label(restore?"Restore":"Apply",22,R.color.hydra_primary,true));
+        body.addView(label(restore?"Restore":"Apply",22,R.color.hydra_on_surface,true));
         LinearLayout toolbar=new LinearLayout(this);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
         MaterialButton select=headerAction(toolbar,"Clear all","Toggle all settings",()->{});
@@ -4656,7 +4658,7 @@ public final class MainActivity extends AppCompatActivity {
         });
         LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.setPadding(dp(20),dp(10),dp(12),0);
-        TextView title=label(profile.name,22,R.color.hydra_primary,true);
+        TextView title=label(profile.name,22,R.color.hydra_on_surface,true);
         title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
         android.widget.EditText name=profileNameField(profile.name);
@@ -4920,7 +4922,7 @@ public final class MainActivity extends AppCompatActivity {
         if(reviewOnly){
             LinearLayout titleRow=new LinearLayout(this);titleRow.setGravity(Gravity.CENTER_VERTICAL);
             titleRow.setPadding(dp(20),dp(10),dp(12),0);
-            TextView title=label(existing.name,22,R.color.hydra_primary,true);
+            TextView title=label(existing.name,22,R.color.hydra_on_surface,true);
             title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
             closeReview=compactIcon(titleRow,R.drawable.ic_cancel_rename,"Close review",()->{});
@@ -5154,7 +5156,22 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout appearance=panel("Appearance");
         menuChoice(appearance,"Minimalist",!signature,()->changeAppearance(Appearance.CLASSIC));
         menuChoice(appearance,"Signature",signature,()->changeAppearance(Appearance.SIGNATURE));
-        if(signature)settingsInfo(appearance,"Signature uses neon green on black. Your Minimalist color mode is saved.");
+        if(signature){
+            androidx.appcompat.widget.SwitchCompat motion=new androidx.appcompat.widget.SwitchCompat(this);
+            motion.setText("Animate logo");
+            motion.setTextSize(14);
+            motion.setTextColor(color(R.color.hydra_on_surface));
+            motion.setPadding(dp(12),0,dp(12),0);
+            motion.setMinHeight(dp(48));
+            motion.setThumbTintList(SignatureStyle.choiceTint(this));
+            motion.setTrackTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+            motion.setChecked(Appearance.animateLogo(this));
+            motion.setOnCheckedChangeListener((button,enabled)->{
+                Appearance.setAnimateLogo(this,enabled);
+                ((HydraLogoView)wordmark).setMotionEnabled(enabled);
+            });
+            appearance.addView(motion,new LinearLayout.LayoutParams(-1,-2));
+        }
         else{
             LinearLayout night = panel("Color mode");
             int mode = Appearance.nightMode(this);
@@ -5472,7 +5489,10 @@ public final class MainActivity extends AppCompatActivity {
         int accent=SignatureStyle.accent(this);
         button.setBackgroundTintList(ColorStateList.valueOf(checked?
                 androidx.core.graphics.ColorUtils.blendARGB(color(R.color.hydra_surface),accent,.10f):surface));
-        button.setStrokeColor(ColorStateList.valueOf(checked?accent:color(R.color.hydra_outline)));
+        int stroke=color(R.color.hydra_outline);
+        if(checked)stroke=Appearance.signatureTheme(this)
+                ?androidx.core.graphics.ColorUtils.blendARGB(stroke,accent,.35f):accent;
+        button.setStrokeColor(ColorStateList.valueOf(stroke));
         button.setStrokeWidth(dp(1));
         button.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
                 new int[]{disabled,checked?accent:ink}));
@@ -5495,16 +5515,16 @@ public final class MainActivity extends AppCompatActivity {
         int radius=SignatureStyle.corner(this,6,14);
         card.setRadius(dp(radius));
         card.setCardElevation(0);
-        card.setCardBackgroundColor(color(R.color.hydra_card));
+        card.setCardBackgroundColor(Appearance.signatureTheme(this)?android.graphics.Color.TRANSPARENT:color(R.color.hydra_card));
         card.setStrokeWidth(dp(classic && !Appearance.signatureTheme(this) ? 1 : 0));
         card.setStrokeColor(color(R.color.hydra_outline));
         LinearLayout body = vertical();
         String anchor=nextAnchor(title);
         body.setTag(anchor);
         groupAnchors.put(anchor,card);
-        if(Appearance.signatureTheme(this))body.setBackground(SignatureStyle.panel(this));
+        if(Appearance.signatureTheme(this))body.setBackground(SignatureStyle.card(this));
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView sectionTitle=label(title,14,R.color.hydra_primary,true);
+        TextView sectionTitle=label(title,14,R.color.hydra_on_surface,true);
         body.addView(sectionTitle);
         card.addView(body);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);

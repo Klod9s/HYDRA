@@ -43,7 +43,7 @@ public final class ProfileDialogStyle {
         if(parent!=null)parent.setBackgroundColor(Color.TRANSPARENT);
         if(Appearance.signatureTheme(context)){
             TextView title=dialog.findViewById(androidx.appcompat.R.id.alertTitle);
-            if(title!=null)title.setTextColor(SignatureStyle.accent(context));
+            if(title!=null)title.setTextColor(color(context,R.color.hydra_on_surface));
             TextView message=dialog.findViewById(android.R.id.message);
             if(message!=null)message.setTextColor(color(context,R.color.hydra_on_surface));
             if(dialog.getListView()!=null){

@@ -53,6 +53,14 @@ public final class Appearance {
         return ContextCompat.getColor(context,id);
     }
 
+    public static boolean animateLogo(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("animate_logo", true);
+    }
+
+    public static void setAnimateLogo(Context context, boolean enabled) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("animate_logo", enabled).apply();
+    }
+
     public static int nightMode(Context context) {
         int mode = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getInt("night", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);

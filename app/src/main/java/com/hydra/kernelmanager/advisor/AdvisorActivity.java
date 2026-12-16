@@ -102,7 +102,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         header.setPadding(dp(8),dp(4),dp(12),dp(4));
         ImageButton back=headerIcon(R.drawable.ic_back,"Back",this::backToHistory);
         header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        TextView title=text("Advisor",20,R.color.hydra_primary,true);
+        TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
         title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",()->load(true));
         header.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -160,7 +160,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         button.setImageResource(icon);button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setPadding(dp(12),dp(12),dp(12),dp(12));
         button.setImageTintList(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),SignatureStyle.accent(this)}));
+                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
         android.util.TypedValue background=new android.util.TypedValue();
         if(getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,background,true))
             button.setBackgroundResource(background.resourceId);
@@ -176,7 +176,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         b.setStrokeWidth(dp(1));b.setElevation(0);b.setStateListAnimator(null);
         b.setRippleColor(ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(SignatureStyle.accent(this),24)));
         b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
-                new int[]{color(R.color.hydra_muted),SignatureStyle.accent(this)}));
+                new int[]{color(R.color.hydra_muted),color(R.color.hydra_on_surface)}));
         b.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_outline)));
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
@@ -191,9 +191,9 @@ public final class AdvisorActivity extends AppCompatActivity {
     private LinearLayout panel(String title){return panel(content,title);}
     private LinearLayout panel(LinearLayout parent,String title){
         LinearLayout p=column();p.setPadding(dp(12),dp(12),dp(12),dp(12));
-        p.setBackground(SignatureStyle.panel(this));
+        p.setBackground(SignatureStyle.card(this));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(10);parent.addView(p,lp);
-        p.addView(text(title,14,R.color.hydra_primary,true));return p;
+        p.addView(text(title,14,R.color.hydra_on_surface,true));return p;
     }
     private void description(LinearLayout p,String s){
         TextView t=text(s,13,R.color.hydra_muted,false);t.setPadding(0,dp(5),0,dp(5));p.addView(t);
@@ -286,7 +286,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }else{
             MaterialButton compare=button("Compare sessions",()->{comparing=true;baseline=null;tuned=null;renderHistory();});
             compare.setIconResource(R.drawable.ic_compare_sessions);
-            compare.setIconTint(ColorStateList.valueOf(SignatureStyle.accent(this)));
+            compare.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
             compare.setIconSize(dp(20));compare.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
             intro.addView(compare);
             intro.addView(button("Batch analyze",()->{batchMode=true;comparing=false;baseline=null;tuned=null;batchSelected.clear();renderHistory();}));
@@ -309,7 +309,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         importedHeader.addView(importedTitle,new LinearLayout.LayoutParams(0,-2,1f));
         importButton=new ImageButton(this);
         importButton.setImageResource(R.drawable.ic_advisor_add);
-        importButton.setImageTintList(ColorStateList.valueOf(SignatureStyle.accent(this)));
+        importButton.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         importButton.setScaleType(ImageView.ScaleType.CENTER);
         importButton.setPadding(0,0,0,0);
         importButton.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -378,7 +378,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         row.addView(info,new LinearLayout.LayoutParams(0,-2,1f));
         ImageButton rename=new ImageButton(this);
         rename.setImageResource(R.drawable.ic_rename);
-        rename.setImageTintList(ColorStateList.valueOf(SignatureStyle.accent(this)));
+        rename.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         rename.setContentDescription("Rename "+choice.title());rename.setTooltipText("Rename session in HYDRA");
         rename.setBackgroundResource(selectable.resourceId);
         rename.setOnClickListener(v->{if(!busy)renameSession(choice);});
@@ -1097,7 +1097,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             body.addView(saveStatus);
             body.setFocusableInTouchMode(true);
             ScrollView reviewScroll=new ScrollView(AdvisorActivity.this);reviewScroll.addView(body);
-            TextView dialogTitle=text(applyNow?"Apply changes?":existing==null?"Save new profile":"Update profile",22,R.color.hydra_primary,true);
+            TextView dialogTitle=text(applyNow?"Apply changes?":existing==null?"Save new profile":"Update profile",22,R.color.hydra_on_surface,true);
             dialogTitle.setPadding(dp(20),dp(18),dp(20),dp(10));
             MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(AdvisorActivity.this);
             builder.setCustomTitle(dialogTitle).setView(reviewScroll).setNegativeButton("Cancel",null)

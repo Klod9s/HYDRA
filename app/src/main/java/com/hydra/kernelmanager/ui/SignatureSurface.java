@@ -23,15 +23,24 @@ final class SignatureSurface extends Drawable {
     private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final RectF area = new RectF(), edge = new RectF();
-    private final int top, bottom, accent, outline;
+    private final int top, bottom, accent, outline, light, haze;
     private final float radius;
     private final boolean page;
 
     SignatureSurface(Context context, int radiusPx) {
+        this(context, radiusPx, false);
+    }
+
+    SignatureSurface(Context context, int radiusPx, boolean translucent) {
         page = radiusPx == 0;
         radius = radiusPx;
-        top = context.getColor(page ? R.color.hydra_signature_surface : R.color.hydra_signature_card);
-        bottom = context.getColor(page ? R.color.hydra_signature_page_bottom : R.color.hydra_signature_card_bottom);
+        int alpha = translucent ? 235 : 255;
+        top = page ? context.getColor(R.color.hydra_signature_surface)
+                : ColorUtils.setAlphaComponent(context.getColor(R.color.hydra_signature_card), alpha);
+        bottom = page ? context.getColor(R.color.hydra_signature_page_bottom)
+                : ColorUtils.setAlphaComponent(context.getColor(R.color.hydra_signature_card_bottom), alpha);
+        light = context.getColor(R.color.hydra_signature_page_light);
+        haze = context.getColor(R.color.hydra_signature_page_haze);
         accent = context.getColor(R.color.hydra_signature_primary);
         outline = context.getColor(R.color.hydra_signature_outline);
         if (!page) {
@@ -49,16 +58,21 @@ final class SignatureSurface extends Drawable {
         if (b.isEmpty()) return;
         float w = b.width(), h = b.height();
         body.setShader(new LinearGradient(0, b.top, 0, b.bottom, top, bottom, CLAMP));
-        glow.setShader(new RadialGradient(b.left + w * .92f, b.top + h * (page ? .12f : .95f),
-                w * .88f, tint(page ? 26 : 18), tint(0), CLAMP));
         if (page) {
-            rim.setShader(new RadialGradient(b.left, b.top + h * .65f, w, tint(14), tint(0), CLAMP));
+            glow.setShader(new RadialGradient(b.left + w * .95f, b.top + h * .12f,
+                    w * .86f, light, ColorUtils.setAlphaComponent(light, 0), CLAMP));
+            rim.setShader(new RadialGradient(b.left + w * .05f, b.top + h * .62f,
+                    w * .9f, haze, ColorUtils.setAlphaComponent(haze, 0), CLAMP));
         } else {
+            glow.setShader(new RadialGradient(b.left + w * .88f, b.bottom,
+                    Math.max(w, h) * .8f, tint(7), tint(0), CLAMP));
             edge.set(area);
             float inset = rim.getStrokeWidth() / 2;
             edge.inset(inset, inset);
             rim.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
-                    new int[]{tint(130), outline, tint(96)}, null, CLAMP));
+                    new int[]{ColorUtils.setAlphaComponent(light, 84),
+                            ColorUtils.setAlphaComponent(outline, 128), tint(54)},
+                    new float[]{0f, .55f, 1f}, CLAMP));
         }
     }
 

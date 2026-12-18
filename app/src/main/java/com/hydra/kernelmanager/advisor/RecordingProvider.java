@@ -36,7 +36,7 @@ public final class RecordingProvider extends ContentProvider {
             File dir=directory(context),file=new File(dir,id+"."+method);
             synchronized(LOCK){if(file.exists())return null;}
             // Never perform root shell work while holding the boundary-file lock.
-            String raw=readLive(context,time);
+            String raw=((HydraApplication)context.getApplicationContext()).rootController().recordingRead(time);
             long end=SystemClock.elapsedRealtime();
             if(raw.isEmpty()||end-time>3000){
                 android.util.Log.i("HydraAdvisor",method+" snapshot unavailable or delayed");

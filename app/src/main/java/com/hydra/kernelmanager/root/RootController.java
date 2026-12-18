@@ -29,15 +29,29 @@ public final class RootController extends ViewModel {
     private final DiagnosticLog diagnosticLog=new DiagnosticLog();
     /** Binder/analysis worker only. Never connects or changes the reviewed UI snapshot. */
     public String advisorRead(long eventMs) {
+        return advisorRead(eventMs,false);
+    }
+
+    // An explicit Disconnect stays effective until Connect or a fresh process.
+    private volatile boolean recordingDisconnected;
+
+    /** Only the authenticated recording provider may request a temporary shell. */
+    public String recordingRead(long eventMs) {
+        return advisorRead(eventMs,true);
+    }
+
+    private String advisorRead(long eventMs,boolean recording) {
         long remaining=AdvisorRead.remaining(eventMs,android.os.SystemClock.elapsedRealtime());
         if(remaining<=0 || worker.isShutdown())return "";
         State current=state.getValue();
-        if(current==null || !current.connected || current.busy)return "";
+        if(current==null || current.busy || (!current.connected && !recording))return "";
         java.util.concurrent.Future<String> future;
         try{
             future=worker.submit(()->{
                 State live=state.getValue();
-                if(live==null || !live.connected || live.busy)return "";
+                if(live==null || live.busy || (recording && recordingDisconnected))return "";
+                if(recording && !session.isAlive())return session.temporaryRecordingRead(eventMs);
+                if(!live.connected)return "";
                 String raw=session.advisorRead(eventMs);
                 if(raw.isEmpty() && !session.isAlive()){
                     // Ownership-checked disconnect: never route through publish()/advanceBatch().
@@ -998,6 +1012,7 @@ public final class RootController extends ViewModel {
             java.util.EnumSet.noneOf(HardwareSnapshot.Page.class);
 
     public void connect() {
+        recordingDisconnected=false;
         failedPages.clear();
         submit("Connecting…", () -> {
             RootSession.Result connected=session.connect();
@@ -2330,6 +2345,7 @@ public final class RootController extends ViewModel {
     public void disconnect() {
         if(automaticMode || hasPendingCoreEdits()) return;
         extraHistory.clear();
+        recordingDisconnected=true;
         submit("Disconnecting…", () -> {
             session.close();
             return new RootSession.Result(RootSession.Status.DISCONNECTED, "Root session closed.");

@@ -1913,6 +1913,20 @@ public final class RootSession implements AutoCloseable {
         } catch (IOException unavailable) { return ""; }
     }
 
+    /** Serialized by RootController. Never publish this short-lived shell to UI/profile code. */
+    String temporaryRecordingRead(long eventMs) {
+        long budget=AdvisorRead.remaining(eventMs,android.os.SystemClock.elapsedRealtime());
+        if(budget==0 || isAlive())return "";
+        try(RootSession temporary=new RootSession(factory,budget,budget,false)){
+            if(temporary.connect().status!=Status.CONNECTED)return "";
+            long left=AdvisorRead.remaining(eventMs,android.os.SystemClock.elapsedRealtime());
+            if(left==0)return "";
+            Reply reply=temporary.execute(AdvisorRead.COMMAND,left);
+            return reply.code==0 && android.os.SystemClock.elapsedRealtime()-eventMs<=3000
+                    ? reply.output : "";
+        }catch(Failure unavailable){return "";}
+    }
+
     private Reply transactionCommand(String command) throws IOException {
         try {
             return execute(command, commandMs);

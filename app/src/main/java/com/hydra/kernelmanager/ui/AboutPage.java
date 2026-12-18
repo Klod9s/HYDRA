@@ -98,11 +98,27 @@ public final class AboutPage extends LinearLayout {
         LinearLayout card = card();
         card.addView(section("Support development"));
         copy(card, "HYDRA is free and open source. If it helps you tune your device, consider supporting development.");
-        card.addView(button("BUY ME A COFFEE", true, () -> open("https://buymeacoffee.com/klod9s")), width(12));
+        MaterialButton coffee = button("BUY ME A COFFEE", true, () -> open("https://buymeacoffee.com/klod9s"));
+        MaterialButton github = button("GITHUB", false, () -> open(PROJECT));
+        if (Appearance.signatureTheme(getContext())) {
+            coffee.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_signature_action)));
+            coffee.setTextColor(Color.WHITE);
+            supportIcon(coffee, R.drawable.ic_coffee);
+            supportIcon(github, R.drawable.ic_github);
+        }
+        card.addView(coffee, width(12));
         LinearLayout links = row();
-        links.addView(button("GITHUB", false, () -> open(PROJECT)), weight(0));
+        links.addView(github, weight(0));
         links.addView(button("REPORT ISSUE", false, () -> open(PROJECT + "/issues/new")), weight(8));
         card.addView(links, width(6));
+    }
+
+    private void supportIcon(MaterialButton button, int icon) {
+        button.setIconResource(icon);
+        button.setIconTint(null); // Preserve ONYX's two-tone coffee cup.
+        button.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        button.setIconSize(dp(18));
+        button.setIconPadding(dp(8));
     }
 
     private void details() {

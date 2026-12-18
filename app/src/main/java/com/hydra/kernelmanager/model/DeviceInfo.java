@@ -17,6 +17,17 @@ public final class DeviceInfo {
         this.architecture = architecture;
     }
 
+    /** Report the vendor's SoC identifier only when Android provides a model. */
+    public String chipset() {
+        if (Build.VERSION.SDK_INT < 31) return "";
+        String model = Build.SOC_MODEL.trim();
+        String maker = Build.SOC_MANUFACTURER.trim();
+        if (model.isEmpty() || Build.UNKNOWN.equalsIgnoreCase(model)) return "";
+        if (maker.isEmpty() || Build.UNKNOWN.equalsIgnoreCase(maker)
+                || model.regionMatches(true, 0, maker, 0, maker.length())) return model;
+        return maker + " " + model;
+    }
+
     public static DeviceInfo read() {
         String[] abis = Build.SUPPORTED_ABIS;
         return new DeviceInfo(Build.MANUFACTURER + " " + Build.MODEL,

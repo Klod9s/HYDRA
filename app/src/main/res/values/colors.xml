@@ -19,6 +19,8 @@
     <color name="hydra_signature_page_light">#1B5BE648</color>
     <color name="hydra_signature_page_haze">#1054C07A</color>
     <color name="hydra_signature_heading">#9AEE85</color>
+    <color name="hydra_signature_action">#206433</color>
+    <color name="hydra_signature_core_inactive">#C2C7C3</color>
     <color name="hydra_signature_control">#131F18</color>
     <color name="hydra_signature_chrome">#101914</color>
     <color name="hydra_signature_ripple">#1F2CFF05</color>

@@ -337,8 +337,10 @@ public final class MainActivity extends AppCompatActivity {
         applyFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
         applyFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
         applyFab.setImageResource(R.drawable.ic_apply_tuning);
-        applyFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_primary)));
-        applyFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_primary)));
+        applyFab.setBackgroundTintList(ColorStateList.valueOf(color(signatureHeader
+                ? R.color.hydra_signature_action : R.color.hydra_primary)));
+        applyFab.setImageTintList(ColorStateList.valueOf(signatureHeader
+                ? android.graphics.Color.WHITE : color(R.color.hydra_on_primary)));
         applyFab.setOnClickListener(v->showApplyReview());
         LinearLayout.LayoutParams applyParams=new LinearLayout.LayoutParams(-2,-2);
         applyParams.leftMargin=dp(10);
@@ -749,7 +751,9 @@ public final class MainActivity extends AppCompatActivity {
                 renderRoot();
                 renderProfiles();
                 renderDiagnostic();
-                card("Device", device.device, "Android " + device.android + "\nABI: " + device.architecture);
+                String chipset = device.chipset();
+                card("Device", device.device, (chipset.isEmpty() ? "" : "Chipset: " + chipset + "\n")
+                        + "Android " + device.android + "\nABI: " + device.architecture);
                 card("Kernel", device.kernel, "");
         }
         updateHeader(rootController.state().getValue());
@@ -1958,6 +1962,11 @@ public final class MainActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(62),1f);
                 lp.setMargins(dp(2),dp(2),dp(2),dp(2));tile.setLayoutParams(lp);
                 tile.setEnabled(ready&&topology.canToggle(cpu)&&CpuHotplugTransaction.plan(topology,next)!=null);
+                if(Appearance.signatureTheme(this)){
+                    int gray=color(R.color.hydra_signature_core_inactive);
+                    tile.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                            new int[]{gray,online?android.graphics.Color.WHITE:gray}));
+                }
             }
         }
         if(rootController.hasPendingCoreEdits())
@@ -5186,7 +5195,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout body = panel("Root access");
         TextView status = label(state.title, 21, R.color.hydra_on_surface, true);
         if(Appearance.signatureTheme(this) && state.connected && !state.busy)
-            status.setTextColor(color(R.color.hydra_primary));
+            status.setTextColor(android.graphics.Color.WHITE);
         status.setPadding(0, dp(8), 0, dp(5));
         body.addView(status);
         if (!state.busy && (!state.connected || state.snapshot==null) && !isWriteDetail(state.detail)) {

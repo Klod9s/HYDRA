@@ -26,7 +26,7 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class SignatureStyleInstrumentedTest {
-    @Test public void pickerKeepsHydraStyleForAllThreeChoices(){
+    @Test public void pickerKeepsLayoutAndFollowsTheActivePalette(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             String[] names={"HYDRA","Light","Dark"};
@@ -41,6 +41,9 @@ public class SignatureStyleInstrumentedTest {
                 java.util.List<Appearance.Theme> clicks=new java.util.ArrayList<>();
                 LinearLayout row=SignatureStyle.themePicker(host,selected,clicks::add);
                 assertEquals(3,row.getChildCount());
+                int track=((android.graphics.drawable.GradientDrawable)row.getBackground()).getColor().getDefaultColor();
+                if(selected==Appearance.Theme.HYDRA)assertTrue(Color.green(track)>Color.red(track));
+                else assertEquals(Color.red(track),Color.green(track));
                 int width=Math.round(264*host.getResources().getDisplayMetrics().density);
                 row.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
@@ -50,8 +53,15 @@ public class SignatureStyleInstrumentedTest {
                     assertEquals(names[i],button.getText().toString());
                     assertEquals(selected.ordinal()==i,button.isSelected());
                     assertEquals(button.isSelected(),button.getStrokeWidth()>0);
-                    assertEquals(0xff2cff05,button.getStrokeColor().getDefaultColor());
-                    assertEquals(host.getColor(R.color.hydra_signature_on_surface),button.getCurrentTextColor());
+                    int accent=SignatureStyle.accent(host);
+                    assertEquals(accent,button.getStrokeColor().getDefaultColor());
+                    assertEquals(Appearance.color(host,R.color.hydra_on_surface),button.getCurrentTextColor());
+                    assertEquals(androidx.core.graphics.ColorUtils.setAlphaComponent(accent,31),
+                            button.getRippleColor().getDefaultColor());
+                    int fill=button.getBackgroundTintList().getDefaultColor();
+                    if(!button.isSelected())assertEquals(Color.TRANSPARENT,fill);
+                    else if(selected==Appearance.Theme.HYDRA)assertTrue(Color.green(fill)>Color.red(fill));
+                    else assertEquals(host.getColor(R.color.hydra_surface),fill);
                     assertTrue(button.getHeight()>0);
                     assertTrue(Math.abs(button.getWidth()-row.getChildAt(0).getWidth())<=1);
                     button.performClick();

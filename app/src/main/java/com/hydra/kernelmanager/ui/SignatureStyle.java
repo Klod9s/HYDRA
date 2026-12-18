@@ -15,7 +15,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.view.ContextThemeWrapper;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.snackbar.Snackbar;
 import com.hydra.kernelmanager.R;
@@ -75,18 +74,20 @@ public final class SignatureStyle {
         title.setCompoundDrawablePadding(dp(context, 7));
     }
 
-    /** The selector keeps HYDRA's colors and shape even inside a Light or Dark card. */
-    public static LinearLayout themePicker(Context host, Appearance.Theme selected,
+    /** Keep the same segmented layout and use the active window's palette. */
+    public static LinearLayout themePicker(Context context, Appearance.Theme selected,
                                            Consumer<Appearance.Theme> choose) {
-        Context context = new ContextThemeWrapper(host, R.style.Theme_Hydra_Signature);
         LinearLayout row = new LinearLayout(context);
         row.setBaselineAligned(false);
         int inset = dp(context, 3);
         row.setPadding(inset, inset, inset, inset);
-        row.setBackground(surface(context, control(context), 0, 32));
-        int green = accent(context);
-        int highlight = androidx.core.graphics.ColorUtils.blendARGB(
-                Appearance.color(context, R.color.hydra_surface), green, .10f);
+        boolean hydra = Appearance.signatureTheme(context);
+        int ink = accent(context);
+        int base = Appearance.color(context, R.color.hydra_surface);
+        int track = hydra ? control(context) : androidx.core.graphics.ColorUtils.blendARGB(base, ink, .08f);
+        int highlight = hydra ? androidx.core.graphics.ColorUtils.blendARGB(base, ink, .10f) : base;
+        int ripple = androidx.core.graphics.ColorUtils.setAlphaComponent(ink, 31);
+        row.setBackground(surface(context, track, 0, 32));
         for (Appearance.Theme theme : Appearance.Theme.values()) {
             boolean active = theme == selected;
             MaterialButton button = new MaterialButton(context, null,
@@ -106,9 +107,9 @@ public final class SignatureStyle {
             button.setCornerRadius(dp(context, 32));
             button.setTextColor(Appearance.color(context, R.color.hydra_on_surface));
             button.setBackgroundTintList(ColorStateList.valueOf(active ? highlight : android.graphics.Color.TRANSPARENT));
-            button.setStrokeColor(ColorStateList.valueOf(green));
+            button.setStrokeColor(ColorStateList.valueOf(ink));
             button.setStrokeWidth(active ? dp(context, 1) : 0);
-            button.setRippleColor(ColorStateList.valueOf(context.getColor(R.color.hydra_signature_ripple)));
+            button.setRippleColor(ColorStateList.valueOf(ripple));
             button.setOnClickListener(v -> choose.accept(theme));
             row.addView(button, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
         }

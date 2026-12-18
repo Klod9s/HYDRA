@@ -74,7 +74,7 @@ public final class SignatureStyle {
         title.setCompoundDrawablePadding(dp(context, 7));
     }
 
-    /** Keep the same segmented layout and use the active window's palette. */
+    /** Match ION's pill-shaped branded picker and compact Light/Dark corners. */
     public static LinearLayout themePicker(Context context, Appearance.Theme selected,
                                            Consumer<Appearance.Theme> choose) {
         LinearLayout row = new LinearLayout(context);
@@ -87,7 +87,7 @@ public final class SignatureStyle {
         int track = hydra ? control(context) : androidx.core.graphics.ColorUtils.blendARGB(base, ink, .08f);
         int highlight = hydra ? androidx.core.graphics.ColorUtils.blendARGB(base, ink, .10f) : base;
         int ripple = androidx.core.graphics.ColorUtils.setAlphaComponent(ink, 31);
-        row.setBackground(surface(context, track, 0, 32));
+        row.setBackground(surface(context, track, 0, hydra ? 24 : 6));
         for (Appearance.Theme theme : Appearance.Theme.values()) {
             boolean active = theme == selected;
             MaterialButton button = new MaterialButton(context, null,
@@ -102,9 +102,10 @@ public final class SignatureStyle {
             button.setInsetTop(0);
             button.setInsetBottom(0);
             button.setMinWidth(0);
-            button.setMinHeight(dp(context, 48));
+            button.setMinHeight(dp(context, 42));
+            button.setMinimumHeight(dp(context, 42));
             button.setPadding(inset, dp(context, 6), inset, dp(context, 6));
-            button.setCornerRadius(dp(context, 32));
+            button.setCornerRadius(dp(context, hydra ? 21 : 6));
             button.setTextColor(Appearance.color(context, R.color.hydra_on_surface));
             button.setBackgroundTintList(ColorStateList.valueOf(active ? highlight : android.graphics.Color.TRANSPARENT));
             button.setStrokeColor(ColorStateList.valueOf(ink));

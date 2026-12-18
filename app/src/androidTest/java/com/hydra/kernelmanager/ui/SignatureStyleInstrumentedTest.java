@@ -26,7 +26,7 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class SignatureStyleInstrumentedTest {
-    @Test public void pickerKeepsLayoutAndFollowsTheActivePalette(){
+    @Test public void pickerFollowsThemeShapeAndPalette(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             String[] names={"HYDRA","Light","Dark"};
@@ -41,7 +41,11 @@ public class SignatureStyleInstrumentedTest {
                 java.util.List<Appearance.Theme> clicks=new java.util.ArrayList<>();
                 LinearLayout row=SignatureStyle.themePicker(host,selected,clicks::add);
                 assertEquals(3,row.getChildCount());
-                int track=((android.graphics.drawable.GradientDrawable)row.getBackground()).getColor().getDefaultColor();
+                boolean hydra=selected==Appearance.Theme.HYDRA;
+                float density=host.getResources().getDisplayMetrics().density;
+                android.graphics.drawable.GradientDrawable background=(android.graphics.drawable.GradientDrawable)row.getBackground();
+                assertEquals(Math.round((hydra?24:6)*density),background.getCornerRadius(),0.01f);
+                int track=background.getColor().getDefaultColor();
                 if(selected==Appearance.Theme.HYDRA)assertTrue(Color.green(track)>Color.red(track));
                 else assertEquals(Color.red(track),Color.green(track));
                 int width=Math.round(264*host.getResources().getDisplayMetrics().density);
@@ -62,7 +66,8 @@ public class SignatureStyleInstrumentedTest {
                     if(!button.isSelected())assertEquals(Color.TRANSPARENT,fill);
                     else if(selected==Appearance.Theme.HYDRA)assertTrue(Color.green(fill)>Color.red(fill));
                     else assertEquals(host.getColor(R.color.hydra_surface),fill);
-                    assertTrue(button.getHeight()>0);
+                    assertEquals(Math.round((hydra?21:6)*density),button.getCornerRadius());
+                    assertTrue(button.getHeight()>=Math.round(42*density));
                     assertTrue(Math.abs(button.getWidth()-row.getChildAt(0).getWidth())<=1);
                     button.performClick();
                 }

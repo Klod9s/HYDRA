@@ -1375,8 +1375,12 @@ public final class MainActivity extends AppCompatActivity {
         });
         TextView all=label("Add current CPU, GPU, scheduling, memory and storage settings. Only saved or edited Extras are included.",13,R.color.hydra_muted,false);
         all.setPadding(dp(4),dp(2),dp(4),dp(8));body.addView(all);
-        body.addView(label("No kernel settings are applied.",12,R.color.hydra_muted,false));
-        holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Save profile").setView(body)
+        TextView notice=label("No kernel settings are applied.",12,R.color.hydra_muted,false);
+        notice.setPadding(0,dp(8),0,0);
+        body.addView(notice);
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(body);
+        holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Save profile").setView(scroll)
                 .setNegativeButton("Cancel",null).create();
         holder[0].show();styleDialog(holder[0]);
     }
@@ -4852,7 +4856,18 @@ public final class MainActivity extends AppCompatActivity {
             body.addView(label("Save selected edits without writing to the kernel. Manual edits remain pending.",13,R.color.hydra_muted,false));
             final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
             choice(body,"New profile",false,()->{holder[0].dismiss();showProfileEditor(null,changes,true);});
-            ScrollView scroll=new ScrollView(this);LinearLayout list=vertical();scroll.addView(list);
+            // Measure actual button heights and margins, including wrapped profile names.
+            ScrollView scroll=new ScrollView(this){
+                @Override protected void onMeasure(int widthSpec,int heightSpec){
+                    int limit=dp(280);
+                    if(MeasureSpec.getMode(heightSpec)!=MeasureSpec.UNSPECIFIED)
+                        limit=Math.min(limit,MeasureSpec.getSize(heightSpec));
+                    super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
+                }
+            };
+            LinearLayout list=vertical();
+            list.setPadding(0,0,0,dp(4));
+            scroll.addView(list);
             List<TuningProfile> saved=profiles().list();
             for(TuningProfile profile:saved){
                 if(!profile.device.equals(profileDevice()))continue;
@@ -4860,7 +4875,7 @@ public final class MainActivity extends AppCompatActivity {
                     holder[0].dismiss();showProfileEditor(profile,ProfileDraft.merge(profile.values,changes),true);
                 });
             }
-            body.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(280),dp(Math.max(1,list.getChildCount())*52))));
+            if(list.getChildCount()>0)body.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
             holder[0]=new MaterialAlertDialogBuilder(this).setTitle("Save to profile").setView(body).setNegativeButton("Cancel",null).create();
             holder[0].show();styleDialog(holder[0]);
         }catch(RuntimeException ex){profileError(ex);}

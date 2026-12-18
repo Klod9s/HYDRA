@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.settings;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 import com.hydra.kernelmanager.R;
@@ -18,14 +19,33 @@ public final class Appearance {
                 .getString("style", MATERIAL);
     }
 
-    public static boolean setStyle(Context context, String style) {
-        if(com.hydra.kernelmanager.profiles.RestoreGate.busy())return false;
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString("style", SIGNATURE.equals(style) ? SIGNATURE : CLASSIC.equals(style) ? CLASSIC : MATERIAL).apply();
+    public enum Theme {
+        HYDRA("HYDRA"), LIGHT("Light"), DARK("Dark");
+
+        public final String label;
+        Theme(String label) { this.label = label; }
+    }
+
+    // Legacy system-following installations show the currently applied palette.
+    public static Theme currentTheme(Context context) {
+        if (signatureTheme(context)) return Theme.HYDRA;
+        int night = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return night == Configuration.UI_MODE_NIGHT_YES ? Theme.DARK : Theme.LIGHT;
+    }
+
+    public static boolean selectTheme(Context context, Theme theme) {
+        if (com.hydra.kernelmanager.profiles.RestoreGate.busy()) return false;
+        boolean hydra = theme == Theme.HYDRA;
+        int mode = theme == Theme.DARK ? AppCompatDelegate.MODE_NIGHT_YES : AppCompatDelegate.MODE_NIGHT_NO;
+        if (hydra == signatureSelected(context) && (hydra || mode == nightMode(context))) return false;
+        // Preserve the original style/night pair used by backups. Commit both choices together.
+        android.content.SharedPreferences.Editor edit = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString("style", hydra ? SIGNATURE : CLASSIC);
+        if (!hydra) edit.putInt("night", mode);
+        edit.apply();
         return true;
     }
 
-    // Both legacy styles continue to use the existing Minimalist presentation.
     public static boolean signatureSelected(Context context) {
         return SIGNATURE.equals(style(context));
     }
@@ -67,12 +87,5 @@ public final class Appearance {
         if (mode == AppCompatDelegate.MODE_NIGHT_YES ||
                 mode == AppCompatDelegate.MODE_NIGHT_NO) return mode;
         return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
-    }
-
-    public static boolean setNightMode(Context context, int mode) {
-        if(com.hydra.kernelmanager.profiles.RestoreGate.busy())return false;
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putInt("night", mode).apply();
-        return true;
     }
 }

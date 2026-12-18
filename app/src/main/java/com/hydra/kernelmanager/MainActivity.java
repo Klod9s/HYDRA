@@ -38,7 +38,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.app.AppCompatDelegate;
 import com.hydra.kernelmanager.root.RootController;
 import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.profiles.TuningProfile;
@@ -5213,16 +5212,6 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void themeOption(LinearLayout row,String name,boolean active,String style){
-        MaterialButton option=menuChoice(row,name,active,()->changeAppearance(style));
-        option.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
-        option.setGravity(Gravity.CENTER);
-        option.setTypeface(Typeface.DEFAULT_BOLD);
-        option.setCornerRadius(dp(32));
-        option.setTextColor(color(R.color.hydra_on_surface));
-        if(active)option.setStrokeColor(ColorStateList.valueOf(color(R.color.hydra_primary)));
-    }
-
     private MaterialButton actionRow(LinearLayout parent,String name,int icon,Runnable action){
         if(!Appearance.signatureTheme(this))return choice(parent,name,false,action);
         if(parent.getChildCount()>1)addChromeDivider(parent);
@@ -5239,14 +5228,14 @@ public final class MainActivity extends AppCompatActivity {
     private void renderSettings() {
         heading("Settings", "");
         boolean signature=Appearance.signatureTheme(this);
-        LinearLayout appearance=panel(signature?"Theme":"Appearance");
+        LinearLayout appearance=panel("Theme");
+        LinearLayout modes=SignatureStyle.themePicker(this,Appearance.currentTheme(this),theme->{
+            if(Appearance.selectTheme(this,theme))recreate();
+        });
+        LinearLayout.LayoutParams pickerParams=new LinearLayout.LayoutParams(-1,-2);
+        pickerParams.setMargins(0,dp(10),0,dp(6));
+        appearance.addView(modes,pickerParams);
         if(signature){
-            LinearLayout modes=new LinearLayout(this);
-            modes.setBaselineAligned(false);
-            modes.setPadding(0,dp(10),0,dp(6));
-            appearance.addView(modes,new LinearLayout.LayoutParams(-1,-2));
-            themeOption(modes,"Signature",true,Appearance.SIGNATURE);
-            themeOption(modes,"Minimalist",false,Appearance.CLASSIC);
             androidx.appcompat.widget.SwitchCompat motion=new androidx.appcompat.widget.SwitchCompat(this);
             motion.setText("Animate logo");
             motion.setTextSize(14);
@@ -5261,18 +5250,6 @@ public final class MainActivity extends AppCompatActivity {
                 ((HydraLogoView)wordmark).setMotionEnabled(enabled);
             });
             appearance.addView(motion,new LinearLayout.LayoutParams(-1,-2));
-        }
-        else{
-            menuChoice(appearance,"Minimalist",true,()->changeAppearance(Appearance.CLASSIC));
-            menuChoice(appearance,"Signature",false,()->changeAppearance(Appearance.SIGNATURE));
-            LinearLayout night = panel("Color mode");
-            int mode = Appearance.nightMode(this);
-            menuChoice(night, "System default", mode == AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
-                    () -> changeNight(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM));
-            menuChoice(night, "Light", mode == AppCompatDelegate.MODE_NIGHT_NO,
-                    () -> changeNight(AppCompatDelegate.MODE_NIGHT_NO));
-            menuChoice(night, "Dark", mode == AppCompatDelegate.MODE_NIGHT_YES,
-                    () -> changeNight(AppCompatDelegate.MODE_NIGHT_YES));
         }
         renderBootProfileSettings();
         LinearLayout backup=panel("Backup & restore");
@@ -5540,19 +5517,6 @@ public final class MainActivity extends AppCompatActivity {
                 dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
             }
         });
-    }
-
-    private void changeAppearance(String style){
-        if(Appearance.SIGNATURE.equals(style)==Appearance.signatureTheme(this))return;
-        if(Appearance.setStyle(this,style))recreate();
-    }
-
-    private void changeNight(int value) {
-        if (value == Appearance.nightMode(this)) return;
-        if(!Appearance.setNightMode(this, value))return;
-        getDelegate().setLocalNightMode(value);
-        // A mode change matching the current configuration may not recreate the Activity.
-        render();
     }
 
     private MaterialButton choice(LinearLayout parent, String text, boolean checked, Runnable action) {

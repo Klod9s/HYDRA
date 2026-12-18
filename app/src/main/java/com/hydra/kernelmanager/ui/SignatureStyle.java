@@ -4,17 +4,23 @@ package com.hydra.kernelmanager.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.view.ContextThemeWrapper;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.snackbar.Snackbar;
 import com.hydra.kernelmanager.R;
 import com.hydra.kernelmanager.settings.Appearance;
+import java.util.function.Consumer;
 
 /** Presentation only. Resolve colors from the theme applied to this window. */
 public final class SignatureStyle {
@@ -67,6 +73,46 @@ public final class SignatureStyle {
         Drawable mark = icon(context, R.drawable.ic_section_mark, 12, accent(context));
         title.setCompoundDrawablesRelative(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(context, 7));
+    }
+
+    /** The selector keeps HYDRA's colors and shape even inside a Light or Dark card. */
+    public static LinearLayout themePicker(Context host, Appearance.Theme selected,
+                                           Consumer<Appearance.Theme> choose) {
+        Context context = new ContextThemeWrapper(host, R.style.Theme_Hydra_Signature);
+        LinearLayout row = new LinearLayout(context);
+        row.setBaselineAligned(false);
+        int inset = dp(context, 3);
+        row.setPadding(inset, inset, inset, inset);
+        row.setBackground(surface(context, control(context), 0, 32));
+        int green = accent(context);
+        int highlight = androidx.core.graphics.ColorUtils.blendARGB(
+                Appearance.color(context, R.color.hydra_surface), green, .10f);
+        for (Appearance.Theme theme : Appearance.Theme.values()) {
+            boolean active = theme == selected;
+            MaterialButton button = new MaterialButton(context, null,
+                    com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            button.setAllCaps(false);
+            button.setText(theme.label);
+            button.setSelected(active);
+            button.setTextSize(13);
+            button.setTypeface(Typeface.DEFAULT_BOLD);
+            button.setLetterSpacing(0f);
+            button.setGravity(Gravity.CENTER);
+            button.setInsetTop(0);
+            button.setInsetBottom(0);
+            button.setMinWidth(0);
+            button.setMinHeight(dp(context, 48));
+            button.setPadding(inset, dp(context, 6), inset, dp(context, 6));
+            button.setCornerRadius(dp(context, 32));
+            button.setTextColor(Appearance.color(context, R.color.hydra_on_surface));
+            button.setBackgroundTintList(ColorStateList.valueOf(active ? highlight : android.graphics.Color.TRANSPARENT));
+            button.setStrokeColor(ColorStateList.valueOf(green));
+            button.setStrokeWidth(active ? dp(context, 1) : 0);
+            button.setRippleColor(ColorStateList.valueOf(context.getColor(R.color.hydra_signature_ripple)));
+            button.setOnClickListener(v -> choose.accept(theme));
+            row.addView(button, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        }
+        return row;
     }
 
     public static int control(Context context) {

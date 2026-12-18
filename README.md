@@ -27,7 +27,7 @@ A free, open-source root kernel manager for Android. Modern controls, verified t
 | **Profiles** | Save, edit, compare, import/export and apply compatible settings; assign profiles to apps with configurable priority and restoration delay. |
 | **Automation** | Optional automatic per-app profiles, Quick Settings toggle, and separately authorized apply-on-boot for eligible settings. |
 | **Advisor** | Analyze or compare performance sessions, access trusted ONYX recordings on demand, or import supported session files. Review recommendations before applying any tuning. |
-| **Interface** | Choose **Settings → Appearance → Signature** for dark green gradients, illuminated headers and neon-green accents across tuning pages, Advisor and dialogs. **Animate logo** controls the sweep and glow. Motion pauses when HYDRA loses focus or leaves the foreground. Minimalist retains your system, light or dark preference. |
+| **Interface** | Open **Settings → Theme** and choose **HYDRA**, **Light** or **Dark**. Choose **HYDRA** for dark green gradients, illuminated headers and neon-green accents across tuning pages, Advisor and dialogs. **Animate logo** controls the sweep and glow. Motion pauses when HYDRA loses focus or leaves the foreground. |
 
 Available controls depend on the kernel, ROM, hardware, root permissions and device-specific restrictions. Missing or unsupported values are not fabricated.
 

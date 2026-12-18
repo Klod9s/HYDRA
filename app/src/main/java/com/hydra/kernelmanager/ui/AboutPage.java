@@ -129,7 +129,7 @@ public final class AboutPage extends LinearLayout {
         tip(guide, "Advisor", "Compare sessions from ONYX or imported files. Review recommendations before applying changes.");
         LinearLayout credits = card();
         credits.addView(section("Credits & acknowledgments"));
-        copy(credits, "Signature styling and release checks are adapted from Klod9s’ ION and ONYX.");
+        copy(credits, "HYDRA’s theme and release checks are adapted from Klod9s’ ION and ONYX.");
         TextView notices = text("HYDRA uses AndroidX and Material Components for Android, both distributed under the Apache License 2.0.", 12, secondary, false);
         notices.setVisibility(GONE);
         MaterialButton toggle = button("Third-party notices", false, () -> {

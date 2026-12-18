@@ -1,6 +1,7 @@
 package com.hydra.kernelmanager.ui;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -8,6 +9,8 @@ import android.graphics.Color;
 import android.view.View;
 import android.graphics.drawable.Drawable;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
+import com.google.android.material.button.MaterialButton;
 import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -23,6 +26,41 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class SignatureStyleInstrumentedTest {
+    @Test public void pickerKeepsHydraStyleForAllThreeChoices(){
+        Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
+            String[] names={"HYDRA","Light","Dark"};
+            for(Appearance.Theme selected:Appearance.Theme.values()){
+                Configuration config=new Configuration(target.getResources().getConfiguration());
+                config.uiMode=(config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                        | (selected==Appearance.Theme.LIGHT ? Configuration.UI_MODE_NIGHT_NO
+                        : Configuration.UI_MODE_NIGHT_YES);
+                Context host=new ContextThemeWrapper(target.createConfigurationContext(config),
+                        selected==Appearance.Theme.HYDRA ? R.style.Theme_Hydra_Signature : R.style.Theme_Hydra_Classic);
+                assertEquals(selected,Appearance.currentTheme(host));
+                java.util.List<Appearance.Theme> clicks=new java.util.ArrayList<>();
+                LinearLayout row=SignatureStyle.themePicker(host,selected,clicks::add);
+                assertEquals(3,row.getChildCount());
+                int width=Math.round(264*host.getResources().getDisplayMetrics().density);
+                row.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                row.layout(0,0,width,row.getMeasuredHeight());
+                for(int i=0;i<3;i++){
+                    MaterialButton button=(MaterialButton)row.getChildAt(i);
+                    assertEquals(names[i],button.getText().toString());
+                    assertEquals(selected.ordinal()==i,button.isSelected());
+                    assertEquals(button.isSelected(),button.getStrokeWidth()>0);
+                    assertEquals(0xff2cff05,button.getStrokeColor().getDefaultColor());
+                    assertEquals(host.getColor(R.color.hydra_signature_on_surface),button.getCurrentTextColor());
+                    assertTrue(button.getHeight()>0);
+                    assertTrue(Math.abs(button.getWidth()-row.getChildAt(0).getWidth())<=1);
+                    button.performClick();
+                }
+                assertEquals(java.util.Arrays.asList(Appearance.Theme.values()),clicks);
+            }
+        });
+    }
+
     @Test public void signatureThemeOverridesOnlyTheVisualPalette(){
         Context target=InstrumentationRegistry.getInstrumentation().getTargetContext();
         Context minimal=new ContextThemeWrapper(target,R.style.Theme_Hydra_Classic);

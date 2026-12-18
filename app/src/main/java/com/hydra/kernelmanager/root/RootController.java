@@ -566,7 +566,8 @@ public final class RootController extends ViewModel {
         if (snapshot==null || key==null || key.lastIndexOf('/')<=0) return null;
         com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
         if(extra!=null)return com.hydra.kernelmanager.hardware.ExtraControls.current(com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,extra));
-        int split=key.lastIndexOf('/');
+        int split=SystemTuningTransaction.schedulerSetting(key)==null
+                ?key.lastIndexOf('/'):key.indexOf("/iosched/");
         String path=key.substring(0,split),node=key.substring(split+1);
         for (java.util.List<HardwareSnapshot.Device> devices:java.util.Arrays.asList(
                 snapshot.cpu,snapshot.gpu,snapshot.memory,snapshot.storage,snapshot.scheduling)) {
@@ -677,6 +678,12 @@ public final class RootController extends ViewModel {
                 }
             }
             expected.put(item.key,item.requested);
+            SystemTuningTransaction.Setting io=SystemTuningTransaction.schedulerSetting(item.key);
+            if(io!=null){
+                String queue=item.key.substring(0,item.key.indexOf("/iosched/"));
+                expected.put(queue+"/scheduler",io.requiredScheduler);
+                if(io.idleTunable())expected.put(queue+"/iosched/strict_guarantees","0");
+            }
             int split=item.key.lastIndexOf('/');
             String base=item.key.substring(0,split),node=item.key.substring(split+1);
             if (CpusetTransaction.supported(base) && CpusetTransaction.node(base).equals(node))
@@ -752,7 +759,8 @@ public final class RootController extends ViewModel {
     private void invalidateBatchHistory(String key) {
         com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
         if(extra!=null){extraHistory.remove(extra.id);return;}
-        int split=key.lastIndexOf('/');
+        int split=SystemTuningTransaction.schedulerSetting(key)==null
+                ?key.lastIndexOf('/'):key.indexOf("/iosched/");
         if (split<=0) return;
         String base=key.substring(0,split),node=key.substring(split+1);
         if (base.startsWith(GovernorTunableTransaction.ROOT+"policy") && base.matches(".*/policy[0-9]+")) {
@@ -898,7 +906,7 @@ public final class RootController extends ViewModel {
                 CpuRestoreHistory.Entry entry=systemRestoreHistory.get(d.path,setting);
                 boolean dirty=setting==SystemTuningTransaction.Setting.DIRTY_RATIO || setting==SystemTuningTransaction.Setting.DIRTY_BACKGROUND_RATIO;
                 Integer planned=dirty?acceptedDirty:null;
-                if (!setting.schedulerTunable() && SystemRestoreHistory.eligible(d,setting,entry,planned)) {
+                if (SystemRestoreHistory.eligible(d,setting,entry,planned)) {
                     if (dirty) {
                         try { acceptedDirty=Integer.parseInt(entry.original); } catch (NumberFormatException ignored) {}
                     }
@@ -1936,8 +1944,8 @@ public final class RootController extends ViewModel {
                 || !SystemTuningTransaction.validValue(setting, expected)
                 || !SystemTuningTransaction.validValue(setting, requested)
                 || expected.equals(requested)) return false;
-        if(setting.experimentalQueue() && (automaticMode || manualProfileBatch || !stagedItems().isEmpty()
-                || setting.schedulerTunable() && batchRunning))return false;
+        if(setting.experimentalQueue() && (automaticMode || manualProfileBatch || !stagedItems().isEmpty()))return false;
+        if(setting.schedulerTunable() && !(batchRunning && dispatching))return false;
         boolean eligible = false;
         for (HardwareSnapshot.Device d : current.snapshot.storage) {
             if (queue.equals(d.path) && expected.equals(SystemTuningTransaction.currentValue(d, setting))

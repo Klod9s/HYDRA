@@ -994,7 +994,7 @@ public final class MainActivity extends AppCompatActivity {
         String[] parts=button.getText().toString().split("  •  ",2);
         String name=parts[0],value=parts.length==2?parts[1]:"";
         String node=key.substring(key.lastIndexOf('/')+1);
-        boolean numeric=key.startsWith("/proc/sys/vm/") || SchedutilCatalog.rateKey(key) || node.equals("read_ahead_kb") || node.startsWith("cpu.uclamp.") ||
+        boolean numeric=key.contains("/queue/iosched/") || key.startsWith("/proc/sys/vm/") || SchedutilCatalog.rateKey(key) || node.equals("read_ahead_kb") || node.startsWith("cpu.uclamp.") ||
                 (key.contains("/walt/") && java.util.Arrays.asList("hispeed_load","boost","up_rate_limit_us","down_rate_limit_us","pl").contains(node));
         TextView displayed=splitControl(button,name,value,!numeric);
         button.setTag(new PendingLabel(key,name,value,displayed));
@@ -1204,6 +1204,11 @@ public final class MainActivity extends AppCompatActivity {
 
     private static String formatBatchValue(String key,String value) {
         if (value==null) return "Unavailable";
+        SystemTuningTransaction.Setting io=SystemTuningTransaction.schedulerSetting(key);
+        if(io!=null){
+            if(io.min==0 && io.max==1)return "1".equals(value)?"On":"Off";
+            return io.unit.isEmpty()?value:value+" "+io.unit;
+        }
         com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
         if(extra!=null)return com.hydra.kernelmanager.hardware.ExtraControls.display(extra,value);
         String node=key.substring(key.lastIndexOf('/')+1);
@@ -1226,6 +1231,9 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private static String batchTitle(String key) {
+        SystemTuningTransaction.Setting io=SystemTuningTransaction.schedulerSetting(key);
+        if(io!=null)return "Storage / "+key.substring("/sys/block/".length(),key.indexOf("/queue/"))
+                +" / "+io.requiredScheduler+" / "+io.label;
         com.hydra.kernelmanager.hardware.ExtraControls.Spec extra=com.hydra.kernelmanager.hardware.ExtraControls.forKey(key);
         if(extra!=null)return "Extras / "+extra.label;
         int split=key.lastIndexOf('/');
@@ -1660,13 +1668,14 @@ public final class MainActivity extends AppCompatActivity {
         Runnable update=()->{
             int count=0;
             List<RootController.BatchItem> selection=new ArrayList<>();
-            boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false;
+            boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false,ioTunable=false;
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;
                 RootController.BatchItem item=items.get(i);
                 selection.add(item);
                 cpuset|=item.key.startsWith("/dev/cpuset/")||TuningProfile.unifiedCpusetKey(item.key);
                 profileEligible|=TuningProfile.valid(item.key,item.requested);
+                ioTunable|=SystemTuningTransaction.schedulerSetting(item.key)!=null;
                 sharedSchedutil|=item.key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
                 schedutil|=SchedutilCatalog.rateKey(item.key);
                 governorChange|=item.key.startsWith(SchedutilCatalog.ROOT)&&item.key.endsWith("/scaling_governor");
@@ -1680,11 +1689,12 @@ public final class MainActivity extends AppCompatActivity {
             confirm.setEnabled(count>0&&!(schedutil&&governorChange)&&problem==null);
             for (int k=0;k<checks.size();k++) rows.get(k).setBackground(selectionBackground(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
-            if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm);
+            if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm&&!ioTunable);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
             if(problem!=null)warning=problem;
             if(schedutil&&governorChange)warning+=(warning.isEmpty()?"":"\n")+"Apply governor changes separately from schedutil rates; the active scope must remain stable.";
             if(sharedSchedutil)warning+=(warning.isEmpty()?"":"\n")+"Shared schedutil affects all active policies and cannot be saved in a profile.";
+            if(ioTunable)warning+=(warning.isEmpty()?"":"\n")+"Scheduler settings are manual only. Review changes to I/O latency and throughput.";
             if(advancedVm)warning+=(warning.isEmpty()?"":"\n")+"Advanced VM changes affect system-wide memory behavior and are manual only. Use small adjustments; review before applying.";
             for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()){
                 String key=items.get(i).key;
@@ -3438,7 +3448,7 @@ public final class MainActivity extends AppCompatActivity {
             card("Scheduler settings",state!=null&&state.busy?"Loading…":"Unavailable","Return to Storage and select the active scheduler.");return;
         }
         LinearLayout body=panel(ioSchedulerName);
-        body.addView(label("Manual only. Apply individual changes after review. Supported values depend on your kernel.",13,R.color.hydra_muted,false));
+        body.addView(label("Manual only. Review pending changes with Apply. Restore tracked values before switching schedulers.",13,R.color.hydra_muted,false));
         for(SystemTuningTransaction.Setting setting:SystemTuningTransaction.Setting.values()){
             if(!setting.supportsScheduler(ioSchedulerName)||!d.fields.containsKey(setting.node))continue;
             if(setting==SystemTuningTransaction.Setting.BFQ_SLICE_IDLE&&d.fields.containsKey("iosched/slice_idle_us"))continue;
@@ -3446,29 +3456,20 @@ public final class MainActivity extends AppCompatActivity {
             if(!SystemTuningTransaction.canEdit(d,setting)){
                 metric(body,setting.label,current+suffix+" (read-only)");continue;
             }
-            if(setting.min==0&&setting.max==1&&("0".equals(current)||"1".equals(current))){
-                binaryToggle(body,setting.label,"1".equals(current),state.connected&&!state.busy&&!rootController.automaticMode(),enabled->{
-                    if(experimentalQueueReady(data))confirmIoTunable(data,d,setting,current,enabled?"1":"0");
-                });
-            }else{
-            MaterialButton edit=choice(body,setting.label+"  •  "+current+suffix,false,()->{
-                HardwareSnapshot live=currentSnapshot();
-                if(!experimentalQueueReady(live)||live!=data)return;
-                showLinearPicker(setting.label,setting.min,setting.max,Integer.parseInt(current),1,setting.unit,n->{
-                    String value=Integer.toString(n);
-                    if(value.equals(current)||!experimentalQueueReady(data))return false;
-                    confirmIoTunable(data,d,setting,current,value);return true;
-                });
+            String key=d.path+"/"+setting.node;
+            MaterialButton edit=choice(body,setting.label+"  •  "+formatBatchValue(key,current),false,()->{
+                String pending=rootController.pendingValue(key);
+                String initial=pending==null?current:pending;
+                if(setting.min==0 && setting.max==1){
+                    stageIoTunable(data,d,setting,current,"1".equals(initial)?"0":"1");
+                }else{
+                    showLinearPicker(setting.label,setting.min,setting.max,Integer.parseInt(initial),1,setting.unit,
+                            n->stageIoTunable(data,d,setting,current,Integer.toString(n)));
+                }
             });
-            splitControl(edit,setting.label,current+suffix,false);
-            edit.setEnabled(state.connected&&!state.busy&&!rootController.automaticMode());
-            }
-            CpuRestoreHistory.Entry entry=rootController.originalSystemValue(d.path,setting);
-            if(SystemRestoreHistory.eligible(d,setting,entry)){
-                MaterialButton restore=choice(body,"Restore "+setting.label+" · "+entry.original+suffix,false,
-                        ()->{if(experimentalQueueReady(data))confirmIoTunable(data,d,setting,current,entry.original);});
-                restore.setEnabled(state.connected&&!state.busy&&!rootController.automaticMode());
-            }
+            bindPending(edit,key);
+            edit.setEnabled(!state.busy && editingProfile==null && !pendingAutomaticStart
+                    && !AutoProfileService.isActive() && !rootController.automaticMode());
         }
         if("bfq".equals(ioSchedulerName)&&d.fields.containsKey("iosched/strict_guarantees"))
             metric(body,"Strict guarantees",d.value("iosched/strict_guarantees")+" (read-only)");
@@ -3480,14 +3481,17 @@ public final class MainActivity extends AppCompatActivity {
         }
         details(body,java.util.Collections.singletonList(d));
     }
-    private void confirmIoTunable(HardwareSnapshot snapshot,HardwareSnapshot.Device d,SystemTuningTransaction.Setting setting,String current,String requested){
-        trackAlert(new MaterialAlertDialogBuilder(this).setTitle(setting.label)
-                .setMessage(d.path+"\n"+ioSchedulerName+" · "+current+" → "+requested+
-                        "\n\nManual change. HYDRA checks the active scheduler and verifies effective read-back.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Apply",(dialog,which)->{
-                    if(experimentalQueueReady(snapshot)&&!rootController.applyStorageSetting(snapshot,d.path,setting,current,requested))
-                        showNotice("State changed. Refresh Storage.", Toast.LENGTH_SHORT);
-                }).show());
+    private boolean stageIoTunable(HardwareSnapshot snapshot,HardwareSnapshot.Device device,
+            SystemTuningTransaction.Setting setting,String current,String requested){
+        String queue=device.path;
+        if(editingProfile!=null || pendingAutomaticStart || AutoProfileService.isActive()
+                || rootController.pendingValue(queue+"/scheduler")!=null
+                || !stageOrApply(snapshot,queue+"/"+setting.node,current,requested,
+                        (controller,fresh)->controller.applyStorageSetting(fresh,queue,setting,current,requested))){
+            showNotice("Cannot stage this setting. Check pending edits and refresh Storage.",Toast.LENGTH_LONG);
+            return false;
+        }
+        return true;
     }
 
     private void selectStorageValue(HardwareSnapshot snapshot, String queue, String name,
@@ -3520,6 +3524,14 @@ public final class MainActivity extends AppCompatActivity {
                 .setPositiveButton(applyLabel(), (d, which) -> {
                     String requested = choices.get(selected[0]);
                     
+                    if(setting==SystemTuningTransaction.Setting.SCHEDULER && editingProfile==null){
+                        for(RootController.BatchItem item:rootController.stagedItems()){
+                            if(item.key.startsWith(queue+"/iosched/")){
+                                showNotice("Apply or discard pending scheduler settings first.",Toast.LENGTH_LONG);
+                                return;
+                            }
+                        }
+                    }
                     if (!stageOrApply(snapshot,queue+"/"+setting.node,current,requested,(c,fresh)->c.applyStorageSetting(fresh,queue,setting,current,requested)))
                         showNotice("State changed. Scan or reopen the selector.", Toast.LENGTH_SHORT);
                 }).create();
@@ -4769,8 +4781,9 @@ public final class MainActivity extends AppCompatActivity {
             for(View child:enabled.keySet())child.setEnabled(false);
             name.requestFocus();name.setSelection(name.length());
             name.post(()->{
-                android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)getSystemService(Context.INPUT_METHOD_SERVICE);
-                if(ime!=null && name.isShown() && name.hasFocus())ime.showSoftInput(name,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                android.view.Window window=holder[0].getWindow();
+                if(window!=null && name.isShown() && name.hasFocus())
+                    WindowCompat.getInsetsController(window,name).show(WindowInsetsCompat.Type.ime());
             });
         });
         save.setOnClickListener(v->saveName.run());cancel.setOnClickListener(v->endRename.run());
@@ -4782,8 +4795,12 @@ public final class MainActivity extends AppCompatActivity {
                 .setNegativeButton("Back",null).create();
         holder[0].show();
         styleDialog(holder[0]);
-        if(holder[0].getWindow()!=null)holder[0].getWindow().setSoftInputMode(
-                android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        // AlertDialog only inspects its content for editors. The rename field lives in the custom title.
+        android.view.Window renameWindow=holder[0].getWindow();
+        if(renameWindow!=null){
+            renameWindow.clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            renameWindow.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         holder[0].getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->{
             if(name.getVisibility()==View.VISIBLE){endRename.run();return;}
             holder[0].dismiss();showProfiles();

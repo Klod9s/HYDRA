@@ -113,6 +113,16 @@ public final class SystemTuningTransaction {
     public static boolean supportedQueue(String path) {
         return path != null && path.matches("/sys/block/(sd[a-z]+|mmcblk[0-9]+|nvme[0-9]+n[0-9]+|vd[a-z]+)/queue");
     }
+    /** Scheduler fields are stored on the queue device under the nested iosched/ node. */
+    public static Setting schedulerSetting(String key) {
+        int split = key == null ? -1 : key.indexOf("/iosched/");
+        if (split < 0 || !supportedQueue(key.substring(0, split))) return null;
+        String node = key.substring(split + 1);
+        for (Setting setting : Setting.values())
+            if (setting.schedulerTunable() && setting.node.equals(node)) return setting;
+        return null;
+    }
+
     static boolean validBase(Setting setting, String base) {
         return setting != null && (setting.storage ? supportedQueue(base) : VM.equals(base));
     }

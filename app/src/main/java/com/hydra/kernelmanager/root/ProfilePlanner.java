@@ -350,9 +350,18 @@ public final class ProfilePlanner {
                 return "The selected minimum exceeds the maximum. Adjust the limits or select the required paired setting.";
             }
         }
-        for(String key:planned.keySet())
+        for(String key:planned.keySet()){
             if(com.hydra.kernelmanager.profiles.ProfileDraft.conflictsWithWalt(key,planned))
                 return "Keep the WALT governor selected or clear its settings for this policy.";
+            SystemTuningTransaction.Setting io=SystemTuningTransaction.schedulerSetting(key);
+            if(io==null)continue;
+            String queue=key.substring(0,key.indexOf("/iosched/"));
+            if(planned.containsKey(queue+"/scheduler"))
+                return "Select the scheduler or its settings separately for this disk.";
+            if(!SystemTuningTransaction.canEdit(SystemRestoreHistory.find(snapshot,queue),io)
+                    || !SystemTuningTransaction.validValue(io,planned.get(key)))
+                return "Scheduler setting unavailable or outside its limits. Refresh Storage.";
+        }
         return null;
     }
 

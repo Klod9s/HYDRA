@@ -124,10 +124,10 @@ final class KernelReview {
         if(key==null||!record.start.containsKey(key)){
             missing.add(label+": No recorded value.");return;
         }
-        if(!record.allows(key)){
-            missing.add(label+": "+(record.changes.contains(key)?
-                    (record.boundaryDiffers(key)?"Start and stop differ.":"Current value differs from the recording.")
-                    :"A related setting changed or is missing."));
+        String blocker=record.blocker(key);
+        if(blocker!=null){
+            if(blocker.startsWith("WALT "))blocker="CPU governor controls · "+blocker;
+            if(!missing.contains(blocker))missing.add(blocker);
             return;
         }
         String value=record.start.get(key);

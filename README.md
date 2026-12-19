@@ -101,6 +101,12 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 
 For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
 
+### When the CPU limits change after a game
+
+If a CPU policy had the same limits at both ends of a recording but different limits when you opened Advisor, **Recorded CPU limits** evaluates that policy using the recorded values. Hydra checks the current frequency table, governor, core mapping and workload before suggesting a trial. Expand **Evidence and withheld changes** for details.
+
+Use **Update matching profile** to review and save selected changes without writing to the kernel. For direct application, restore the original settings and reopen the recording. **View current settings analysis** shows the separate live checks for a session or batch.
+
 ### Analyze a comparison
 
 Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Battery, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.

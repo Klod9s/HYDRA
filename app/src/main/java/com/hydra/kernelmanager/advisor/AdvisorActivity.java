@@ -1019,6 +1019,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         final List<SessionStatistics> recordings;
         final int peakStatus;
         boolean optimize;
+        RecordedCpuPlan recordedPlan;
         MaterialButton thermalToggle;
         final SessionStatistics stats;
         final SessionRecommendations.Identity identity=localIdentity();
@@ -1132,10 +1133,6 @@ public final class AdvisorActivity extends AppCompatActivity {
                     description(result,ThermalEvidence.SEVERE);return;
                 }
                 if(!decision.proceed)return;
-                if(!learning.matchesLive(record)){
-                    description(result,"Restore the tuned configuration and reopen Compare before testing another step.");
-                    return;
-                }
             }
             if(peakStatus>=4){description(result,ThermalEvidence.COOL);return;}
             if(peakStatus==3&&!optimize){
@@ -1201,6 +1198,33 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void showResult(){
             result.removeAllViews();
+            KernelRecord primary=batch==null?record:batch.records.get(0);
+            recordedPlan=RecordedCpuPlan.assess(stats,identity,primary,advisorObjective,checked,optimize,batch,learning);
+            if(recordedPlan!=null){
+                result.addView(text("Recorded CPU limits",14,R.color.hydra_on_surface,true));
+                description(result,"These CPU limits matched at start and stop. Trials use those values because the current limits differ.");
+                if(recordedPlan.items.isEmpty()){
+                    description(result,optimize?ThermalEvidence.FALLBACK:"No further CPU change passed the checks for this recording.");
+                }else{
+                    checklist(recordedPlan.items,recordedPlan.combined);
+                }
+                showSection("Evidence and withheld changes",recordedPlan.notes);
+                if(learning==null)result.addView(textAction("View current settings analysis",()->{
+                    if(!checking)showLiveResult();
+                }));
+                return;
+            }
+            showLiveResult();
+        }
+        void showLiveResult(){
+            result.removeAllViews();
+            boolean fromRecorded=recordedPlan!=null;
+            recordedPlan=null;
+            if(fromRecorded)result.addView(textAction("Back to recorded CPU limits",()->{if(!checking)showResult();}));
+            if(learning!=null&&!learning.matchesLive(record)){
+                description(result,"Restore the tuned configuration and reopen Compare before testing another step.");
+                return;
+            }
             if(batch!=null){
                 BatchAnalysis.Plan plan=batch.assess(identity,advisorObjective,checked,optimize);
                 if(plan.items.isEmpty())description(result,optimize?ThermalEvidence.FALLBACK:"Keep current settings. No compatible combined plan passed every recording.");
@@ -1301,7 +1325,13 @@ public final class AdvisorActivity extends AppCompatActivity {
                 header.setVisibility(View.GONE);
                 apply.setText("Apply trial");
             }
-            result.addView(apply);result.addView(create);result.addView(edit);
+            if(recordedPlan==null){
+                result.addView(apply);result.addView(create);
+            }else{
+                edit.setText("Update matching profile");
+                description(result,"To apply directly, activate the recorded limits and reopen the session.");
+            }
+            result.addView(edit);
             boolean[] editing={false};
             Runnable update=()->{
                 if(editing[0])return;
@@ -1352,12 +1382,13 @@ public final class AdvisorActivity extends AppCompatActivity {
             List<TuningProfile> compatible=new ArrayList<>();
             try{
                 for(TuningProfile profile:new ProfileStore(AdvisorActivity.this).list())
-                    if(device.equals(profile.device))compatible.add(profile);
+                    if(device.equals(profile.device)&&(recordedPlan==null||recordedPlan.matches(profile)))compatible.add(profile);
             }catch(RuntimeException e){
                 showNotice(message(e), Toast.LENGTH_LONG);return;
             }
             if(compatible.isEmpty()){
-                showNotice("No compatible saved profiles. Create a new profile first.", Toast.LENGTH_LONG);return;
+                showNotice(recordedPlan==null?"No compatible saved profiles. Create a new profile first.":
+                        "No saved profile matches the recorded CPU limits. Restore the original settings and reopen the session.",Toast.LENGTH_LONG);return;
             }
             String[] labels=new String[compatible.size()];
             for(int i=0;i<labels.length;i++)labels[i]=compatible.get(i).name;
@@ -1375,7 +1406,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(issue!=null){trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show());return;}
             String targetName=reviewed.size()==1?reviewed.get(0).label:"Combined";
             String base="Advisor "+(optimize?"Thermal":objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
-            if(learning!=null&&!applyNow)description(body,"This trial saves one change. Keep the other tuned settings in place when retesting.");
+            if(learning!=null&&!applyNow&&recordedPlan==null)description(body,"This trial saves one change. Keep the other tuned settings in place when retesting.");
             if(applyNow){
                 description(body,"Changes take effect immediately. No profile will be saved.");
             }else if(existing==null){
@@ -1512,36 +1543,44 @@ public final class AdvisorActivity extends AppCompatActivity {
                 final TuningProfile profile;
                 try{
                     String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-                    AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot,optimize,learning!=null):null;
-                    if(learning!=null){
-                        learning.validate(record,fresh,reviewed,objective,optimize);
-                        if(existing!=null)for(Map.Entry<String,String> entry:existing.values.entrySet()){
-                            if(!entry.getKey().equals(reviewed.get(0).key)
-                                    &&!entry.getValue().equals(RootController.batchValue(snapshot,entry.getKey())))
-                                throw new IllegalArgumentException("This profile changes other settings. Save a separate trial instead.");
+                    if(recordedPlan!=null){
+                        if(applyNow||existing==null)throw new IllegalArgumentException("Choose a matching saved profile.");
+                        KernelRecord primary=batch==null?record:batch.records.get(0);
+                        RecordedCpuPlan fresh=RecordedCpuPlan.assess(stats,identity,primary,objective,snapshot,optimize,batch,learning);
+                        if(fresh==null)throw new IllegalArgumentException("Recorded CPU limits no longer match.");
+                        profile=fresh.update(recordedPlan,reviewed,existing,device,snapshot);
+                    }else{
+                        AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot,optimize,learning!=null):null;
+                        if(learning!=null){
+                            learning.validate(record,fresh,reviewed,objective,optimize);
+                            if(existing!=null)for(Map.Entry<String,String> entry:existing.values.entrySet()){
+                                if(!entry.getKey().equals(reviewed.get(0).key)
+                                        &&!entry.getValue().equals(RootController.batchValue(snapshot,entry.getKey())))
+                                    throw new IllegalArgumentException("This profile changes other settings. Save a separate trial instead.");
+                            }
                         }
-                    }
-                    BatchAnalysis.Plan combined=batch==null?null:batch.assess(identity,objective,snapshot,optimize);
-                    if(applyNow){
-                        List<RootController.BatchItem> changes=combined==null?fresh.applyChanges(reviewed,device,snapshot):combined.applyChanges(reviewed,device,snapshot);
-                        if(!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
-                            actionError(dialog,status,"Return to Advisor and try again.",false);return;
+                        BatchAnalysis.Plan combined=batch==null?null:batch.assess(identity,objective,snapshot,optimize);
+                        if(applyNow){
+                            List<RootController.BatchItem> changes=combined==null?fresh.applyChanges(reviewed,device,snapshot):combined.applyChanges(reviewed,device,snapshot);
+                            if(!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
+                                actionError(dialog,status,"Return to Advisor and try again.",false);return;
+                            }
+                            status.setText("Applying changes…");
+                            if(!controller.runBatch(snapshot,changes,success->{
+                                setChecking(false);
+                                if(!alive())return;
+                                dialog.dismiss();
+                                renderHistory();
+                                if(success)showNotice("Applied and verified", Toast.LENGTH_SHORT);
+                                else trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this)
+                                        .setTitle("Could not verify all changes")
+                                        .setMessage("Some settings may have changed. Check Home and restore them if needed.")
+                                        .setPositiveButton("OK",null).show());
+                            }))actionError(dialog,status,"Settings changed. Refresh and try again.",true);
+                            return;
                         }
-                        status.setText("Applying changes…");
-                        if(!controller.runBatch(snapshot,changes,success->{
-                            setChecking(false);
-                            if(!alive())return;
-                            dialog.dismiss();
-                            renderHistory();
-                            if(success)showNotice("Applied and verified", Toast.LENGTH_SHORT);
-                            else trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                                    .setTitle("Could not verify all changes")
-                                    .setMessage("Some settings may have changed. Check Home and restore them if needed.")
-                                    .setPositiveButton("OK",null).show());
-                        }))actionError(dialog,status,"Settings changed. Refresh and try again.",true);
-                        return;
+                        profile=combined==null?fresh.profile(reviewed,existing,title,device,snapshot):combined.profile(reviewed,existing,title,device,snapshot);
                     }
-                    profile=combined==null?fresh.profile(reviewed,existing,title,device,snapshot):combined.profile(reviewed,existing,title,device,snapshot);
                 }catch(RuntimeException e){
                     // Never silently change a reviewed target. Leave the reason
                     // visible in the dialog; closing it permits a fresh selection.

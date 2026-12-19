@@ -796,4 +796,22 @@ public class CpuRecommendationTest {
             assertTrue(batch.assess(LOCAL,BALANCED,allHardware(true)).items.isEmpty());
         }
     }
+
+    private static KernelRecord observations(String start,String stop,String live){
+        return new KernelRecord(start+"@elapsed\t0",stop+"@elapsed\t180000",live,180);
+    }
+    @Test public void sharedSnapshotBlockerIsExplainedOnce()throws Exception{
+        String path=ROOT+"0";
+        String settings=path+"/scaling_max_freq\t2000000\n"+path+"/scaling_governor\twalt\n"
+                +path+"/walt/hispeed_load\t90\n"+ROOT+"2/scaling_max_freq\t2000000\n"
+                +"/dev/cpuset/top-app/cpus\t0-7\n";
+        KernelRecord r=observations(settings,settings.replace("0-7","0-5"),settings);
+        HardwareSnapshot hw=HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1800000 2000000")
+                +policy(2,"2","1000000","2000000","1000000 1800000 2000000")+"CPU\t"+path+"\tscaling_governor\twalt\n");
+        AdvisorPlan plan=new AdvisorPlan(allHeadroom("-4"),LOCAL,r,BALANCED,hw);
+        assertTrue(plan.items.isEmpty());
+        KernelReview review=new KernelReview(r,BALANCED,plan.frequencies,plan.extra,null,hw);
+        assertEquals(1,review.missing.stream().filter(x->x.contains("top-app/cpus")&&x.contains("0-7 → 0-5 → 0-7")).count());
+        assertFalse(review.missing.toString().contains("related setting changed"));
+    }
 }

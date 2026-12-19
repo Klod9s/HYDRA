@@ -98,12 +98,15 @@ public final class SessionRecommendations {
         List<Trial> kept=new ArrayList<>();
         List<String> reasons=new ArrayList<>(skipped);
         for(Trial item:trials){
-            if(record.allows(item.key)&&record.matches(item.key,item.encoded(item.expected)))kept.add(item);
-            else reasons.add(item.targetLabel+" · Related settings changed or were unavailable.");
+            String blocker=record.blocker(item.key);
+            if(blocker==null&&!record.matches(item.key,item.encoded(item.expected)))
+                blocker=item.targetLabel+": Hardware now reports "+item.display(item.expected)+". Refresh and review again.";
+            if(blocker==null)kept.add(item);
+            else if(!reasons.contains(blocker))reasons.add(blocker);
         }
         if(kept.size()==trials.size())return this;
         return new SessionRecommendations(kept.isEmpty()?Status.NO_SUPPORTED_TRIAL:status,
-                kept.isEmpty()?"Frequency trials skipped because related settings changed or were unavailable.":message,kept,reasons);
+                kept.isEmpty()?"Check the changed settings under Insufficient evidence before testing limits.":message,kept,reasons);
     }
 
     /** Hardware order for display, separate from evidence ranking. */

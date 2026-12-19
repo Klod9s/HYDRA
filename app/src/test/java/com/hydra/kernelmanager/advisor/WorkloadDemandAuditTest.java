@@ -30,19 +30,43 @@ public class WorkloadDemandAuditTest {
         for(int i=0;i<298;i++)d.add(20,1000,20,1000,1);
         d.add(20,1000,95,3000,1);
         d.add(95,3000,20,1000,1);
-        assertEquals(200/.65,d.requiredCpuCap(.99,.65),1e-8);
+        assertEquals(200/.65,d.requiredCpuCap(.99,.65,.01),1e-8);
         assertEquals(3000,d.required(.99,.65),0); // GPU and governor guard
         assertEquals(2.0/300,d.shareAbove(2000),1e-9);
-        assertTrue(d.requiredCpuCap(WorkloadDemand.corePercentile(.99,2),.65)>3000);
+        assertTrue(d.requiredCpuCap(WorkloadDemand.corePercentile(.99,2),.65,.01)>3000);
     }
-    @Test public void cumulativeBusyTimeProtectsOnlyClocksWithEnoughEvidence(){
+    private WorkloadDemand bursts(int duration,int busy){
         WorkloadDemand d=new WorkloadDemand();
-        for(int i=0;i<600;i++)d.add(20,1000,20,1000,1);
-        d.add(90,3000,90,3000,2);
-        d.add(95,2000,95,2000,1);
-        assertEquals(2000,d.requiredCpuCap(.99,.65),0);
-        for(int i=0;i<4;i++)d.add(90,3000,90,3000,.25);
-        assertEquals(3000,d.requiredCpuCap(.99,.65),0);
-        assertEquals(3000,d.requiredCpuCap(.95,.80),0);
+        for(int i=0;i<duration-2*busy;i++)d.add(20,1000,20,1000,1);
+        for(int i=0;i<busy;i++){
+            d.add(20,1000,90,3000,.5);
+            d.add(90,3000,90,3000,.5);
+            d.add(90,3000,20,1000,.5);
+            d.add(20,1000,20,1000,.5);
+        }
+        return d;
+    }
+    @Test public void batteryScalesWithValidTime(){
+        assertTrue(bursts(1800,53).requiredCpuCap(.95,.80,.03)<3000);
+        assertEquals(3000,bursts(1800,54).requiredCpuCap(.95,.80,.03),0);
+        assertTrue(bursts(120,3).requiredCpuCap(.95,.80,.03)<3000);
+        assertEquals(3000,bursts(120,4).requiredCpuCap(.95,.80,.03),0);
+    }
+    @Test public void balancedThresholdAndFloorIndependentOfDemandPercentile(){
+        // Use a wider percentile here to isolate the clock guard.
+        assertTrue(bursts(1800,17).requiredCpuCap(.95,.65,.01)<3000);
+        assertEquals(3000,bursts(1800,18).requiredCpuCap(.95,.65,.01),0);
+        assertTrue(bursts(120,2).requiredCpuCap(.95,.65,.01)<3000);
+        assertEquals(3000,bursts(120,3).requiredCpuCap(.95,.65,.01),0);
+    }
+    @Test public void gapsBreakStreakAndOnlySustainedClocksAreProtected(){
+        WorkloadDemand d=bursts(1800,0);
+        d.addCpu(90,3000,90,3000,0,2);
+        d.addCpu(90,2000,90,3000,3,4);
+        assertTrue(d.requiredCpuCap(.99,.65,.01)<2000);
+        d.addCpu(90,3000,90,3000,4,6);
+        assertEquals(2000,d.requiredCpuCap(.99,.65,.01),0);
+        d.addCpu(90,3000,90,3000,6,7);
+        assertEquals(3000,d.requiredCpuCap(.95,.80,.03),0);
     }
 }

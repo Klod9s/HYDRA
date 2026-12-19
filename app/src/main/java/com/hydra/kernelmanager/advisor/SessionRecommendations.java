@@ -299,7 +299,8 @@ public final class SessionRecommendations {
                     WorkloadDemand demand=stats.findings.cpuDemand.get(core);
                     double coverage=demand==null?0:demand.coverage(stats.session.durationSeconds);
                     double required=demand==null?Double.NaN:demand.requiredCpuCap(
-                            WorkloadDemand.corePercentile(percentile(objective),cores.size()),utilization(objective));
+                            WorkloadDemand.corePercentile(percentile(objective),cores.size()),utilization(objective),
+                            objective==Objective.BATTERY?.03:.01);
                     missingJoint+=1-coverage;
                     if(coverage<.90||!Double.isFinite(required)){
                         eligible=false;rejection=String.format(Locale.US,"core %d has paired workload data for %.0f%% of recording (90%% required)",core,coverage*100);break;
@@ -326,7 +327,7 @@ public final class SessionRecommendations {
             Confidence confidence=Confidence.MODERATE;
             candidates.add(new Trial(raise?Direction.RAISE:Direction.LOWER,d.path+"/scaling_max_freq",label,current,next,
                     raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
-                         :"Paired usage and clock readings suggest this shared CPU policy can sustain the workload at a lower cap. Every related core is checked. Brief spikes may exceed the proposed cap."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
+                         :"Paired usage and clock readings suggest this shared CPU policy can sustain the workload at a lower cap. Every related core is checked. Brief spikes may exceed the proposed cap. Sustained busy clocks are protected."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
                     raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
                          :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence,unusedCap));
         }

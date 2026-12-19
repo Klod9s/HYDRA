@@ -125,7 +125,7 @@ public final class SessionFindings {
                 if(c0>=90&&c1>=90)cpuBusy=true;
                 double qCpu0=lastFrequency[ci],qCpu1=frequency[ci];
                 if(!(qCpu0>0&&qCpu0<=10000&&qCpu1>0&&qCpu1<=10000))continue;
-                cpuDemand.computeIfAbsent(core,k->new WorkloadDemand()).add(c0,qCpu0,c1,qCpu1,dt);
+                cpuDemand.computeIfAbsent(core,k->new WorkloadDemand()).addCpu(c0,qCpu0,c1,qCpu1,p.seconds,r.seconds);
                 if(c0<=50&&c1<=50)lowClock[ci]=(qCpu0+qCpu1)*.5;
                 if(c0>=90&&c1>=90&&gpu&&g0<=70&&g1<=70)busyClock[ci]=(qCpu0+qCpu1)*.5;
             }

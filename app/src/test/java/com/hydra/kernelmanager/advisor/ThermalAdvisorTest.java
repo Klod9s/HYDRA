@@ -119,31 +119,6 @@ public class ThermalAdvisorTest {
                 read(300,i->i==50?"3":"2",i->i<150?LIGHT_LOAD:GPU_BOUND)))
             assertTrue(new AdvisorPlan(s,LOCAL,KernelRecord.EMPTY,PERFORMANCE,hardware()).items.isEmpty());
     }
-    private KernelRecord record(){
-        String values=GPU+"/max_freq\t600000000\n"+CPU+"/scaling_max_freq\t2000000\n";
-        return new KernelRecord(values+"@elapsed\t100",values+"@elapsed\t300100",values,300);
-    }
-    private BatchAnalysis batch(SessionStatistics a,SessionStatistics b){
-        return new BatchAnalysis(Arrays.asList(a,b),Arrays.asList(record(),record()),Arrays.asList("A","B"));
-    }
-    @Test public void severeBatchRequiresIndependentEligibilityAndHeadroom()throws Exception{
-        SessionStatistics a=stable(300,90);
-        BatchAnalysis good=batch(a,stable(300,31));
-        assertTrue(good.assess(LOCAL,BALANCED,hardware()).items.isEmpty());
-        BatchAnalysis.Plan plan=good.assess(LOCAL,BALANCED,hardware(),true);
-        assertEquals(2,plan.items.size());
-        assertEquals(2,plan.applyChanges(plan.items,"local",hardware()).size());
-        assertTrue(batch(a,stable(300,29)).assess(LOCAL,BALANCED,hardware(),true).items.isEmpty());
-        SessionStatistics busy=read(300,i->"3",i->"120,97,95,35,40");
-        assertTrue(batch(a,busy).assess(LOCAL,BALANCED,hardware(),true).items.isEmpty());
-    }
-    @Test public void performanceBatchCannotAverageAwayModerateSlowdown()throws Exception{
-        SessionStatistics a=read(300,i->"2",i->i<150?LIGHT_LOAD:GPU_BOUND);
-        SessionStatistics b=read(300,i->"1",i->i<150?LIGHT_LOAD:GPU_BOUND);
-        SessionStatistics c=read(300,i->i<150?"0":"2",i->i<150?LIGHT_LOAD:GPU_BOUND);
-        assertEquals(1,batch(a,b).assess(LOCAL,PERFORMANCE,hardware()).items.size());
-        assertTrue(batch(a,c).assess(LOCAL,PERFORMANCE,hardware()).items.isEmpty());
-    }
     @Test public void rejectConflictingPlansAndStaleBoundaries()throws Exception{
         AdvisorPlan p=thermal(stable(300,60));
         SessionStatistics slow=read(300,i->"2",i->i<150?LIGHT_LOAD:GPU_BOUND);

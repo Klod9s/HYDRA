@@ -11,6 +11,13 @@ final class KernelRecord {
     final boolean paired;
     final List<String> changes=new ArrayList<>();
 
+    // Trial history compares kernel settings only, excluding elapsed time and counters.
+    static Map<String,String> settings(Map<String,String> raw){
+        Map<String,String> settings=new TreeMap<>();
+        for(Map.Entry<String,String> e:raw.entrySet())if(e.getKey().startsWith("/"))settings.put(e.getKey(),e.getValue());
+        return settings;
+    }
+
     static boolean validId(String id){
         return id!=null && id.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     }

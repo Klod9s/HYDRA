@@ -39,6 +39,13 @@ final class AdvisorPlan {
                 return UclampTransaction.display(TuningProfile.clamp(key.substring(key.lastIndexOf('/')+1)),raw);
             return raw;
         }
+        // A rechecked trial must still refer to the same hardware and exact transition.
+        boolean sameTrial(Item other){
+            if(!key.equals(other.key)||!before.equals(other.before)||!after.equals(other.after)||!label.equals(other.label))return false;
+            if(limit==null||other.limit==null)return limit==other.limit;
+            return limit.direction==other.limit.direction&&limit.targetLabel.equals(other.limit.targetLabel)
+                    &&limit.expected==other.limit.expected;
+        }
         boolean optionalGpuCap(){
             return limit!=null&&limit.unusedHeadroom&&limit.direction==SessionRecommendations.Direction.LOWER
                     &&TuningProfile.page(key)==Page.GPU;
@@ -96,39 +103,6 @@ final class AdvisorPlan {
                     :"No additional change justified for this plan.";
             retained.add(candidate.label+": "+reason);
         }
-    }
-
-    private AdvisorPlan(AdvisorPlan original,List<Item> validated){
-        optimize=original.optimize;frequencies=original.frequencies;extra=original.extra;scheduling=original.scheduling;
-        retained.addAll(original.retained);
-        items=Collections.unmodifiableList(new ArrayList<>(validated));
-    }
-
-    /** Batch-only relaxation of an already selected lower maximum. No new
-     * setting, direction or more aggressive target may enter the plan. */
-    AdvisorPlan forBatch(List<Item> shared,SessionStatistics stats,
-                         SessionRecommendations.Objective goal,HardwareSnapshot hw){
-        List<Item> candidates=new ArrayList<>();
-        for(Item target:shared){
-            Item original=null;
-            for(Item item:items)if(BatchAnalysis.sameControl(item,target)){original=item;break;}
-            if(original==null)throw new IllegalArgumentException(target.label+" is not supported by this recording.");
-            if(BatchAnalysis.same(original,target)){candidates.add(original);continue;}
-            if(optimize||!BatchAnalysis.relaxable(original,target)||target.limit.requested<original.limit.requested)
-                throw new IllegalArgumentException(target.label+" would exceed the validated trial.");
-            SessionRecommendations.Trial t=original.limit;
-            candidates.add(new Item(new SessionRecommendations.Trial(t.direction,t.key,t.targetLabel,t.expected,
-                    target.limit.requested,t.reason+" Batch uses "+target.format(target.after)
-                    +" rather than "+original.format(original.after)+" to protect the highest demand across recordings. "
-                    +"This less restrictive cap may leave this recording's actual clocks unchanged.",
-                    t.risk,t.confidence,false)));
-        }
-        List<Item> validated=decide(candidates,stats,goal,hw,false);
-        if(validated.size()!=shared.size())
-            throw new IllegalArgumentException("The complete batch plan exceeds this recording's joint workload or hardware checks.");
-        AdvisorPlan result=new AdvisorPlan(this,validated);
-        if(!validated.isEmpty())result.profile(validated,null,"Batch advisor","local",hw);
-        return result;
     }
 
     // Bound the union of intervals above the target utilization across ALL changed
@@ -319,7 +293,7 @@ final class AdvisorPlan {
         Map<String,String> values=existing==null?new LinkedHashMap<>():new LinkedHashMap<>(existing.values);
         for(Item item:selected){
             boolean found=false;
-            for(Item fresh:items)if(BatchAnalysis.same(item,fresh)){found=true;break;}
+            for(Item fresh:items)if(item.sameTrial(fresh)){found=true;break;}
             if(!found||!item.before.equals(RootController.batchValue(hw,item.key)))
                 throw new IllegalArgumentException(item.label+" changed. Review again.");
             if(item.limit!=null)limits.add(item.limit);

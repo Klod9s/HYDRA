@@ -48,6 +48,15 @@ public class ComparisonAnalysisTest {
                 prefix+"available_frequencies\t300000000 450000000 550000000 600000000 650000000\n"+
                 prefix+"max_freq_writable\tyes\nGPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n");
     }
+    @Test public void recordingCountersNeverBecomeProfileSettings()throws Exception{
+        String value=KEY+"\t600000000\n";
+        KernelRecord r=new KernelRecord(value+"@elapsed\t10\n@cpu\t11",value+"@elapsed\t300010\n@cpu\t29",value,300);
+        Run tuned=new Run(session("game",60,4,0,0),r,NOW);
+        assertEquals(Collections.singletonMap(KEY,"600000000"),tuned.settings);
+        ComparisonAnalysis c=analysis(run(650,60,5),tuned);
+        assertTrue(c.matchesLive(r));
+        assertFalse(c.matchesLive(record(550)));
+    }
     @Test public void onlyOriginalStableMatchedPairsCanTeachSettings()throws Exception{
         SessionStatistics a=session("game",60,5,0,0),b=session("game",60,4,0,0);
         List<KernelRecord> pair=Arrays.asList(record(650),record(600));

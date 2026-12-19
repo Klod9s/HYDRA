@@ -20,13 +20,11 @@ final class RecordedCpuPlan {
     final Map<String,String> recorded;
     private final Map<String,String> current;
     private final KernelRecord source;
-    private final AdvisorPlan single;
-    final BatchAnalysis.Plan combined;
+    private final AdvisorPlan plan;
 
     private RecordedCpuPlan(KernelRecord source,Map<String,String> limits,List<AdvisorPlan.Item> items,
-                            List<String> notes,AdvisorPlan single,BatchAnalysis.Plan combined){
-        this.single=single;
-        this.combined=combined;
+                            List<String> notes,AdvisorPlan plan){
+        this.plan=plan;
         this.source=source;
         recorded=Collections.unmodifiableMap(limits);
         current=new TreeMap<>();
@@ -64,36 +62,20 @@ final class RecordedCpuPlan {
     }
 
     static RecordedCpuPlan assess(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
-            SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean thermal,BatchAnalysis batch,ComparisonAnalysis learning){
+            SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean thermal,ComparisonAnalysis learning){
         if(hw==null||identity==null||!identity.matches(stats.session.metadata))return null;
         Map<String,String> limits=limits(record,hw);
         if(limits.isEmpty())return null;
         HardwareSnapshot analysis=hw.withLiveFields(limits);
-        AdvisorPlan single=null;
-        BatchAnalysis.Plan combined=null;
-        List<AdvisorPlan.Item> candidates;
+        AdvisorPlan plan=new AdvisorPlan(stats,identity,record.forRecordedSettings(limits),goal,analysis,thermal,learning!=null);
         List<String> notes=new ArrayList<>();
-        if(batch==null){
-            single=new AdvisorPlan(stats,identity,record.forRecordedSettings(limits),goal,analysis,thermal,learning!=null);
-            candidates=single.items;
-            if(thermal)notes.add(stats.thermal.details(stats));
-            notes.addAll(single.frequencies.skipped);
-            notes.addAll(single.retained);
-            if(single.frequencies.trials.isEmpty())notes.add(single.frequencies.message);
-            notes.addAll(single.extra.unavailable.values());
-        }else{
-            if(!batch.blockers(identity,thermal).isEmpty())return null;
-            List<KernelRecord> projected=new ArrayList<>();
-            for(KernelRecord r:batch.records){
-                if(!limits.equals(limits(r,hw)))return null;
-                projected.add(r.forRecordedSettings(limits));
-            }
-            combined=new BatchAnalysis(batch.sessions,projected,batch.names).assess(identity,goal,analysis,thermal);
-            candidates=combined.items;
-            notes.addAll(combined.notes);
-        }
+        if(thermal)notes.add(stats.thermal.details(stats));
+        notes.addAll(plan.frequencies.skipped);
+        notes.addAll(plan.retained);
+        if(plan.frequencies.trials.isEmpty())notes.add(plan.frequencies.message);
+        notes.addAll(plan.extra.unavailable.values());
         List<AdvisorPlan.Item> items=new ArrayList<>();
-        for(AdvisorPlan.Item item:candidates){
+        for(AdvisorPlan.Item item:plan.items){
             // Keep independent controls (including GPU) from this same joint
             // decision. Never union results from two separate workload budgets.
             if(record.allows(item.key)){
@@ -105,7 +87,7 @@ final class RecordedCpuPlan {
             String dir=item.key.substring(0,split+1);
             if(limits.containsKey(dir+"scaling_max_freq")||limits.containsKey(dir+"scaling_min_freq"))items.add(item);
         }
-        if(learning!=null||batch!=null){
+        if(learning!=null){
             // For a controlled retest, require restored read-ahead values in
             // the saved profile too. They never enter CPU demand calculations.
             for(String key:record.changes){
@@ -113,15 +95,13 @@ final class RecordedCpuPlan {
                         &&TuningProfile.valid(key,record.start.get(key))&&TuningProfile.valid(key,record.live.get(key)))
                     limits.put(key,record.start.get(key));
             }
-        }
-        if(learning!=null){
             if(!learning.matchesLive(record.forRecordedSettings(limits))||!learning.decide(goal,thermal).proceed)return null;
             AdvisorPlan.Item next=learning.next(items);
             if(next==null&&!items.isEmpty())notes.add("Remaining changes were tested already or lack matching recorded settings.");
             items.clear();
             if(next!=null)items.add(next);
         }
-        return new RecordedCpuPlan(record,limits,items,notes,single,combined);
+        return new RecordedCpuPlan(record,limits,items,notes,plan);
     }
 
     boolean needsRecordedSettings(List<AdvisorPlan.Item> selected){
@@ -171,15 +151,14 @@ final class RecordedCpuPlan {
         for(String key:current.keySet())if(!current.get(key).equals(RootController.batchValue(live,key)))
             throw new IllegalArgumentException("Current settings changed. Reopen the session.");
         for(AdvisorPlan.Item item:selected){
-            if(items.stream().noneMatch(fresh->BatchAnalysis.same(fresh,item))
-                    ||reviewed.items.stream().noneMatch(old->BatchAnalysis.same(old,item)))
+            if(items.stream().noneMatch(fresh->fresh.sameTrial(item))
+                    ||reviewed.items.stream().noneMatch(old->old.sameTrial(item)))
                 throw new IllegalArgumentException("Trial changed. Reopen the session.");
         }
         // Reuse the full selection, conflict and compatibility checks. Then
         // verify that the resulting saved profile is feasible from the real state.
         HardwareSnapshot analysis=live.withLiveFields(recorded);
-        TuningProfile result=combined==null?single.profile(selected,profile,profile.name,device,analysis)
-                :combined.profile(selected,profile,profile.name,device,analysis);
+        TuningProfile result=plan.profile(selected,profile,profile.name,device,analysis);
         ProfilePlanner.Review check=ProfilePlanner.review(live,result);
         if(!check.blocked.isEmpty()||check.changes.size()+check.unchanged.size()!=result.values.size())
             throw new IllegalArgumentException("Profile no longer matches supported hardware.");

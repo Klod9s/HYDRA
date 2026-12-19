@@ -79,7 +79,7 @@ public class RecordedCpuPlanTest {
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
     }
     private RecordedCpuPlan assess(SessionStatistics s,KernelRecord r){
-        return RecordedCpuPlan.assess(s,LOCAL,r,BALANCED,hw,false,null,null);
+        return RecordedCpuPlan.assess(s,LOCAL,r,BALANCED,hw,false,null);
     }
     @Test public void restoredProfileGetsFourRecordedRecommendationsAndNoDirectWrites()throws Exception{
         SessionStatistics s=session(0,false);
@@ -121,23 +121,21 @@ public class RecordedCpuPlanTest {
         assertNull(assess(s,record()));
     }
     @Test public void thermalAndPerformanceBudgetsUseRecordedLimit()throws Exception{
-        RecordedCpuPlan plan=RecordedCpuPlan.assess(session(3,false),LOCAL,record(),BALANCED,hw,true,null,null);
+        RecordedCpuPlan plan=RecordedCpuPlan.assess(session(3,false),LOCAL,record(),BALANCED,hw,true,null);
         assertEquals(4,plan.items.size());
         for(AdvisorPlan.Item item:plan.items)assertTrue(item.limit.requested>=.90*item.limit.expected);
-        assertTrue(RecordedCpuPlan.assess(session(4,false),LOCAL,record(),BALANCED,hw,true,null,null).items.isEmpty());
+        assertTrue(RecordedCpuPlan.assess(session(4,false),LOCAL,record(),BALANCED,hw,true,null).items.isEmpty());
         // Next listed step from 2630400 to 3168000 exceeds 15%.
-        assertTrue(RecordedCpuPlan.assess(session(0,true),LOCAL,record(),PERFORMANCE,hw,false,null,null).items.isEmpty());
+        assertTrue(RecordedCpuPlan.assess(session(0,true),LOCAL,record(),PERFORMANCE,hw,false,null).items.isEmpty());
     }
-    @Test public void everyBatchMemberAndComparisonMustSupportTheStep()throws Exception{
+    @Test public void comparisonAllowsOnlyOneRecordedStep()throws Exception{
         SessionStatistics a=session(0,false),b=session(0,false);
         KernelRecord r=record();
-        BatchAnalysis batch=new BatchAnalysis(Arrays.asList(a,b),Arrays.asList(r,r),Arrays.asList("A","B"));
-        assertEquals(4,RecordedCpuPlan.assess(a,LOCAL,r,BALANCED,hw,false,batch,null).items.size());
         TrialHistory h=new TrialHistory();
         TrialHistory.Run first=new TrialHistory.Run(a,r,1000),second=new TrialHistory.Run(b,r,1000);
         h.add(first);h.add(second);
         ComparisonAnalysis c=new ComparisonAnalysis(first,second,h,false);
-        assertEquals(1,RecordedCpuPlan.assess(b,LOCAL,r,BALANCED,hw,false,null,c).items.size());
+        assertEquals(1,RecordedCpuPlan.assess(b,LOCAL,r,BALANCED,hw,false,c).items.size());
     }
 
     @Test public void savedGameRetainsStorageAndOnlyUpdatesSelectedPolicy()throws Exception{
@@ -151,11 +149,9 @@ public class RecordedCpuPlanTest {
         TrialHistory.Run first=new TrialHistory.Run(a,r,1000),second=new TrialHistory.Run(b,r,1000);
         h.add(first);h.add(second);
         ComparisonAnalysis c=new ComparisonAnalysis(first,second,h,false);
-        RecordedCpuPlan followup=RecordedCpuPlan.assess(b,LOCAL,r,BALANCED,hw,false,null,c);
+        RecordedCpuPlan followup=RecordedCpuPlan.assess(b,LOCAL,r,BALANCED,hw,false,c);
         assertFalse(c.matchesLive(r));
-        BatchAnalysis batch=new BatchAnalysis(Arrays.asList(a,b),Arrays.asList(r,r),Arrays.asList("A","B"));
-        RecordedCpuPlan multi=RecordedCpuPlan.assess(a,LOCAL,r,BALANCED,hw,false,batch,null);
-        for(RecordedCpuPlan plan:Arrays.asList(assess(b,r),followup,multi)){
+        for(RecordedCpuPlan plan:Arrays.asList(assess(b,r),followup)){
             AdvisorPlan.Item item=plan.items.get(0);
             TuningProfile updated=plan.update(plan,Collections.singletonList(item),profile,"phone",hw);
             Map<String,String> expected=new LinkedHashMap<>(values);
@@ -166,19 +162,7 @@ public class RecordedCpuPlanTest {
         values.remove(QUEUE+"read_ahead_kb");
         assertFalse(followup.matches(TuningProfile.create("Incomplete","phone",values)));
         live.put("/dev/cpuset/top-app/cpus","0-5");
-        assertNull(RecordedCpuPlan.assess(b,LOCAL,record(),BALANCED,hw,false,null,c));
-    }
-
-    @Test public void oneBusyRecordingProtectsPolicyAndMismatchedBoundsBlockBatch()throws Exception{
-        SessionStatistics a=session(0,false),b=session(0,true);
-        KernelRecord first=record();
-        BatchAnalysis batch=new BatchAnalysis(Arrays.asList(a,b),Arrays.asList(first,first),Arrays.asList("A","B"));
-        RecordedCpuPlan plan=RecordedCpuPlan.assess(a,LOCAL,first,BALANCED,hw,false,batch,null);
-        assertNotNull(plan);
-        assertTrue(plan.items.stream().noneMatch(i->i.key.equals(ROOT+"7/scaling_max_freq")));
-        recorded.put(ROOT+"7/scaling_max_freq","2496000");
-        BatchAnalysis other=new BatchAnalysis(batch.sessions,Arrays.asList(first,record()),batch.names);
-        assertNull(RecordedCpuPlan.assess(a,LOCAL,first,BALANCED,hw,false,other,null));
+        assertNull(RecordedCpuPlan.assess(b,LOCAL,record(),BALANCED,hw,false,c));
     }
 
     @Test public void busySiblingAndGovernorDriftBlockOnlyTheirPolicies()throws Exception{
@@ -202,7 +186,7 @@ public class RecordedCpuPlanTest {
         recorded.put(key,"937000000");live.put(key,"937000000");
         SessionStatistics s=session(0,false,-1,true);
         KernelRecord r=record();
-        RecordedCpuPlan plan=RecordedCpuPlan.assess(s,LOCAL,r,BATTERY,hardware,false,null,null);
+        RecordedCpuPlan plan=RecordedCpuPlan.assess(s,LOCAL,r,BATTERY,hardware,false,null);
         assertEquals(5,plan.items.size());
         AdvisorPlan.Item gpuItem=plan.items.stream().filter(i->i.key.equals(key)).findFirst().get();
         assertTrue(gpuItem.optionalGpuCap());
@@ -224,10 +208,10 @@ public class RecordedCpuPlanTest {
         TuningProfile updated=plan.update(plan,gpuOnly,base,"phone",hardware);
         assertEquals("510000000",updated.values.get(key));
         assertTrue(updated.values.entrySet().containsAll(base.values.entrySet()));
-        RecordedCpuPlan hot=RecordedCpuPlan.assess(session(3,false,-1,true),LOCAL,r,BATTERY,hardware,true,null,null);
+        RecordedCpuPlan hot=RecordedCpuPlan.assess(session(3,false,-1,true),LOCAL,r,BATTERY,hardware,true,null);
         assertTrue(hot.items.stream().noneMatch(i->i.key.equals(key)));
         live.put(key,"700000000");
-        assertTrue(RecordedCpuPlan.assess(s,LOCAL,record(),BATTERY,hardware,false,null,null)
+        assertTrue(RecordedCpuPlan.assess(s,LOCAL,record(),BATTERY,hardware,false,null)
                 .items.stream().noneMatch(i->i.key.equals(key)));
     }
 }

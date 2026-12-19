@@ -41,7 +41,7 @@ final class TrialHistory {
                 SessionStatistics.Metric m=s.metrics.get(SENSORS.get(i)+" (°C)");
                 temperatures[i]=m!=null&&m.coverage>=.80?m.average:Double.NaN;
             }
-            settings=Collections.unmodifiableMap(BatchAnalysis.settings(record.start));
+            settings=Collections.unmodifiableMap(KernelRecord.settings(record.start));
         }
         boolean comparable(Run other){
             return device.equals(other.device)&&source.equals(other.source)&&app.equals(other.app)

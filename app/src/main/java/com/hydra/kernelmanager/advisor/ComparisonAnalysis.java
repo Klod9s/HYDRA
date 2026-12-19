@@ -27,7 +27,7 @@ final class ComparisonAnalysis {
             return "Choose two distinct local recordings with HYDRA snapshots and root connected.";
         for(KernelRecord record:records){
             if(!record.comparable())return "Connect root and use recordings with start and stop snapshots.";
-            if(!BatchAnalysis.settings(record.start).equals(BatchAnalysis.settings(record.stop)))
+            if(!KernelRecord.settings(record.start).equals(KernelRecord.settings(record.stop)))
                 return "Settings changed during a recording. Repeat it with one configuration.";
         }
         if(a.sustainedPositivePower!=b.sustainedPositivePower)
@@ -187,8 +187,8 @@ final class ComparisonAnalysis {
     }
 
     boolean matchesLive(KernelRecord record){
-        if(!record.comparable()||!tuned.settings.equals(BatchAnalysis.settings(record.start))
-                ||!tuned.settings.equals(BatchAnalysis.settings(record.stop)))return false;
+        if(!record.comparable()||!tuned.settings.equals(KernelRecord.settings(record.start))
+                ||!tuned.settings.equals(KernelRecord.settings(record.stop)))return false;
         // The global scheduler boost may settle after gameplay. KernelRecord
         // still enforces its scope for every individual candidate.
         for(String key:record.changes){
@@ -201,7 +201,7 @@ final class ComparisonAnalysis {
     void validate(KernelRecord record,AdvisorPlan fresh,List<AdvisorPlan.Item> selected,Objective goal,boolean thermal){
         AdvisorPlan.Item candidate=next(fresh.items);
         if(!matchesLive(record)||!decide(goal,thermal).proceed||candidate==null||selected.size()!=1
-                ||!BatchAnalysis.same(candidate,selected.get(0)))
+                ||!candidate.sameTrial(selected.get(0)))
             throw new IllegalArgumentException("Trial settings changed. Analyze the comparison again.");
     }
 

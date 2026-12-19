@@ -657,144 +657,29 @@ public class CpuRecommendationTest {
         assertTrue(report.missing.stream().anyMatch(line->line.contains("I/O pressure counters")));
     }
 
-    private SessionStatistics batchSession(String id,Rows rows)throws Exception{
-        StringBuilder csv=new StringBuilder(HEADER.replace("PERFORMANCE READINGS",
-                "Meta HYDRA recording,"+id+"\nPERFORMANCE READINGS").trim()).append(",GPU Frequency (MHz)\n");
-        for(int second=0;second<=180;second++)
-            csv.append(second).append(',').append(second*1000).append(',').append(rows.at(second))
-                    .append(',').append(second%10==0?600:400).append('\n');
-        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    @Test public void advisorUsesFirstFreeAppNumberAcrossProfiles(){
+        java.util.Map<String,String> values=java.util.Collections.singletonMap(ROOT+"0/scaling_max_freq","1800000");
+        TuningProfile first=TuningProfile.create("mlbb 1","phone",values);
+        TuningProfile third=TuningProfile.create("MLBB 3","old device",values);
+        List<TuningProfile> saved=Arrays.asList(first,third);
+        assertEquals("MLBB 1",AdvisorTrialProfile.suggestName("MLBB",java.util.Collections.emptyList()));
+        assertEquals("MLBB 2",AdvisorTrialProfile.suggestName("  MLBB  ",saved));
+        assertEquals("Other Game 1",AdvisorTrialProfile.suggestName("Other Game",saved));
+        assertEquals("mlbb 1",first.name);
     }
-    private String batchLight(int second){
-        return stable(second).replace(",70,1800,",",25,1400,");
-    }
-    private static final String ID_ONE="11111111-1111-4111-8111-111111111111";
-    private static final String ID_TWO="22222222-2222-4222-8222-222222222222";
-    private static final String BATCH_SETTINGS=ROOT+"0/scaling_max_freq\t2000000\n"
-            +ROOT+"2/scaling_max_freq\t2000000\n"+GpuLimitTransaction.PATH+"/max_freq\t600000000\n";
-    private BatchAnalysis batch(SessionStatistics a,SessionStatistics b,KernelRecord first,KernelRecord second){
-        return new BatchAnalysis(Arrays.asList(a,b),Arrays.asList(first,second),Arrays.asList("First","Second"));
-    }
-    @Test public void batchKeepsTheWholeUnitedPlanAndUsesExistingApplyValidation()throws Exception{
-        SessionStatistics a=batchSession(ID_ONE,this::batchLight),b=batchSession(ID_TWO,this::batchLight);
-        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
-        BatchAnalysis batch=batch(a,b,r,r);
-        assertTrue(batch.blockers(LOCAL).toString(),batch.blockers(LOCAL).isEmpty());
-        HardwareSnapshot hw=allHardware(true);
-        BatchAnalysis.Plan p=batch.assess(LOCAL,BALANCED,hw);
-        assertEquals(2,p.items.size());
-        assertEquals(2,p.applyChanges(p.items,"test",hw).size());
-        assertEquals(2,p.profile(p.items,null,"Batch","test",hw).values.size());
-        assertEquals(1,p.profile(java.util.Collections.singletonList(p.items.get(0)),null,"Subset","test",hw).values.size());
-        try{
-            batch.assess(LOCAL,BALANCED,allHardware(false)).applyChanges(p.items,"test",allHardware(false));
-            fail("A stale GPU target must block the selected plan");
-        }catch(IllegalArgumentException expected){}
-    }
-    @Test public void batchDoesNotVoteAwayPressureOrAcceptConflictingBaselines()throws Exception{
-        SessionStatistics a=batchSession(ID_ONE,this::batchLight),b=batchSession(ID_TWO,this::pressure);
-        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
-        assertTrue(batch(a,b,r,r).assess(LOCAL,BATTERY,allHardware(true)).items.isEmpty());
-        SessionStatistics duplicate=batchSession(ID_ONE,this::batchLight);
-        assertFalse(batch(a,duplicate,r,r).blockers(LOCAL).isEmpty());
-        assertFalse(batch(a,b,r,KernelRecord.EMPTY).blockers(LOCAL).isEmpty());
-        KernelRecord changed=boundaries(BATCH_SETTINGS.replace("2000000","1800000"),"","");
-        assertFalse(batch(a,b,r,changed).blockers(LOCAL).isEmpty());
-        try{
-            batch(a,b,r,r).refreshed(Arrays.asList(r,changed));
-            fail("Modified boundaries must block application");
-        }catch(IllegalArgumentException expected){}
-    }
-    @Test public void batchIntersectsCompletePlansNotIndividualCandidates()throws Exception{
-        AdvisorPlan full=new AdvisorPlan(allHeadroom("-4"),LOCAL,KernelRecord.EMPTY,BALANCED,allHardware(true));
-        assertEquals(2,full.items.size());
-        AdvisorPlan.Item first=full.items.get(0),second=full.items.get(1);
-        assertEquals(1,BatchAnalysis.common(Arrays.asList(full.items,java.util.Collections.singletonList(first))).size());
-        assertTrue(BatchAnalysis.common(Arrays.asList(java.util.Collections.singletonList(first),
-                java.util.Collections.singletonList(second))).isEmpty());
-        SessionRecommendations.Trial original=first.limit;
-        AdvisorPlan.Item conflicting=new AdvisorPlan.Item(new SessionRecommendations.Trial(
-                SessionRecommendations.Direction.RAISE,original.key,original.targetLabel,original.expected,original.expected+200000,
-                original.reason,original.risk,original.confidence,false));
-        assertTrue(BatchAnalysis.common(Arrays.asList(java.util.Collections.singletonList(first),
-                java.util.Collections.singletonList(conflicting))).isEmpty());
-    }
-
-    @Test public void batchUsesHighestEligibleLowerCapAndRerunsUnitedPlan()throws Exception{
-        HardwareSnapshot hw=allHardware(true,"1000000 1400000 1600000 1800000 2000000 2200000");
-        SessionStatistics light=batchSession(ID_ONE,this::batchLight);
-        SessionStatistics heavy=batchSession(ID_TWO,i->batchLight(i).replace(",45,30,",",45,55,"));
-        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
-        String key=ROOT+"0/scaling_max_freq";
-        AdvisorPlan low=new AdvisorPlan(light,LOCAL,r,BALANCED,hw);
-        AdvisorPlan high=new AdvisorPlan(heavy,LOCAL,r,BALANCED,hw);
-        assertEquals("1400000",low.items.stream().filter(item->item.key.equals(key)).findFirst().get().after);
-        assertEquals("1800000",high.items.stream().filter(item->item.key.equals(key)).findFirst().get().after);
-        BatchAnalysis.Plan common=batch(light,heavy,r,r).assess(LOCAL,BALANCED,hw);
-        assertEquals(common.notes.toString(),2,common.items.size());
-        TuningProfile profile=common.profile(common.items,null,"Batch","test",hw);
-        assertEquals("1800000",profile.values.get(key));
-        assertTrue(profile.values.containsKey(GpuLimitTransaction.PATH+"/max_freq"));
-        assertEquals(2,common.applyChanges(common.items,"test",hw).size());
-        assertTrue(common.details(common.items.stream().filter(item->item.key.equals(key)).findFirst().get())
-                .contains("rather than"));
-        BatchAnalysis.Plan reversed=batch(heavy,light,r,r).assess(LOCAL,BALANCED,hw);
-        assertEquals(profile.values,reversed.profile(reversed.items,null,"Batch","test",hw).values);
-        for(AdvisorPlan validated:common.plans)
-            assertEquals(profile.values,validated.profile(common.items,null,"Batch","test",hw).values);
-        try{
-            high.forBatch(low.items,heavy,BALANCED,hw);
-            fail("A more aggressive cap than the recording supports must be rejected");
-        }catch(IllegalArgumentException expected){}
-        AdvisorPlan.Item original=low.items.stream().filter(item->item.key.equals(key)).findFirst().get();
-        SessionRecommendations.Trial limit=original.limit;
-        AdvisorPlan.Item unsupported=new AdvisorPlan.Item(new SessionRecommendations.Trial(
-                limit.direction,limit.key,limit.targetLabel,limit.expected,1500000,
-                limit.reason,limit.risk,limit.confidence,false));
-        try{
-            low.forBatch(java.util.Collections.singletonList(unsupported),light,BALANCED,hw);
-            fail("An unsupported step must fail hardware validation");
-        }catch(IllegalArgumentException expected){}
-    }
-    @Test public void batchNeverCompromisesNonFrequencyTargets()throws Exception{
-        String key="/proc/sys/vm/swappiness";
-        KernelTrials.Option a=new KernelTrials.Option(key,"120","115","Swappiness","First evidence");
-        KernelTrials.Option b=new KernelTrials.Option(key,"120","110","Swappiness","Second evidence");
-        assertTrue(BatchAnalysis.common(Arrays.asList(
-                java.util.Collections.singletonList(new AdvisorPlan.Item(a)),
-                java.util.Collections.singletonList(new AdvisorPlan.Item(b)))).isEmpty());
-    }
-
-    @Test public void batchWithholdsMemoryAndIoTrialsWhenOneRecordingLacksTheirEvidence()throws Exception{
-        Rows varying=second->batchLight(second).replace("game,120,",second<90?"game,120,":"game,75,");
-        SessionStatistics a=batchSession(ID_ONE,varying),b=batchSession(ID_TWO,varying);
-        assertTrue(SessionRecommendations.has(a,SessionFindings.Kind.FPS_VARIATION));
-        assertFalse(SessionRecommendations.has(a,SessionFindings.Kind.CPU_PRESSURE));
-        String vm="/proc/sys/vm",queue="/sys/block/sda/queue";
-        String settings=vm+"/swappiness\t120\n"+queue+"/scheduler\t[none] mq-deadline\n"+queue+"/read_ahead_kb\t1024\n";
-        String io="IO\t"+queue+"\t";
-        HardwareSnapshot hw=HardwareSnapshot.parse("MEM\t"+vm+"\tswappiness\t120\nMEM\t"+vm+"\tswappiness_writable\tyes\n"
-                +io+"scheduler\t[none] mq-deadline\n"+io+"scheduler_writable\tyes\n"+io+"read_ahead_kb\t1024\n"+io+"read_ahead_kb_writable\tyes\n");
-        String first="@memory\t0\n@io\t0\n@pswpin\t0\n@pswpout\t0\n@/dev/block/zram0/used_kb\t0\n@/sys/block/sda/reads\t0\n@/sys/block/sda/sectors\t0\n";
-        String last="@memory\t3600000\n@io\t7200000\n@pswpin\t4000\n@pswpout\t5000\n@/dev/block/zram0/used_kb\t800\n@/sys/block/sda/reads\t5000\n@/sys/block/sda/sectors\t20000\n";
-        KernelRecord pressure=boundaries(settings,first,last),quiet=boundaries(settings,first,first);
-        BatchAnalysis.Plan agreed=batch(a,b,pressure,pressure).assess(LOCAL,BALANCED,hw);
-        assertTrue(agreed.notes.toString(),agreed.items.stream().anyMatch(item->item.key.equals(vm+"/swappiness")));
-        assertTrue(agreed.items.stream().anyMatch(item->item.key.startsWith(queue+"/")));
-        assertEquals(1,agreed.items.stream().filter(item->item.key.startsWith(queue+"/")).count());
-        assertTrue(batch(a,b,pressure,quiet).assess(LOCAL,BALANCED,hw).items.isEmpty());
-    }
-    @Test public void batchRejectsDifferentAppsChargingAndThermalConditions()throws Exception{
-        SessionStatistics first=batchSession(ID_ONE,this::batchLight);
-        KernelRecord r=boundaries(BATCH_SETTINGS,"","");
-        for(Rows rows:Arrays.<Rows>asList(
-                second->batchLight(second).replace("game,","other,"),
-                second->batchLight(second).replace(",-4,1",",4,1"),
-                second->batchLight(second).replace(",0,-4,1",",3,-4,1"))){
-            BatchAnalysis batch=batch(first,batchSession(ID_TWO,rows),r,r);
-            assertFalse(batch.blockers(LOCAL).isEmpty());
-            assertTrue(batch.assess(LOCAL,BALANCED,allHardware(true)).items.isEmpty());
+    @Test public void suggestedNamesFitTheProfileFieldWithoutSplittingUnicode(){
+        String prefix=String.join("",java.util.Collections.nCopies(45,"A"));
+        String label=prefix+"🎮 Game";
+        java.util.List<TuningProfile> saved=new java.util.ArrayList<>();
+        for(int number=1;number<=10;number++){
+            String name=AdvisorTrialProfile.suggestName(label,saved);
+            assertEquals(prefix+" "+number,name);
+            assertTrue(name.length()<=48);
+            saved.add(TuningProfile.create(name,"phone",java.util.Collections.singletonMap(ROOT+"0/scaling_max_freq","1800000")));
         }
+        assertEquals("Game Name 1",AdvisorTrialProfile.suggestName("Game\nName",saved));
+        assertEquals("Advisor 1",AdvisorTrialProfile.suggestName("",saved));
+        assertEquals("com.example.game 1",AdvisorTrialProfile.suggestName("com.example.game",saved));
     }
 
     private static KernelRecord observations(String start,String stop,String live){

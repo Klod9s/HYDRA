@@ -93,27 +93,15 @@ public final class RecordingProvider extends ContentProvider {
         return "";
     }
     static KernelRecord load(Context c,SessionStatistics stats){
-        String id=stats.session.metadata.get("Meta HYDRA recording");
-        if(!KernelRecord.validId(id))return KernelRecord.EMPTY;
-        String first,last;
-        synchronized(LOCK){
-            File dir=directory(c);
-            first=read(new File(dir,id+".start"));
-            last=read(new File(dir,id+".stop"));
-        }
-        if(first.isEmpty()&&last.isEmpty())return KernelRecord.EMPTY;
-        long requested=SystemClock.elapsedRealtime();
-        String live=readLive(c,requested);
-        if(SystemClock.elapsedRealtime()-requested>3000)live="";
-        return new KernelRecord(first,last,live,stats.session.durationSeconds);
+        return readSnapshots(c,Collections.singletonList(stats)).get(0);
     }
-    /** Read all local boundaries together and reuse one current kernel snapshot.
-     * Never performs root work while holding the boundary-file lock. */
-    static List<KernelRecord> loadBatch(Context c,List<SessionStatistics> sessions){
-        if(sessions.size()<BatchAnalysis.MIN||sessions.size()>BatchAnalysis.MAX)
-            throw new IllegalArgumentException("Choose 2–6 recordings.");
+    static List<KernelRecord> loadComparison(Context c,SessionStatistics baseline,SessionStatistics tuned){
+        return readSnapshots(c,Arrays.asList(baseline,tuned));
+    }
+    /** Read both boundaries under the lock and share one fresh root read for Compare. */
+    private static List<KernelRecord> readSnapshots(Context c,List<SessionStatistics> sessions){
         List<String> first=new ArrayList<>(),last=new ArrayList<>();
-        boolean any=false;
+        boolean needsLive=false;
         synchronized(LOCK){
             File dir=directory(c);
             for(SessionStatistics stats:sessions){
@@ -121,11 +109,13 @@ public final class RecordingProvider extends ContentProvider {
                 String start=KernelRecord.validId(id)?read(new File(dir,id+".start")):"";
                 String stop=KernelRecord.validId(id)?read(new File(dir,id+".stop")):"";
                 first.add(start);last.add(stop);
-                any|=!start.isEmpty()&&!stop.isEmpty();
+                // Single-session diagnostics can display a partial recording.
+                // Compare needs at least one complete pair before reading live settings.
+                needsLive|=sessions.size()==1?(!start.isEmpty()||!stop.isEmpty()):(!start.isEmpty()&&!stop.isEmpty());
             }
         }
         String live="";
-        if(any){
+        if(needsLive){
             long requested=SystemClock.elapsedRealtime();
             live=readLive(c,requested);
             if(SystemClock.elapsedRealtime()-requested>3000)live="";

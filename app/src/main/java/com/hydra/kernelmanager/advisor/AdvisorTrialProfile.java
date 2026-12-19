@@ -13,6 +13,22 @@ import java.util.*;
 /** Save the exact reviewed targets, not a transaction against a transient old limit. */
 final class AdvisorTrialProfile {
     private AdvisorTrialProfile(){}
+
+    /** Use the same case-insensitive uniqueness rule as ProfileStore. */
+    static String suggestName(String appLabel,List<TuningProfile> profiles){
+        String base=appLabel==null?"":appLabel.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]+"," ").trim();
+        if(base.isEmpty())base="Advisor";
+        Set<String> used=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for(TuningProfile profile:profiles)used.add(profile.name);
+        for(int number=1;;number++){
+            String suffix=" "+number;
+            int end=Math.min(base.length(),48-suffix.length());
+            if(Character.isHighSurrogate(base.charAt(end-1)))end--;
+            String candidate=base.substring(0,end).trim()+suffix;
+            if(!used.contains(candidate))return candidate;
+        }
+    }
+
     static TuningProfile createSelected(String name,String device,List<SessionRecommendations.Trial> reviewed,
             HardwareSnapshot snapshot){
         if(snapshot==null||reviewed==null||reviewed.isEmpty()||reviewed.size()>TuningProfile.MAX_SETTINGS)

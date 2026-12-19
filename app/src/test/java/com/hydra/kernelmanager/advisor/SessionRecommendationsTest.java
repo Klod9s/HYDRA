@@ -280,7 +280,5 @@ public class SessionRecommendationsTest {
         AdvisorPlan.Item activeGpu=new AdvisorPlan(active,LOCAL,KernelRecord.EMPTY,battery,hw).items.get(0);
         assertFalse(activeGpu.optionalGpuCap());
         assertEquals("510000000",activeGpu.after);
-        assertTrue(BatchAnalysis.common(java.util.Arrays.asList(java.util.Collections.singletonList(activeGpu),
-                batteryPlan.items)).get(0).optionalGpuCap());
     }
 }

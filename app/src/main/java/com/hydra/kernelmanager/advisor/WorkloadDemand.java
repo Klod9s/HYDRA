@@ -16,6 +16,18 @@ final class WorkloadDemand {
     private final java.util.ArrayDeque<BusyInterval> minima=new java.util.ArrayDeque<>();
     private double busyStart,lastBusyEnd=Double.NaN,sustainedClock;
 
+    /** Freeze demand at the first elevated sample without collecting every
+     * interval twice. The sliding window is only needed for future writes. */
+    WorkloadDemand snapshot(){
+        WorkloadDemand copy=new WorkloadDemand();
+        System.arraycopy(seconds,0,copy.seconds,0,seconds.length);
+        copy.minBin=minBin;copy.maxBin=maxBin;
+        copy.observed=observed;copy.busyClock=busyClock;
+        copy.busySeconds.putAll(busySeconds);
+        copy.sustainedClock=sustainedClock;
+        return copy;
+    }
+
     void addCpu(double u0,double f0,double u1,double f1,double start,double end){
         double dt=end-start;
         add(u0,f0,u1,f1,dt);

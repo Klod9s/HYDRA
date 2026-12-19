@@ -101,6 +101,20 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 
 For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
 
+### Thermal trials
+
+Open **Battery** or **Balanced** and choose **Optimize for thermals** to review a separate experimental plan. Use **Back to standard** to return to the usual recommendations. Switching plans never applies a change.
+
+The button appears when every selected recording has at least five minutes of comparable gameplay, reliable Android thermal status (at least 80% of samples and aligned time), and Moderate or Severe status for at least 30 seconds and 10% of the entire run. Only adjacent valid readings count. Any Critical, Emergency or Shutdown reading blocks tuning. Let the device cool and record again.
+
+Hydra checks each shared CPU policy and the GPU against the full workload and, when available, demand before the first elevated reading. It also checks the combined changes for every recording. Measured CPU, GPU and SoC temperatures can support the analysis. Each maximum can drop by one supported step, up to 10%. If there is too little headroom, try lower graphics settings or a lower in-game FPS cap.
+
+**Performance** can suggest one higher step (up to 15%) at Moderate only with clear pressure near the current limit, reliable readings and no detected heat-related slowdown. Higher clocks may bring on throttling sooner. Severe blocks increases.
+
+Review and confirm any change. Retest under the same conditions and restore the original settings if FPS or frame pacing worsens. Cooler operation and unchanged performance are not guaranteed. Advisor leaves thermal protections enabled.
+
+### Comparing results
+
 **Read the results.** Green indicates a favorable change and red indicates a regression for that metric. Higher FPS and FPS/W are favorable, as are lower power draw and energy per frame. Gray marks changes below the review threshold. Amber flags uncertainty. A dash means the value or comparison is unavailable. Individual metrics can be useful even when the overall verdict is inconclusive.
 
 | Frame metric | How Hydra calculates it |

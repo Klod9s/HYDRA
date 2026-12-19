@@ -7,6 +7,7 @@ import java.util.*;
 
 /** Offline session statistics. Coverage is explicit; missing data is never zero-filled. */
 public final class SessionStatistics {
+    final ThermalEvidence thermal;
     private static final double MAX_STEP=2.0, MIN_PAIRED_COVERAGE=.80;
     private static final int MAX_FRAME_VALUES=1000000;
     public static final class Metric {
@@ -99,6 +100,7 @@ public final class SessionStatistics {
         for(Metric m:cpuUsage.values())if(m.coverage>=.80){cpuAvailable=true;break;}
         if(!cpuAvailable)notes.add("Per-core CPU utilization coverage is limited.");
         warnings=Collections.unmodifiableList(notes);
+        thermal=c.evidence.heat;
         findings=c.evidence.finish(this);
     }
     public static SessionStatistics read(InputStream in)throws IOException{
@@ -198,7 +200,8 @@ public final class SessionStatistics {
             String soc=r.text(cSocSource);
             if("sensor".equalsIgnoreCase(soc))add("SoC sensor (°C)",range(r.number(cSocTemp),.001,150));
             if("estimated".equalsIgnoreCase(soc))add("SoC estimate (°C)",range(r.number(cSocTemp),.001,150));
-            add("Thermal Status",range(r.number(cThermal),0,6));
+            double status=range(r.number(cThermal),0,6);
+            add("Thermal Status",status==Math.floor(status)?status:Double.NaN);
             add("Cooling Device Active",range(r.number(cCooling),0,1));
             add("Average Frame Time (ms)",range(r.number(cAvgFrame),.001,10000));
             add("Frame Time Std Dev (ms)",range(r.number(cStdFrame),0,10000));

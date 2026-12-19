@@ -37,6 +37,9 @@ final class BatchAnalysis {
         return out;
     }
     List<String> blockers(SessionRecommendations.Identity identity){
+        return blockers(identity,false);
+    }
+    List<String> blockers(SessionRecommendations.Identity identity,boolean optimize){
         List<String> errors=new ArrayList<>();
         Set<String> ids=new HashSet<>();
         Map<String,String> baseline=Collections.emptyMap(),live=Collections.emptyMap();
@@ -52,7 +55,10 @@ final class BatchAnalysis {
                 errors.add(prefix+"Kernel settings differ across recordings or at a recording boundary.");
             else if(!live.equals(settings(r.live)))errors.add(prefix+"Current readings are inconsistent.");
             SessionStatistics.Metric thermal=s.metrics.get("Thermal Status");
-            if(thermal==null||thermal.coverage<.8||thermal.min<0||thermal.max>2
+            if(s.thermal.peak>=4)errors.add(prefix+ThermalEvidence.COOL);
+            else if(optimize){
+                if(!s.thermal.eligible(s))errors.add(prefix+"Insufficient thermal pressure or coverage.");
+            }else if(thermal==null||thermal.coverage<.8||thermal.min<0||thermal.max>2
                     ||SessionRecommendations.has(s,SessionFindings.Kind.THERMAL_PRESSURE)
                     ||SessionRecommendations.has(s,SessionFindings.Kind.THERMAL_DEGRADATION))
                 errors.add(prefix+"Reliable low thermal status is required.");
@@ -119,12 +125,15 @@ final class BatchAnalysis {
         return result;
     }
     Plan assess(SessionRecommendations.Identity identity,SessionRecommendations.Objective objective,HardwareSnapshot hw){
-        List<String> errors=blockers(identity);
+        return assess(identity,objective,hw,false);
+    }
+    Plan assess(SessionRecommendations.Identity identity,SessionRecommendations.Objective objective,HardwareSnapshot hw,boolean optimize){
+        List<String> errors=blockers(identity,optimize);
         if(!errors.isEmpty())return new Plan(Collections.emptyList(),errors,Collections.emptyList());
         List<AdvisorPlan> plans=new ArrayList<>();
         List<List<AdvisorPlan.Item>> candidates=new ArrayList<>();
         for(int i=0;i<sessions.size();i++){
-            AdvisorPlan p=new AdvisorPlan(sessions.get(i),identity,records.get(i),objective,hw);
+            AdvisorPlan p=new AdvisorPlan(sessions.get(i),identity,records.get(i),objective,hw,optimize);
             plans.add(p);candidates.add(p.items);
         }
         List<AdvisorPlan.Item> common=common(candidates);
@@ -140,6 +149,12 @@ final class BatchAnalysis {
         for(int i=0;i<plans.size();i++){
             AdvisorPlan p=plans.get(i);
             if(p.items.isEmpty())evidence.add("Recording "+(i+1)+": "+p.frequencies.message);
+            if(optimize){
+                SessionStatistics session=sessions.get(i);
+                evidence.add("Recording "+(i+1)+": "+session.thermal.details(session));
+                evidence.addAll(p.frequencies.skipped);
+                continue;
+            }
             if(!SessionRecommendations.canEvaluateDischarge(sessions.get(i)))
                 evidence.add("Power: "+SessionRecommendations.powerCaveat(sessions.get(i)));
             KernelReview review=new KernelReview(records.get(i),objective,p.frequencies,p.extra,p.scheduling.clamp,hw);

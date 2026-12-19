@@ -945,7 +945,11 @@ public final class AdvisorActivity extends AppCompatActivity {
     /** One capability scan per analysis view when eligible. A changed root snapshot
      * invalidates reuse; saving always performs a fresh preflight. */
     private final class RecommendationView {
-        final LinearLayout panel,result,objectives;
+        final LinearLayout panel,result,objectives,thermalHeader;
+        final List<SessionStatistics> recordings;
+        final int peakStatus;
+        boolean optimize;
+        MaterialButton thermalToggle;
         final SessionStatistics stats;
         final SessionRecommendations.Identity identity=localIdentity();
         final RootController controller=((HydraApplication)getApplication()).rootController();
@@ -963,6 +967,9 @@ public final class AdvisorActivity extends AppCompatActivity {
             this.panel=panel;this.stats=stats;
             objectives=new LinearLayout(AdvisorActivity.this);objectives.setGravity(Gravity.CENTER_VERTICAL);
             panel.addView(objectives,new LinearLayout.LayoutParams(-1,-2));
+            recordings=batch==null?Collections.singletonList(stats):batch.sessions;
+            peakStatus=recordings.stream().mapToInt(s->s.thermal.peak).max().orElse(-1);
+            thermalHeader=column();panel.addView(thermalHeader);
             result=column();panel.addView(result);
             String[] labels={"Battery","Balanced","Performance"};
             for(int i=0;i<choices.length;i++){
@@ -973,7 +980,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 }else pages.addAll(batch.pages(identity,objective));
                 MaterialButton choice=button(labels[i],()->{
                     if(checking)return;
-                    advisorObjective=objective;update();
+                    optimize=false;advisorObjective=objective;update();
                 });
                 choice.setTextSize(11);choice.setMinimumWidth(0);choice.setMinWidth(0);choice.setPadding(dp(2),0,dp(2),0);
                 choices[i]=choice;
@@ -985,6 +992,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         void start(){panel.post(()->{if(alive())update();});}
         void setChecking(boolean value){
             checking=value;for(MaterialButton choice:choices)choice.setEnabled(!value);
+            if(thermalToggle!=null)thermalToggle.setEnabled(!value);
         }
         boolean current(HardwareSnapshot snapshot){
             RootController.State state=controller.state().getValue();
@@ -1004,6 +1012,28 @@ public final class AdvisorActivity extends AppCompatActivity {
             description(result,message);
             result.addView(button("Retry",this::update));
         }
+        void thermalControls(){
+            thermalHeader.removeAllViews();
+            thermalToggle=null;
+            if(advisorObjective==SessionRecommendations.Objective.PERFORMANCE
+                    ||!recordings.stream().allMatch(s->s.thermal.eligible(s)))return;
+            thermalHeader.addView(text(optimize?"Thermal optimization":"High thermal pressure detected",14,R.color.hydra_on_surface,true));
+            if(optimize){
+                thermalToggle=textAction("Back to standard",this::toggleThermal);
+            }else{
+                double percent=recordings.stream().mapToDouble(s->100*s.thermal.hot/s.session.durationSeconds).min().orElse(0);
+                description(thermalHeader,String.format(Locale.US,batch==null?
+                        "Moderate or Severe for %.0f%% of gameplay. A lower cap may reduce heat.":
+                        "Moderate or Severe for at least %.1f%% of each recording. A lower cap may reduce heat.",Math.floor(percent*10)/10));
+                thermalToggle=button("Optimize for thermals",this::toggleThermal);
+            }
+            thermalHeader.addView(thermalToggle);
+        }
+        void toggleThermal(){
+            if(checking)return;
+            optimize=!optimize;
+            update();
+        }
         void update(){
             if(!alive()||checking)return;
             for(int i=0;i<choices.length;i++){
@@ -1013,19 +1043,40 @@ public final class AdvisorActivity extends AppCompatActivity {
                 choices[i].setStrokeWidth(active?dp(2):dp(1));
             }
             result.removeAllViews();
+            thermalControls();
+            if(peakStatus>=4){description(result,ThermalEvidence.COOL);return;}
+            if(peakStatus==3&&!optimize){
+                if(advisorObjective==SessionRecommendations.Objective.PERFORMANCE)description(result,ThermalEvidence.SEVERE);
+                else if(thermalToggle==null)description(result,"Severe thermal status. Improve cooling and record again.");
+                return;
+            }
             if(batch!=null){
-                List<String> blockers=batch.blockers(identity);
+                List<String> blockers=batch.blockers(identity,optimize);
                 if(!blockers.isEmpty()){
                     description(result,"No combined tuning plan. Use matching recordings with complete evidence.");
                     showSection("Incompatible recordings",blockers);return;
                 }
-                if(pages.isEmpty()){
+                if(!optimize&&pages.isEmpty()){
                     unavailableResults("No supported combined trial for these recordings.");return;
                 }
             }
-            SessionRecommendations preliminary=SessionRecommendations.assess(stats,identity,null,advisorObjective);
+            SessionRecommendations preliminary=SessionRecommendations.assess(stats,identity,null,advisorObjective,optimize);
             if(batch==null&&record.present()&&!record.comparable()){
                 unavailableResults(record.summary());return;
+            }
+            if(optimize){
+                EnumSet<HardwareSnapshot.Page> required=EnumSet.noneOf(HardwareSnapshot.Page.class);
+                for(int i=0;i<recordings.size();i++){
+                    SessionStatistics session=recordings.get(i);
+                    SessionRecommendations check=i==0?preliminary:SessionRecommendations.assess(session,identity,null,advisorObjective,true);
+                    if(check.status!=SessionRecommendations.Status.CHECK_HARDWARE){
+                        description(result,ThermalEvidence.FALLBACK);
+                        showSection("Evidence and withheld changes",Arrays.asList((batch==null?"":"Recording "+(i+1)+": ")+session.thermal.details(session),check.message));
+                        return;
+                    }
+                    required.addAll(SessionRecommendations.pages(session,identity,advisorObjective,true));
+                }
+                if(pages.addAll(required))checked=null;
             }
             if(batch==null&&preliminary.status!=SessionRecommendations.Status.CHECK_HARDWARE
                     &&KernelTrials.pages(stats,identity,record,advisorObjective).isEmpty()){
@@ -1038,7 +1089,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                     unavailableResults(preliminary.message);return;
                 }
             }
-            if(batch==null)SchedulingAdvice.addPages(pages,stats);
+            if(batch==null&&!optimize)SchedulingAdvice.addPages(pages,stats);
             if(current(checked)){showResult();return;}
             String unavailable=blocker();
             if(unavailable!=null){failure(unavailable);return;}
@@ -1058,16 +1109,27 @@ public final class AdvisorActivity extends AppCompatActivity {
         void showResult(){
             result.removeAllViews();
             if(batch!=null){
-                BatchAnalysis.Plan plan=batch.assess(identity,advisorObjective,checked);
-                if(plan.items.isEmpty())description(result,"Keep current settings. No compatible combined plan passed every recording.");
+                BatchAnalysis.Plan plan=batch.assess(identity,advisorObjective,checked,optimize);
+                if(plan.items.isEmpty())description(result,optimize?ThermalEvidence.FALLBACK:"Keep current settings. No compatible combined plan passed every recording.");
                 else{
-                    description(result,"One plan validated against all "+batch.sessions.size()+" recordings. No majority voting or averaged-away demand.");
+                    if(!optimize)description(result,"One plan validated against all "+batch.sessions.size()+" recordings. No majority voting or averaged-away demand.");
                     checklist(plan.items,plan);
                 }
                 showSection("Evidence and withheld changes",plan.notes);
                 return;
             }
-            AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked);
+            AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked,optimize);
+            if(optimize){
+                if(plan.items.isEmpty())description(result,ThermalEvidence.FALLBACK);
+                else checklist(plan.items);
+                List<String> evidence=new ArrayList<>();
+                evidence.add(stats.thermal.details(stats));
+                if(plan.frequencies.trials.isEmpty())evidence.add(plan.frequencies.message);
+                evidence.addAll(plan.frequencies.skipped);
+                evidence.addAll(plan.retained);
+                showSection("Evidence and withheld changes",evidence);
+                return;
+            }
             if(plan.items.isEmpty())description(result,plan.retained.isEmpty()?plan.frequencies.message:
                     "Keep current settings. No combined change met the workload checks.");
             else checklist(plan.items);
@@ -1085,6 +1147,11 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void checklist(List<AdvisorPlan.Item> items){checklist(items,null);}
         void checklist(List<AdvisorPlan.Item> items,BatchAnalysis.Plan combined){
+            if(optimize)description(result,"One step lower may reduce heat. Retest under the same conditions and restore limits if FPS or pacing worsens.");
+            else if(peakStatus==2&&items.stream().anyMatch(i->i.limit!=null&&i.limit.direction==SessionRecommendations.Direction.RAISE)){
+                result.addView(text("Limited thermal headroom",14,R.color.hydra_on_surface,true));
+                description(result,"Higher clocks may increase heat and trigger earlier throttling, reducing sustained performance.");
+            }
             List<AdvisorPlan.Item> selected=new ArrayList<>();
             List<CheckBox> boxes=new ArrayList<>();
             LinearLayout header=new LinearLayout(AdvisorActivity.this);
@@ -1195,7 +1262,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             String issue=AdvisorPlan.conflict(reviewed,existing);
             if(issue!=null){trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show());return;}
             String targetName=reviewed.size()==1?reviewed.get(0).label:"Combined";
-            String base="Advisor "+(objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
+            String base="Advisor "+(optimize?"Thermal":objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
             if(applyNow){
                 description(body,"Changes take effect immediately. No profile will be saved.");
             }else if(existing==null){
@@ -1332,8 +1399,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                 final TuningProfile profile;
                 try{
                     String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-                    AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot):null;
-                    BatchAnalysis.Plan combined=batch==null?null:batch.assess(identity,objective,snapshot);
+                    AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot,optimize):null;
+                    BatchAnalysis.Plan combined=batch==null?null:batch.assess(identity,objective,snapshot,optimize);
                     if(applyNow){
                         List<RootController.BatchItem> changes=combined==null?fresh.applyChanges(reviewed,device,snapshot):combined.applyChanges(reviewed,device,snapshot);
                         if(!getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){

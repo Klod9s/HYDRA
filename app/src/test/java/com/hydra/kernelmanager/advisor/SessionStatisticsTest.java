@@ -64,7 +64,7 @@ public class SessionStatisticsTest {
                 "00:00,0,game,120,SF Counter,\""+frames+"\"\n");
         assertEquals(1000,s.frameCount);assertEquals(1,s.invalidIntervals);assertEquals(1,s.longIntervals);
         assertEquals(10000.0/220,s.onePercentLow,1e-9);
-        assertEquals(25,s.pointOnePercentLow,1e-9);
+        assertEquals(10000.0/220,s.worstOnePercentLow,1e-9);
     }
     @Test public void legacyMissingMetricsRemainUnavailable()throws Exception{
         SessionStatistics s=read("Time,App,FPS,Power (W)\n","00:00,game,60,-2\n00:01,game,60,-2\n");
@@ -81,5 +81,33 @@ public class SessionStatisticsTest {
         assertEquals(2,s.frameCount);
         assertEquals(0,s.invalidIntervals);
         assertEquals(3,read(header,"00:00,0,game,120,SF Counter,0;bad;NaN\n").invalidIntervals);
+    }
+
+    private String intervals(int n, String ms) {
+        return String.join(";", java.util.Collections.nCopies(n, ms));
+    }
+    private static final String FRAMES =
+            "Time,Time (ms),App,FPS,FPS Source,Frame Capture Gaps,Frame Intervals (ms)\n";
+
+    @Test public void sameMixedFrameVectorAsOnyx() throws Exception {
+        String slow=intervals(5,"20")+";"+intervals(5,"40");
+        SessionStatistics s=read(FRAMES,"00:00,0,game,60,SF Counter,0,"+intervals(1000,"10")+"\n"+
+                "00:01,1000,game,60,SF Counter,0,"+intervals(990,"10")+";"+slow+"\n");
+        assertEquals(50.0,s.onePercentLow,1e-9);
+        assertEquals(10000.0/300,s.worstOnePercentLow,1e-9);
+    }
+    @Test public void gapsNeverJoinTwoShortSegments() throws Exception {
+        String part=intervals(600,"10");
+        for(String boundary:new String[]{";10001;", "\n00:01,1000,game,60,SF Counter,1,"}){
+            SessionStatistics s=read(FRAMES,"00:00,0,game,60,SF Counter,0,"+part+boundary+part+"\n");
+            assertEquals(100,s.onePercentLow,1e-9);
+            assertTrue(Double.isNaN(s.worstOnePercentLow));
+        }
+    }
+    @Test public void fewerThanThousandValidFramesWithholdBothLows() throws Exception {
+        SessionStatistics s=read(FRAMES,"00:00,0,game,60,SF Counter,0,0.0001;"+intervals(999,"10")+"\n");
+        assertEquals(999,s.frameCount);
+        assertTrue(Double.isNaN(s.onePercentLow));
+        assertTrue(Double.isNaN(s.worstOnePercentLow));
     }
 }

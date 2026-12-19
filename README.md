@@ -61,6 +61,7 @@ Apply on boot is a separate opt-in feature for eligible reviewed profiles. Leave
 
 Install compatible signed builds of [ONYX](https://github.com/Klod9s/ONYX) and HYDRA on the same device to use the optional companion features.
 
+- **Frame lows:** Advisor uses the slowest 1% of valid captured intervals (rounded up), dividing their count by their total duration in seconds. Worst 1% uses overlapping 1,000-frame windows with a 500-frame step and a final end-aligned window per uninterrupted segment. Both metrics require at least 1,000 valid frames.
 - **Shared sessions:** ONYX retains ownership of its recording history. HYDRA's Advisor queries it through a protected read-only provider; there is no second synchronized session database or public-storage exchange required.
 - **Shared foreground detection:** While HYDRA automatic profiles and eligible ONYX monitoring are active, ONYX can consume HYDRA's authenticated foreground observations instead of repeating equivalent foreground lookups. This is separate from FPS and kernel profile decisions.
 - **Automatic fallback:** ONYX retains independent detection when HYDRA stops, a connection fails, observations are stale, or the display is unsupported. Brief verified fullscreen transition races can keep detector ownership for up to 150 ms without confirming stale package data.

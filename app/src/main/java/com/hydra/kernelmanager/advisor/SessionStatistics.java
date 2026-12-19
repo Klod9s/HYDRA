@@ -33,7 +33,7 @@ public final class SessionStatistics {
     public final int preciseSamples,chargingSamples,frameSamples,frameCount,invalidIntervals,
             gapRows,longIntervals,unpairedSteps,knownAppSamples,appFpsSamples;
     public final double dominantAppCoverage,dischargeSeconds,pairedSeconds,averageDischargeWatts,
-            measuredEnergyWh,fpsPerWatt,averageFrameMs,frameDeviationMs,onePercentLow,pointOnePercentLow;
+            measuredEnergyWh,fpsPerWatt,averageFrameMs,frameDeviationMs,onePercentLow,worstOnePercentLow;
     public final boolean mixedApps,mixedFpsSources,frameLimitReached;
     /** Single recorded measurement identity; empty means unavailable or mixed. */
     public final String fpsSource,accessMode;
@@ -70,14 +70,14 @@ public final class SessionStatistics {
         averageFrameMs=frameCount>0?c.frames.mean:Double.NaN;
         frameDeviationMs=frameCount>0?Math.sqrt(Math.max(0,c.frames.m2/frameCount)):Double.NaN;
         frameLimitReached=c.frames.count>MAX_FRAME_VALUES;
-        double low=Double.NaN,pointLow=Double.NaN;
         if(!frameLimitReached && !c.frameIdentityUnknown && c.frameApps.size()==1 && c.frameSources.size()==1
-                && c.frames.count>=100){
-            Arrays.sort(c.frameValues,0,c.frames.count);
-            low=slowTail(c.frameValues,c.frames.count,.01);
-            if(c.frames.count>=1000)pointLow=slowTail(c.frameValues,c.frames.count,.001);
+                && frameCount>=FrameLows.WINDOW){
+            // Window analysis needs the original recording order before the overall sort.
+            worstOnePercentLow=FrameLows.worst(c.frameValues,frameCount,c.frameBreaks);
+            onePercentLow=FrameLows.overall(c.frameValues,frameCount);
+        }else{
+            onePercentLow=worstOnePercentLow=Double.NaN;
         }
-        onePercentLow=low;pointOnePercentLow=pointLow;
         List<String> notes=new ArrayList<>();
         if(session.samples<30 || session.durationSeconds<30)notes.add("Short recording: use a longer representative workload before tuning.");
         if(session.invalidRows>0)notes.add(session.invalidRows+" invalid or out-of-order rows skipped.");
@@ -90,7 +90,8 @@ public final class SessionStatistics {
         if(coverage(dischargeSeconds,session.durationSeconds)<.80)notes.add("Limited discharge coverage; do not extrapolate partial energy to the entire recording.");
         if(!Double.isFinite(fpsPerWatt))notes.add("Insufficient comparable FPS and discharge data for FPS/W.");
         if(frameCount==0)notes.add("No raw frame intervals: frame-based lows unavailable.");
-        else if(!Double.isFinite(onePercentLow))notes.add("Frame-based lows need enough intervals from one identified app and FPS source.");
+        else if(!Double.isFinite(onePercentLow))notes.add("Frame lows require 1,000 valid intervals from one identified app and FPS source.");
+        else if(!Double.isFinite(worstOnePercentLow))notes.add("Worst 1% needs 1,000 frames without a capture gap.");
         if(gapRows>0 || longIntervals>0 || invalidIntervals>0)notes.add("Frame capture gaps or invalid intervals detected; frame statistics describe captured frames only.");
         if(frameLimitReached)notes.add("Frame percentile memory limit reached; exact lows withheld.");
         if(metrics.get("GPU Load (%)").coverage<.80)notes.add("GPU utilization coverage is limited.");
@@ -112,11 +113,6 @@ public final class SessionStatistics {
         Map<K,Metric> out=new LinkedHashMap<>();
         for(Map.Entry<K,Accumulator> entry:src.entrySet())out.put(entry.getKey(),new Metric(entry.getValue(),total));
         return Collections.unmodifiableMap(out);
-    }
-    private static double slowTail(double[] sorted,int count,double fraction){
-        int n=Math.max(1,(int)Math.ceil(count*fraction));
-        double sum=0;for(int i=count-n;i<count;i++)sum+=sorted[i];
-        return sum>0?1000*n/sum:Double.NaN;
     }
     private static boolean knownApp(String app){
         return !app.isEmpty() && !"unknown".equalsIgnoreCase(app) && !"-".equals(app) && !"N/A".equalsIgnoreCase(app);
@@ -140,11 +136,15 @@ public final class SessionStatistics {
         final Set<String> sources=new HashSet<>(),frameApps=new HashSet<>(),frameSources=new HashSet<>();
         final Accumulator frames=new Accumulator();
         final SessionFindings.Collector evidence=new SessionFindings.Collector();
+        final BitSet frameBreaks=new BitSet();
         double[] frameValues=new double[1024];
         boolean frameIdentityUnknown,initialized;
         int precise,charging,frameRows,invalidFrames,gapRows,longFrames,skippedSteps,knownApps,appFps;
         double powerTime,pairTime,joules,pairJoules,estimatedFrames,positiveTime,positiveRun,longestPositive;
         OnyxCsv.Row previous;
+        private void frameBreak(){
+            if(frames.count>0 && frames.count<MAX_FRAME_VALUES)frameBreaks.set(frames.count);
+        }
         Collector(){
             for(String s:new String[]{"FPS","GPU Load (%)","GPU Frequency (MHz)","RAM Usage (%)","Battery (%)",
                     "Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)","SoC sensor (°C)",
@@ -207,7 +207,7 @@ public final class SessionStatistics {
             for(int i=0;i<freqIdx.length;i++)freqAcc[i].add(range(r.number(freqIdx[i]),0,100000));
             if(r.preciseTime)precise++;
             boolean gap=r.number(cGaps)>0;
-            if(gap)gapRows++;
+            if(gap){gapRows++;frameBreak();}
             int before=frames.count;
             String encoded=r.text(cIntervals);
             if(!OnyxCsv.Row.missing(encoded))for(int start=0;start<encoded.length();){
@@ -216,8 +216,8 @@ public final class SessionStatistics {
                     String token=encoded.substring(start,end).trim();
                     if(token.isEmpty()){start=end+1;continue;}
                     double ms=Double.parseDouble(token);
-                    if(!Double.isFinite(ms)||ms<=0)invalidFrames++;
-                    else if(ms>10000)longFrames++;
+                    if(!Double.isFinite(ms)||ms<0.001)invalidFrames++;
+                    else if(ms>10000){longFrames++;frameBreak();}
                     else{
                         frames.add(ms);
                         if(frames.count<=MAX_FRAME_VALUES){

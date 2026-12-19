@@ -7,7 +7,7 @@ import java.util.*;
 public final class SessionComparison {
     public final List<String> blockers, powerBlockers;
     public final boolean performanceComparable, powerComparable, frameLowsComparable;
-    public final double fpsChange, lowChange, pointLowChange, powerChange, efficiencyChange, energyPerFrameChange;
+    public final double fpsChange, lowChange, worstLowChange, powerChange, efficiencyChange, energyPerFrameChange;
     final TuningVerdict verdict;
     final CpuWorkloadComparison cpuWorkload;
     private SessionComparison(List<String> blockers,List<String> powerBlockers,boolean frames,
@@ -20,7 +20,7 @@ public final class SessionComparison {
         cpuWorkload=CpuWorkloadComparison.assess(a.findings.cpuWorkload,b.findings.cpuWorkload,performanceComparable);
         fpsChange=performanceComparable?change(a.session.averageFps,b.session.averageFps):Double.NaN;
         lowChange=frameLowsComparable?change(a.onePercentLow,b.onePercentLow):Double.NaN;
-        pointLowChange=frameLowsComparable?change(a.pointOnePercentLow,b.pointOnePercentLow):Double.NaN;
+        worstLowChange=frameLowsComparable?change(a.worstOnePercentLow,b.worstOnePercentLow):Double.NaN;
         powerChange=powerComparable?change(a.averageDischargeWatts,b.averageDischargeWatts):Double.NaN;
         efficiencyChange=powerComparable?change(a.fpsPerWatt,b.fpsPerWatt):Double.NaN;
         energyPerFrameChange=powerComparable?change(1/a.fpsPerWatt,1/b.fpsPerWatt):Double.NaN;
@@ -53,6 +53,7 @@ public final class SessionComparison {
                 ||!positive(a.averageDischargeWatts)||!positive(b.averageDischargeWatts))
             power.add("Matched FPS and discharge data are incomplete.");
         boolean frames=positive(a.onePercentLow)&&positive(b.onePercentLow)
+                &&positive(a.worstOnePercentLow)&&positive(b.worstOnePercentLow)
                 &&a.frameCount>=1000&&b.frameCount>=1000&&a.gapRows==0&&b.gapRows==0
                 &&a.invalidIntervals==0&&b.invalidIntervals==0&&a.longIntervals==0&&b.longIntervals==0;
         return new SessionComparison(blockers,power,frames,a,b);

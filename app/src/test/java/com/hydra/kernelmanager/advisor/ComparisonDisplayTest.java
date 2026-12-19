@@ -24,10 +24,10 @@ public class ComparisonDisplayTest {
         assertEquals(BETTER, EFFICIENCY.tone(8.4, false));
         assertEquals(NEUTRAL, ENERGY.tone(4.99, true));
         assertEquals(UNCERTAIN, LOW.tone(9.3, false));
-        assertEquals(UNCERTAIN, TAIL.tone(32.9, false));
+        assertEquals(UNCERTAIN, WORST_LOW.tone(32.9, false));
         assertEquals(BETTER, LOW.tone(5, true));
-        assertEquals(NEUTRAL, TAIL.tone(9.9, true));
-        assertEquals(WORSE, TAIL.tone(-10, true));
+        assertEquals(NEUTRAL, WORST_LOW.tone(9.9, true));
+        assertEquals(WORSE, WORST_LOW.tone(-10, true));
     }
 
     @Test public void missingDataAndNearZeroStayDistinct() {

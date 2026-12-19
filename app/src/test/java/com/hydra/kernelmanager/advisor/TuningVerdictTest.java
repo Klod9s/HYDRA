@@ -26,7 +26,7 @@ public class TuningVerdictTest {
         SessionComparison c=SessionComparison.assess(stable(60,-5),stable(60,-4));
         assertEquals(EFFICIENCY_IMPROVED,c.verdict.status);
         assertEquals(-20,c.energyPerFrameChange,1e-8);
-        assertEquals(0,c.pointLowChange,1e-8);
+        assertEquals(0,c.worstLowChange,1e-8);
         assertEquals(REGRESSION,SessionComparison.assess(stable(60,-4),stable(60,-5)).verdict.status);
     }
     @Test public void betterFrameLowsAtSamePowerAndAverageFpsArePerformanceImprovement()throws Exception{
@@ -65,5 +65,30 @@ public class TuningVerdictTest {
                 ComparisonDisplay.summary(c,a,b));
         assertEquals("Power rose with similar average FPS. Frame pacing data is incomplete.",
                 ComparisonDisplay.summary(SessionComparison.assess(b,a),b,a));
+    }
+
+    private SessionStatistics withStalls(boolean clustered)throws Exception{
+        StringBuilder csv=new StringBuilder("SESSION INFO\nDevice,Test Phone\nMeta Build fingerprint,test-build\n"+
+                "Meta Kernel,test-kernel\nPERFORMANCE READINGS\n"+
+                "Time,Time (ms),App,FPS,FPS Source,Access Mode,Power (W),Power Valid,Thermal Status,Frame Intervals (ms)\n");
+        for(int i=0;i<=180;i++){
+            csv.append(i).append(',').append(i*1000).append(",game,60,SF Counter,ROOT,-4,1,0,");
+            for(int j=0;j<60;j++){
+                if(j>0)csv.append(';');
+                boolean slow=clustered ? i==0 && j<10 : i<180 && i%18==0 && j==0;
+                csv.append(slow?32:16);
+            }
+            csv.append('\n');
+        }
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test public void clusteredStallsCanRegressWithoutChangingTheOverallLow()throws Exception{
+        SessionStatistics spread=withStalls(false),clustered=withStalls(true);
+        SessionComparison c=SessionComparison.assess(spread,clustered);
+        assertEquals(0,c.lowChange,1e-8);
+        assertEquals(-45,c.worstLowChange,1e-8);
+        assertEquals(REGRESSION,c.verdict.status);
+        assertEquals(PERFORMANCE_IMPROVED,SessionComparison.assess(clustered,spread).verdict.status);
     }
 }

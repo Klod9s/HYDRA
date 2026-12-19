@@ -16,7 +16,7 @@ final class ComparisonDisplay {
     enum Metric {
         FPS("Avg FPS", "", TuningVerdict.FPS_THRESHOLD, true),
         LOW("1% low", "", TuningVerdict.LOW_THRESHOLD, true),
-        TAIL("0.1% low", "", TuningVerdict.TAIL_THRESHOLD, true),
+        WORST_LOW("Worst 1%", "", TuningVerdict.WORST_LOW_THRESHOLD, true),
         POWER("Power", " W", TuningVerdict.ENERGY_THRESHOLD, false),
         EFFICIENCY("FPS/W", "", TuningVerdict.ENERGY_THRESHOLD, true),
         ENERGY("Energy/frame", " mJ", TuningVerdict.ENERGY_THRESHOLD, false);
@@ -33,7 +33,7 @@ final class ComparisonDisplay {
         }
 
         Tone tone(double change, boolean pacing) {
-            if (!Double.isFinite(change) || (!pacing && (this == LOW || this == TAIL)))
+            if (!Double.isFinite(change) || (!pacing && (this == LOW || this == WORST_LOW)))
                 return Tone.UNCERTAIN;
             if (Math.abs(change) < threshold) return Tone.NEUTRAL;
             return (change > 0) == higherIsBetter ? Tone.BETTER : Tone.WORSE;

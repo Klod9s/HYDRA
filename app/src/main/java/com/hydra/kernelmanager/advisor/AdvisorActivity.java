@@ -463,7 +463,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(p,"Match the game scene, graphics, FPS cap, brightness and starting temperature manually. A trial is not measured savings.");
         batchRange(p,"Average FPS",batch,s->s.session.averageFps," FPS");
         batchRange(p,"1% low",batch,s->s.onePercentLow," FPS");
-        batchRange(p,"0.1% low",batch,s->s.pointOnePercentLow," FPS");
+        batchRange(p,"Worst 1%",batch,s->s.worstOnePercentLow," FPS");
         batchRange(p,"Frame time deviation",batch,s->s.frameDeviationMs," ms");
         batchRange(p,"Discharge",batch,s->SessionRecommendations.canEvaluateDischarge(s)?s.averageDischargeWatts:Double.NaN," W");
         batchRange(p,"FPS/W",batch,s->SessionRecommendations.canEvaluateDischarge(s)?s.fpsPerWatt:Double.NaN,"");
@@ -524,7 +524,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         boolean right=SessionRecommendations.canEvaluateDischarge(second);
         metric(metrics,Metric.FPS,first.session.averageFps,second.session.averageFps,c.fpsChange,pacing);
         metric(metrics,Metric.LOW,first.onePercentLow,second.onePercentLow,c.lowChange,pacing);
-        metric(metrics,Metric.TAIL,first.pointOnePercentLow,second.pointOnePercentLow,c.pointLowChange,pacing);
+        metric(metrics,Metric.WORST_LOW,first.worstOnePercentLow,second.worstOnePercentLow,c.worstLowChange,pacing);
         metric(metrics,Metric.POWER,left?first.averageDischargeWatts:Double.NaN,
                 right?second.averageDischargeWatts:Double.NaN,c.powerChange,pacing);
         metric(metrics,Metric.EFFICIENCY,left?first.fpsPerWatt:Double.NaN,
@@ -606,7 +606,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             description(details,"Captured lows alone cannot establish equivalent frame pacing.");
         line(details);
         description(details,"Green means better and red means worse for that metric. Lower power and estimated energy per frame are better. Gray changes are below the review threshold. Amber means insufficient evidence. A dash means no reliable value or comparison.");
-        description(details,"Review thresholds · Average FPS 3% · 1% low 5% · 0.1% low 10% · power, FPS/W and energy per frame 5%.");
+        description(details,"1% low uses the slowest 1% of captured frame times. Worst 1% is the lowest such reading across overlapping 1,000-frame windows. Windows never cross capture gaps.");
+        description(details,"Review thresholds · Average FPS 3% · 1% low 5% · Worst 1% (10%) · power, FPS/W and energy per frame 5%.");
         description(details,"Repeat matched runs to confirm. These observations cannot prove that tuning caused the changes.");
     }
 
@@ -879,7 +880,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout performance=panel(advanced,"Performance");
         metric(performance,"Average FPS",stats.metrics.get("FPS"),"");
         stat(performance,"1% low (captured frames)",stats.onePercentLow," FPS");
-        stat(performance,"0.1% low (captured frames)",stats.pointOnePercentLow," FPS");
+        stat(performance,"Worst 1% / 1,000 frames",stats.worstOnePercentLow," FPS");
         stat(performance,"Average captured frame time",stats.averageFrameMs," ms");
         stat(performance,"Captured frame variation",stats.frameDeviationMs," ms");
         description(performance,stats.frameCount+" valid frame intervals · "+stats.frameSamples+" sample windows");

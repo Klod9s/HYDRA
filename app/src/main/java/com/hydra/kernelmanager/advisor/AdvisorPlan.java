@@ -66,8 +66,12 @@ final class AdvisorPlan {
     }
     AdvisorPlan(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
                 SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean optimize){
+        this(stats,identity,record,goal,hw,optimize,false);
+    }
+    AdvisorPlan(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
+                SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean optimize,boolean incremental){
         this.optimize=optimize;
-        frequencies=SessionRecommendations.assess(stats,identity,hw,goal,optimize).forRecord(record);
+        frequencies=SessionRecommendations.assess(stats,identity,hw,goal,optimize,incremental).forRecord(record);
         // Thermal trials are frequency-only. Never substitute a governor or
         // scheduler increase when heat rules have withheld a performance cap.
         boolean limitsOnly=optimize||stats.thermal.peak>=3

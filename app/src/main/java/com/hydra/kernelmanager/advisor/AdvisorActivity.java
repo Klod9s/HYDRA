@@ -48,7 +48,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private OnyxSessionSource onyx;
     private ImportedSessionStore imports;
     private SessionNames names;
-    private boolean comparing,resumedOnce,batchMode;
+    private boolean comparing,resumedOnce,batchMode,hasTrialHistory;
     private final Map<String,SessionChoice> batchSelected=new LinkedHashMap<>();
     private final Map<String,CheckBox> batchBoxes=new HashMap<>();
     private TextView batchCount;
@@ -239,8 +239,9 @@ public final class AdvisorActivity extends AppCompatActivity {
             final List<OnyxSessionSource.Entry> entries=page;
             final List<ImportedSessionStore.Entry> imported=saved;
             final String problem=failure,localProblem=importFailure;
+            boolean stored=TrialHistory.exists(getNoBackupFilesDir());
             post(()->{
-                availability=a;error=problem;localError=localProblem;local=imported;
+                hasTrialHistory=stored;availability=a;error=problem;localError=localProblem;local=imported;
                 if(a!=OnyxSessionSource.Availability.AVAILABLE){remote.clear();offset=0;more=false;batchSelected.clear();}
                 else if(problem.isEmpty()){
                     Set<String> ids=new HashSet<>();for(OnyxSessionSource.Entry e:remote)ids.add(e.id);
@@ -280,6 +281,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }else if(comparing){
             description(intro,"Baseline: "+(baseline==null?"Choose session":baseline.title()));
             description(intro,"Tuned: "+(tuned==null?"Choose session":tuned.title()));
+            if(hasTrialHistory)intro.addView(textAction("Clear trial history",this::clearLearning));
             LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);
             MaterialButton clear=textAction("Clear",()->{baseline=null;tuned=null;renderHistory();});
             clear.setEnabled(baseline!=null);
@@ -341,6 +343,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             this.key=key;this.sourceName=sourceName;this.fallback=fallback;this.opener=opener;
         }
         String title(){return names.title(key,sourceName,fallback);}
+        boolean original(){return key.startsWith("onyx:")&&!key.startsWith("onyx:session_imported_");}
     }
     private SessionChoice remoteChoice(OnyxSessionSource.Entry e){
         return new SessionChoice("onyx:"+e.id+":"+e.modifiedMs+":"+e.sizeBytes,e.displayName,e.id,()->onyx.open(e));
@@ -408,7 +411,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private void toggleBatch(SessionChoice choice){
-        if(busy||!batchMode||!choice.key.startsWith("onyx:")||choice.key.startsWith("onyx:session_imported_"))return;
+        if(busy||!batchMode||!choice.original())return;
         if(batchSelected.containsKey(choice.key))batchSelected.remove(choice.key);
         else if(batchSelected.size()<BatchAnalysis.MAX)batchSelected.put(choice.key,choice);
         else showNotice("Select at most "+BatchAnalysis.MAX+" recordings.", Toast.LENGTH_SHORT);
@@ -516,7 +519,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         sessionLabel(sessions,"Tuned",b);
 
         SessionComparison c=SessionComparison.assess(first,second);
-        showTuningVerdict(c,first,second);
+        showTuningVerdict(c,first,second,a.original()&&b.original());
         LinearLayout metrics=comparisonCard("Performance & efficiency",R.drawable.ic_activity,null);
         tableRow(metrics,"Metric","Baseline","Tuned","Change",null);
         boolean pacing=TuningVerdict.hasPacing(c,first,second);
@@ -579,7 +582,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
     }
 
-    private void showTuningVerdict(SessionComparison c,SessionStatistics first,SessionStatistics second){
+    private void showTuningVerdict(SessionComparison c,SessionStatistics first,SessionStatistics second,boolean originals){
         LinearLayout card=comparisonCard("Verdict",R.drawable.ic_nav_advisor,null);
         TuningVerdict verdict=c.verdict;
         Tone tone;
@@ -595,6 +598,17 @@ public final class AdvisorActivity extends AppCompatActivity {
         card.addView(title);
         String summary=ComparisonDisplay.summary(c,first,second);
         description(card,summary);
+        LinearLayout analysis=column();
+        MaterialButton analyze=button("Analyze",()->{});
+        analyze.setOnClickListener(v->{
+            if(busy)return;
+            analysis.removeAllViews();
+            analyze.setEnabled(false);
+            analyze.setText("Analyzing…");
+            analyzeComparison(c,first,second,originals,analyze,analysis);
+        });
+        card.addView(analyze,new LinearLayout.LayoutParams(-1,-2));
+        card.addView(analysis);
         LinearLayout details=comparisonDetails(card,"Verdict details");
         if(!summary.equals(verdict.detail))description(details,verdict.detail);
         for(String note:verdict.notes)description(details,note);
@@ -609,6 +623,60 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(details,"1% low uses the slowest 1% of captured frame times. Worst 1% is the lowest such reading across overlapping 1,000-frame windows. Windows never cross capture gaps.");
         description(details,"Review thresholds · Average FPS 3% · 1% low 5% · Worst 1% (10%) · power, FPS/W and energy per frame 5%.");
         description(details,"Repeat matched runs to confirm. These observations cannot prove that tuning caused the changes.");
+    }
+
+    private void analyzeComparison(SessionComparison comparison,SessionStatistics first,SessionStatistics second,
+                                   boolean originals,MaterialButton button,LinearLayout output){
+        SessionRecommendations.Identity identity=localIdentity();
+        worker.execute(()->{
+            try{
+                List<KernelRecord> records=Collections.emptyList();
+                if(originals&&comparison.performanceComparable&&identity.matches(first.session.metadata)
+                        &&identity.matches(second.session.metadata)&&first.thermal.peak<4&&second.thermal.peak<4){
+                    records=guardedRootRead(()->RecordingProvider.loadBatch(getApplicationContext(),Arrays.asList(first,second)),
+                            Collections.emptyList());
+                }
+                String problem=ComparisonAnalysis.blocker(first,second,comparison,identity,originals,records);
+                ComparisonAnalysis learned=problem==null?ComparisonAnalysis.learn(getNoBackupFilesDir(),first,second,records):null;
+                KernelRecord current=learned==null?KernelRecord.EMPTY:records.get(1);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed()||!output.isAttachedToWindow())return;
+                    output.removeAllViews();
+                    if(learned==null){
+                        description(output,problem);
+                        if(originals&&comparison.performanceComparable&&first.thermal.peak<4&&second.thermal.peak<4){
+                            button.setText("Retry analysis");button.setEnabled(true);
+                        }else button.setVisibility(View.GONE);
+                        return;
+                    }
+                    hasTrialHistory|=learned.saved;
+                    button.setVisibility(View.GONE);
+                    new RecommendationView(output,second,current,null,learned).start();
+                });
+            }catch(RuntimeException failure){
+                runOnUiThread(()->{
+                    if(!output.isAttachedToWindow())return;
+                    button.setText("Retry analysis");button.setEnabled(true);
+                    output.removeAllViews();description(output,"Unable to read local trial evidence.");
+                });
+            }
+        });
+    }
+
+    private void clearLearning(){
+        showDialog(new MaterialAlertDialogBuilder(this).setTitle("Clear Advisor history?")
+                .setMessage("Remove learned results for all apps? Recordings and profiles stay on this device.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Clear",(dialog,which)->{
+                    begin("Clearing trial history…");
+                    worker.execute(()->{
+                        try{
+                            TrialHistory.clear(getNoBackupFilesDir());
+                            post(()->{hasTrialHistory=false;renderHistory();});
+                        }catch(IOException|SecurityException e){
+                            post(()->{renderHistory();showNotice("Could not clear history",Toast.LENGTH_SHORT);});
+                        }
+                    });
+                }).create());
     }
 
     private LinearLayout comparisonDetails(LinearLayout card,String label){
@@ -946,6 +1014,8 @@ public final class AdvisorActivity extends AppCompatActivity {
      * invalidates reuse; saving always performs a fresh preflight. */
     private final class RecommendationView {
         final LinearLayout panel,result,objectives,thermalHeader;
+        final ComparisonAnalysis learning;
+        final LinearLayout learnedResult;
         final List<SessionStatistics> recordings;
         final int peakStatus;
         boolean optimize;
@@ -963,6 +1033,10 @@ public final class AdvisorActivity extends AppCompatActivity {
             this(panel,stats,record,null);
         }
         RecommendationView(LinearLayout panel,SessionStatistics stats,KernelRecord record,BatchAnalysis batch){
+            this(panel,stats,record,batch,null);
+        }
+        RecommendationView(LinearLayout panel,SessionStatistics stats,KernelRecord record,BatchAnalysis batch,ComparisonAnalysis learning){
+            this.learning=learning;
             this.record=record;this.batch=batch;
             this.panel=panel;this.stats=stats;
             objectives=new LinearLayout(AdvisorActivity.this);objectives.setGravity(Gravity.CENTER_VERTICAL);
@@ -970,6 +1044,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             recordings=batch==null?Collections.singletonList(stats):batch.sessions;
             peakStatus=recordings.stream().mapToInt(s->s.thermal.peak).max().orElse(-1);
             thermalHeader=column();panel.addView(thermalHeader);
+            learnedResult=learning==null?null:column();
+            if(learnedResult!=null)panel.addView(learnedResult);
             result=column();panel.addView(result);
             String[] labels={"Battery","Balanced","Performance"};
             for(int i=0;i<choices.length;i++){
@@ -1044,6 +1120,23 @@ public final class AdvisorActivity extends AppCompatActivity {
             }
             result.removeAllViews();
             thermalControls();
+            if(learning!=null){
+                learnedResult.removeAllViews();
+                ComparisonAnalysis.Decision decision=learning.decide(advisorObjective,optimize);
+                description(learnedResult,decision.summary);
+                LinearLayout evidence=comparisonDetails(learnedResult,"Trial history");
+                for(String note:decision.notes)description(evidence,note);
+                description(evidence,"Only analyzed runs are stored locally. Compare the same scene and settings to verify the result.");
+                if(hasTrialHistory)evidence.addView(textAction("Clear trial history",AdvisorActivity.this::clearLearning));
+                if(peakStatus==3&&advisorObjective==SessionRecommendations.Objective.PERFORMANCE){
+                    description(result,ThermalEvidence.SEVERE);return;
+                }
+                if(!decision.proceed)return;
+                if(!learning.matchesLive(record)){
+                    description(result,"Restore the tuned configuration and reopen Compare before testing another step.");
+                    return;
+                }
+            }
             if(peakStatus>=4){description(result,ThermalEvidence.COOL);return;}
             if(peakStatus==3&&!optimize){
                 if(advisorObjective==SessionRecommendations.Objective.PERFORMANCE)description(result,ThermalEvidence.SEVERE);
@@ -1118,7 +1211,22 @@ public final class AdvisorActivity extends AppCompatActivity {
                 showSection("Evidence and withheld changes",plan.notes);
                 return;
             }
-            AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked,optimize);
+            AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked,optimize,learning!=null);
+            if(learning!=null){
+                AdvisorPlan.Item next=learning.next(plan.items);
+                if(next==null){
+                    description(result,optimize?ThermalEvidence.FALLBACK:"Keep the current settings. No further supported step stands out.");
+                    List<String> reasons=new ArrayList<>(plan.retained);
+                    reasons.addAll(plan.frequencies.skipped);
+                    if(!plan.items.isEmpty())reasons.add("Remaining changes were tested already or lack matching recorded settings.");
+                    else if(plan.frequencies.trials.isEmpty())reasons.add(plan.frequencies.message);
+                    showSection("Withheld changes",reasons);
+                }else{
+                    description(result,"Test one change, then compare the new recording with this tuned run.");
+                    checklist(Collections.singletonList(next));
+                }
+                return;
+            }
             if(optimize){
                 if(plan.items.isEmpty())description(result,ThermalEvidence.FALLBACK);
                 else checklist(plan.items);
@@ -1189,6 +1297,10 @@ public final class AdvisorActivity extends AppCompatActivity {
             MaterialButton apply=button("Apply selected",()->review(selected,advisorObjective,null,true));
             MaterialButton create=button("Save new profile",()->review(selected,advisorObjective,null,false));
             MaterialButton edit=button("Update existing profile",()->chooseExisting(new ArrayList<>(selected),advisorObjective));
+            if(learning!=null){
+                header.setVisibility(View.GONE);
+                apply.setText("Apply trial");
+            }
             result.addView(apply);result.addView(create);result.addView(edit);
             boolean[] editing={false};
             Runnable update=()->{
@@ -1263,6 +1375,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(issue!=null){trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this).setTitle("Profile conflict").setMessage(issue).setPositiveButton("OK",null).show());return;}
             String targetName=reviewed.size()==1?reviewed.get(0).label:"Combined";
             String base="Advisor "+(optimize?"Thermal":objective==SessionRecommendations.Objective.BATTERY?"Battery":objective==SessionRecommendations.Objective.PERFORMANCE?"Performance":"Balanced")+" "+targetName;
+            if(learning!=null&&!applyNow)description(body,"This trial saves one change. Keep the other tuned settings in place when retesting.");
             if(applyNow){
                 description(body,"Changes take effect immediately. No profile will be saved.");
             }else if(existing==null){
@@ -1399,7 +1512,15 @@ public final class AdvisorActivity extends AppCompatActivity {
                 final TuningProfile profile;
                 try{
                     String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-                    AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot,optimize):null;
+                    AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot,optimize,learning!=null):null;
+                    if(learning!=null){
+                        learning.validate(record,fresh,reviewed,objective,optimize);
+                        if(existing!=null)for(Map.Entry<String,String> entry:existing.values.entrySet()){
+                            if(!entry.getKey().equals(reviewed.get(0).key)
+                                    &&!entry.getValue().equals(RootController.batchValue(snapshot,entry.getKey())))
+                                throw new IllegalArgumentException("This profile changes other settings. Save a separate trial instead.");
+                        }
+                    }
                     BatchAnalysis.Plan combined=batch==null?null:batch.assess(identity,objective,snapshot,optimize);
                     if(applyNow){
                         List<RootController.BatchItem> changes=combined==null?fresh.applyChanges(reviewed,device,snapshot):combined.applyChanges(reviewed,device,snapshot);

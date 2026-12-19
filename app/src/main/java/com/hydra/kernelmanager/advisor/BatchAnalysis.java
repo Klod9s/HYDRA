@@ -31,7 +31,7 @@ final class BatchAnalysis {
         }
         return new BatchAnalysis(sessions,current,names);
     }
-    private static Map<String,String> settings(Map<String,String> raw){
+    static Map<String,String> settings(Map<String,String> raw){
         Map<String,String> out=new TreeMap<>();
         for(Map.Entry<String,String> e:raw.entrySet())if(e.getKey().startsWith("/"))out.put(e.getKey(),e.getValue());
         return out;

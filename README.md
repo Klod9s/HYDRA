@@ -101,6 +101,16 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 
 For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
 
+### Analyze a comparison
+
+Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Battery, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
+
+Use original local ONYX recordings with stable HYDRA start and stop snapshots, comparable gameplay and reliable Android thermal readings. Imported comparisons remain read-only. For a follow-up, keep the tuned settings active. Advisor checks the current hardware and offers at most one supported change. A frequency trial moves one supported step. Review and approve it, replay the scene, then compare the previous tuned run with the new recording. A new profile stores the selected change only.
+
+Expand **Trial history** to see measured settings and earlier candidates. Hydra groups runs by device, build, kernel, app, measurement source, power conditions, similar duration and similar upper FPS. It takes the median for repeated settings and compares like-for-like temperature sensors when available. A drop in FPS or frame lows, new Severe status or at least 10 percentage points more time at Moderate or above can stop further changes. Two runs per configuration with no meaningful gain can suggest a stopping point. A previous winner is a candidate to retest, never an automatic rollback. If the same settings were compared in another game, Hydra reports conflicting results separately.
+
+History keeps up to 96 unique analyzed recordings in private local storage outside Android backup. Summaries include app and device identifiers, measured settings and metrics. No raw traces are copied. Entries expire from analysis after 90 days and are pruned on the next save. Swapping or reopening a pair adds no extra votes. Use **Clear trial history** in Compare to remove all learned summaries without deleting recordings or profiles.
+
 ### Thermal trials
 
 Open **Battery** or **Balanced** and choose **Optimize for thermals** to review a separate experimental plan. Use **Back to standard** to return to the usual recommendations. Switching plans never applies a change.

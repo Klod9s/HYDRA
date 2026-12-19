@@ -168,6 +168,10 @@ public final class SessionRecommendations {
         return assess(stats,local,hardware,objective,false);
     }
     static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective,boolean optimize){
+        return assess(stats,local,hardware,objective,optimize,false);
+    }
+    static SessionRecommendations assess(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective,
+                                         boolean optimize,boolean incremental){
         if(stats!=null){
             ThermalEvidence heat=stats.thermal;
             if(heat.peak>=4)return result(Status.NOT_ELIGIBLE,ThermalEvidence.COOL);
@@ -183,7 +187,7 @@ public final class SessionRecommendations {
                     return result(Status.NOT_ELIGIBLE,"Thermal coverage is limited or FPS fell under heat. Cool the device and retest.");
             }
         }
-        SessionRecommendations gpu=assessGpu(stats,local,hardware,objective,optimize);
+        SessionRecommendations gpu=assessGpu(stats,local,hardware,objective,optimize,incremental);
         if(stats==null)return gpu;
         boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);
         boolean gpuPressure=has(stats,SessionFindings.Kind.GPU_PRESSURE);
@@ -194,7 +198,7 @@ public final class SessionRecommendations {
             return result(Status.NOT_ELIGIBLE,"Battery objective: performance pressure is already present. Lowering limits may worsen gameplay. Try reducing in-game graphics or FPS first.");
         if(objective==Objective.PERFORMANCE&&!cpuPressure&&!gpuPressure)
             return result(Status.NOT_ELIGIBLE,"Performance objective: no measured CPU or GPU limitation justifies raising a frequency limit.");
-        SessionRecommendations cpu=assessCpu(stats,local,hardware,objective,stable,!optimize&&cpuPressure,optimize);
+        SessionRecommendations cpu=assessCpu(stats,local,hardware,objective,stable,!optimize&&cpuPressure,optimize,incremental);
         if(!optimize&&cpuPressure)return cpu;
         if(!optimize&&gpuPressure)return gpu;
         // Do not hide an eligible component behind another. Complete discovery
@@ -226,6 +230,13 @@ public final class SessionRecommendations {
         for(long step:steps)if(step>0&&step<current&&step>=floor)best=Math.min(best,step);
         return best==Long.MAX_VALUE?-1:best;
     }
+    // Follow-ups test one supported step, never beyond the normal demand target.
+    private static long lowerTarget(List<Long> steps,long current,long adjacent,double required,Objective goal,
+                                    boolean optimize,boolean incremental){
+        if(optimize)return thermalTarget(current,adjacent,required);
+        long target=demandTarget(steps,current,required,goal);
+        return incremental&&target>0&&adjacent>=target?adjacent:target;
+    }
     static long thermalTarget(long current,long adjacent,double required){
         return current>0&&adjacent<current&&adjacent>=current*.90&&adjacent>=required?adjacent:-1;
     }
@@ -251,12 +262,12 @@ public final class SessionRecommendations {
         boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);
         boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
                 &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
-        if(assessCpu(stats,local,null,objective,stable,!optimize&&cpuPressure,optimize).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.CPU);
-        if((optimize||!cpuPressure)&&assessGpu(stats,local,null,objective,optimize).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.GPU);
+        if(assessCpu(stats,local,null,objective,stable,!optimize&&cpuPressure,optimize,false).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.CPU);
+        if((optimize||!cpuPressure)&&assessGpu(stats,local,null,objective,optimize,false).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.GPU);
         return pages;
     }
     private static SessionRecommendations assessCpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,
-            Objective objective,boolean stable,boolean raise,boolean optimize){
+            Objective objective,boolean stable,boolean raise,boolean optimize,boolean incremental){
         if(has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)||stats.session.durationSeconds<120
                 ||(!optimize&&has(stats,SessionFindings.Kind.THERMAL_PRESSURE))||has(stats,SessionFindings.Kind.THERMAL_DEGRADATION)
                 ||has(stats,optimize?SessionFindings.Kind.CPU_PRESSURE:SessionFindings.Kind.GPU_PRESSURE)||(!raise&&!stable)
@@ -351,7 +362,7 @@ public final class SessionRecommendations {
                 rejected.add(policyName+": no sustained busy core near the current cap");continue;
             }
             if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient simultaneous clock and usage coverage across the shared cores");continue;}
-            if(!raise)next=optimize?thermalTarget(current,next,requiredKhz):demandTarget(caps.values,current,requiredKhz,objective);
+            if(!raise)next=lowerTarget(caps.values,current,next,requiredKhz,objective,optimize,incremental);
             if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){
                 rejected.add(policyName+(raise
@@ -376,7 +387,7 @@ public final class SessionRecommendations {
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                 "Experimental CPU policy trials. Recorded kernel limits are not known.",candidates,rejected);
     }
-    private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective,boolean optimize){
+    private static SessionRecommendations assessGpu(SessionStatistics stats,Identity local,HardwareSnapshot hardware,Objective objective,boolean optimize,boolean incremental){
         if(stats==null)return result(Status.NOT_ELIGIBLE,"Open a recorded session first.");
         if(has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)||stats.session.durationSeconds<120)
             return result(Status.NOT_ELIGIBLE,"Record at least two minutes of comparable gameplay before trying kernel changes.");
@@ -455,7 +466,7 @@ public final class SessionRecommendations {
         if(index<0||nextIndex<0||nextIndex>=steps.size())
             return result(Status.NO_SUPPORTED_TRIAL,"No adjacent supported GPU frequency step is available in the suggested direction.");
         long next=steps.get(nextIndex);
-        if(lower)next=optimize?thermalTarget(current,next,requiredGpu*1e6):demandTarget(steps,current,requiredGpu*1e6,objective);
+        if(lower)next=lowerTarget(steps,current,next,requiredGpu*1e6,objective,optimize,incremental);
         if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)||(vendorCeiling>0&&next>vendorCeiling)
                 ||!TuningProfile.valid(gpuKey,Long.toString(next)))
             return result(Status.NO_SUPPORTED_TRIAL,"No supported GPU target meets the clock reserve or safe trial bounds.");

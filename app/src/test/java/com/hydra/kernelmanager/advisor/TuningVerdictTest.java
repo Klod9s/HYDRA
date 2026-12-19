@@ -54,4 +54,16 @@ public class TuningVerdictTest {
             assertEquals(INCONCLUSIVE,SessionComparison.assess(a,b).verdict.status);
         }
     }
+    @Test public void missingPacingStillShowsComparablePowerWithoutClaimingAWinner()throws Exception{
+        SessionStatistics a=stable(120,-3.8);
+        SessionStatistics b=session("game",120,-3.5,8.33,"0",false);
+        SessionComparison c=SessionComparison.assess(a,b);
+        assertEquals(INCONCLUSIVE,c.verdict.status);
+        assertFalse(TuningVerdict.hasPacing(c,a,b));
+        assertEquals("—",ComparisonDisplay.change(c.lowChange));
+        assertEquals("Power fell with similar average FPS. Frame pacing data is incomplete.",
+                ComparisonDisplay.summary(c,a,b));
+        assertEquals("Power rose with similar average FPS. Frame pacing data is incomplete.",
+                ComparisonDisplay.summary(SessionComparison.assess(b,a),b,a));
+    }
 }

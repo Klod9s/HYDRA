@@ -22,8 +22,7 @@ final class TuningVerdict {
         if(!c.performanceComparable)
             return new TuningVerdict(Status.INCONCLUSIVE,"Inconclusive","Session comparability checks did not pass.",notes);
         double fps=c.fpsChange,low=c.lowChange,tail=c.pointLowChange;
-        boolean pacing=c.frameLowsComparable&&Double.isFinite(low)&&Double.isFinite(tail)
-                &&frameRows(baseline)&&frameRows(tuned);
+        boolean pacing=hasPacing(c,baseline,tuned);
         boolean thermal=thermalAvailable(baseline)&&thermalAvailable(tuned);
         boolean hotBaseline=thermalConcern(baseline),hotTuned=thermalConcern(tuned);
         boolean fpsDown=down(fps,FPS_THRESHOLD),fpsUp=up(fps,FPS_THRESHOLD);
@@ -67,14 +66,18 @@ final class TuningVerdict {
     }
     private static boolean down(double value,double threshold){return Double.isFinite(value)&&value<=-threshold;}
     private static boolean up(double value,double threshold){return Double.isFinite(value)&&value>=threshold;}
+    static boolean hasPacing(SessionComparison c,SessionStatistics baseline,SessionStatistics tuned){
+        return c.frameLowsComparable&&Double.isFinite(c.lowChange)&&Double.isFinite(c.pointLowChange)
+                &&frameRows(baseline)&&frameRows(tuned);
+    }
     private static boolean frameRows(SessionStatistics s){
         return s.session.samples>0&&s.frameSamples/(double)s.session.samples>=.80;
     }
-    private static boolean thermalAvailable(SessionStatistics s){
+    static boolean thermalAvailable(SessionStatistics s){
         SessionStatistics.Metric m=s.metrics.get("Thermal Status");
         return m!=null&&m.coverage>=.80;
     }
-    private static boolean thermalConcern(SessionStatistics s){
+    static boolean thermalConcern(SessionStatistics s){
         // Also withhold a positive verdict if any severe status was recorded,
         // even when the sustained-pressure finding did not reach its duration gate.
         SessionStatistics.Metric m=s.metrics.get("Thermal Status");

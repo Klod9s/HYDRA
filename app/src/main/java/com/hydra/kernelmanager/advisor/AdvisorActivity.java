@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.hydra.kernelmanager.advisor;
 
+import com.hydra.kernelmanager.advisor.ComparisonDisplay.Metric;
+import com.hydra.kernelmanager.advisor.ComparisonDisplay.Tone;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
@@ -507,125 +509,241 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private void renderComparison(SessionChoice a,SessionChoice b,SessionStatistics first,SessionStatistics second){
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
-        LinearLayout p=panel("Session comparison");
-        description(p,"Baseline · "+a.title());description(p,"Tuned · "+b.title());
-        SessionComparison comparison=SessionComparison.assess(first,second);
-        showTuningVerdict(p,comparison.verdict);
-        if(comparison.performanceComparable){
-            description(p,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
-        }else{
-            description(p,"Inconclusive · recording checks did not pass.");
-            for(String reason:comparison.blockers)description(p,reason);
-        }
-        if(!comparison.powerComparable)
-            for(String reason:comparison.powerBlockers)description(p,reason);
-        comparisonRow(p,"Average FPS",first.session.averageFps,second.session.averageFps," FPS",comparison.fpsChange);
-        comparisonRow(p,"1% low",first.onePercentLow,second.onePercentLow," FPS",comparison.lowChange);
-        comparisonRow(p,"0.1% low",first.pointOnePercentLow,second.pointOnePercentLow," FPS",comparison.pointLowChange);
-        comparisonRow(p,"Discharge",SessionRecommendations.canEvaluateDischarge(first)?first.averageDischargeWatts:Double.NaN,
-                SessionRecommendations.canEvaluateDischarge(second)?second.averageDischargeWatts:Double.NaN," W",comparison.powerChange);
-        comparisonRow(p,"FPS/W",SessionRecommendations.canEvaluateDischarge(first)?first.fpsPerWatt:Double.NaN,
-                SessionRecommendations.canEvaluateDischarge(second)?second.fpsPerWatt:Double.NaN,"",comparison.efficiencyChange);
-        if(comparison.powerComparable)
-            comparisonRow(p,"Energy per estimated frame",1000/first.fpsPerWatt,1000/second.fpsPerWatt," mJ",comparison.energyPerFrameChange);
-        if(!comparison.frameLowsComparable)
-            description(p,"Frame pacing comparison unavailable or incomplete; captured lows alone cannot establish equivalent pacing.");
-        description(p,"Changes are observational, not proof of tuning effectiveness.");
-        showCpuWorkload(comparison.cpuWorkload);
-        content.addView(button("Swap baseline and tuned",()->{
+        LinearLayout sessions=comparisonCard("Session comparison",R.drawable.ic_compare_sessions,()->{
             baseline=b;tuned=a;renderComparison(b,a,second,first);
-        }));
+        });
+        sessionLabel(sessions,"Baseline",a);
+        sessionLabel(sessions,"Tuned",b);
+
+        SessionComparison c=SessionComparison.assess(first,second);
+        showTuningVerdict(c,first,second);
+        LinearLayout metrics=comparisonCard("Performance & efficiency",R.drawable.ic_activity,null);
+        tableRow(metrics,"Metric","Baseline","Tuned","Change",null);
+        boolean pacing=TuningVerdict.hasPacing(c,first,second);
+        boolean left=SessionRecommendations.canEvaluateDischarge(first);
+        boolean right=SessionRecommendations.canEvaluateDischarge(second);
+        metric(metrics,Metric.FPS,first.session.averageFps,second.session.averageFps,c.fpsChange,pacing);
+        metric(metrics,Metric.LOW,first.onePercentLow,second.onePercentLow,c.lowChange,pacing);
+        metric(metrics,Metric.TAIL,first.pointOnePercentLow,second.pointOnePercentLow,c.pointLowChange,pacing);
+        metric(metrics,Metric.POWER,left?first.averageDischargeWatts:Double.NaN,
+                right?second.averageDischargeWatts:Double.NaN,c.powerChange,pacing);
+        metric(metrics,Metric.EFFICIENCY,left?first.fpsPerWatt:Double.NaN,
+                right?second.fpsPerWatt:Double.NaN,c.efficiencyChange,pacing);
+        metric(metrics,Metric.ENERGY,c.powerComparable?1000/first.fpsPerWatt:Double.NaN,
+                c.powerComparable?1000/second.fpsPerWatt:Double.NaN,c.energyPerFrameChange,pacing);
+        showCpuWorkload(c.cpuWorkload);
         content.addView(button("Back to sessions",this::renderHistory));
     }
-    private void showTuningVerdict(LinearLayout panel,TuningVerdict verdict){
-        line(panel);
-        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
-        boolean dark=(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                ==android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        boolean improved=verdict.status==TuningVerdict.Status.EFFICIENCY_IMPROVED
-                ||verdict.status==TuningVerdict.Status.PERFORMANCE_IMPROVED;
-        int ink=improved?(dark?0xff66bb6a:0xff2e7d32):
-                verdict.status==TuningVerdict.Status.REGRESSION?(dark?0xffff8888:0xffb3261e):
-                verdict.status==TuningVerdict.Status.TRADE_OFF?(dark?0xffffca58:0xffb77900):
-                color(R.color.hydra_muted);
-        TextView title=text(verdict.title,16,R.color.hydra_on_surface,true);
-        title.setTextColor(ink);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
-        panel.addView(heading);
-        description(panel,verdict.detail);
-        if(!verdict.notes.isEmpty()){
-            LinearLayout details=column();details.setVisibility(View.GONE);
-            MaterialButton toggle=button("Verdict details",()->{});
-            toggle.setIconResource(R.drawable.ic_dropdown);
-            toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-            toggle.setOnClickListener(v->{
-                boolean open=details.getVisibility()!=View.VISIBLE;
-                details.setVisibility(open?View.VISIBLE:View.GONE);
-                toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
-            });
-            for(String note:verdict.notes)description(details,note);
-            panel.addView(toggle);panel.addView(details);
-        }
-        description(panel,"Review thresholds: FPS 3% · 1% low 5% · 0.1% low 10% · power and energy/frame 5%. Repeat matched runs to confirm.");
-        line(panel);
+
+    private LinearLayout comparisonCard(String title,int icon,Runnable swap){
+        LinearLayout card=column();
+        card.setBackground(SignatureStyle.card(this));
+        card.setPadding(dp(12),dp(swap==null?10:4),dp(12),dp(8));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin=dp(10);
+        content.addView(card,lp);
+        LinearLayout heading=new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label=text(title,14,R.color.hydra_on_surface,true);
+        SignatureStyle.section(label);
+        label.setCompoundDrawablesRelative(SignatureStyle.icon(this,icon,17,SignatureStyle.accent(this)),null,null,null);
+        label.setCompoundDrawablePadding(dp(7));
+        ViewCompat.setAccessibilityHeading(label,true);
+        heading.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        if(swap!=null)heading.addView(headerIcon(R.drawable.ic_swap_sessions,"Swap baseline and tuned",swap),
+                new LinearLayout.LayoutParams(dp(48),dp(48)));
+        card.addView(heading);
+        return card;
     }
-    private void showCpuWorkload(CpuWorkloadComparison comparison){
-        LinearLayout p=panel("CPU workload distribution");
-        String label=comparison.status==CpuWorkloadComparison.Status.ACTIVITY_REDISTRIBUTION?"Possible workload shift":
-                comparison.status==CpuWorkloadComparison.Status.NO_CLEAR_SHIFT?"No clear shift":"Inconclusive";
-        p.addView(text(label,15,R.color.hydra_on_surface,true));
-        description(p,comparison.message);
-        description(p,"Simultaneous core coverage · "+percent(comparison.baselineCoverage)+" → "+percent(comparison.tunedCoverage));
-        if(comparison.status==CpuWorkloadComparison.Status.INCONCLUSIVE)return;
-        if(comparison.status==CpuWorkloadComparison.Status.ACTIVITY_REDISTRIBUTION){
-            description(p,"Less active: "+coreLabels(comparison.lessActive)+" · More active: "+coreLabels(comparison.moreActive));
+
+    private void sessionLabel(LinearLayout card,String role,SessionChoice choice){
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0,dp(3),0,dp(3));
+        row.addView(text(role,13,R.color.hydra_muted,false),new LinearLayout.LayoutParams(0,-2,1));
+        String title=choice.title();
+        TextView name=text(ComparisonDisplay.sessionTitle(title),13,R.color.hydra_on_surface,true);
+        name.setGravity(Gravity.END);
+        name.setTooltipText(title);
+        row.addView(name,new LinearLayout.LayoutParams(0,-2,2.7f));
+        card.addView(row);
+    }
+
+    private int comparisonInk(Tone tone){
+        boolean dark=androidx.core.graphics.ColorUtils.calculateLuminance(color(R.color.hydra_surface))<0.5;
+        switch(tone){
+            case BETTER:return dark?0xff78dd92:0xff146632;
+            case WORSE:return dark?0xffff9292:0xffb3261e;
+            case UNCERTAIN:return dark?0xffffca66:0xff865600;
+            default:return color(R.color.hydra_muted);
         }
-        comparisonRow(p,"CPU activity (equivalent fully busy cores)",comparison.baselineBusyCores,
-                comparison.tunedBusyCores,"",Double.NaN);
-        LinearLayout details=column();details.setVisibility(View.GONE);
-        MaterialButton toggle=button("Per-core details",()->{});
-        toggle.setIconResource(R.drawable.ic_dropdown);
+    }
+
+    private void showTuningVerdict(SessionComparison c,SessionStatistics first,SessionStatistics second){
+        LinearLayout card=comparisonCard("Verdict",R.drawable.ic_nav_advisor,null);
+        TuningVerdict verdict=c.verdict;
+        Tone tone;
+        switch(verdict.status){
+            case EFFICIENCY_IMPROVED:case PERFORMANCE_IMPROVED:tone=Tone.BETTER;break;
+            case REGRESSION:tone=Tone.WORSE;break;
+            case TRADE_OFF:case INCONCLUSIVE:tone=Tone.UNCERTAIN;break;
+            default:tone=Tone.NEUTRAL;
+        }
+        TextView title=text(verdict.title,17,R.color.hydra_on_surface,true);
+        title.setTextColor(comparisonInk(tone));
+        title.setPadding(0,dp(6),0,0);
+        card.addView(title);
+        String summary=ComparisonDisplay.summary(c,first,second);
+        description(card,summary);
+        LinearLayout details=comparisonDetails(card,"Verdict details");
+        if(!summary.equals(verdict.detail))description(details,verdict.detail);
+        for(String note:verdict.notes)description(details,note);
+        if(c.performanceComparable)
+            description(details,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
+        for(String reason:c.blockers)if(!summary.equals(reason))description(details,reason);
+        for(String reason:c.powerBlockers)description(details,reason);
+        if(!c.frameLowsComparable)
+            description(details,"Captured lows alone cannot establish equivalent frame pacing.");
+        line(details);
+        description(details,"Green means better and red means worse for that metric. Lower power and estimated energy per frame are better. Gray changes are below the review threshold. Amber means insufficient evidence. A dash means no reliable value or comparison.");
+        description(details,"Review thresholds · Average FPS 3% · 1% low 5% · 0.1% low 10% · power, FPS/W and energy per frame 5%.");
+        description(details,"Repeat matched runs to confirm. These observations cannot prove that tuning caused the changes.");
+    }
+
+    private LinearLayout comparisonDetails(LinearLayout card,String label){
+        LinearLayout details=column();
+        details.setVisibility(View.GONE);
+        MaterialButton toggle=textAction(label,()->{});
+        toggle.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        toggle.setPaddingRelative(0,0,0,0);
+        toggle.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
         toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        toggle.setIconResource(R.drawable.ic_dropdown);
         toggle.setOnClickListener(v->{
             boolean open=details.getVisibility()!=View.VISIBLE;
             details.setVisibility(open?View.VISIBLE:View.GONE);
             toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+            ViewCompat.setStateDescription(toggle,open?"Expanded":"Collapsed");
         });
-        p.addView(toggle);
-        description(details,"Baseline → Tuned · Activity share is each recorded core's fraction of total measured CPU busy time.");
-        for(CpuWorkloadComparison.CoreDelta core:comparison.cores){
+        ViewCompat.setStateDescription(toggle,"Collapsed");
+        card.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
+        card.addView(details);
+        return details;
+    }
+
+    private void metric(LinearLayout card,Metric metric,double left,double right,double change,boolean pacing){
+        tableRow(card,metric.label,ComparisonDisplay.value(left,metric.unit),ComparisonDisplay.value(right,metric.unit),
+                ComparisonDisplay.change(change),metric.tone(change,pacing));
+    }
+
+    // All columns share weights. On small windows or with large text, move the label above the numbers.
+    private void tableRow(LinearLayout card,String label,String left,String right,String change,Tone tone){
+        boolean header=tone==null;
+        if(!header)line(card);
+        boolean four=change!=null;
+        android.content.res.Configuration config=getResources().getConfiguration();
+        boolean stack=config.screenWidthDp-56<(four?304:260)*config.fontScale;
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0,dp(8),0,dp(8));
+        TextView key=text(label,header?12:13,header?R.color.hydra_muted:R.color.hydra_on_surface,!header);
+        if(stack){
+            row.setOrientation(LinearLayout.VERTICAL);
+            if(!header)row.addView(key);
+        }else row.addView(key,new LinearLayout.LayoutParams(0,-2,four?34:44));
+        LinearLayout numbers=new LinearLayout(this);
+        numbers.setGravity(Gravity.CENTER_VERTICAL);
+        String[] cells=four?new String[]{left,right,change}:new String[]{left,right};
+        for(int i=0;i<cells.length;i++){
+            TextView value=text(cells[i],header?12:13,header?R.color.hydra_muted:R.color.hydra_on_surface,!header);
+            value.setGravity(Gravity.END);
+            value.setFontFeatureSettings("tnum");
+            if(i==2&&!header)value.setTextColor(comparisonInk(tone));
+            numbers.addView(value,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        row.addView(numbers,stack?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,four?66:56));
+        if(!header){
+            String meaning=tone==Tone.BETTER?"better":tone==Tone.WORSE?"worse":
+                    tone==Tone.UNCERTAIN?"insufficient evidence":"below threshold";
+            row.setContentDescription(label+", baseline "+left+", tuned "+right+
+                    (four?", change "+change+", "+meaning:""));
+            ViewCompat.setScreenReaderFocusable(row,true);
+        }
+        card.addView(row);
+    }
+
+    private void showCpuWorkload(CpuWorkloadComparison c){
+        LinearLayout card=comparisonCard("CPU workload",R.drawable.ic_nav_cpu,null);
+        boolean incomplete=c.status==CpuWorkloadComparison.Status.INCONCLUSIVE;
+        String label=incomplete?"Inconclusive":c.status==CpuWorkloadComparison.Status.ACTIVITY_REDISTRIBUTION
+                ?"Possible workload shift":"No clear shift";
+        TextView status=text(label,16,R.color.hydra_on_surface,true);
+        status.setPadding(0,dp(6),0,0);
+        if(incomplete)status.setTextColor(comparisonInk(Tone.UNCERTAIN));
+        card.addView(status);
+        if(incomplete)description(card,c.message);
+        tableRow(card,"Metric","Baseline","Tuned",null,null);
+        if(!incomplete)tableRow(card,"Core equivalents",ComparisonDisplay.value(c.baselineBusyCores,""),
+                ComparisonDisplay.value(c.tunedBusyCores,""),null,Tone.NEUTRAL);
+        tableRow(card,"Core coverage",percent(c.baselineCoverage),percent(c.tunedCoverage),null,Tone.NEUTRAL);
+        if(incomplete)return;
+        if(c.status==CpuWorkloadComparison.Status.ACTIVITY_REDISTRIBUTION)
+            description(card,"Less active · "+coreLabels(c.lessActive)+"    More active · "+coreLabels(c.moreActive));
+        LinearLayout details=comparisonDetails(card,"Per-core details");
+        description(details,c.message);
+        description(details,"Core equivalents show how many fully busy cores would match the total activity. Coverage counts intervals with readings for all cores. Activity share is each core’s portion of total CPU busy time.");
+        for(CpuWorkloadComparison.CoreDelta core:c.cores){
             line(details);
-            LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
-            heading.addView(text("CPU "+core.id,14,R.color.hydra_on_surface,true),new LinearLayout.LayoutParams(0,-2,1f));
-            heading.addView(text(String.format(Locale.US,"%+.1f pp share",core.shareDelta),12,R.color.hydra_on_surface,true));
+            TextView heading=text(String.format(Locale.US,"CPU %d   ·   %+.1f pp share",core.id,core.shareDelta),
+                    14,R.color.hydra_on_surface,true);
+            heading.setPadding(0,dp(10),0,dp(4));
             details.addView(heading);
-            workloadMetric(details,"Utilization",core.baseline.utilization,core.tuned.utilization,"%");
+            TextView utilization=text("Utilization",12,R.color.hydra_muted,false);
+            details.addView(utilization);
+            utilizationBar(details,"Baseline",core.baseline.utilization,color(R.color.hydra_muted));
+            utilizationBar(details,"Tuned",core.tuned.utilization,SignatureStyle.accent(this));
             workloadMetric(details,"Activity share",core.baseline.share,core.tuned.share,"%");
             workloadMetric(details,"Busy-weighted clock",core.baseline.busyClockMhz,core.tuned.busyClockMhz," MHz");
         }
-        p.addView(details);
-        description(p,"System-wide CPU readings cannot identify migrated threads, core efficiency or CPU energy. Compare the same scene and settings.");
+        description(details,"System-wide CPU readings cannot identify migrated threads, core efficiency or CPU energy. Compare the same scene and settings.");
+    }
+
+    private void utilizationBar(LinearLayout parent,String label,double utilization,int ink){
+        LinearLayout row=new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0,dp(3),0,dp(3));
+        row.addView(text(label,12,R.color.hydra_muted,false),new LinearLayout.LayoutParams(0,-2,3));
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(false);
+        bar.setMax(1000);
+        bar.setProgress((int)Math.round(utilization*10));
+        bar.setProgressTintList(ColorStateList.valueOf(ink));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_outline)));
+        bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(bar,new LinearLayout.LayoutParams(0,dp(10),5));
+        TextView value=text(format(utilization,"%"),12,R.color.hydra_on_surface,true);
+        value.setGravity(Gravity.END);
+        row.addView(value,new LinearLayout.LayoutParams(0,-2,3));
+        row.setContentDescription(label+" utilization "+value.getText());
+        parent.addView(row);
     }
     private String coreLabels(List<Integer> ids){
         List<String> names=new ArrayList<>();for(int id:ids)names.add("C"+id);
         return String.join(", ",names);
     }
     private void workloadMetric(LinearLayout panel,String label,double first,double second,String unit){
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0,dp(5),0,dp(5));
-        row.addView(text(label,12,R.color.hydra_muted,false),new LinearLayout.LayoutParams(0,-2,1f));
-        TextView value=text(format(first,unit)+" → "+format(second,unit),12,R.color.hydra_on_surface,true);
-        value.setGravity(Gravity.END);row.addView(value,new LinearLayout.LayoutParams(-2,-2));
-        panel.addView(row);
-    }
-    private void comparisonRow(LinearLayout p,String label,double first,double second,String unit,double change){
-        line(p);
-        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(text(label,13,R.color.hydra_muted,true),new LinearLayout.LayoutParams(0,-2,1f));
-        if(Double.isFinite(change))header.addView(text(String.format(Locale.US,"%+.1f%%",change),13,R.color.hydra_on_surface,true));
-        p.addView(header);
         LinearLayout row=new LinearLayout(this);
-        summaryMetric(row,"Baseline",first,unit);summaryMetric(row,"Tuned",second,unit);
-        p.addView(row);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0,dp(5),0,dp(5));
+        android.content.res.Configuration config=getResources().getConfiguration();
+        boolean stack=config.screenWidthDp-56<310*config.fontScale;
+        if(stack)row.setOrientation(LinearLayout.VERTICAL);
+        TextView key=text(label,12,R.color.hydra_muted,false);
+        row.addView(key,stack?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1f));
+        TextView value=text(format(first,unit)+" → "+format(second,unit),12,R.color.hydra_on_surface,true);
+        value.setGravity(stack?Gravity.START:Gravity.END);
+        row.addView(value,new LinearLayout.LayoutParams(-2,-2));
+        panel.addView(row);
     }
     private void pick(){
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);

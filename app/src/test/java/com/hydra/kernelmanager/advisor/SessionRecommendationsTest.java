@@ -258,4 +258,29 @@ public class SessionRecommendationsTest {
         assertTrue(KernelTrials.assess(stats,LOCAL,record,SessionRecommendations.Objective.BATTERY,
                 HardwareSnapshot.parse(fields.replace("yes","no"))).options.isEmpty());
     }
+
+    @Test public void optionalGpuCapRespectsReductionBudgetSpikeAndTrialMode()throws Exception{
+        HardwareSnapshot hw=hardware("300000000","937000000",
+                "300000000 400000000 510000000 700000000 880000000 937000000",true,"937000000");
+        SessionStatistics light=read(META,i->"game,120,SF Counter,ROOT,40,"+(i==80?510:400)+",30,0,-4,1");
+        SessionRecommendations.Objective battery=SessionRecommendations.Objective.BATTERY;
+        AdvisorPlan batteryPlan=new AdvisorPlan(light,LOCAL,KernelRecord.EMPTY,battery,hw);
+        AdvisorPlan.Item gpu=batteryPlan.items.get(0);
+        assertEquals("510000000",gpu.after);
+        assertTrue(gpu.optionalGpuCap());
+        assertTrue(gpu.details().contains("510.0 MHz"));
+        assertTrue(gpu.details().contains("468.5 MHz"));
+        AdvisorPlan balanced=new AdvisorPlan(light,LOCAL,KernelRecord.EMPTY,SessionRecommendations.Objective.BALANCED,hw);
+        assertEquals("700000000",balanced.items.get(0).after);
+        assertTrue(balanced.items.get(0).optionalGpuCap());
+        assertTrue(new AdvisorPlan(light,LOCAL,KernelRecord.EMPTY,battery,hw,false,true).items.isEmpty());
+        SessionStatistics spike=read(META,i->"game,120,SF Counter,ROOT,"+(i==80?"96,700":"40,400")+",30,0,-4,1");
+        assertEquals("700000000",new AdvisorPlan(spike,LOCAL,KernelRecord.EMPTY,battery,hw).items.get(0).after);
+        SessionStatistics active=read(META,i->"game,120,SF Counter,ROOT,40,"+(i==80?700:400)+",30,0,-4,1");
+        AdvisorPlan.Item activeGpu=new AdvisorPlan(active,LOCAL,KernelRecord.EMPTY,battery,hw).items.get(0);
+        assertFalse(activeGpu.optionalGpuCap());
+        assertEquals("510000000",activeGpu.after);
+        assertTrue(BatchAnalysis.common(java.util.Arrays.asList(java.util.Collections.singletonList(activeGpu),
+                batteryPlan.items)).get(0).optionalGpuCap());
+    }
 }

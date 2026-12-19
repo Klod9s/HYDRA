@@ -101,17 +101,22 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 
 For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
 
-### When the CPU limits change after a game
+### Review recommendations
 
-If a CPU policy had the same limits at both ends of a recording but different limits when you opened Advisor, **Recorded CPU limits** evaluates that policy using the recorded values. Hydra checks the current frequency table, governor, core mapping and workload before suggesting a trial. Expand **Evidence and withheld changes** for details.
+CPU and GPU trials share one list. Expand a row for the reasoning behind it. **Evidence and withheld changes** sits above **Findings** and explains why other settings stayed unchanged.
 
-Use **Update matching profile** to review and save selected changes without writing to the kernel. For direct application, restore the original settings and reopen the recording. **View current settings analysis** shows the separate live checks for a session or batch.
+- **Save to profile** creates a new profile or updates a compatible one after review. Saving leaves the running kernel unchanged.
+- **Apply to current settings** is available for compatible live selections. Hydra rechecks the hardware and the selected changes before applying them.
+
+When CPU limits match at the start and end of a game but differ afterward, Advisor uses the recorded limits for affected trials. Save those trials to a matching profile or create one. The confirmation lists any recorded settings needed to reproduce the starting configuration. To apply those trials directly, restore the original configuration and reopen the recording. Independent settings such as an unchanged GPU limit can still be selected separately.
+
+In Battery and Balanced, an **Optional** GPU maximum starts unchecked if it would have covered the entire recorded clock range. This cap can limit future boosts, though the same scene may use just as much power. The first reduction is limited to 50% in Battery and 30% in Balanced. Hydra rounds up to a supported step and protects high-load GPU readings.
 
 ### Analyze a comparison
 
 Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Battery, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
 
-Use original local ONYX recordings with stable HYDRA start and stop snapshots, comparable gameplay and reliable Android thermal readings. Imported comparisons remain read-only. For a follow-up, keep the tuned settings active. Advisor checks the current hardware and offers at most one supported change. A frequency trial moves one supported step. Review and approve it, replay the scene, then compare the previous tuned run with the new recording. A new profile stores the selected change only.
+Use original local ONYX recordings with stable HYDRA start and stop snapshots, comparable gameplay and reliable Android thermal readings. Imported comparisons remain read-only. For a follow-up, keep the tuned settings active. Advisor checks the current hardware and offers at most one supported change. A frequency trial moves one supported step. Review and approve it, replay the scene, then compare the previous tuned run with the new recording. Review any recorded settings included with the change before saving a new profile.
 
 Expand **Trial history** to see measured settings and earlier candidates. Hydra groups runs by device, build, kernel, app, measurement source, power conditions, similar duration and similar upper FPS. It takes the median for repeated settings and compares like-for-like temperature sensors when available. A drop in FPS or frame lows, new Severe status or at least 10 percentage points more time at Moderate or above can stop further changes. Two runs per configuration with no meaningful gain can suggest a stopping point. A previous winner is a candidate to retest, never an automatic rollback. If the same settings were compared in another game, Hydra reports conflicting results separately.
 
@@ -140,7 +145,7 @@ Review and confirm any change. Retest under the same conditions and restore the 
 
 Older ONYX builds may calculate lows differently. Use versions with the same calculation when comparing results across apps.
 
-**Try a recommendation.** Review the proposed settings and choose **Save new profile** or **Update existing profile**. Apply the profile manually when ready, repeat the same workload and compare the results. A difference between runs alone cannot establish its cause.
+**Try a recommendation.** Choose **Save to profile** and review the proposed settings. Apply the profile manually when ready, repeat the same workload and compare the results. A difference between runs alone cannot establish its cause.
 
 ## Safety and compatibility
 

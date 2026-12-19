@@ -116,7 +116,10 @@ final class BatchAnalysis {
                 AdvisorPlan.Item other=null;
                 for(AdvisorPlan.Item item:plans.get(i))if(sameControl(chosen,item)){other=item;break;}
                 if(other==null){supported=false;break;}
-                if(same(chosen,other))continue;
+                if(same(chosen,other)){
+                    if(other.optionalGpuCap())chosen=other;
+                    continue;
+                }
                 if(!relaxable(chosen,other)){supported=false;break;}
                 if(other.limit.requested>chosen.limit.requested)chosen=other;
             }

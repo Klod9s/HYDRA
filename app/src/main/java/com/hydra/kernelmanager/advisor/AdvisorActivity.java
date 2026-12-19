@@ -859,17 +859,21 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private void foldDetails(String title,LinearLayout body){
+        foldDetails(content,title,body,null);
+    }
+    private void foldDetails(LinearLayout parent,String title,LinearLayout body,Runnable fill){
         body.setVisibility(View.GONE);
         MaterialButton toggle=button(title,()->{});
         toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
         toggle.setIconResource(R.drawable.ic_dropdown);
         toggle.setOnClickListener(v->{
             boolean open=body.getVisibility()!=View.VISIBLE;
+            if(open&&fill!=null&&body.getChildCount()==0)fill.run();
             body.setVisibility(open?View.VISIBLE:View.GONE);
             toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
         });
-        content.addView(toggle);
-        body.setPadding(dp(12),0,dp(12),dp(10));content.addView(body);
+        parent.addView(toggle);
+        body.setPadding(dp(12),0,dp(12),dp(10));parent.addView(body);
     }
     private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry,KernelRecord record){
         OnyxCsv.Summary s=stats.session;
@@ -1013,7 +1017,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     /** One capability scan per analysis view when eligible. A changed root snapshot
      * invalidates reuse; saving always performs a fresh preflight. */
     private final class RecommendationView {
-        final LinearLayout panel,result,objectives,thermalHeader;
+        final LinearLayout panel,result,objectives,thermalHeader,evidenceHost;
         final ComparisonAnalysis learning;
         final LinearLayout learnedResult;
         final List<SessionStatistics> recordings;
@@ -1048,6 +1052,9 @@ public final class AdvisorActivity extends AppCompatActivity {
             learnedResult=learning==null?null:column();
             if(learnedResult!=null)panel.addView(learnedResult);
             result=column();panel.addView(result);
+            // Reserve the position above Findings before asynchronous discovery.
+            evidenceHost=column();
+            (learning==null?content:panel).addView(evidenceHost);
             String[] labels={"Battery","Balanced","Performance"};
             for(int i=0;i<choices.length;i++){
                 final SessionRecommendations.Objective objective=SessionRecommendations.Objective.values()[i];
@@ -1084,8 +1091,13 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(!controller.stagedItems().isEmpty())return "Apply or discard pending kernel edits first.";
             return null;
         }
+        void clearResults(){
+            result.removeAllViews();
+            evidenceHost.removeAllViews();
+            recordedPlan=null;
+        }
         void failure(String message){
-            setChecking(false);checked=null;result.removeAllViews();
+            setChecking(false);checked=null;clearResults();
             description(result,message);
             result.addView(button("Retry",this::update));
         }
@@ -1119,7 +1131,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 choices[i].setStrokeColor(ColorStateList.valueOf(active?SignatureStyle.accent(AdvisorActivity.this):color(R.color.hydra_outline)));
                 choices[i].setStrokeWidth(active?dp(2):dp(1));
             }
-            result.removeAllViews();
+            clearResults();
             thermalControls();
             if(learning!=null){
                 learnedResult.removeAllViews();
@@ -1197,30 +1209,16 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(!accepted)failure("Hardware check unavailable. Finish pending root operations first.");
         }
         void showResult(){
-            result.removeAllViews();
+            clearResults();
             KernelRecord primary=batch==null?record:batch.records.get(0);
             recordedPlan=RecordedCpuPlan.assess(stats,identity,primary,advisorObjective,checked,optimize,batch,learning);
             if(recordedPlan!=null){
-                result.addView(text("Recorded CPU limits",14,R.color.hydra_on_surface,true));
-                description(result,"These CPU limits matched at start and stop. Trials use those values because the current limits differ.");
                 if(recordedPlan.items.isEmpty()){
-                    description(result,optimize?ThermalEvidence.FALLBACK:"No further CPU change passed the checks for this recording.");
-                }else{
-                    checklist(recordedPlan.items,recordedPlan.combined);
-                }
+                    description(result,optimize?ThermalEvidence.FALLBACK:"No further change passed the checks for this recording.");
+                }else checklist(recordedPlan.items,recordedPlan.combined);
                 showSection("Evidence and withheld changes",recordedPlan.notes);
-                if(learning==null)result.addView(textAction("View current settings analysis",()->{
-                    if(!checking)showLiveResult();
-                }));
                 return;
             }
-            showLiveResult();
-        }
-        void showLiveResult(){
-            result.removeAllViews();
-            boolean fromRecorded=recordedPlan!=null;
-            recordedPlan=null;
-            if(fromRecorded)result.addView(textAction("Back to recorded CPU limits",()->{if(!checking)showResult();}));
             if(learning!=null&&!learning.matchesLive(record)){
                 description(result,"Restore the tuned configuration and reopen Compare before testing another step.");
                 return;
@@ -1267,12 +1265,17 @@ public final class AdvisorActivity extends AppCompatActivity {
             else checklist(plan.items);
             KernelReview review=new KernelReview(record,advisorObjective,plan.frequencies,plan.extra,plan.scheduling.clamp,checked);
             review.keep.addAll(plan.retained);
-            showSection("Keep current",review.keep);
-            showSection("Insufficient evidence",review.missing);
             List<String> notes=new ArrayList<>(plan.extra.notes);
             notes.addAll(plan.scheduling.checks);
             if(!SessionRecommendations.canEvaluateDischarge(stats))notes.add(SessionRecommendations.powerCaveat(stats));
-            showSection("Session notes",notes);
+            if(!review.keep.isEmpty()||!review.missing.isEmpty()||!notes.isEmpty()){
+                LinearLayout details=column();
+                foldDetails(evidenceHost,"Evidence and withheld changes",details,()->{
+                    group(details,"Keep current",review.keep);
+                    group(details,"Insufficient evidence",review.missing);
+                    group(details,"Session notes",notes);
+                });
+            }
         }
         void unavailableResults(String message){
             description(result,message);
@@ -1298,12 +1301,13 @@ public final class AdvisorActivity extends AppCompatActivity {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 CheckBox box=new CheckBox(AdvisorActivity.this);
                 box.setButtonTintList(SignatureStyle.choiceTint(AdvisorActivity.this));
-                box.setContentDescription(item.label+", "+item.transition());
-                box.setChecked(true);boxes.add(box);
+                String title=item.optionalGpuCap()?item.label+" · Optional":item.label;
+                box.setContentDescription(title+", "+item.transition());
+                box.setChecked(!item.optionalGpuCap());boxes.add(box);
                 row.addView(box,new LinearLayout.LayoutParams(dp(44),dp(52)));
                 LinearLayout label=column();
                 label.setPadding(0,dp(8),0,dp(8));
-                label.addView(text(item.label,14,R.color.hydra_on_surface,true));
+                label.addView(text(title,14,R.color.hydra_on_surface,true));
                 label.addView(text(item.transition(),13,R.color.hydra_muted,false));
                 label.setOnClickListener(v->box.toggle());
                 row.addView(label,new LinearLayout.LayoutParams(0,-2,1f));
@@ -1318,31 +1322,27 @@ public final class AdvisorActivity extends AppCompatActivity {
                 row.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));
                 result.addView(row);result.addView(detail);
             }
-            MaterialButton apply=button("Apply selected",()->review(selected,advisorObjective,null,true));
-            MaterialButton create=button("Save new profile",()->review(selected,advisorObjective,null,false));
-            MaterialButton edit=button("Update existing profile",()->chooseExisting(new ArrayList<>(selected),advisorObjective));
-            if(learning!=null){
-                header.setVisibility(View.GONE);
-                apply.setText("Apply trial");
-            }
-            if(recordedPlan==null){
-                result.addView(apply);result.addView(create);
-            }else{
-                edit.setText("Update matching profile");
-                description(result,"To apply directly, activate the recorded limits and reopen the session.");
-            }
-            result.addView(edit);
+            if(items.size()==1)header.setVisibility(View.GONE);
+            MaterialButton save=button("Save to profile",()->chooseProfile(new ArrayList<>(selected),advisorObjective));
+            MaterialButton apply=button("Apply to current settings",()->review(selected,advisorObjective,null,true));
+            TextView hint=text("CPU limits changed. Restore the recorded limits to apply directly.",13,R.color.hydra_muted,false);
+            hint.setPadding(0,dp(5),0,dp(5));
+            result.addView(hint);result.addView(save);result.addView(apply);
             boolean[] editing={false};
             Runnable update=()->{
                 if(editing[0])return;
                 selected.clear();
                 for(int i=0;i<boxes.size();i++)if(boxes.get(i).isChecked())selected.add(items.get(i));
                 count.setText(selected.size()+" of "+items.size()+" selected");
-                toggle.setText(selected.size()==items.size()?"Clear":"Select all");
-                for(MaterialButton action:new MaterialButton[]{apply,create,edit})action.setEnabled(!selected.isEmpty());
+                toggle.setText(selected.isEmpty()?"Select all":"Clear");
+                boolean profileOnly=needsRecordedSettings(selected);
+                hint.setVisibility(profileOnly?View.VISIBLE:View.GONE);
+                save.setEnabled(!selected.isEmpty());
+                apply.setVisibility(profileOnly?View.GONE:View.VISIBLE);
+                apply.setEnabled(!selected.isEmpty()&&!profileOnly);
             };
             toggle.setOnClickListener(v->{
-                boolean clear=selected.size()==items.size();
+                boolean clear=!selected.isEmpty();
                 editing[0]=true;
                 for(CheckBox box:boxes)box.setChecked(!clear);
                 editing[0]=false;update.run();
@@ -1350,21 +1350,19 @@ public final class AdvisorActivity extends AppCompatActivity {
             for(CheckBox box:boxes)box.setOnCheckedChangeListener((b,on)->update.run());
             update.run();
         }
+        boolean needsRecordedSettings(List<AdvisorPlan.Item> selected){
+            return recordedPlan!=null&&!selected.isEmpty()&&(learning!=null||recordedPlan.needsRecordedSettings(selected));
+        }
         void showSection(String title,List<String> entries){
             if(entries.isEmpty())return;
-            line(result);
-            LinearLayout details=column();details.setVisibility(View.GONE);
-            MaterialButton toggle=button(title+" ("+entries.size()+")",()->{});
-            toggle.setIconResource(R.drawable.ic_dropdown);
-            toggle.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-            toggle.setOnClickListener(v->{
-                boolean open=details.getVisibility()!=View.VISIBLE;
-                if(open&&details.getChildCount()==0)fillSection(details,entries);
-                details.setVisibility(open?View.VISIBLE:View.GONE);
-                toggle.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
-            });
-            result.addView(toggle);
-            result.addView(details);
+            LinearLayout details=column();
+            foldDetails(evidenceHost,title,details,()->fillSection(details,entries));
+        }
+        void group(LinearLayout details,String title,List<String> entries){
+            if(entries.isEmpty())return;
+            if(details.getChildCount()>0)line(details);
+            details.addView(text(title,14,R.color.hydra_on_surface,true));
+            fillSection(details,entries);
         }
         void fillSection(LinearLayout details,List<String> entries){
             for(String reason:entries){
@@ -1376,24 +1374,27 @@ public final class AdvisorActivity extends AppCompatActivity {
                 }else description(details,reason);
             }
         }
-        void chooseExisting(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective){
+        void chooseProfile(List<AdvisorPlan.Item> trials,SessionRecommendations.Objective objective){
             if(checking||!alive()||trials.isEmpty())return;
             String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
+            boolean profileOnly=needsRecordedSettings(trials);
             List<TuningProfile> compatible=new ArrayList<>();
             try{
                 for(TuningProfile profile:new ProfileStore(AdvisorActivity.this).list())
-                    if(device.equals(profile.device)&&(recordedPlan==null||recordedPlan.matches(profile)))compatible.add(profile);
+                    if(device.equals(profile.device)&&(!profileOnly||recordedPlan.matches(profile)))compatible.add(profile);
             }catch(RuntimeException e){
                 showNotice(message(e), Toast.LENGTH_LONG);return;
             }
             if(compatible.isEmpty()){
-                showNotice(recordedPlan==null?"No compatible saved profiles. Create a new profile first.":
-                        "No saved profile matches the recorded CPU limits. Restore the original settings and reopen the session.",Toast.LENGTH_LONG);return;
+                review(trials,objective,null,false);
+                return;
             }
-            String[] labels=new String[compatible.size()];
-            for(int i=0;i<labels.length;i++)labels[i]=compatible.get(i).name;
+            String[] labels=new String[compatible.size()+1];
+            labels[0]="Create new profile";
+            for(int i=0;i<compatible.size();i++)labels[i+1]="Update "+compatible.get(i).name;
             androidx.appcompat.app.AlertDialog chooser=new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                    .setTitle("Choose existing profile").setItems(labels,(dialog,index)->review(trials,objective,compatible.get(index),false))
+                    .setTitle("Save to profile").setItems(labels,(dialog,index)->
+                            review(trials,objective,index==0?null:compatible.get(index-1),false))
                     .setNegativeButton("Cancel",null).create();
             showDialog(chooser);
         }
@@ -1423,6 +1424,14 @@ public final class AdvisorActivity extends AppCompatActivity {
                 label.setPadding(0,dp(8),0,0);body.addView(label);
                 String saved=existing==null?null:existing.values.get(item.key);
                 description(body,saved==null?item.transition():item.format(saved)+" → "+item.format(item.after));
+            }
+            if(existing==null&&needsRecordedSettings(reviewed)){
+                List<String> retained=recordedPlan.retainedSettings(reviewed);
+                if(!retained.isEmpty()){
+                    line(body);
+                    body.addView(text("Also included from the recording",13,R.color.hydra_on_surface,true));
+                    description(body,String.join("\n",retained));
+                }
             }
             if(!applyNow)description(body,"Saving leaves current settings unchanged.");
             TextView saveStatus=text("",13,R.color.hydra_muted,false);
@@ -1474,6 +1483,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             String unavailable=blocker();
             if(unavailable!=null){actionError(dialog,status,unavailable,false);return;}
             EnumSet<HardwareSnapshot.Page> selectedPages=AdvisorPlan.pages(reviewed,existing);
+            if(needsRecordedSettings(reviewed))
+                for(String key:recordedPlan.recorded.keySet())selectedPages.add(TuningProfile.page(key));
             selectedPages.addAll(pages); // Regenerate the entire plan, including competing controls.
             setChecking(true);
             dialog.setCancelable(false);
@@ -1543,12 +1554,15 @@ public final class AdvisorActivity extends AppCompatActivity {
                 final TuningProfile profile;
                 try{
                     String device=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-                    if(recordedPlan!=null){
-                        if(applyNow||existing==null)throw new IllegalArgumentException("Choose a matching saved profile.");
+                    // An independent GPU change can also update the game profile
+                    // when the phone has already restored different CPU limits.
+                    if(needsRecordedSettings(reviewed)||(recordedPlan!=null&&recordedPlan.matches(existing))){
+                        if(applyNow)throw new IllegalArgumentException("Restore recorded limits before applying directly.");
                         KernelRecord primary=batch==null?record:batch.records.get(0);
                         RecordedCpuPlan fresh=RecordedCpuPlan.assess(stats,identity,primary,objective,snapshot,optimize,batch,learning);
                         if(fresh==null)throw new IllegalArgumentException("Recorded CPU limits no longer match.");
-                        profile=fresh.update(recordedPlan,reviewed,existing,device,snapshot);
+                        TuningProfile base=existing==null?recordedPlan.baseline(title,device):existing;
+                        profile=fresh.update(recordedPlan,reviewed,base,device,snapshot);
                     }else{
                         AdvisorPlan fresh=batch==null?new AdvisorPlan(stats,identity,record,objective,snapshot,optimize,learning!=null):null;
                         if(learning!=null){

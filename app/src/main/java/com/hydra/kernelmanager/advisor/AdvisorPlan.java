@@ -39,6 +39,10 @@ final class AdvisorPlan {
                 return UclampTransaction.display(TuningProfile.clamp(key.substring(key.lastIndexOf('/')+1)),raw);
             return raw;
         }
+        boolean optionalGpuCap(){
+            return limit!=null&&limit.unusedHeadroom&&limit.direction==SessionRecommendations.Direction.LOWER
+                    &&TuningProfile.page(key)==Page.GPU;
+        }
         String transition(){
             String from=format(before),to=format(after);
             for(String unit:new String[]{" MHz"," µs"," KiB"})
@@ -83,10 +87,11 @@ final class AdvisorPlan {
         for(SessionRecommendations.Trial trial:frequencies.displayTrials())candidates.add(new Item(trial));
         if(scheduling.clamp!=null)candidates.add(new Item(scheduling.clamp));
         for(KernelTrials.Option option:extra.options)candidates.add(new Item(option));
-        items=Collections.unmodifiableList(decide(candidates,stats,goal,hw));
+        items=Collections.unmodifiableList(decide(candidates,stats,goal,hw,incremental));
         for(Item candidate:candidates)if(!items.contains(candidate)){
             String reason=candidate.limit!=null&&candidate.limit.unusedHeadroom
-                    ?"The recorded peak already fits the proposed cap."
+                    &&(!candidate.optionalGpuCap()||optimize||incremental)
+                    ?"The proposed cap would leave the recorded peak unchanged."
                     :optimize?"Combined workload or hardware checks ruled out this change."
                     :"No additional change justified for this plan.";
             retained.add(candidate.label+": "+reason);
@@ -118,7 +123,7 @@ final class AdvisorPlan {
                     +"This less restrictive cap may leave this recording's actual clocks unchanged.",
                     t.risk,t.confidence,false)));
         }
-        List<Item> validated=decide(candidates,stats,goal,hw);
+        List<Item> validated=decide(candidates,stats,goal,hw,false);
         if(validated.size()!=shared.size())
             throw new IllegalArgumentException("The complete batch plan exceeds this recording's joint workload or hardware checks.");
         AdvisorPlan result=new AdvisorPlan(this,validated);
@@ -172,13 +177,15 @@ final class AdvisorPlan {
         // Resolve fixed governors before changing clocks. Prefer measured demand
         // over timing heuristics, and policy-local controls over group-wide edits.
         if(item.key.endsWith("/scaling_governor")||item.key.endsWith("/governor"))return 0;
+        // A cap above the observed workload must never displace active trials.
+        if(item.optionalGpuCap())return 5;
         if(item.limit!=null&&!item.limit.clamp())return 1;
         if(domain(item).equals("top-app"))return 4;
         return item.key.endsWith("_freq")?2:3;
     }
 
     private List<Item> decide(List<Item> candidates,SessionStatistics stats,
-                                     SessionRecommendations.Objective goal,HardwareSnapshot hw){
+                                     SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean incremental){
         List<Item> result=new ArrayList<>();
         if(candidates.isEmpty()||hw==null)return result;
         boolean battery=goal==SessionRecommendations.Objective.BATTERY;
@@ -197,7 +204,8 @@ final class AdvisorPlan {
         for(Item item:ranked){
             Page page=TuningProfile.page(item.key);
             boolean cpu=page==Page.CPU||page==Page.GOVERNOR;
-            if(item.limit!=null&&item.limit.unusedHeadroom)continue;
+            if(item.limit!=null&&item.limit.unusedHeadroom
+                    &&(!item.optionalGpuCap()||optimize||incremental||goal==SessionRecommendations.Objective.PERFORMANCE))continue;
             if(cpuTuned&&domain(item).equals("top-app"))continue;
             if(domains.contains(domain(item)))continue;
             // System-wide stalls cannot isolate a queue or swap bottleneck

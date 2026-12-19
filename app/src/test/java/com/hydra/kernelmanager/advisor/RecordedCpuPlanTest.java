@@ -3,6 +3,7 @@ package com.hydra.kernelmanager.advisor;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.profiles.TuningProfile;
+import com.hydra.kernelmanager.root.GpuLimitTransaction;
 import org.junit.Test;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -61,13 +62,18 @@ public class RecordedCpuPlanTest {
         return session(heat,pressure,-1);
     }
     private SessionStatistics session(int heat,boolean pressure,int busyCore)throws Exception{
+        return session(heat,pressure,busyCore,false);
+    }
+    private SessionStatistics session(int heat,boolean pressure,int busyCore,boolean gpu)throws Exception{
         StringBuilder csv=new StringBuilder("SESSION INFO\nDevice,Phone\nMeta Build fingerprint,build\nMeta Kernel,kernel\n")
                 .append("Meta HYDRA recording,").append(UUID.randomUUID()).append("\nPERFORMANCE READINGS\n")
                 .append("Time,Time (ms),App,FPS,FPS Source,Access Mode,Thermal Status,GPU Load (%)");
+        if(gpu)csv.append(",GPU Frequency (MHz)");
         for(int c=0;c<8;c++)csv.append(",CPU "+c+" (%),CPU "+c+" Frequency (MHz)");
         for(int i=0;i<=300;i++){
             boolean slow=pressure&&i>=150;
             csv.append("\n"+i+","+i*1000+",game,"+(slow?75:120)+",SF Counter,ROOT,"+heat+",45");
+            if(gpu)csv.append(i==120?",510":",400");
             for(int c=0;c<8;c++)csv.append(","+(c==busyCore||slow&&c==7?98:25)+","+LIMITS[c<2?0:c<5?1:c<7?2:3][2]/1000.0);
         }
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
@@ -185,5 +191,43 @@ public class RecordedCpuPlanTest {
         live.put(key,"walt");
         SessionStatistics busy=session(0,false,6);
         assertTrue(assess(busy,record()).items.stream().noneMatch(i->i.key.startsWith(ROOT+"5/")));
+    }
+
+    @Test public void recordedCpuAndIndependentGpuShareOnePlanButOnlyGpuAppliesLive()throws Exception{
+        String gpu=GpuLimitTransaction.PATH,key=gpu+"/max_freq",prefix="GPU\t"+gpu+"\t";
+        HardwareSnapshot hardware=HardwareSnapshot.parse(fields.toString(),prefix+"min_freq\t400000000\n"
+                +prefix+"max_freq\t937000000\n"+prefix+"max_freq_writable\tyes\n"
+                +prefix+"available_frequencies\t400000000 510000000 700000000 880000000 937000000\n"
+                +"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t937000000\n");
+        recorded.put(key,"937000000");live.put(key,"937000000");
+        SessionStatistics s=session(0,false,-1,true);
+        KernelRecord r=record();
+        RecordedCpuPlan plan=RecordedCpuPlan.assess(s,LOCAL,r,BATTERY,hardware,false,null,null);
+        assertEquals(5,plan.items.size());
+        AdvisorPlan.Item gpuItem=plan.items.stream().filter(i->i.key.equals(key)).findFirst().get();
+        assertTrue(gpuItem.optionalGpuCap());
+        assertEquals("510000000",gpuItem.after);
+        assertTrue(plan.needsRecordedSettings(plan.items));
+        List<AdvisorPlan.Item> gpuOnly=Collections.singletonList(gpuItem);
+        assertFalse(plan.needsRecordedSettings(gpuOnly));
+        AdvisorPlan actual=new AdvisorPlan(s,LOCAL,r,BATTERY,hardware);
+        assertEquals(1,actual.applyChanges(gpuOnly,"phone",hardware).size());
+        assertThrows(IllegalArgumentException.class,()->actual.applyChanges(plan.items,"phone",hardware));
+        TuningProfile base=plan.baseline("Game","phone");
+        TuningProfile result=plan.update(plan,plan.items,base,"phone",hardware);
+        assertEquals("510000000",result.values.get(key));
+        assertEquals(3,plan.retainedSettings(plan.items).size());
+        assertEquals(8,result.values.size());
+        assertEquals("364800",result.values.get(ROOT+"0/scaling_min_freq"));
+        for(AdvisorPlan.Item item:plan.items)assertEquals(item.after,result.values.get(item.key));
+        assertFalse(result.values.containsKey(QUEUE+"read_ahead_kb"));
+        TuningProfile updated=plan.update(plan,gpuOnly,base,"phone",hardware);
+        assertEquals("510000000",updated.values.get(key));
+        assertTrue(updated.values.entrySet().containsAll(base.values.entrySet()));
+        RecordedCpuPlan hot=RecordedCpuPlan.assess(session(3,false,-1,true),LOCAL,r,BATTERY,hardware,true,null,null);
+        assertTrue(hot.items.stream().noneMatch(i->i.key.equals(key)));
+        live.put(key,"700000000");
+        assertTrue(RecordedCpuPlan.assess(s,LOCAL,record(),BATTERY,hardware,false,null,null)
+                .items.stream().noneMatch(i->i.key.equals(key)));
     }
 }

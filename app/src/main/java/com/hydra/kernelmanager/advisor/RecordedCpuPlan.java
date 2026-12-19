@@ -12,12 +12,13 @@ import com.hydra.kernelmanager.root.SystemTuningTransaction;
 import com.hydra.kernelmanager.root.UclampTransaction;
 import java.util.*;
 
-/** Offline CPU profile trials after an app exits. The projected hardware never
- * leaves this class. Only a matching saved profile may receive these edits. */
+/** One plan evaluated with the game's CPU bounds. Only the real, unmodified
+ * hardware snapshot may be used to prepare a live transaction. */
 final class RecordedCpuPlan {
     final List<AdvisorPlan.Item> items;
     final List<String> notes;
-    private final Map<String,String> recorded,current;
+    final Map<String,String> recorded;
+    private final Map<String,String> current;
     private final KernelRecord source;
     private final AdvisorPlan single;
     final BatchAnalysis.Plan combined;
@@ -27,7 +28,7 @@ final class RecordedCpuPlan {
         this.single=single;
         this.combined=combined;
         this.source=source;
-        recorded=limits;
+        recorded=Collections.unmodifiableMap(limits);
         current=new TreeMap<>();
         for(String key:limits.keySet())current.put(key,source.live.get(key));
         this.items=Collections.unmodifiableList(items);
@@ -93,7 +94,12 @@ final class RecordedCpuPlan {
         }
         List<AdvisorPlan.Item> items=new ArrayList<>();
         for(AdvisorPlan.Item item:candidates){
-            // Keep only controls belonging to a policy whose limits were restored.
+            // Keep independent controls (including GPU) from this same joint
+            // decision. Never union results from two separate workload budgets.
+            if(record.allows(item.key)){
+                items.add(item);
+                continue;
+            }
             int split=item.key.indexOf('/',CpuBoost.ROOT.length()+1);
             if(!item.key.startsWith(CpuBoost.ROOT+"/policy")||split<0)continue;
             String dir=item.key.substring(0,split+1);
@@ -111,11 +117,36 @@ final class RecordedCpuPlan {
         if(learning!=null){
             if(!learning.matchesLive(record.forRecordedSettings(limits))||!learning.decide(goal,thermal).proceed)return null;
             AdvisorPlan.Item next=learning.next(items);
-            if(next==null&&!items.isEmpty())notes.add("Remaining CPU changes were tested already or lack matching recorded settings.");
+            if(next==null&&!items.isEmpty())notes.add("Remaining changes were tested already or lack matching recorded settings.");
             items.clear();
             if(next!=null)items.add(next);
         }
         return new RecordedCpuPlan(record,limits,items,notes,single,combined);
+    }
+
+    boolean needsRecordedSettings(List<AdvisorPlan.Item> selected){
+        return selected.stream().anyMatch(item->!source.allows(item.key));
+    }
+
+    TuningProfile baseline(String name,String device){
+        return TuningProfile.create(name,device,recorded);
+    }
+
+    // Show every additional baseline setting before creating a profile.
+    List<String> retainedSettings(List<AdvisorPlan.Item> selected){
+        List<String> rows=new ArrayList<>();
+        for(Map.Entry<String,String> entry:recorded.entrySet()){
+            String key=entry.getKey();
+            if(selected.stream().anyMatch(i->i.key.equals(key)))continue;
+            if(key.endsWith("/read_ahead_kb")){
+                rows.add(key.substring("/sys/block/".length(),key.indexOf("/queue/"))+" read-ahead · "+entry.getValue()+" KiB");
+            }else{
+                String id=key.substring((CpuBoost.ROOT+"/policy").length(),key.lastIndexOf('/'));
+                String bound=key.endsWith("/scaling_min_freq")?"min":"max";
+                rows.add(String.format(Locale.US,"CPU policy %s %s · %,.1f MHz",id,bound,Long.parseLong(entry.getValue())/1000.0));
+            }
+        }
+        return rows;
     }
 
     boolean matches(TuningProfile profile){
@@ -142,7 +173,7 @@ final class RecordedCpuPlan {
         for(AdvisorPlan.Item item:selected){
             if(items.stream().noneMatch(fresh->BatchAnalysis.same(fresh,item))
                     ||reviewed.items.stream().noneMatch(old->BatchAnalysis.same(old,item)))
-                throw new IllegalArgumentException("CPU trial changed. Reopen the session.");
+                throw new IllegalArgumentException("Trial changed. Reopen the session.");
         }
         // Reuse the full selection, conflict and compatibility checks. Then
         // verify that the resulting saved profile is feasible from the real state.

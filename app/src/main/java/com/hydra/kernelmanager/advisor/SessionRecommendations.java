@@ -228,10 +228,13 @@ public final class SessionRecommendations {
      * Round up, honor opposite bounds and never exceed the initial reduction budget. */
     static long demandTarget(List<Long> steps,long current,double required,Objective objective){
         if(current<=0||!Double.isFinite(required)||required<0||objective==Objective.PERFORMANCE)return -1;
-        double floor=Math.max(required,current*(objective==Objective.BATTERY?.50:.70));
+        double floor=Math.max(required,minimumTrialCap(current,objective));
         long best=Long.MAX_VALUE;
         for(long step:steps)if(step>0&&step<current&&step>=floor)best=Math.min(best,step);
         return best==Long.MAX_VALUE?-1:best;
+    }
+    private static double minimumTrialCap(long current,Objective objective){
+        return current*(objective==Objective.BATTERY?.50:.70);
     }
     // Follow-ups test one supported step, never beyond the normal demand target.
     private static long lowerTarget(List<Long> steps,long current,long adjacent,double required,Objective goal,
@@ -476,9 +479,12 @@ public final class SessionRecommendations {
         if(raise&&evidence.slowBusyGpuMeanMhz*1000000.0<current*.95)
             return result(Status.NO_SUPPORTED_TRIAL,"The GPU was not consistently close to the current cap during slower gameplay. Raising it is not supported by the evidence.");
         Trial trial=new Trial(lower?Direction.LOWER:Direction.RAISE,gpuKey,gpuLabel,current,next,
-                lower?"Paired GPU utilization and clocks suggest the recorded workload fits a lower maximum. High-load observations are protected; retest the candidate."+(peakHz<=next?" The recorded peak was already at or below the proposed limit; reducing unused headroom may not change power consumption in the same workload.":"")
+                lower?(peakHz<=next?String.format(Locale.US,
+                        "The recorded peak was %.1f MHz. The first trial keeps at least %.1f MHz, rounded up for GPU demand and supported steps. Limiting future boosts may leave power use unchanged.",
+                        frequency.max,minimumTrialCap(current,objective)/1e6)
+                        :"Paired GPU utilization and clocks suggest the recorded workload fits a lower maximum. Retest the same scene.")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
-                lower?"May reduce boost power but can lower FPS or worsen frame pacing. Compare the same workload and restore the original limit if performance falls."
+                lower?"Restore the original limit if FPS or frame pacing worsens."
                      :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",Confidence.MODERATE,lower&&peakHz<=next);
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                 "Experimental frequency trial. Hardware values are from this check; recorded configuration is not known. Metadata matching is not proof that the recording came from this physical device.",Collections.singletonList(trial));

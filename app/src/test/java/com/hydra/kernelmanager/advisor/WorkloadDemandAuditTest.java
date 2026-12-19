@@ -25,4 +25,24 @@ public class WorkloadDemandAuditTest {
         assertEquals(1200,demand.required(.5,1),0);
         assertEquals(0,demand.shareAbove(1200),0);
     }
+    @Test public void isolatedPeakStillCountsForDemandButDoesNotLockCpuCap(){
+        WorkloadDemand d=new WorkloadDemand();
+        for(int i=0;i<298;i++)d.add(20,1000,20,1000,1);
+        d.add(20,1000,95,3000,1);
+        d.add(95,3000,20,1000,1);
+        assertEquals(200/.65,d.requiredCpuCap(.99,.65),1e-8);
+        assertEquals(3000,d.required(.99,.65),0); // GPU and governor guard
+        assertEquals(2.0/300,d.shareAbove(2000),1e-9);
+        assertTrue(d.requiredCpuCap(WorkloadDemand.corePercentile(.99,2),.65)>3000);
+    }
+    @Test public void cumulativeBusyTimeProtectsOnlyClocksWithEnoughEvidence(){
+        WorkloadDemand d=new WorkloadDemand();
+        for(int i=0;i<600;i++)d.add(20,1000,20,1000,1);
+        d.add(90,3000,90,3000,2);
+        d.add(95,2000,95,2000,1);
+        assertEquals(2000,d.requiredCpuCap(.99,.65),0);
+        for(int i=0;i<4;i++)d.add(90,3000,90,3000,.25);
+        assertEquals(3000,d.requiredCpuCap(.99,.65),0);
+        assertEquals(3000,d.requiredCpuCap(.95,.80),0);
+    }
 }

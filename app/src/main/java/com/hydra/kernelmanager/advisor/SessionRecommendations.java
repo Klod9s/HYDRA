@@ -298,7 +298,7 @@ public final class SessionRecommendations {
                 }else{
                     WorkloadDemand demand=stats.findings.cpuDemand.get(core);
                     double coverage=demand==null?0:demand.coverage(stats.session.durationSeconds);
-                    double required=demand==null?Double.NaN:demand.required(
+                    double required=demand==null?Double.NaN:demand.requiredCpuCap(
                             WorkloadDemand.corePercentile(percentile(objective),cores.size()),utilization(objective));
                     missingJoint+=1-coverage;
                     if(coverage<.90||!Double.isFinite(required)){
@@ -326,7 +326,7 @@ public final class SessionRecommendations {
             Confidence confidence=Confidence.MODERATE;
             candidates.add(new Trial(raise?Direction.RAISE:Direction.LOWER,d.path+"/scaling_max_freq",label,current,next,
                     raise?"The same recorded core repeatedly reached high utilization near the current cap during slower gameplay with GPU headroom."
-                         :"Paired usage and clock readings suggest this shared CPU policy can sustain the workload at a lower cap. High-load observations and every related core are protected."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
+                         :"Paired usage and clock readings suggest this shared CPU policy can sustain the workload at a lower cap. Every related core is checked. Brief spikes may exceed the proposed cap."+(unusedCap?" The recorded peak was already at or below the proposed limit; this is an unused-headroom trial, not evidence of immediate power savings.":""),
                     raise?"May improve FPS but may increase power and heat. Stop if thermal pressure rises."
                          :"May save power, but a lower shared CPU cap can hurt demanding scenes. Retest and restore the original limit if FPS or frame pacing worsens.",confidence,unusedCap));
         }

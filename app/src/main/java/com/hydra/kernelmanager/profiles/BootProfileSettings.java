@@ -23,11 +23,12 @@ public final class BootProfileSettings {
         if(profile==null)return false;
         for(String key:profile.values.keySet()){
             HardwareSnapshot.Page page=TuningProfile.page(key);
-            // Avoid early-boot process masks, advanced tunables, vendor adapters
-            // and anything not accepted by the existing typed profile planner.
+            // Keep manual-only adapters and Extras out of boot profiles.
+            // The automatic planner checks the live groups and policies after unlock.
             if(TuningProfile.manualOnlyKey(key)||!(page==HardwareSnapshot.Page.CPU
                     ||page==HardwareSnapshot.Page.GPU||page==HardwareSnapshot.Page.MEMORY
-                    ||page==HardwareSnapshot.Page.STORAGE))return false;
+                    ||page==HardwareSnapshot.Page.STORAGE||page==HardwareSnapshot.Page.CPUSET
+                    ||page==HardwareSnapshot.Page.UCLAMP||page==HardwareSnapshot.Page.GOVERNOR))return false;
         }
         try{ProfileDraft.validatePairs(profile.values);return true;}
         catch(IllegalArgumentException ex){return false;}

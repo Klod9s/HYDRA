@@ -69,7 +69,11 @@ When you open an assigned app, Hydra captures the original values of the setting
 - Keep a CPU policy on WALT across assigned profiles if you use its WALT settings. Switching governors on that policy can remove controls needed to restore Normal.
 - Kernel settings affect the whole device. An interrupted process, a failed write or another tuning tool can leave values changed. Restore uses tracked originals, which can differ from factory defaults.
 
-**Apply on boot** is a separate opt-in for tested, eligible profiles. If a boot write starts and Hydra cannot record final verification, Hydra disables this feature on the next boot. It cannot detect a crash that occurs after successful verification.
+**Apply on boot** is opt-in and runs once after unlock and a short delay. It uses the copy saved when you enable it. Select the profile again to include later edits.
+
+You can include supported CPU, GPU, memory and storage settings, cgroup v1 cpusets and uclamp, and per-policy WALT or schedutil settings. A single manual-only control (including cgroup v2 controls or legacy per-core CPU frequency paths) or Extras setting excludes the whole profile. Hydra checks the live configuration before applying settings and verifies the result. Android or another service can change those values later.
+
+If a boot write starts and Hydra cannot record final verification, Hydra disables this feature on the next boot. It cannot detect a crash that occurs after successful verification.
 
 Hydra restores backups in the background and blocks competing settings changes and new automatic profile starts while it saves and verifies the restored data.
 

@@ -5319,7 +5319,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean enabled=boot.enabled();
         boolean ready=!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart;
         LinearLayout body=panel("Apply on boot");
-        settingsInfo(body,"Runs once after unlock and a short startup delay. Uses a saved profile snapshot, not later edits. No automatic retry.");
+        settingsInfo(body,"Runs once after unlock and a short delay. Supports cgroup v1 cpusets and uclamp, plus eligible per-policy governor settings. Select the profile again to use later edits. No automatic retry.");
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
         row.setClipToOutline(true);
@@ -5376,7 +5376,7 @@ public final class MainActivity extends AppCompatActivity {
         }catch(RuntimeException ex){profileError(ex);return;}
         if(eligible.isEmpty()){
             androidx.appcompat.app.AlertDialog unavailable=new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
-                    .setMessage("Create a compatible CPU, GPU, memory or storage profile first. Advanced, legacy, scheduling and Extras controls are excluded from boot application.")
+                    .setMessage("No compatible profile for this device. Save a profile with supported CPU, GPU, scheduling, memory or storage settings. Profiles with manual-only controls or Extras can't run at boot.")
                     .setPositiveButton("OK",null).create();
             unavailable.show();styleDialog(unavailable);return;
         }

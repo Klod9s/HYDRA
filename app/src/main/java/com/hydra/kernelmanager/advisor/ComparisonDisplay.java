@@ -61,6 +61,18 @@ final class ComparisonDisplay {
         }
     }
 
+    private static String duration(double seconds) {
+        long total = Math.round(seconds);
+        return String.format(Locale.US, "%dm %02ds", total / 60, total % 60);
+    }
+
+    static String durationWarning(SessionComparison c, SessionStatistics a, SessionStatistics b) {
+        if (!c.performanceComparable || c.durationMatch == SessionComparison.DurationMatch.HIGH) return "";
+        String level = c.durationMatch == SessionComparison.DurationMatch.LOW ? "Low" : "Moderate";
+        return level + " confidence · Unequal lengths (" + duration(a.session.durationSeconds)
+                + " vs " + duration(b.session.durationSeconds) + ")";
+    }
+
     static String summary(SessionComparison c, SessionStatistics a, SessionStatistics b) {
         if (!c.performanceComparable)
             return c.blockers.get(0);

@@ -99,7 +99,9 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 | Compare two runs | Choose **Compare sessions**, then select the baseline and tuned runs. Use the swap button to reverse them. Expand **Verdict details** for thresholds and missing evidence. |
 | Find a common profile | Choose **Batch analyze**, select 2–6 original ONYX recordings made with the same kernel configuration, then tap **Analyze selected**. A combined plan must pass the checks for every selected recording. |
 
-For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
+For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Run unplugged for power comparisons.
+
+**Different recording lengths.** Compare still shows valid changes for unequal runs. The shorter run's length relative to the longer one determines the duration match. At 80% or more the match is high. Below 80% the verdict shows a moderate confidence warning, and below 50% it shows low confidence. Longer runs can include more heat buildup or rare stutters. Combined tuning plans still require every pair to meet the 80% rule.
 
 ### Thermal trials
 

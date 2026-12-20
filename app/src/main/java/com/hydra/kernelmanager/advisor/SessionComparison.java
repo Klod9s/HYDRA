@@ -8,12 +8,17 @@ public final class SessionComparison {
     public final List<String> blockers, powerBlockers;
     public final boolean performanceComparable, powerComparable, frameLowsComparable;
     public final double fpsChange, lowChange, worstLowChange, powerChange, efficiencyChange, energyPerFrameChange;
+    enum DurationMatch { HIGH, MODERATE, LOW }
+    final DurationMatch durationMatch;
     final TuningVerdict verdict;
     final CpuWorkloadComparison cpuWorkload;
     private SessionComparison(List<String> blockers,List<String> powerBlockers,boolean frames,
             SessionStatistics a,SessionStatistics b){
         this.blockers=Collections.unmodifiableList(new ArrayList<>(blockers));
         this.powerBlockers=Collections.unmodifiableList(new ArrayList<>(powerBlockers));
+        double first=a.session.durationSeconds,second=b.session.durationSeconds;
+        double ratio=Math.min(first,second)/Math.max(first,second);
+        durationMatch=ratio>=.80?DurationMatch.HIGH:ratio>=.50?DurationMatch.MODERATE:DurationMatch.LOW;
         performanceComparable=blockers.isEmpty();
         powerComparable=performanceComparable&&powerBlockers.isEmpty();
         frameLowsComparable=performanceComparable&&frames;
@@ -41,9 +46,8 @@ public final class SessionComparison {
         if(!sameKnown(a.accessMode,b.accessMode))
             blockers.add("Use the same recorded access mode.");
         double first=a.session.durationSeconds,second=b.session.durationSeconds;
-        if(first<120||second<120)blockers.add("Record at least two minutes in each session.");
-        else if(Math.min(first,second)/Math.max(first,second)<.80)
-            blockers.add("Use similar recording lengths (within 20%).");
+        if(!Double.isFinite(first)||!Double.isFinite(second)||first<120||second<120)
+            blockers.add("Record at least two minutes in each session.");
         if(!usable(a)||!usable(b))blockers.add("Insufficient aligned gameplay evidence.");
         if(!positive(a.session.averageFps)||!positive(b.session.averageFps))
             blockers.add("Valid average FPS is required.");

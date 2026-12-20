@@ -593,13 +593,25 @@ public final class AdvisorActivity extends AppCompatActivity {
         title.setTextColor(comparisonInk(tone));
         title.setPadding(0,dp(6),0,0);
         card.addView(title);
+        String warning=ComparisonDisplay.durationWarning(c,first,second);
+        if(!warning.isEmpty()){
+            TextView notice=text(warning,13,R.color.hydra_on_surface,true);
+            notice.setTextColor(comparisonInk(Tone.UNCERTAIN));
+            notice.setPadding(0,dp(4),0,0);
+            card.addView(notice);
+        }
         String summary=ComparisonDisplay.summary(c,first,second);
         description(card,summary);
         LinearLayout details=comparisonDetails(card,"Verdict details");
         if(!summary.equals(verdict.detail))description(details,verdict.detail);
         for(String note:verdict.notes)description(details,note);
-        if(c.performanceComparable)
-            description(details,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
+        if(c.performanceComparable){
+            if(warning.isEmpty())
+                description(details,"Similar recording lengths · High confidence in the duration match.");
+            else
+                description(details,"A longer run can include more heat buildup or rare stutters. Compare runs of similar length to confirm the result.");
+            description(details,"Check that the game settings, scene, FPS cap and starting temperature match.");
+        }
         for(String reason:c.blockers)if(!summary.equals(reason))description(details,reason);
         for(String reason:c.powerBlockers)description(details,reason);
         if(!c.frameLowsComparable)

@@ -70,6 +70,8 @@ final class BatchAnalysis {
                 SessionComparison comparison=SessionComparison.assess(sessions.get(j),s);
                 if(!comparison.performanceComparable)
                     errors.add(prefix+"Compared with "+(j+1)+": "+String.join(" ",comparison.blockers));
+                else if(comparison.durationMatch!=SessionComparison.DurationMatch.HIGH)
+                    errors.add(prefix+"Compared with "+(j+1)+": Use similar recording lengths (within 20%).");
             }
         }
         return errors;

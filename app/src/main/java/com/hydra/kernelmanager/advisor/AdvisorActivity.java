@@ -941,12 +941,11 @@ public final class AdvisorActivity extends AppCompatActivity {
             // Reserve the position above Findings before asynchronous discovery.
             evidenceHost=column();
             (learning==null?content:panel).addView(evidenceHost);
-            String[] labels={"Battery","Balanced","Performance"};
             for(int i=0;i<choices.length;i++){
                 final SessionRecommendations.Objective objective=SessionRecommendations.Objective.values()[i];
                 pages.addAll(SessionRecommendations.pages(stats,identity,objective));
                 pages.addAll(KernelTrials.pages(stats,identity,record,objective));
-                MaterialButton choice=button(labels[i],()->{
+                MaterialButton choice=button(objective.label,()->{
                     if(checking)return;
                     optimize=false;advisorObjective=objective;update();
                 });
@@ -1141,7 +1140,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             }
         }
         void unavailableResults(String message){
-            android.util.Log.i("HydraAdvisor","No recommendation ("+advisorObjective+"): "+message);
+            android.util.Log.i("HydraAdvisor","No recommendation ("+advisorObjective.label+"): "+message);
             description(result,message);
         }
         void checklist(List<AdvisorPlan.Item> items){

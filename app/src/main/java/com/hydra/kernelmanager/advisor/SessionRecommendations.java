@@ -15,7 +15,11 @@ import java.util.*;
 public final class SessionRecommendations {
     public enum Status { NOT_ELIGIBLE, CHECK_HARDWARE, NO_SUPPORTED_TRIAL, TRIAL_AVAILABLE }
     public enum Direction { LOWER, RAISE }
-    public enum Objective { BATTERY, BALANCED, PERFORMANCE }
+    public enum Objective {
+        BATTERY("Eco"), BALANCED("Balanced"), PERFORMANCE("Performance");
+        public final String label;
+        Objective(String label){this.label=label;}
+    }
     public enum Confidence { MODERATE, STRONG_EVIDENCE }
     public static final class Identity {
         public final String device,deviceWithSoc,fingerprint,kernel;
@@ -198,7 +202,7 @@ public final class SessionRecommendations {
         boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
                 &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
         if(!optimize&&objective==Objective.BATTERY&&(cpuPressure||gpuPressure))
-            return result(Status.NOT_ELIGIBLE,"Battery objective: performance pressure is already present. Lowering limits may worsen gameplay. Try reducing in-game graphics or FPS first.");
+            return result(Status.NOT_ELIGIBLE,objective.label+" mode detected performance pressure. Lowering limits may worsen gameplay. Try reducing in-game graphics or FPS first.");
         if(objective==Objective.PERFORMANCE&&!cpuPressure&&!gpuPressure)
             return result(Status.NOT_ELIGIBLE,"Performance objective: no measured CPU or GPU limitation justifies raising a frequency limit.");
         SessionRecommendations cpu=assessCpu(stats,local,hardware,objective,stable,!optimize&&cpuPressure,optimize,incremental);
@@ -223,7 +227,7 @@ public final class SessionRecommendations {
         return new SessionRecommendations(status,"GPU: "+gpu.message+"\nCPU: "+cpu.message,
                 Collections.emptyList(),cpu.skipped);
     }
-    /** Initial trial cap: 80% utilization at P95 for Battery, 65% at P99
+    /** Initial trial cap: 80% utilization at P95 for Eco, 65% at P99
      * for Balanced. Demand is already adjusted for shared-policy tail risk.
      * Round up, honor opposite bounds and never exceed the initial reduction budget. */
     static long demandTarget(List<Long> steps,long current,double required,Objective objective){

@@ -125,11 +125,11 @@ CPU and GPU trials share one list. Expand a row for the reasoning behind it. **E
 
 When CPU limits match at the start and end of a game but differ afterward, Advisor uses the recorded limits for affected trials. Save those trials to a matching profile or create one. The confirmation lists any recorded settings needed to reproduce the starting configuration. To apply those trials directly, restore the original configuration and reopen the recording. Independent settings such as an unchanged GPU limit can still be selected separately.
 
-In Battery and Balanced, an **Optional** GPU maximum starts unchecked if it would have covered the entire recorded clock range. This cap can limit future boosts, though the same scene may use just as much power. The first reduction is limited to 50% in Battery and 30% in Balanced. Hydra rounds up to a supported step and protects high-load GPU readings.
+In Eco and Balanced, an **Optional** GPU maximum starts unchecked if it would have covered the entire recorded clock range. This cap can limit future boosts, though the same scene may use just as much power. The first reduction is limited to 50% in Eco and 30% in Balanced. Hydra rounds up to a supported step and protects high-load GPU readings.
 
 ### Analyze a comparison
 
-Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Battery, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
+Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Eco, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
 
 Use original local ONYX recordings with stable HYDRA start and stop snapshots, comparable gameplay and reliable Android thermal readings. Imported comparisons remain read-only. For a follow-up, keep the tuned settings active. Advisor checks the current hardware and offers at most one supported change. A frequency trial moves one supported step. Review and approve it, replay the scene, then compare the previous tuned run with the new recording. Review any recorded settings included with the change before saving a new profile.
 
@@ -139,7 +139,7 @@ History keeps up to 96 unique analyzed recordings in private local storage outsi
 
 ### Thermal trials
 
-Open **Battery** or **Balanced** and choose **Optimize for thermals** to review a separate experimental plan. Use **Back to standard** to return to the usual recommendations. Switching plans never applies a change.
+Open **Eco** or **Balanced** and choose **Optimize for thermals** to review a separate experimental plan. Use **Back to standard** to return to the usual recommendations. Switching plans never applies a change.
 
 The button appears when the recording has at least five minutes of comparable gameplay, reliable Android thermal status (at least 80% of samples and aligned time), and Moderate or Severe status for at least 30 seconds and 10% of the entire run. Only adjacent valid readings count. Any Critical, Emergency or Shutdown reading blocks tuning. Let the device cool and record again.
 

@@ -9,6 +9,14 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 
 public class SessionRecommendationsTest {
+    @Test public void advisorLabelsKeepTheOriginalObjectiveOrder(){
+        SessionRecommendations.Objective[] options=SessionRecommendations.Objective.values();
+        assertEquals("Eco",options[0].label);
+        assertEquals("Balanced",options[1].label);
+        assertEquals("Performance",options[2].label);
+        assertEquals(SessionRecommendations.Objective.BATTERY,options[0]);
+    }
+
     private static final SessionRecommendations.Identity LOCAL=
             new SessionRecommendations.Identity("Test Phone","Test Phone (Test SoC)","vendor/test/build","6.1-test");
     private static final String META="SESSION INFO\nDevice,Test Phone (Test SoC)\nMode,ROOT\n"+

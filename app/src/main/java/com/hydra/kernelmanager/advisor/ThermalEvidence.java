@@ -9,7 +9,7 @@ import static com.hydra.kernelmanager.advisor.SessionRecommendations.has;
  * A critical sample vetoes tuning even if it falls next to a gap. */
 final class ThermalEvidence {
     static final String COOL="Critical thermal status or higher. Let the device cool and record again before tuning.";
-    static final String SEVERE="Thermal throttling risk. Higher clocks may worsen sustained performance. Improve cooling or check Balanced or Battery for thermal optimization.";
+    static final String SEVERE="Thermal throttling risk. Higher clocks may worsen sustained performance. Improve cooling or check Eco or Balanced for thermal optimization.";
     static final String FALLBACK="Keep current limits. Try lowering graphics settings or the in-game FPS cap.";
     final Map<Integer,WorkloadDemand> earlyCpu=new HashMap<>();
     WorkloadDemand earlyGpu;

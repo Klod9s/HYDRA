@@ -2019,6 +2019,48 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    /** A boot request already owns automatic mode. Manual requests must still match the UI. */
+    public boolean changeSwap(HardwareSnapshot reviewed,ZramSwap.Target target,
+            java.util.function.BooleanSupplier authorized,java.util.function.Consumer<ZramSwap.Result> done) {
+        State before=state.getValue();
+        if (target==null || authorized==null || done==null || before==null || before.busy ||
+                !before.connected || batchRunning || worker.isShutdown() || hasPendingCoreEdits() ||
+                !stagedItems().isEmpty() || automaticMode!=(reviewed==null) ||
+                (reviewed!=null && before.snapshot!=reviewed)) return false;
+        String prefix="ZRAM / "+target.path+": ";
+        state.setValue(new State("Checking ZRAM…",prefix+"Checking swap and memory…",true,true,before.snapshot));
+        worker.execute(()->{
+            ZramSwap.Result result;
+            HardwareSnapshot snapshot=null;
+            boolean connected=false;
+            try {
+                result=session.changeSwap(reviewed,target,authorized);
+                RootSession.Result refreshed=session.discoverPage(
+                        before.snapshot==null?HardwareSnapshot.empty():before.snapshot,HardwareSnapshot.Page.ZRAM);
+                connected=refreshed.status==RootSession.Status.CONNECTED;
+                snapshot=refreshed.snapshot;
+                if (snapshot!=null) reconcileHistory(snapshot);
+                if (result.success && (!connected || !ZramSwap.matches(snapshot,target)))
+                    result=new ZramSwap.Result(false,result.attempted,"Final ZRAM verification failed. Refresh before retrying.");
+            } catch (RuntimeException e) {
+                session.close();
+                connected=false;
+                snapshot=null;
+                result=new ZramSwap.Result(false,true,"Outcome unknown. Reconnect and check swap.");
+            }
+            String detail=prefix+(result.success?"APPLIED":result.attempted?"UNCERTAIN":"REJECTED")+" — "+result.detail;
+            android.util.Log.i("HydraZramWrite",detail);
+            diagnosticLog.add(detail);
+            State next=new State(connected?"Connected":"Root disconnected",detail,false,connected,snapshot);
+            ZramSwap.Result outcome=result;
+            mainHandler.post(()->{
+                state.setValue(next);
+                done.accept(outcome);
+            });
+        });
+        return true;
+    }
+
     public boolean configureZram(HardwareSnapshot expectedSnapshot, String path,
             ZramTransaction.Setting setting, String expected, String requested) {
         if (automaticMode) return false;

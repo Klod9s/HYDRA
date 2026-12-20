@@ -77,6 +77,16 @@ If a boot write starts and Hydra cannot record final verification, Hydra disable
 
 Hydra restores backups in the background and blocks competing settings changes and new automatic profile starts while it saves and verifies the restored data.
 
+## ZRAM
+
+Open **System → ZRAM** with root access. Choose **Enable ZRAM** to select a disk size and a compression algorithm offered by the kernel. On an active device you can change both or select **Disable ZRAM**. The separate setup option initializes a blank disk without starting swap.
+
+- To stop swap, Hydra requires available RAM to cover the selected device’s used swap plus a reserve of 10% of total RAM or 256 MiB, whichever is larger. This estimate cannot guarantee that apps will stay open.
+- Changing an active device stops swap, resets the disk and creates a new swap area. Hydra checks each step and stops on error. A partial change can leave swap off. Check the current state before trying again.
+- Hydra targets one ZRAM device at a time. It skips ambiguous swap entries, mounted devices, devices with holders or backing storage, and unsupported tools or kernel controls.
+
+After testing, choose **Apply current ZRAM on boot** or **Keep ZRAM off at boot**. This saves one separate rule for the selected device. Hydra tries it once after unlock, before any regular boot profile. Later manual edits leave the saved rule unchanged. Remove it under **System → ZRAM** or **Settings → ZRAM on boot**. A failed or interrupted write disables the rule. Avoid running a boot script that changes the same device.
+
 ## ONYX integration
 
 Install compatible signed builds of [ONYX](https://github.com/Klod9s/ONYX) and Hydra under the same Android user. Each app works independently. For builds signed with different keys, integration requires Android 12 or newer and matching trusted certificate pins. See [companion signing](COMPANION_SIGNING.md).

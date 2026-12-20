@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.profiles;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import com.hydra.kernelmanager.root.ZramSwap;
+
+/** Separate local consent. No ZRAM commands or targets in transferable tuning profiles. */
+public final class ZramBootSettings {
+    private final SharedPreferences prefs;
+    private final BootProfileSettings boots;
+    private String claimed;
+    private int attempt=-1;
+
+    public ZramBootSettings(Context context) {
+        prefs=context.getSharedPreferences("zram_boot_v1",Context.MODE_PRIVATE);
+        boots=new BootProfileSettings(context);
+    }
+    public ZramSwap.Target selected() {
+        String raw=prefs.getString("target","");
+        String[] fields=raw.split(":",-1);
+        if (fields.length!=3) return null;
+        try { return new ZramSwap.Target(fields[0],Long.parseLong(fields[1]),fields[2]); }
+        catch (IllegalArgumentException e) { return null; }
+    }
+    public String status() { return prefs.getString("status","Off"); }
+    void status(String message) {
+        prefs.edit().putString("status",message).apply();
+        android.util.Log.i("HydraBoot","ZRAM · "+message);
+    }
+    public boolean enable(ZramSwap.Target target) {
+        int boot=boots.bootCount();
+        if (boot<0 || target==null) return false;
+        return prefs.edit().clear().putString("target",target.path+":"+target.mib+":"+target.algorithm)
+                .putString("rom",Build.FINGERPRINT).putString("device",boots.device())
+                .putInt("configured",boot).putString("status","Armed for next boot").commit();
+    }
+    public boolean disable() { return prefs.edit().clear().commit(); }
+    private boolean disarm(String reason) {
+        prefs.edit().clear().putString("status",reason).commit();
+        android.util.Log.i("HydraBoot","ZRAM · "+reason);
+        return false;
+    }
+    boolean pending() {
+        int boot=boots.bootCount();
+        if (selected()==null || boot<0) return false;
+        if (BootProfileSettings.unfinished(prefs.getInt("writing",-1),boot))
+            return disarm("Off · Previous ZRAM change was not verified");
+        if (!Build.FINGERPRINT.equals(prefs.getString("rom","")) ||
+                !boots.device().equals(prefs.getString("device","")))
+            return disarm("Off · Device or ROM changed");
+        return BootProfileSettings.mayClaim(prefs.getInt("configured",-1),prefs.getInt("attempt",-1),boot);
+    }
+    ZramSwap.Target claim() {
+        if (!pending()) return null;
+        attempt=boots.bootCount();
+        claimed=prefs.getString("target",null);
+        if (attempt<0 || claimed==null || !prefs.edit().putInt("attempt",attempt)
+                .putString("status","Waiting for startup").commit()) return null;
+        return selected();
+    }
+    boolean authorized() {
+        return claimed!=null && claimed.equals(prefs.getString("target",null)) &&
+                prefs.getInt("attempt",-1)==attempt && prefs.getInt("configured",-1)<attempt;
+    }
+    boolean begin() {
+        return authorized() && prefs.edit().putInt("writing",attempt).commit();
+    }
+    void complete(ZramSwap.Result result) {
+        if (!authorized()) return;
+        if (!result.success && result.attempted) {
+            disarm("Off · "+result.detail);
+            return;
+        }
+        if (!prefs.edit().remove("writing").commit()) {
+            disarm("Off · Could not save verification");
+            return;
+        }
+        status(result.detail);
+    }
+    void skipped(String reason) {
+        if (authorized()) {
+            prefs.edit().remove("writing").commit();
+            status(reason);
+        }
+    }
+}

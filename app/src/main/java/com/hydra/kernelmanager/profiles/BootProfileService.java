@@ -19,6 +19,8 @@ public final class BootProfileService extends Service {
     private RootController root;
     private BootProfileSettings settings;
     private TuningProfile profile;
+    private ZramBootSettings zram;
+    private ZramSwap.Target swap;
     private int boot=-1;
     private boolean started,owned,connecting,operation;
     private volatile boolean finished,destroyed;
@@ -36,21 +38,26 @@ public final class BootProfileService extends Service {
             Intent open=new Intent(this,MainActivity.class);
             Notification notification=new Notification.Builder(this,CHANNEL)
                     .setSmallIcon(R.drawable.ic_hydra_tile).setContentTitle("HYDRA · Apply on boot")
-                    .setContentText("Checking selected boot profile").setOngoing(true)
+                    .setContentText("Checking boot settings").setOngoing(true)
                     .setContentIntent(PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build();
             if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             else startForeground(NOTIFICATION,notification);
+            zram=new ZramBootSettings(this);
+            swap=zram.claim();
             profile=settings.claim();
             boot=settings.bootCount();
-            if(profile==null){finish(null);return START_NOT_STICKY;}
+            if(profile==null&&swap==null){finish(null);return START_NOT_STICKY;}
             // Let post-unlock framework and vendor startup work settle. No wakelock or alarm.
             main.postDelayed(start,20000);
         }catch(RuntimeException ex){finish("Skipped: "+ex.getClass().getSimpleName());}
         return START_NOT_STICKY;
     }
     private boolean current(){return !destroyed&&!finished&&settings.authorized(boot);}
+    private boolean swapCurrent(){
+        return !destroyed&&!finished&&swap!=null&&zram.authorized();
+    }
     private void apply(){
-        if(!current()){finish("Skipped: authorization changed");return;}
+        if(!current()&&!swapCurrent()){finish("Skipped: authorization changed");return;}
         if(RestoreGate.busy()||new BackupStore(this).recoveryPending()||getPackageManager().isSafeMode()){
             finish("Skipped: recovery pending or safe mode");return;
         }
@@ -58,7 +65,7 @@ public final class BootProfileService extends Service {
         if(!root.beginAutomaticRecoveryMode()){finish("Skipped: root busy or app profiles running");return;}
         owned=true;
         RootController.State state=root.state().getValue();
-        if(state!=null&&state.connected){preflight();return;}
+        if(state!=null&&state.connected){applySettings();return;}
         connecting=true;
         root.connect();
         root.state().observeForever(connection);
@@ -68,6 +75,24 @@ public final class BootProfileService extends Service {
         connecting=false;root.state().removeObserver(connection);
         if(destroyed){release();return;}
         if(!state.connected){finish("Failed: root not available");return;}
+        applySettings();
+    }
+    private void applySettings(){
+        if(!swapCurrent()){afterSwap();return;}
+        operation=true;
+        if(!zram.begin() || !root.changeSwap(null,swap,this::swapCurrent,result->{
+            operation=false;
+            zram.complete(result);
+            afterSwap();
+        })){
+            operation=false;
+            zram.skipped("Skipped: ZRAM preflight unavailable");
+            afterSwap();
+        }
+    }
+    private void afterSwap(){
+        swap=null;
+        if(profile==null){finish(null);return;}
         preflight();
     }
     private void preflight(){
@@ -112,7 +137,8 @@ public final class BootProfileService extends Service {
     private void finish(String status){
         if(finished){release();return;}
         finished=true;main.removeCallbacks(start);
-        if(status!=null&&settings!=null)settings.status(status);
+        if(status!=null&&swap!=null)zram.skipped(status);
+        if(status!=null&&profile!=null)settings.status(status);
         release();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
     }
@@ -122,7 +148,8 @@ public final class BootProfileService extends Service {
         // In-flight callbacks release the reservation only after the root worker stops.
         if(!finished){
             finished=true;
-            if(settings!=null)settings.status("Interrupted: unverified writes prevent automatic retry");
+            if(swap!=null&&zram.authorized())zram.status("Interrupted: check ZRAM after reboot");
+            if(profile!=null)settings.status("Interrupted: unverified writes prevent automatic retry");
         }
         release();super.onDestroy();
     }

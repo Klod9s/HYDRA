@@ -82,10 +82,13 @@ public final class ZramTransaction {
         return null;
     }
     public static long memTotalKiB(String raw) {
+        return memoryKiB(raw,"MemTotal");
+    }
+    static long memoryKiB(String raw,String key) {
         if (raw == null) return -1;
         for (String line : raw.split("\\r?\\n")) {
             String[] tokens = line.trim().split("\\s+");
-            if (tokens.length == 3 && "MemTotal:".equals(tokens[0]) && "kB".equals(tokens[2]))
+            if (tokens.length == 3 && (key+":").equals(tokens[0]) && "kB".equals(tokens[2]))
                 return number(tokens[1]);
         }
         return -1;

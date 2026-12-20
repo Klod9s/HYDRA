@@ -79,13 +79,13 @@ Hydra restores backups in the background and blocks competing settings changes a
 
 ## ZRAM
 
-Open **System → ZRAM** with root access. Choose **Enable ZRAM** to select a disk size and a compression algorithm offered by the kernel. On an active device you can change both or select **Disable ZRAM**. The separate setup option initializes a blank disk without starting swap.
+Open **System → ZRAM** with root access. The **ON/OFF** pill beside each device shows its current swap state. Tap **OFF** to choose a disk size and supported compression algorithm, or tap **ON** to review disabling swap. Use **Change size or compression** to adjust an active device. Expand **Set up without activating swap** to initialize a blank disk. This separate setup and resetting an empty disk leave the saved startup choice unchanged.
 
 - To stop swap, Hydra requires available RAM to cover the selected device’s used swap plus a reserve of 10% of total RAM or 256 MiB, whichever is larger. This estimate cannot guarantee that apps will stay open.
 - Changing an active device stops swap, resets the disk and creates a new swap area. Hydra checks each step and stops on error. A partial change can leave swap off. Check the current state before trying again.
 - Hydra targets one ZRAM device at a time. It skips ambiguous swap entries, mounted devices, devices with holders or backing storage, and unsupported tools or kernel controls.
 
-After testing, choose **Apply current ZRAM on boot** or **Keep ZRAM off at boot**. This saves one separate rule for the selected device. Hydra tries it once after unlock, before any regular boot profile. Later manual edits leave the saved rule unchanged. Remove it under **System → ZRAM** or **Settings → ZRAM on boot**. A failed or interrupted write disables the rule. Avoid running a boot script that changes the same device.
+**Apply and save** remembers the last verified choice for one device, including **Off**. After each reboot, Hydra tries to restore it once after unlock, before any regular boot profile. Root access and the same safety checks are required. A rejected preflight keeps the previous choice. An interrupted or unverified write disables automatic restoration. Use **Settings → ZRAM on boot** to check the status or forget the choice without changing live swap. Avoid running a boot script that changes the same device.
 
 ## ONYX integration
 

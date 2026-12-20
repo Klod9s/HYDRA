@@ -29,12 +29,33 @@ public final class ZramBootSettings {
         prefs.edit().putString("status",message).apply();
         android.util.Log.i("HydraBoot","ZRAM · "+message);
     }
-    public boolean enable(ZramSwap.Target target) {
+    /** Suspend an older target before a manual change, including a delayed boot claim.
+     * The existing unfinished-write guard also covers process death during the change. */
+    public boolean beginManual() {
+        if (selected()==null) return true;
+        if (prefs.contains("writing")) return disable();
+        int boot=boots.bootCount();
+        return boot>=0 && prefs.edit().putInt("configured",boot).putInt("writing",boot).commit();
+    }
+
+    /** A rejected preflight leaves the last verified choice intact. */
+    public boolean finishManual(ZramSwap.Target target,ZramSwap.Result result) {
+        if (result!=null && result.success) {
+            if (save(target)) return true;
+            return disarm("Off · Could not save ZRAM for startup");
+        }
+        if (result!=null && result.attempted) return disarm("Off · "+result.detail);
+        if (prefs.contains("writing") && !prefs.edit().remove("writing").commit())
+            return disarm("Off · Could not restore the previous ZRAM setting");
+        return true;
+    }
+
+    private boolean save(ZramSwap.Target target) {
         int boot=boots.bootCount();
         if (boot<0 || target==null) return false;
         return prefs.edit().clear().putString("target",target.path+":"+target.mib+":"+target.algorithm)
                 .putString("rom",Build.FINGERPRINT).putString("device",boots.device())
-                .putInt("configured",boot).putString("status","Armed for next boot").commit();
+                .putInt("configured",boot).putString("status","Saved for next boot").commit();
     }
     public boolean disable() { return prefs.edit().clear().commit(); }
     private boolean disarm(String reason) {

@@ -186,9 +186,14 @@ public final class SessionFindings {
                     ||stats.appFpsSamples<stats.session.samples*.80||coverage<.80
                     ||stats.session.invalidRows>(stats.session.samples+stats.session.invalidRows)*.05
                     ||usable.size()<5){
-                out.add(new Finding(Kind.INSUFFICIENT_DATA,"Not enough comparable gameplay data",
-                        "Record at least one minute in a single app, with consistent app FPS, access mode and precise timestamps. "
-                                +"Keep the recording focused on the same workload. No bottleneck or frequency conclusion is made."));
+                String reason;
+                if(stats.mixedApps)reason="Multiple apps were recorded. Start recording once the game is in front and stop before switching apps.";
+                else if(stats.mixedFpsSources)reason="The FPS source changed during recording. Wait for a steady FPS reading before starting another run.";
+                else if(modes.size()>1)reason="The access mode changed. Use one ONYX access mode for the entire run.";
+                else if(stats.appFpsSamples<stats.session.samples*.80)reason="Too few samples have app-specific FPS. Check the ONYX FPS source during gameplay.";
+                else if(stats.session.durationSeconds<120)reason="Record at least two minutes of continuous gameplay for recommendations.";
+                else reason="Not enough aligned gameplay data. Check the recording for gaps or missing timestamps.";
+                out.add(new Finding(Kind.INSUFFICIENT_DATA,"Not enough comparable gameplay data",reason));
                 return new SessionFindings(out,Double.NaN,coverage,usable.size());
             }
             // 90th percentile of usable window means: an observed reference, NOT a desired FPS cap.

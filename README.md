@@ -98,7 +98,9 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 | Review a session | Open a recording to inspect performance, frame pacing, power and thermal evidence. Advisor can suggest changes for supported controls when enough evidence is available. |
 | Compare two runs | Choose **Compare sessions**, then select the baseline and tuned runs. Use the swap button to reverse them. Expand **Verdict details** for thresholds and missing evidence. |
 
-For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
+For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Run unplugged for power comparisons.
+
+**Unequal lengths.** Compare still shows valid differences. If the shorter recording covers 50% to under 80% of the longer one, the verdict shows a moderate confidence warning. Below 50% it shows low confidence. Longer runs can include more heat buildup or rare stutters. You can inspect recorded settings with **Analyze**, but Hydra needs at least an 80% duration match to save the pair to trial history or suggest a follow-up change.
 
 ### Review recommendations
 

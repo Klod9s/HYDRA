@@ -19,12 +19,15 @@ public class ComparisonAnalysisTest {
     private static final long NOW=1800000000000L;
 
     private SessionStatistics session(String app,int fps,int watts,int heat,int frameMs)throws IOException{
+        return session(app,fps,watts,heat,frameMs,300);
+    }
+    private SessionStatistics session(String app,int fps,int watts,int heat,int frameMs,int seconds)throws IOException{
         StringBuilder csv=new StringBuilder("SESSION INFO\nDevice,Phone\nMeta Build fingerprint,build\nMeta Kernel,kernel\n")
                 .append("Meta HYDRA recording,").append(UUID.randomUUID()).append("\nPERFORMANCE READINGS\n")
                 .append("Time,Time (ms),App,FPS,FPS Source,Access Mode,Thermal Status,GPU Load (%),GPU Frequency (MHz),GPU Temperature (°C),")
                 .append("Power (W),Power Valid,Frame Intervals (ms)\n");
         String frames=frameMs==0?"":String.join(";",Collections.nCopies(fps,String.valueOf(frameMs)));
-        for(int i=0;i<=300;i++)csv.append(i).append(',').append(i*1000).append(',').append(app).append(',').append(fps)
+        for(int i=0;i<=seconds;i++)csv.append(i).append(',').append(i*1000).append(',').append(app).append(',').append(fps)
                 .append(",SF Counter,ROOT,").append(heat).append(",35,600,").append(35+watts).append(',').append(-watts).append(',')
                 .append(watts==0?0:1).append(',').append(frames).append('\n');
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
@@ -56,6 +59,23 @@ public class ComparisonAnalysisTest {
         ComparisonAnalysis c=analysis(run(650,60,5),tuned);
         assertTrue(c.matchesLive(r));
         assertFalse(c.matchesLive(record(550)));
+    }
+    @Test public void unequalRunsShowChangesWithoutTeachingAnUnmatchedTrial()throws Exception{
+        File directory=Files.createTempDirectory("unequal").toFile();
+        try{
+            SessionStatistics a=session("game",60,5,0,0),b=session("game",60,4,0,0,180);
+            String value=KEY+"\t600000000\n";
+            KernelRecord second=new KernelRecord(value+"@elapsed\t100",value+"@elapsed\t180100",value,180);
+            List<KernelRecord> pair=Arrays.asList(record(650),second);
+            assertNull(ComparisonAnalysis.blocker(a,b,SessionComparison.assess(a,b),LOCAL,true,pair));
+            ComparisonAnalysis c=ComparisonAnalysis.learn(directory,a,b,pair);
+            assertFalse(c.saved);
+            assertFalse(TrialHistory.exists(directory));
+            ComparisonAnalysis.Decision decision=c.decide(BALANCED,false);
+            assertFalse(decision.proceed);
+            assertTrue(decision.summary.contains("80%"));
+            assertTrue(decision.notes.stream().anyMatch(note->note.contains("Recorded changes")));
+        }finally{TrialHistory.clear(directory);Files.delete(directory.toPath());}
     }
     @Test public void onlyOriginalStableMatchedPairsCanTeachSettings()throws Exception{
         SessionStatistics a=session("game",60,5,0,0),b=session("game",60,4,0,0);

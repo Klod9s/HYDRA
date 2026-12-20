@@ -45,7 +45,7 @@ final class TrialHistory {
         }
         boolean comparable(Run other){
             return device.equals(other.device)&&source.equals(other.source)&&app.equals(other.app)
-                    &&Math.min(duration,other.duration)>=.8*Math.max(duration,other.duration)
+                    &&SessionComparison.durationMatch(duration,other.duration)==SessionComparison.DurationMatch.HIGH
                     &&Math.min(reference,other.reference)>=.90*Math.max(reference,other.reference);
         }
         private Run(DataInputStream in)throws IOException{

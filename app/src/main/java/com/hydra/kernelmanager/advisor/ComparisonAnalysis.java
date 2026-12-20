@@ -40,6 +40,9 @@ final class ComparisonAnalysis {
     static ComparisonAnalysis learn(File dir,SessionStatistics a,SessionStatistics b,List<KernelRecord> records){
         long now=System.currentTimeMillis();
         Run first=new Run(a,records.get(0),now),last=new Run(b,records.get(1),now);
+        // Keep unmatched pairs available for inspecting settings without recording a trial.
+        if(SessionComparison.durationMatch(first.duration,last.duration)!=SessionComparison.DurationMatch.HIGH)
+            return new ComparisonAnalysis(first,last,new TrialHistory(),false);
         try{return new ComparisonAnalysis(first,last,TrialHistory.remember(dir,first,last),true);}
         catch(IOException|SecurityException unavailable){
             TrialHistory temporary=new TrialHistory();
@@ -131,11 +134,13 @@ final class ComparisonAnalysis {
             notes.add("Frame pacing is only partly measured. Confirm with frame capture.");
         if(!Double.isFinite(first.energy)||!Double.isFinite(last.energy))
             notes.add("Energy savings are unverified. Repeat unplugged with power readings.");
-        if(!saved)notes.add("History unavailable. Using this pair only.");
         if(!same){
             notes.add("Recorded changes · Baseline → tuned");
             differences(notes,first.settings,last.settings);
         }
+        if(SessionComparison.durationMatch(baseline.duration,tuned.duration)!=SessionComparison.DurationMatch.HIGH)
+            return new Decision("This pair is for review only. To suggest another change, Hydra needs runs that match in length by at least 80%.",false,notes);
+        if(!saved)notes.add("History unavailable. Using this pair only.");
         if(!baseline.comparable(tuned)||a==null||b==null)
             return new Decision("Upper FPS ranges differ. Match the scene and FPS cap before another step.",false,notes);
         notes.add(model.size()+" measured configurations for this workload. Repeated runs use medians.");

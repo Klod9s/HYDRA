@@ -417,7 +417,6 @@ public final class AdvisorActivity extends AppCompatActivity {
         metric(metrics,Metric.ENERGY,c.powerComparable?1000/first.fpsPerWatt:Double.NaN,
                 c.powerComparable?1000/second.fpsPerWatt:Double.NaN,c.energyPerFrameChange,pacing);
         showCpuWorkload(c.cpuWorkload);
-        content.addView(button("Back to sessions",this::renderHistory));
     }
 
     private LinearLayout comparisonCard(String title,int icon,Runnable swap){
@@ -478,6 +477,13 @@ public final class AdvisorActivity extends AppCompatActivity {
         title.setTextColor(comparisonInk(tone));
         title.setPadding(0,dp(6),0,0);
         card.addView(title);
+        String warning=ComparisonDisplay.durationWarning(c,first,second);
+        if(!warning.isEmpty()){
+            TextView notice=text(warning,13,R.color.hydra_on_surface,true);
+            notice.setTextColor(comparisonInk(Tone.UNCERTAIN));
+            notice.setPadding(0,dp(4),0,0);
+            card.addView(notice);
+        }
         String summary=ComparisonDisplay.summary(c,first,second);
         description(card,summary);
         LinearLayout analysis=column();
@@ -494,8 +500,11 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout details=comparisonDetails(card,"Verdict details");
         if(!summary.equals(verdict.detail))description(details,verdict.detail);
         for(String note:verdict.notes)description(details,note);
-        if(c.performanceComparable)
-            description(details,"Recording checks passed. Match game settings, scene, FPS cap and starting temperature manually.");
+        if(c.performanceComparable){
+            if(warning.isEmpty())description(details,"Recording lengths are similar.");
+            else description(details,"Longer runs may include more heat buildup or rare stutters. Repeat with similar lengths to confirm.");
+            description(details,"Check that the game settings, scene, FPS cap and starting temperature match.");
+        }
         for(String reason:c.blockers)if(!summary.equals(reason))description(details,reason);
         for(String reason:c.powerBlockers)description(details,reason);
         if(!c.frameLowsComparable)
@@ -883,7 +892,6 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(stats.warnings.isEmpty())description(quality,"No basic data-quality warnings detected.");
         else for(String warning:stats.warnings)description(quality,"• "+warning);
         description(quality,"Advisor suggestions are experimental. No kernel settings are changed.");
-        content.addView(button("Back to sessions",this::renderHistory));
         if(localEntry!=null)content.addView(button("Delete imported session",()->confirmDelete(localEntry)));
     }
     private SessionRecommendations.Identity localIdentity(){
@@ -974,7 +982,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void failure(String message){
             setChecking(false);checked=null;clearResults();
-            description(result,message);
+            unavailableResults(message);
             result.addView(button("Retry",this::update));
         }
         void thermalControls(){
@@ -1017,23 +1025,30 @@ public final class AdvisorActivity extends AppCompatActivity {
                 description(evidence,"Only analyzed runs are stored locally. Compare the same scene and settings to verify the result.");
                 if(hasTrialHistory)evidence.addView(textAction("Clear trial history",AdvisorActivity.this::clearLearning));
                 if(peakStatus==3&&advisorObjective==SessionRecommendations.Objective.PERFORMANCE){
-                    description(result,ThermalEvidence.SEVERE);return;
+                    unavailableResults(ThermalEvidence.SEVERE);return;
                 }
                 if(!decision.proceed)return;
             }
-            if(peakStatus>=4){description(result,ThermalEvidence.COOL);return;}
+            if(peakStatus>=4){unavailableResults(ThermalEvidence.COOL);return;}
             if(peakStatus==3&&!optimize){
-                if(advisorObjective==SessionRecommendations.Objective.PERFORMANCE)description(result,ThermalEvidence.SEVERE);
-                else if(thermalToggle==null)description(result,"Severe thermal status. Improve cooling and record again.");
+                if(advisorObjective==SessionRecommendations.Objective.PERFORMANCE)unavailableResults(ThermalEvidence.SEVERE);
+                else if(thermalToggle==null)unavailableResults("Severe thermal status. Improve cooling and record again.");
                 return;
             }
             SessionRecommendations preliminary=SessionRecommendations.assess(stats,identity,null,advisorObjective,optimize);
             if(record.present()&&!record.comparable()){
                 unavailableResults(record.summary());return;
             }
+            if(stats.session.durationSeconds>=120){
+                for(SessionFindings.Finding finding:stats.findings.findings){
+                    if(finding.kind==SessionFindings.Kind.INSUFFICIENT_DATA){
+                        unavailableResults(finding.detail);return;
+                    }
+                }
+            }
             if(optimize){
                 if(preliminary.status!=SessionRecommendations.Status.CHECK_HARDWARE){
-                    description(result,ThermalEvidence.FALLBACK);
+                    unavailableResults(ThermalEvidence.FALLBACK);
                     showSection("Evidence and withheld changes",Arrays.asList(stats.thermal.details(stats),preliminary.message));
                     return;
                 }
@@ -1072,20 +1087,20 @@ public final class AdvisorActivity extends AppCompatActivity {
             recordedPlan=RecordedCpuPlan.assess(stats,identity,record,advisorObjective,checked,optimize,learning);
             if(recordedPlan!=null){
                 if(recordedPlan.items.isEmpty()){
-                    description(result,optimize?ThermalEvidence.FALLBACK:"No further change passed the checks for this recording.");
+                    unavailableResults(optimize?ThermalEvidence.FALLBACK:"No further change passed the checks for this recording.");
                 }else checklist(recordedPlan.items);
                 showSection("Evidence and withheld changes",recordedPlan.notes);
                 return;
             }
             if(learning!=null&&!learning.matchesLive(record)){
-                description(result,"Restore the tuned configuration and reopen Compare before testing another step.");
+                unavailableResults("Restore the tuned configuration and reopen Compare before testing another step.");
                 return;
             }
             AdvisorPlan plan=new AdvisorPlan(stats,identity,record,advisorObjective,checked,optimize,learning!=null);
             if(learning!=null){
                 AdvisorPlan.Item next=learning.next(plan.items);
                 if(next==null){
-                    description(result,optimize?ThermalEvidence.FALLBACK:"Keep the current settings. No further supported step stands out.");
+                    unavailableResults(optimize?ThermalEvidence.FALLBACK:"Keep the current settings. No further supported step stands out.");
                     List<String> reasons=new ArrayList<>(plan.retained);
                     reasons.addAll(plan.frequencies.skipped);
                     if(!plan.items.isEmpty())reasons.add("Remaining changes were tested already or lack matching recorded settings.");
@@ -1098,7 +1113,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 return;
             }
             if(optimize){
-                if(plan.items.isEmpty())description(result,ThermalEvidence.FALLBACK);
+                if(plan.items.isEmpty())unavailableResults(ThermalEvidence.FALLBACK);
                 else checklist(plan.items);
                 List<String> evidence=new ArrayList<>();
                 evidence.add(stats.thermal.details(stats));
@@ -1108,7 +1123,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 showSection("Evidence and withheld changes",evidence);
                 return;
             }
-            if(plan.items.isEmpty())description(result,plan.retained.isEmpty()?plan.frequencies.message:
+            if(plan.items.isEmpty())unavailableResults(plan.retained.isEmpty()?plan.frequencies.message:
                     "Keep current settings. No combined change met the workload checks.");
             else checklist(plan.items);
             KernelReview review=new KernelReview(record,advisorObjective,plan.frequencies,plan.extra,plan.scheduling.clamp,checked);
@@ -1126,6 +1141,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             }
         }
         void unavailableResults(String message){
+            android.util.Log.i("HydraAdvisor","No recommendation ("+advisorObjective+"): "+message);
             description(result,message);
         }
         void checklist(List<AdvisorPlan.Item> items){

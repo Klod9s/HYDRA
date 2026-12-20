@@ -17,6 +17,8 @@ public final class RecordingProvider extends ContentProvider {
     private static final String ONYX="com.onyx.perfmonitor";
     private static final String PERMISSION="com.hydra.kernelmanager.permission.READ_FOREGROUND";
     private static final Object LOCK=new Object();
+    private static final Set<String> stopping=new HashSet<>();
+    private static final int SNAPSHOT_TIMEOUT_MS=3000;
     private static final int MAX_BYTES=65536;
     @Override public boolean onCreate(){return true;}
 
@@ -29,16 +31,23 @@ public final class RecordingProvider extends ContentProvider {
                 ||!CompanionTrust.trusted(context,ONYX))throw new SecurityException("Trusted ONYX required");
         if(!KernelRecord.validId(id)||args==null||!("start".equals(method)||"stop".equals(method)))return null;
         long time=args.getLong("elapsed",-1);
+        boolean registered=false;
         long caller=Binder.clearCallingIdentity();
         try{
             long now=SystemClock.elapsedRealtime();
-            if(time<0||time>now||now-time>3000)return null;
+            if(time<0||time>now||now-time>SNAPSHOT_TIMEOUT_MS)return null;
             File dir=directory(context),file=new File(dir,id+"."+method);
-            synchronized(LOCK){if(file.exists())return null;}
+            synchronized(LOCK){
+                if(file.exists())return null;
+                if("stop".equals(method)){
+                    if(!stopping.add(id))return null;
+                    registered=true;
+                }
+            }
             // Never perform root shell work while holding the boundary-file lock.
             String raw=((HydraApplication)context.getApplicationContext()).rootController().recordingRead(time);
             long end=SystemClock.elapsedRealtime();
-            if(raw.isEmpty()||end-time>3000){
+            if(raw.isEmpty()||end-time>SNAPSHOT_TIMEOUT_MS){
                 android.util.Log.i("HydraAdvisor",method+" snapshot unavailable or delayed");
                 return null;
             }
@@ -57,7 +66,15 @@ public final class RecordingProvider extends ContentProvider {
                 android.util.Log.i("HydraAdvisor",method+" snapshot saved in "+(end-time)+" ms");
             }
         }catch(IOException|RuntimeException ignored){ /* Recording continues independently. */ }
-        finally{Binder.restoreCallingIdentity(caller);}
+        finally{
+            if(registered){
+                synchronized(LOCK){
+                    stopping.remove(id);
+                    LOCK.notifyAll();
+                }
+            }
+            Binder.restoreCallingIdentity(caller);
+        }
         return null;
     }
     private static void evictOldestPairs(File dir,String currentId){
@@ -98,14 +115,32 @@ public final class RecordingProvider extends ContentProvider {
     static List<KernelRecord> loadComparison(Context c,SessionStatistics baseline,SessionStatistics tuned){
         return readSnapshots(c,Arrays.asList(baseline,tuned));
     }
+    // ONYX publishes its CSV independently of the stop callback. Wait only for
+    // this recording's active writer. wait() releases LOCK so it can publish.
+    private static void awaitStop(String id,long deadline){
+        while(stopping.contains(id)){
+            long remaining=deadline-SystemClock.elapsedRealtime();
+            if(remaining<=0){
+                android.util.Log.i("HydraAdvisor","Timed out waiting for stop snapshot");
+                return;
+            }
+            try{LOCK.wait(remaining);}
+            catch(InterruptedException interrupted){
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Session read interrupted",interrupted);
+            }
+        }
+    }
     /** Read both boundaries under the lock and share one fresh root read for Compare. */
     private static List<KernelRecord> readSnapshots(Context c,List<SessionStatistics> sessions){
         List<String> first=new ArrayList<>(),last=new ArrayList<>();
         boolean needsLive=false;
         synchronized(LOCK){
             File dir=directory(c);
+            long deadline=SystemClock.elapsedRealtime()+SNAPSHOT_TIMEOUT_MS;
             for(SessionStatistics stats:sessions){
                 String id=stats.session.metadata.get("Meta HYDRA recording");
+                awaitStop(id,deadline);
                 String start=KernelRecord.validId(id)?read(new File(dir,id+".start")):"";
                 String stop=KernelRecord.validId(id)?read(new File(dir,id+".stop")):"";
                 first.add(start);last.add(stop);

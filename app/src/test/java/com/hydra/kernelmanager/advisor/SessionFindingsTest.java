@@ -74,6 +74,12 @@ public class SessionFindingsTest {
         assertTrue(has(gaps,SessionFindings.Kind.INSUFFICIENT_DATA));
         assertFalse(has(gaps,SessionFindings.Kind.GPU_HEADROOM));
     }
+    @Test public void oneSourceSwitchExplainsWhyAnOtherwiseStableRunIsWithheld()throws Exception{
+        SessionFindings s=read(180,i->row(120,"45","40","30",0,45,"sensor")
+                .replace("SF Counter",i==0?"TimeStats":"SF Counter"));
+        assertTrue(has(s,SessionFindings.Kind.INSUFFICIENT_DATA));
+        assertTrue(s.findings.get(0).detail.contains("FPS source changed"));
+    }
     @Test public void alreadyHotSessionDoesNotDenyThermalEvidence()throws Exception{
         SessionFindings s=read(120,i->row(i<60?120:75,"65","40","30",3,65,"sensor"));
         assertTrue(has(s,SessionFindings.Kind.THERMAL_PRESSURE));

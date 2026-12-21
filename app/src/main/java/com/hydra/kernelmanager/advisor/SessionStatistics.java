@@ -73,7 +73,7 @@ public final class SessionStatistics {
         frameLimitReached=c.frames.count>MAX_FRAME_VALUES;
         if(!frameLimitReached && !c.frameIdentityUnknown && c.frameApps.size()==1 && c.frameSources.size()==1
                 && frameCount>=FrameLows.WINDOW){
-            // Window analysis needs the original recording order before the overall sort.
+            // Window analysis needs the original recording order before in-place selection.
             worstOnePercentLow=FrameLows.worst(c.frameValues,frameCount,c.frameBreaks);
             onePercentLow=FrameLows.overall(c.frameValues,frameCount);
         }else{

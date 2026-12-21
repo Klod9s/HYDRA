@@ -64,6 +64,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.card.MaterialCardView;
 import com.hydra.kernelmanager.model.DeviceInfo;
 import com.hydra.kernelmanager.settings.Appearance;
@@ -105,8 +106,9 @@ public final class MainActivity extends AppCompatActivity {
     private boolean pendingAutomaticStart;
     private static final int NOTIFICATION_PERMISSION=7410;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
-    private com.google.android.material.floatingactionbutton.FloatingActionButton applyFab,restoreFab,cancelFab;
-    private static final int PENDING_ACTION_DP = 60;
+    private FloatingActionButton applyFab,restoreFab,cancelFab;
+    private static final int TUNING_ACTION_DP = 60;
+    private static final int TUNING_ICON_DP = 36;
     private LinearLayout floatingActions;
     private RootController.State previousState;
     private int renderGeneration;
@@ -230,6 +232,14 @@ public final class MainActivity extends AppCompatActivity {
         return body;
     }
 
+    private FloatingActionButton tuningAction() {
+        FloatingActionButton button =
+                new FloatingActionButton(this);
+        button.setCustomSize(dp(TUNING_ACTION_DP));
+        button.setMaxImageSize(dp(TUNING_ICON_DP));
+        return button;
+    }
+
     private void showNotice(CharSequence message, int duration) {
         SignatureStyle.notice(this, activeDialogs, message, duration);
     }
@@ -331,16 +341,13 @@ public final class MainActivity extends AppCompatActivity {
         workspace.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,-1));
         floatingActions=new LinearLayout(this);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
-        restoreFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
-        restoreFab.setSize(com.google.android.material.floatingactionbutton.FloatingActionButton.SIZE_MINI);
+        restoreFab=tuningAction();
         restoreFab.setImageResource(R.drawable.ic_restore_tuning);
         restoreFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
         restoreFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         restoreFab.setOnClickListener(v->showRestoreReview());
         floatingActions.addView(restoreFab,new LinearLayout.LayoutParams(-2,-2));
-        applyFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
-        applyFab.setCustomSize(dp(PENDING_ACTION_DP));
-        applyFab.setMaxImageSize(dp(36));
+        applyFab=tuningAction();
         applyFab.setImageResource(R.drawable.ic_apply_tuning);
         applyFab.setBackgroundTintList(ColorStateList.valueOf(color(signatureHeader
                 ? R.color.hydra_signature_action : R.color.hydra_primary)));
@@ -353,9 +360,7 @@ public final class MainActivity extends AppCompatActivity {
         android.widget.FrameLayout.LayoutParams floatParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
         floatParams.setMargins(dp(8),0,dp(16),dp(12));
         workspace.addView(floatingActions,floatParams);
-        cancelFab=new com.google.android.material.floatingactionbutton.FloatingActionButton(this);
-        cancelFab.setCustomSize(dp(PENDING_ACTION_DP));
-        cancelFab.setMaxImageSize(dp(36));
+        cancelFab=tuningAction();
         cancelFab.setImageResource(R.drawable.ic_cancel_rename);
         cancelFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
         cancelFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
@@ -832,8 +837,8 @@ public final class MainActivity extends AppCompatActivity {
         cancelFab.setAlpha(cancelFab.isEnabled()?1f:.52f);
         applyFab.setVisibility(!editing && pendingCount==0?View.GONE:View.VISIBLE);
         restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
-        int bottom = editing || pendingCount > 0 ? PENDING_ACTION_DP + 36 : restores > 0 ? 76 : 20;
-        content.setPadding(dp(16),dp(8),dp(16),dp(hardware ? bottom : 20));
+        boolean hasActions = hardware && (editing || pendingCount > 0 || restores > 0);
+        content.setPadding(dp(16),dp(8),dp(16),dp(hasActions ? TUNING_ACTION_DP + 36 : 20));
         applyFab.setContentDescription(editing?"Review and save profile":"Apply pending settings ("+pendingCount+")");
         restoreFab.setContentDescription("Restore changed settings ("+restores+")");
         applyFab.setTooltipText(editing?"Review and save profile":"Apply pending settings ("+pendingCount+")");

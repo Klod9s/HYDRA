@@ -39,6 +39,17 @@ final class AdvisorPlan {
                 return UclampTransaction.display(TuningProfile.clamp(key.substring(key.lastIndexOf('/')+1)),raw);
             return raw;
         }
+        // A rechecked trial must still refer to the same hardware and exact transition.
+        boolean sameTrial(Item other){
+            if(!key.equals(other.key)||!before.equals(other.before)||!after.equals(other.after)||!label.equals(other.label))return false;
+            if(limit==null||other.limit==null)return limit==other.limit;
+            return limit.direction==other.limit.direction&&limit.targetLabel.equals(other.limit.targetLabel)
+                    &&limit.expected==other.limit.expected;
+        }
+        boolean optionalGpuCap(){
+            return limit!=null&&limit.unusedHeadroom&&limit.direction==SessionRecommendations.Direction.LOWER
+                    &&TuningProfile.page(key)==Page.GPU;
+        }
         String transition(){
             String from=format(before),to=format(after);
             for(String unit:new String[]{" MHz"," µs"," KiB"})
@@ -53,6 +64,7 @@ final class AdvisorPlan {
         }
     }
 
+    final boolean optimize;
     final SessionRecommendations frequencies;
     final KernelTrials extra;
     final SchedulingAdvice scheduling;
@@ -61,54 +73,36 @@ final class AdvisorPlan {
 
     AdvisorPlan(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
                 SessionRecommendations.Objective goal,HardwareSnapshot hw){
-        frequencies=SessionRecommendations.assess(stats,identity,hw,goal).forRecord(record);
-        extra=KernelTrials.assess(stats,identity,record,goal,hw);
-        scheduling=SchedulingAdvice.assess(stats,identity,hw,goal);
+        this(stats,identity,record,goal,hw,false);
+    }
+    AdvisorPlan(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
+                SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean optimize){
+        this(stats,identity,record,goal,hw,optimize,false);
+    }
+    AdvisorPlan(SessionStatistics stats,SessionRecommendations.Identity identity,KernelRecord record,
+                SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean optimize,boolean incremental){
+        this.optimize=optimize;
+        frequencies=SessionRecommendations.assess(stats,identity,hw,goal,optimize,incremental).forRecord(record);
+        // Thermal trials are frequency-only. Never substitute a governor or
+        // scheduler increase when heat rules have withheld a performance cap.
+        boolean limitsOnly=optimize||stats.thermal.peak>=3
+                ||(stats.thermal.peak==2&&goal==SessionRecommendations.Objective.PERFORMANCE);
+        extra=limitsOnly?new KernelTrials():KernelTrials.assess(stats,identity,record,goal,hw);
+        scheduling=limitsOnly?new SchedulingAdvice():SchedulingAdvice.assess(stats,identity,hw,goal);
         if(scheduling.clamp!=null&&!record.allows(scheduling.clamp.key))scheduling.clamp=null;
         List<Item> candidates=new ArrayList<>();
         for(SessionRecommendations.Trial trial:frequencies.displayTrials())candidates.add(new Item(trial));
         if(scheduling.clamp!=null)candidates.add(new Item(scheduling.clamp));
         for(KernelTrials.Option option:extra.options)candidates.add(new Item(option));
-        items=Collections.unmodifiableList(decide(candidates,stats,goal,hw));
+        items=Collections.unmodifiableList(decide(candidates,stats,goal,hw,incremental));
         for(Item candidate:candidates)if(!items.contains(candidate)){
             String reason=candidate.limit!=null&&candidate.limit.unusedHeadroom
-                    ?"The recorded peak already fits the proposed cap."
+                    &&(!candidate.optionalGpuCap()||optimize||incremental)
+                    ?"The proposed cap would leave the recorded peak unchanged."
+                    :optimize?"Combined workload or hardware checks ruled out this change."
                     :"No additional change justified for this plan.";
             retained.add(candidate.label+": "+reason);
         }
-    }
-
-    private AdvisorPlan(AdvisorPlan original,List<Item> validated){
-        frequencies=original.frequencies;extra=original.extra;scheduling=original.scheduling;
-        retained.addAll(original.retained);
-        items=Collections.unmodifiableList(new ArrayList<>(validated));
-    }
-
-    /** Batch-only relaxation of an already selected lower maximum. No new
-     * setting, direction or more aggressive target may enter the plan. */
-    AdvisorPlan forBatch(List<Item> shared,SessionStatistics stats,
-                         SessionRecommendations.Objective goal,HardwareSnapshot hw){
-        List<Item> candidates=new ArrayList<>();
-        for(Item target:shared){
-            Item original=null;
-            for(Item item:items)if(BatchAnalysis.sameControl(item,target)){original=item;break;}
-            if(original==null)throw new IllegalArgumentException(target.label+" is not supported by this recording.");
-            if(BatchAnalysis.same(original,target)){candidates.add(original);continue;}
-            if(!BatchAnalysis.relaxable(original,target)||target.limit.requested<original.limit.requested)
-                throw new IllegalArgumentException(target.label+" would exceed the validated trial.");
-            SessionRecommendations.Trial t=original.limit;
-            candidates.add(new Item(new SessionRecommendations.Trial(t.direction,t.key,t.targetLabel,t.expected,
-                    target.limit.requested,t.reason+" Batch uses "+target.format(target.after)
-                    +" rather than "+original.format(original.after)+" to protect the highest demand across recordings. "
-                    +"This less restrictive cap may leave this recording's actual clocks unchanged.",
-                    t.risk,t.confidence,false)));
-        }
-        List<Item> validated=decide(candidates,stats,goal,hw);
-        if(validated.size()!=shared.size())
-            throw new IllegalArgumentException("The complete batch plan exceeds this recording's joint workload or hardware checks.");
-        AdvisorPlan result=new AdvisorPlan(this,validated);
-        if(!validated.isEmpty())result.profile(validated,null,"Batch advisor","local",hw);
-        return result;
     }
 
     // Bound the union of intervals above the target utilization across ALL changed
@@ -125,17 +119,17 @@ final class AdvisorPlan {
         }
     }
 
-    private static Exposure exposure(Item item,SessionStatistics stats,HardwareSnapshot hw,boolean battery){
+    private static Exposure exposure(Item item,SessionStatistics stats,HardwareSnapshot hw,boolean battery,boolean early){
         Exposure cost=new Exposure();
         if(item.limit==null||item.limit.clamp()||item.limit.direction!=SessionRecommendations.Direction.LOWER)return cost;
-        double utilization=battery?.80:.65,duration=stats.session.durationSeconds;
+        double utilization=battery?.80:.65,duration=early?stats.thermal.earlyDuration:stats.session.durationSeconds;
         if(TuningProfile.page(item.key)==Page.GPU){
-            cost.add(stats.findings.gpuDemand,duration,item.limit.requested/1e6,utilization);
+            cost.add(early?stats.thermal.earlyGpu:stats.findings.gpuDemand,duration,item.limit.requested/1e6,utilization);
         }else{
             for(HardwareSnapshot.Device cpu:hw.cpu)if(item.key.equals(cpu.path+"/scaling_max_freq")){
                 List<Integer> cores=com.hydra.kernelmanager.hardware.SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));
                 if(cores.isEmpty())break;
-                for(int core:cores)cost.add(stats.findings.cpuDemand.get(core),duration,item.limit.requested/1000.0,utilization);
+                for(int core:cores)cost.add((early?stats.thermal.earlyCpu:stats.findings.cpuDemand).get(core),duration,item.limit.requested/1000.0,utilization);
                 return cost;
             }
             cost.missing=1;
@@ -157,13 +151,15 @@ final class AdvisorPlan {
         // Resolve fixed governors before changing clocks. Prefer measured demand
         // over timing heuristics, and policy-local controls over group-wide edits.
         if(item.key.endsWith("/scaling_governor")||item.key.endsWith("/governor"))return 0;
+        // A cap above the observed workload must never displace active trials.
+        if(item.optionalGpuCap())return 5;
         if(item.limit!=null&&!item.limit.clamp())return 1;
         if(domain(item).equals("top-app"))return 4;
         return item.key.endsWith("_freq")?2:3;
     }
 
-    private static List<Item> decide(List<Item> candidates,SessionStatistics stats,
-                                     SessionRecommendations.Objective goal,HardwareSnapshot hw){
+    private List<Item> decide(List<Item> candidates,SessionStatistics stats,
+                                     SessionRecommendations.Objective goal,HardwareSnapshot hw,boolean incremental){
         List<Item> result=new ArrayList<>();
         if(candidates.isEmpty()||hw==null)return result;
         boolean battery=goal==SessionRecommendations.Objective.BATTERY;
@@ -171,25 +167,27 @@ final class AdvisorPlan {
         boolean gpuPressure=SessionRecommendations.has(stats,SessionFindings.Kind.GPU_PRESSURE);
         if(cpuPressure&&gpuPressure)return result;
         Map<Item,Exposure> costs=new HashMap<>();
-        for(Item item:candidates)costs.put(item,exposure(item,stats,hw,battery));
+        for(Item item:candidates)costs.put(item,exposure(item,stats,hw,battery,false));
         List<Item> ranked=new ArrayList<>(candidates);
         ranked.sort(Comparator.comparingInt(AdvisorPlan::priority)
                 .thenComparingDouble(i->costs.get(i).above)
                 .thenComparingDouble(i->costs.get(i).missing));
         Set<String> domains=new HashSet<>();
-        Exposure used=new Exposure();
+        Exposure used=new Exposure(),earlyUsed=new Exposure();
         boolean cpuTuned=false;
         for(Item item:ranked){
             Page page=TuningProfile.page(item.key);
             boolean cpu=page==Page.CPU||page==Page.GOVERNOR;
-            if(item.limit!=null&&item.limit.unusedHeadroom)continue;
+            if(item.limit!=null&&item.limit.unusedHeadroom
+                    &&(!item.optionalGpuCap()||optimize||incremental||goal==SessionRecommendations.Objective.PERFORMANCE))continue;
             if(cpuTuned&&domain(item).equals("top-app"))continue;
             if(domains.contains(domain(item)))continue;
             // System-wide stalls cannot isolate a queue or swap bottleneck
             // when the recording already shows CPU or GPU saturation.
             if((cpuPressure||gpuPressure)&&(page==Page.STORAGE||page==Page.MEMORY))continue;
             Exposure cost=costs.get(item);
-            if(!cost.fits(used,battery)){
+            Exposure early=optimize&&stats.thermal.earlyDuration>0?exposure(item,stats,hw,battery,true):null;
+            if(!cost.fits(used,battery)||(early!=null&&!early.fits(earlyUsed,battery))){
                 // A weaker timing heuristic cannot replace rejected capacity evidence.
                 domains.add(domain(item));
                 continue;
@@ -200,6 +198,7 @@ final class AdvisorPlan {
             cpuTuned|=cpu;
             used.above+=cost.above;
             used.missing+=cost.missing;
+            if(early!=null){earlyUsed.above+=early.above;earlyUsed.missing+=early.missing;}
         }
         // Run the same whole-profile planner before display and again on save.
         if(!result.isEmpty()){
@@ -294,8 +293,7 @@ final class AdvisorPlan {
         Map<String,String> values=existing==null?new LinkedHashMap<>():new LinkedHashMap<>(existing.values);
         for(Item item:selected){
             boolean found=false;
-            for(Item fresh:items)if(item.key.equals(fresh.key)&&item.before.equals(fresh.before)
-                    &&item.after.equals(fresh.after)&&item.label.equals(fresh.label)){found=true;break;}
+            for(Item fresh:items)if(item.sameTrial(fresh)){found=true;break;}
             if(!found||!item.before.equals(RootController.batchValue(hw,item.key)))
                 throw new IllegalArgumentException(item.label+" changed. Review again.");
             if(item.limit!=null)limits.add(item.limit);

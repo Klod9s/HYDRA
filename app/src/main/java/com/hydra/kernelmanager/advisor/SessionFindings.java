@@ -49,7 +49,7 @@ public final class SessionFindings {
 
     private static final class Window {
         double seconds,fps,gpuTime,gpuBusy,gpuLow,cpuTime,cpuBusyWithGpuHeadroom;
-        double thermalTime,thermalSevere,lowFreqTime,lowFreqSum,busyFreqTime,busyFreqSum;
+        double thermalTime,thermalSevere,thermalElevated,lowFreqTime,lowFreqSum,busyFreqTime,busyFreqSum;
         final double[] tempTime=new double[SENSORS.length],tempSum=new double[SENSORS.length];
         // Four primitive accumulators per recorded core, bounded by MAX_WINDOWS and 128 cores.
         double[] coreEvidence;
@@ -58,6 +58,7 @@ public final class SessionFindings {
 
     /** One bounded accumulator per ten-second interval. No second CSV pass. */
     static final class Collector {
+        final ThermalEvidence heat=new ThermalEvidence();
         final TreeMap<Integer,Window> windows=new TreeMap<>();
         OnyxCsv.Row previous;
         final Set<String> modes=new HashSet<>();
@@ -94,6 +95,8 @@ public final class SessionFindings {
                 usage[i]=r.percent(usageColumns[i]);
                 frequency[i]=r.number(frequencyColumns[i]);
             }
+            double t1=thermal(r);
+            heat.observe(t1,previous==null?0:previous.seconds-start,cpuDemand,gpuDemand);
             OnyxCsv.Row p=previous;previous=r;
             if(p==null||overflow)return;
             double dt=r.seconds-p.seconds;
@@ -113,6 +116,8 @@ public final class SessionFindings {
             boolean gpuLow=gpu&&g0<=60&&g1<=60;
             double q0=gpuFrequency(p),q1=gpuFrequency(r);
             boolean gpuFrequency=Double.isFinite(q0)&&Double.isFinite(q1);
+            double t0=thermal(p);
+            heat.interval(t0,t1,dt,(f0+f1)*.5);
             gpuDemand.add(g0,q0,g1,q1,dt);
             workload.accept(lastUsage,usage,lastFrequency,frequency,dt);
             boolean cpuValid=false,cpuBusy=false;
@@ -125,11 +130,10 @@ public final class SessionFindings {
                 if(c0>=90&&c1>=90)cpuBusy=true;
                 double qCpu0=lastFrequency[ci],qCpu1=frequency[ci];
                 if(!(qCpu0>0&&qCpu0<=10000&&qCpu1>0&&qCpu1<=10000))continue;
-                cpuDemand.computeIfAbsent(core,k->new WorkloadDemand()).add(c0,qCpu0,c1,qCpu1,dt);
+                cpuDemand.computeIfAbsent(core,k->new WorkloadDemand()).addCpu(c0,qCpu0,c1,qCpu1,p.seconds,r.seconds);
                 if(c0<=50&&c1<=50)lowClock[ci]=(qCpu0+qCpu1)*.5;
                 if(c0>=90&&c1>=90&&gpu&&g0<=70&&g1<=70)busyClock[ci]=(qCpu0+qCpu1)*.5;
             }
-            double t0=thermal(p),t1=thermal(r);
             boolean thermal=Double.isFinite(t0)&&Double.isFinite(t1);
             for(int i=0;i<temps.length;i++){
                 double a=temperature(p,i),b=temperature(r,i);
@@ -160,7 +164,11 @@ public final class SessionFindings {
                     if(gpuBusy){w.busyFreqTime+=part;w.busyFreqSum+=(q0+q1)*.5*part;}
                 }
                 if(cpuValid&&gpu){w.cpuTime+=part;if(cpuBusy&&g0<=70&&g1<=70)w.cpuBusyWithGpuHeadroom+=part;}
-                if(thermal){w.thermalTime+=part;if(t0>=3&&t1>=3)w.thermalSevere+=part;}
+                if(thermal){
+                    w.thermalTime+=part;
+                    if(t0>=2&&t1>=2)w.thermalElevated+=part;
+                    if(t0>=3&&t1>=3)w.thermalSevere+=part;
+                }
                 for(int i=0;i<temps.length;i++)if(Double.isFinite(temps[i])){
                     w.tempTime[i]+=part;w.tempSum[i]+=temps[i]*part;
                 }
@@ -178,9 +186,14 @@ public final class SessionFindings {
                     ||stats.appFpsSamples<stats.session.samples*.80||coverage<.80
                     ||stats.session.invalidRows>(stats.session.samples+stats.session.invalidRows)*.05
                     ||usable.size()<5){
-                out.add(new Finding(Kind.INSUFFICIENT_DATA,"Not enough comparable gameplay data",
-                        "Record at least one minute in a single app, with consistent app FPS, access mode and precise timestamps. "
-                                +"Keep the recording focused on the same workload. No bottleneck or frequency conclusion is made."));
+                String reason;
+                if(stats.mixedApps)reason="Multiple apps were recorded. Start recording once the game is in front and stop before switching apps.";
+                else if(stats.mixedFpsSources)reason="The FPS source changed during recording. Wait for a steady FPS reading before starting another run.";
+                else if(modes.size()>1)reason="The access mode changed. Use one ONYX access mode for the entire run.";
+                else if(stats.appFpsSamples<stats.session.samples*.80)reason="Too few samples have app-specific FPS. Check the ONYX FPS source during gameplay.";
+                else if(stats.session.durationSeconds<120)reason="Record at least two minutes of continuous gameplay for recommendations.";
+                else reason="Not enough aligned gameplay data. Check the recording for gaps or missing timestamps.";
+                out.add(new Finding(Kind.INSUFFICIENT_DATA,"Not enough comparable gameplay data",reason));
                 return new SessionFindings(out,Double.NaN,coverage,usable.size());
             }
             // 90th percentile of usable window means: an observed reference, NOT a desired FPS cap.
@@ -296,19 +309,22 @@ public final class SessionFindings {
             int n=windows.size()/3;if(n<2)return false;
             for(int sensor=0;sensor<SENSORS.length;sensor++){
                 double earlyTime=0,lateTime=0,earlyTemp=0,lateTemp=0,earlyTotal=0,lateTotal=0,
-                        earlyFps=0,lateFps=0,lateSevere=0,lateThermalTime=0;
+                        earlyFps=0,lateFps=0,lateElevated=0,lateSevere=0,lateThermalTime=0;
                 for(int i=0;i<n;i++){
                     Window a=windows.get(i),b=windows.get(windows.size()-n+i);
                     earlyTime+=a.tempTime[sensor];lateTime+=b.tempTime[sensor];
                     earlyTemp+=a.tempSum[sensor];lateTemp+=b.tempSum[sensor];
                     earlyTotal+=a.seconds;lateTotal+=b.seconds;earlyFps+=a.fps;lateFps+=b.fps;
-                    lateSevere+=b.thermalSevere;lateThermalTime+=b.thermalTime;
+                    lateSevere+=b.thermalSevere;lateElevated+=b.thermalElevated;lateThermalTime+=b.thermalTime;
                 }
                 if(earlyTime/earlyTotal<.80||lateTime/lateTotal<.80||lateThermalTime/lateTotal<.80
-                        ||lateSevere<10||lateSevere/lateTotal<.20)continue;
+                        ||lateElevated<10||lateElevated/lateTotal<.20)continue;
                 double rise=lateTemp/lateTime-earlyTemp/earlyTime;
                 double early=earlyFps/earlyTotal,late=lateFps/lateTotal;
                 if(rise>=5&&early>=20&&late<=early*.85){
+                    heat.temperatureDecline=true;
+                    // Preserve the original Severe threshold for general findings.
+                    if(lateSevere<10||lateSevere/lateTotal<.20)continue;
                     out.add(new Finding(Kind.THERMAL_DEGRADATION,"Possible heat-related slowdown",
                             "Later gameplay averaged "+num(late)+" FPS versus "+num(early)
                                     +" earlier, with "+SENSORS[sensor]+" rising "+num(rise)

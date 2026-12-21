@@ -11,17 +11,39 @@ final class KernelRecord {
     final boolean paired;
     final List<String> changes=new ArrayList<>();
 
+    // Trial history compares kernel settings only, excluding elapsed time and counters.
+    static Map<String,String> settings(Map<String,String> raw){
+        Map<String,String> settings=new TreeMap<>();
+        for(Map.Entry<String,String> e:raw.entrySet())if(e.getKey().startsWith("/"))settings.put(e.getKey(),e.getValue());
+        return settings;
+    }
+
     static boolean validId(String id){
         return id!=null && id.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     }
     KernelRecord(String first,String last,String current,double seconds){
-        start=parse(first);stop=parse(last);live=parse(current);
+        this(parse(first),parse(last),parse(current),seconds);
+    }
+    private KernelRecord(Map<String,String> start,Map<String,String> stop,Map<String,String> live,double seconds){
+        this.start=start;this.stop=stop;this.live=live;
         elapsed=delta("@elapsed");
         paired=elapsed>0 && Math.abs(elapsed-seconds*1000)<=Math.max(6000,seconds*30);
         for(String key:keys()){
             if(!Objects.equals(start.get(key),stop.get(key))
                     ||(!live.isEmpty()&&!Objects.equals(stop.get(key),live.get(key))))changes.add(key);
         }
+    }
+    // Offline checks only. Keep every mismatch outside the reviewed profile fields.
+    KernelRecord forRecordedSettings(Map<String,String> limits){
+        if(!comparable())return this;
+        Map<String,String> values=new TreeMap<>(live);
+        for(Map.Entry<String,String> entry:limits.entrySet()){
+            String key=entry.getKey();
+            if(!live.containsKey(key)||boundaryDiffers(key)||!entry.getValue().equals(start.get(key)))
+                throw new IllegalArgumentException("Recording settings changed. Reopen the session.");
+            values.put(key,entry.getValue());
+        }
+        return new KernelRecord(start,stop,Collections.unmodifiableMap(values),elapsed/1000.0);
     }
     private static Map<String,String> parse(String raw){
         Map<String,String> map=new TreeMap<>();
@@ -69,21 +91,27 @@ final class KernelRecord {
         return target.endsWith("/scaling_max_freq")
                 ||target.matches(".*/policy[0-9]+/(walt|schedutil)/(hispeed_freq|hispeed_load|rtg_boost_freq|up_rate_limit_us|rate_limit_us)");
     }
-    boolean allows(String target){
-        if(!present())return true;
-        if(!comparable()||!matches(target,start.get(target)))return false;
+    boolean allows(String target){return blocker(target)==null;}
+    String blocker(String target){
+        if(!present())return null;
+        if(!comparable())return summary();
+        if(!matches(target,start.get(target)))return mismatch(target);
         String area=scope(target);
         boolean policy=area.startsWith("policy")||area.startsWith("cpu");
         for(String changed:changes){
             String affected=scope(changed);
-            if(affected.equals("unknown")||area.equals(affected))return false;
+            if(affected.equals("unknown")||area.equals(affected))return mismatch(changed);
             if(policy||area.equals("groups")){
-                if(affected.equals("cpu")||affected.equals("groups")||changed.endsWith("/related_cpus"))return false;
-                if(affected.equals("walt")&&(boundaryDiffers(changed)||!start.containsKey(changed)||!live.containsKey(changed)||!policyExperiment(target)))return false;
-                if(area.equals("groups")&&(affected.startsWith("policy")||affected.startsWith("cpu")))return false;
+                if(affected.equals("cpu")||affected.equals("groups")||changed.endsWith("/related_cpus"))return mismatch(changed);
+                if(affected.equals("walt")&&(boundaryDiffers(changed)||!start.containsKey(changed)||!live.containsKey(changed)||!policyExperiment(target)))return mismatch(changed);
+                if(area.equals("groups")&&(affected.startsWith("policy")||affected.startsWith("cpu")))return mismatch(changed);
             }
         }
-        return true;
+        return null;
+    }
+    private String mismatch(String key){
+        String label=key.replace(CPU+"cpufreq/","").replace("/proc/sys/walt/","WALT ");
+        return label+": "+values(key)+" (start → stop → current)";
     }
     boolean matches(String key,String value){return value!=null&&value.equals(start.get(key))&&value.equals(stop.get(key))&&value.equals(live.get(key));}
     String row(String key){
@@ -120,7 +148,7 @@ final class KernelRecord {
             if(changes.size()==1&&changes.contains(WALT)&&start.containsKey(WALT)&&stop.containsKey(WALT)&&live.containsKey(WALT))
                 message+="\nWALT sched_boost · "+values(WALT)
                         +(during==0?"\nCPU and GPU limits can still be evaluated.":"\nCPU trials paused. GPU trials remain eligible.");
-            else message+=" Only affected trials are skipped.";
+            else message+=" Advisor checks each affected setting separately.";
             return message;
         }
         if(live.isEmpty())return "Start and stop match. Connect to root and reopen the session to compare current settings.";

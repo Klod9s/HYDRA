@@ -9,6 +9,14 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 
 public class SessionRecommendationsTest {
+    @Test public void advisorLabelsKeepTheOriginalObjectiveOrder(){
+        SessionRecommendations.Objective[] options=SessionRecommendations.Objective.values();
+        assertEquals("Eco",options[0].label);
+        assertEquals("Balanced",options[1].label);
+        assertEquals("Performance",options[2].label);
+        assertEquals(SessionRecommendations.Objective.BATTERY,options[0]);
+    }
+
     private static final SessionRecommendations.Identity LOCAL=
             new SessionRecommendations.Identity("Test Phone","Test Phone (Test SoC)","vendor/test/build","6.1-test");
     private static final String META="SESSION INFO\nDevice,Test Phone (Test SoC)\nMode,ROOT\n"+
@@ -257,5 +265,28 @@ public class SessionRecommendationsTest {
         assertTrue(KernelTrials.assess(stats,LOCAL,record,SessionRecommendations.Objective.BALANCED,hw).options.isEmpty());
         assertTrue(KernelTrials.assess(stats,LOCAL,record,SessionRecommendations.Objective.BATTERY,
                 HardwareSnapshot.parse(fields.replace("yes","no"))).options.isEmpty());
+    }
+
+    @Test public void optionalGpuCapRespectsReductionBudgetSpikeAndTrialMode()throws Exception{
+        HardwareSnapshot hw=hardware("300000000","937000000",
+                "300000000 400000000 510000000 700000000 880000000 937000000",true,"937000000");
+        SessionStatistics light=read(META,i->"game,120,SF Counter,ROOT,40,"+(i==80?510:400)+",30,0,-4,1");
+        SessionRecommendations.Objective battery=SessionRecommendations.Objective.BATTERY;
+        AdvisorPlan batteryPlan=new AdvisorPlan(light,LOCAL,KernelRecord.EMPTY,battery,hw);
+        AdvisorPlan.Item gpu=batteryPlan.items.get(0);
+        assertEquals("510000000",gpu.after);
+        assertTrue(gpu.optionalGpuCap());
+        assertTrue(gpu.details().contains("510.0 MHz"));
+        assertTrue(gpu.details().contains("468.5 MHz"));
+        AdvisorPlan balanced=new AdvisorPlan(light,LOCAL,KernelRecord.EMPTY,SessionRecommendations.Objective.BALANCED,hw);
+        assertEquals("700000000",balanced.items.get(0).after);
+        assertTrue(balanced.items.get(0).optionalGpuCap());
+        assertTrue(new AdvisorPlan(light,LOCAL,KernelRecord.EMPTY,battery,hw,false,true).items.isEmpty());
+        SessionStatistics spike=read(META,i->"game,120,SF Counter,ROOT,"+(i==80?"96,700":"40,400")+",30,0,-4,1");
+        assertEquals("700000000",new AdvisorPlan(spike,LOCAL,KernelRecord.EMPTY,battery,hw).items.get(0).after);
+        SessionStatistics active=read(META,i->"game,120,SF Counter,ROOT,40,"+(i==80?700:400)+",30,0,-4,1");
+        AdvisorPlan.Item activeGpu=new AdvisorPlan(active,LOCAL,KernelRecord.EMPTY,battery,hw).items.get(0);
+        assertFalse(activeGpu.optionalGpuCap());
+        assertEquals("510000000",activeGpu.after);
     }
 }

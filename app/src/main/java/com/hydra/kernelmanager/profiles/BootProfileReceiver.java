@@ -7,11 +7,21 @@ public final class BootProfileReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context,Intent intent){
         if(intent==null||!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()))return;
         BootProfileSettings settings=new BootProfileSettings(context);
-        if(!settings.pending())return;
-        if(context.getPackageManager().isSafeMode()){settings.status("Skipped: Android safe mode");return;}
+        ZramBootSettings zram=new ZramBootSettings(context);
+        boolean applyProfile=settings.pending(), applyZram=zram.pending();
+        if(!applyProfile&&!applyZram)return;
+        if(context.getPackageManager().isSafeMode()){
+            if(applyProfile)settings.status("Skipped: Android safe mode");
+            if(applyZram)zram.status("Skipped: Android safe mode");
+            return;
+        }
         try{
             androidx.core.content.ContextCompat.startForegroundService(context,
                     new Intent(context,BootProfileService.class));
-        }catch(RuntimeException ex){settings.status("Skipped: boot service unavailable ("+ex.getClass().getSimpleName()+")");}
+        }catch(RuntimeException ex){
+            String reason="Skipped: boot service unavailable ("+ex.getClass().getSimpleName()+")";
+            if(applyProfile)settings.status(reason);
+            if(applyZram)zram.status(reason);
+        }
     }
 }

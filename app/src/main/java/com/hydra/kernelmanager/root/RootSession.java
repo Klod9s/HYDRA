@@ -1301,6 +1301,30 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed, result.companionChanged);
     }
 
+    synchronized ZramSwap.Result changeSwap(HardwareSnapshot reviewed, ZramSwap.Target target,
+            java.util.function.BooleanSupplier authorized) {
+        return ZramSwap.run(new ZramSwap.Io() {
+            @Override public HardwareSnapshot read() throws IOException {
+                Result fresh=discoverPage(HardwareSnapshot.empty(),HardwareSnapshot.Page.ZRAM);
+                if (fresh.status!=Status.CONNECTED || fresh.snapshot==null)
+                    throw new IOException("ZRAM discovery failed.");
+                return fresh.snapshot;
+            }
+            @Override public boolean command(String fixed,boolean slow) throws IOException {
+                try {
+                    // Swapping pages back into RAM can outlast the usual sysfs timeout.
+                    Reply reply=execute(fixed,slow?120000:10000);
+                    if (reply.code!=0) android.util.Log.w("HydraZramWrite",
+                            "Exit "+reply.code+" "+shortOutput(reply.output));
+                    return reply.code==0;
+                } catch (Failure failure) {
+                    close();
+                    throw new IOException(failure.getMessage(),failure);
+                }
+            }
+        },reviewed,target,authorized);
+    }
+
     public synchronized SystemTuningTransaction.Result configureZram(String path, ZramTransaction.Setting setting,
             String expected, String requested) {
         if (!ZramTransaction.validPath(path) || !ZramTransaction.validRequest(setting, requested))

@@ -22,7 +22,7 @@ Pair Hydra with [ONYX Performance Monitor](https://github.com/Klod9s/ONYX) to se
 
 ## What's new in 1.1.0
 
-- **Advisor** can compare the kernel settings at the start and end of an ONYX recording with the settings on your phone now. You can also analyze 2–6 recordings together.
+- **Advisor** can compare the kernel settings at the start and end of an ONYX recording with the settings on your phone now.
 - **Session comparison** puts FPS, frame lows, power and efficiency side by side. Expand the verdict to see what influenced it or why the result was inconclusive.
 - **Kernel controls** include expandable explanations, staged CPU core changes, and additional checks for conflicting frequency limits, governors and scheduling settings.
 - **Appearance** adds the green HYDRA theme, an animated logo and redesigned dialogs. Light and Dark are also available.
@@ -38,7 +38,7 @@ Pair Hydra with [ONYX Performance Monitor](https://github.com/Klod9s/ONYX) to se
 | **Extras** | Network, memory and power controls exposed by the kernel, including power-efficient workqueues. SELinux changes are temporary. Keep Enforcing enabled. |
 | **Profiles** | Save, edit, compare, import and export profiles. Assign profiles to apps and set priority and restoration delay. |
 | **Automation** | Automatic profile switching, a Quick Settings tile and optional Apply on boot for eligible settings. |
-| **Advisor** | Review individual sessions, compare two runs, or find settings supported by several recordings. |
+| **Advisor** | Review a recording or compare two runs and analyze the next trial. |
 | **Interface** | Choose **HYDRA**, **Light** or **Dark** in **Settings → Theme**. **Animate logo** controls the shine and glow. Motion pauses when Hydra loses focus or moves to the background. |
 
 Available controls depend on the kernel, ROM, hardware and root permissions.
@@ -69,9 +69,23 @@ When you open an assigned app, Hydra captures the original values of the setting
 - Keep a CPU policy on WALT across assigned profiles if you use its WALT settings. Switching governors on that policy can remove controls needed to restore Normal.
 - Kernel settings affect the whole device. An interrupted process, a failed write or another tuning tool can leave values changed. Restore uses tracked originals, which can differ from factory defaults.
 
-**Apply on boot** is a separate opt-in for tested, eligible profiles. If a boot write starts and Hydra cannot record final verification, Hydra disables this feature on the next boot. It cannot detect a crash that occurs after successful verification.
+**Apply on boot** is opt-in and runs once after unlock and a short delay. It uses the copy saved when you enable it. Select the profile again to include later edits.
+
+You can include supported CPU, GPU, memory and storage settings, cgroup v1 cpusets and uclamp, and per-policy WALT or schedutil settings. A single manual-only control (including cgroup v2 controls or legacy per-core CPU frequency paths) or Extras setting excludes the whole profile. Hydra checks the live configuration before applying settings and verifies the result. Android or another service can change those values later.
+
+If a boot write starts and Hydra cannot record final verification, Hydra disables this feature on the next boot. It cannot detect a crash that occurs after successful verification.
 
 Hydra restores backups in the background and blocks competing settings changes and new automatic profile starts while it saves and verifies the restored data.
+
+## ZRAM
+
+Open **System → ZRAM** with root access. The **ON/OFF** pill beside each device shows its current swap state. Tap **OFF** to choose a disk size and supported compression algorithm, or tap **ON** to review disabling swap. Use **Change size or compression** to adjust an active device. Expand **Set up without activating swap** to initialize a blank disk. This separate setup and resetting an empty disk leave the saved startup choice unchanged.
+
+- To stop swap, Hydra requires available RAM to cover the selected device’s used swap plus a reserve of 10% of total RAM or 256 MiB, whichever is larger. This estimate cannot guarantee that apps will stay open.
+- Changing an active device stops swap, resets the disk and creates a new swap area. Hydra checks each step and stops on error. A partial change can leave swap off. Check the current state before trying again.
+- Hydra targets one ZRAM device at a time. It skips ambiguous swap entries, mounted devices, devices with holders or backing storage, and unsupported tools or kernel controls.
+
+**Apply and save** remembers the last verified choice for one device, including **Off**. After each reboot, Hydra tries to restore it once after unlock, before any regular boot profile. Root access and the same safety checks are required. A rejected preflight keeps the previous choice. An interrupted or unverified write disables automatic restoration. Use **Settings → ZRAM on boot** to check the status or forget the choice without changing live swap. Avoid running a boot script that changes the same device.
 
 ## ONYX integration
 
@@ -97,9 +111,45 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 | :-- | :-- |
 | Review a session | Open a recording to inspect performance, frame pacing, power and thermal evidence. Advisor can suggest changes for supported controls when enough evidence is available. |
 | Compare two runs | Choose **Compare sessions**, then select the baseline and tuned runs. Use the swap button to reverse them. Expand **Verdict details** for thresholds and missing evidence. |
-| Find a common profile | Choose **Batch analyze**, select 2–6 original ONYX recordings made with the same kernel configuration, then tap **Analyze selected**. A combined plan must pass the checks for every selected recording. |
 
-For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Use similar durations and run unplugged for power comparisons.
+For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Run unplugged for power comparisons.
+
+**Unequal lengths.** Compare still shows valid differences. If the shorter recording covers 50% to under 80% of the longer one, the verdict shows a moderate confidence warning. Below 50% it shows low confidence. Longer runs can include more heat buildup or rare stutters. You can inspect recorded settings with **Analyze**, but Hydra needs at least an 80% duration match to save the pair to trial history or suggest a follow-up change.
+
+### Review recommendations
+
+CPU and GPU trials share one list. Expand a row for the reasoning behind it. **Evidence and withheld changes** sits above **Findings** and explains why other settings stayed unchanged.
+
+- **Save to profile** creates a new profile or updates a compatible one after review. Advisor and **Compare → Analyze** suggest the app’s display name and the first available number, such as `MLBB 1` or `MLBB 2`. You can edit the suggestion. Updating a profile keeps its name. Saving leaves the running kernel unchanged.
+- **Apply to current settings** is available for compatible live selections. Hydra rechecks the hardware and the selected changes before applying them.
+
+When CPU limits match at the start and end of a game but differ afterward, Advisor uses the recorded limits for affected trials. Save those trials to a matching profile or create one. The confirmation lists any recorded settings needed to reproduce the starting configuration. To apply those trials directly, restore the original configuration and reopen the recording. Independent settings such as an unchanged GPU limit can still be selected separately.
+
+In Eco and Balanced, an **Optional** GPU maximum starts unchecked if it would have covered the entire recorded clock range. This cap can limit future boosts, though the same scene may use just as much power. The first reduction is limited to 50% in Eco and 30% in Balanced. Hydra rounds up to a supported step and protects high-load GPU readings.
+
+### Analyze a comparison
+
+Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Eco, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
+
+Use original local ONYX recordings with stable HYDRA start and stop snapshots, comparable gameplay and reliable Android thermal readings. Imported comparisons remain read-only. For a follow-up, keep the tuned settings active. Advisor checks the current hardware and offers at most one supported change. A frequency trial moves one supported step. Review and approve it, replay the scene, then compare the previous tuned run with the new recording. Review any recorded settings included with the change before saving a new profile.
+
+Expand **Trial history** to see measured settings and earlier candidates. Hydra groups runs by device, build, kernel, app, measurement source, power conditions, similar duration and similar upper FPS. It takes the median for repeated settings and compares like-for-like temperature sensors when available. A drop in FPS or frame lows, new Severe status or at least 10 percentage points more time at Moderate or above can stop further changes. Two runs per configuration with no meaningful gain can suggest a stopping point. A previous winner is a candidate to retest, never an automatic rollback. If the same settings were compared in another game, Hydra reports conflicting results separately.
+
+History keeps up to 96 unique analyzed recordings in private local storage outside Android backup. Summaries include app and device identifiers, measured settings and metrics. No raw traces are copied. Entries expire from analysis after 90 days and are pruned on the next save. Swapping or reopening a pair adds no extra votes. Use **Clear trial history** in Compare to remove all learned summaries without deleting recordings or profiles.
+
+### Thermal trials
+
+Open **Eco** or **Balanced** and choose **Optimize for thermals** to review a separate experimental plan. Use **Back to standard** to return to the usual recommendations. Switching plans never applies a change.
+
+The button appears when the recording has at least five minutes of comparable gameplay, reliable Android thermal status (at least 80% of samples and aligned time), and Moderate or Severe status for at least 30 seconds and 10% of the entire run. Only adjacent valid readings count. Any Critical, Emergency or Shutdown reading blocks tuning. Let the device cool and record again.
+
+Hydra checks each shared CPU policy and the GPU against the full workload and, when available, demand before the first elevated reading. It checks the selected changes together against that workload. Measured CPU, GPU and SoC temperatures can support the analysis. Each maximum can drop by one supported step, up to 10%. If there is too little headroom, try lower graphics settings or a lower in-game FPS cap.
+
+**Performance** can suggest one higher step (up to 15%) at Moderate only with clear pressure near the current limit, reliable readings and no detected heat-related slowdown. Higher clocks may bring on throttling sooner. Severe blocks increases.
+
+Review and confirm any change. Retest under the same conditions and restore the original settings if FPS or frame pacing worsens. Cooler operation and unchanged performance are not guaranteed. Advisor leaves thermal protections enabled.
+
+### Comparing results
 
 **Read the results.** Green indicates a favorable change and red indicates a regression for that metric. Higher FPS and FPS/W are favorable, as are lower power draw and energy per frame. Gray marks changes below the review threshold. Amber flags uncertainty. A dash means the value or comparison is unavailable. Individual metrics can be useful even when the overall verdict is inconclusive.
 
@@ -110,14 +160,14 @@ For a fair comparison, record at least two minutes per run. Keep the app, scene,
 
 Older ONYX builds may calculate lows differently. Use versions with the same calculation when comparing results across apps.
 
-**Try a recommendation.** Review the proposed settings and choose **Save new profile** or **Update existing profile**. Apply the profile manually when ready, repeat the same workload and compare the results. A difference between runs alone cannot establish its cause.
+**Try a recommendation.** Choose **Save to profile** and review the proposed settings. Apply the profile manually when ready, repeat the same workload and compare the results. A difference between runs alone cannot establish its cause.
 
 ## Safety and compatibility
 
 > [!WARNING]
 > Root kernel changes can cause instability, overheating, reduced battery life or boot problems. Start with small changes, record original settings and verify read-back. Keep a recovery method available before enabling apply-on-boot. Do not disable thermal protections or SELinux enforcement for routine tuning.
 
-Hydra checks supported settings against the live kernel and reports failed or uncertain writes. A vendor service may override a verified value later. If a batch fails, some earlier changes may already have taken effect. Refresh the affected controls before retrying.
+Hydra checks supported settings against the live kernel and reports failed or uncertain writes. A vendor service may override a verified value later. If applying several settings fails, some earlier changes may already have taken effect. Refresh the affected controls before retrying.
 
 ## Performance and privacy
 

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package com.hydra.kernelmanager.root;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.SharedPreferences;
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.hydra.kernelmanager.profiles.ZramBootSettings;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+/** Isolated preferences only. No root access, swap commands or production boot targets. */
+public class ZramSavedStateTest {
+    private static final String PATH="/sys/block/zram0";
+    private static final ZramSwap.Target ON=new ZramSwap.Target(PATH,1024,"lz4");
+    private static final ZramSwap.Target OFF=new ZramSwap.Target(PATH,0,"");
+    private static final ZramSwap.Result VERIFIED=new ZramSwap.Result(true,true,"Verified");
+
+    private void withSettings(java.util.function.Consumer<Context> test){
+        Context app=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String name="test_zram_"+java.util.UUID.randomUUID();
+        Context isolated=new ContextWrapper(app){
+            @Override public SharedPreferences getSharedPreferences(String key,int mode){
+                return app.getSharedPreferences(name,mode);
+            }
+        };
+        try { test.accept(isolated); }
+        finally { app.deleteSharedPreferences(name); }
+    }
+
+    @Test public void lastVerifiedChoiceSurvivesReopening(){
+        withSettings(context->{
+            ZramBootSettings settings=new ZramBootSettings(context);
+            assertNull(settings.selected());
+            for(ZramSwap.Target target:new ZramSwap.Target[]{ON,OFF,ON}){
+                assertTrue(settings.beginManual());
+                assertTrue(settings.finishManual(target,VERIFIED));
+                ZramSwap.Target saved=new ZramBootSettings(context).selected();
+                assertEquals(target.path,saved.path);
+                assertEquals(target.mib,saved.mib);
+                assertEquals(target.algorithm,saved.algorithm);
+            }
+            assertTrue(settings.disable());
+            assertNull(new ZramBootSettings(context).selected());
+        });
+    }
+
+    @Test public void preflightKeepsPreviousChoiceButUncertainWriteDisarmsIt(){
+        withSettings(context->{
+            ZramBootSettings settings=new ZramBootSettings(context);
+            assertTrue(settings.beginManual());
+            assertTrue(settings.finishManual(OFF,VERIFIED));
+            assertTrue(settings.beginManual());
+            assertTrue(settings.finishManual(ON,new ZramSwap.Result(false,false,"Rejected")));
+            assertEquals(0,new ZramBootSettings(context).selected().mib);
+            assertTrue(settings.beginManual());
+            assertFalse(settings.finishManual(ON,new ZramSwap.Result(false,true,"Unverified")));
+            assertNull(new ZramBootSettings(context).selected());
+        });
+    }
+}

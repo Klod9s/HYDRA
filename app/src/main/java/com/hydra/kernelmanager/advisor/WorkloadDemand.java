@@ -6,7 +6,51 @@ final class WorkloadDemand {
     private static final int MAX_MHZ=10000;
     private final double[] seconds=new double[MAX_MHZ+1];
     private int minBin=MAX_MHZ+1,maxBin=-1;
+    private static final double MIN_BUSY_SECONDS=3;
+    private final java.util.TreeMap<Integer,Double> busySeconds=new java.util.TreeMap<>();
     private double observed, busyClock;
+    private static final class BusyInterval {
+        final double end,clock;
+        BusyInterval(double end,double clock){this.end=end;this.clock=clock;}
+    }
+    private final java.util.ArrayDeque<BusyInterval> minima=new java.util.ArrayDeque<>();
+    private double busyStart,lastBusyEnd=Double.NaN,sustainedClock;
+
+    /** Freeze demand at the first elevated sample without collecting every
+     * interval twice. The sliding window is only needed for future writes. */
+    WorkloadDemand snapshot(){
+        WorkloadDemand copy=new WorkloadDemand();
+        System.arraycopy(seconds,0,copy.seconds,0,seconds.length);
+        copy.minBin=minBin;copy.maxBin=maxBin;
+        copy.observed=observed;copy.busyClock=busyClock;
+        copy.busySeconds.putAll(busySeconds);
+        copy.sustainedClock=sustainedClock;
+        return copy;
+    }
+
+    void addCpu(double u0,double f0,double u1,double f1,double start,double end){
+        double dt=end-start;
+        add(u0,f0,u1,f1,dt);
+        if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)&&u0>=90&&u1>=90)){
+            lastBusyEnd=Double.NaN;
+            minima.clear();
+            return;
+        }
+        if(start!=lastBusyEnd){
+            minima.clear();
+            busyStart=start;
+        }
+        lastBusyEnd=end;
+        // Sliding minimum over contiguous busy intervals. Protect only clocks
+        // maintained throughout a full window, including when clocks ramp up.
+        double clock=Math.min(f0,f1);
+        while(!minima.isEmpty()&&minima.peekFirst().end<=end-MIN_BUSY_SECONDS+1e-9)minima.removeFirst();
+        while(!minima.isEmpty()&&minima.peekLast().clock>=clock)minima.removeLast();
+        minima.addLast(new BusyInterval(end,clock));
+        if(end-busyStart>=MIN_BUSY_SECONDS-1e-9)
+            sustainedClock=Math.max(sustainedClock,minima.peekFirst().clock);
+    }
+
     void add(double u0,double f0,double u1,double f1,double dt){
         if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)))return;
         // Use the more demanding endpoint, rather than averaging away a burst.
@@ -14,8 +58,14 @@ final class WorkloadDemand {
         seconds[bin]+=dt;observed+=dt;
         if(bin<minBin)minBin=bin;
         if(bin>maxBin)maxBin=bin;
-        if(u0>=90)busyClock=Math.max(busyClock,f0);
-        if(u1>=90)busyClock=Math.max(busyClock,f1);
+        // Only the CPU cap guard splits time between endpoints. The demand
+        // percentile and joint exposure still count the full higher endpoint.
+        if(u0>=90)recordBusy(f0,dt*.5);
+        if(u1>=90)recordBusy(f1,dt*.5);
+    }
+    private void recordBusy(double mhz,double duration){
+        busyClock=Math.max(busyClock,mhz);
+        busySeconds.merge((int)Math.ceil(mhz),duration,Double::sum);
     }
     private static boolean valid(double u,double f){
         return u>=0&&u<=100&&f>0&&f<=MAX_MHZ;
@@ -29,12 +79,26 @@ final class WorkloadDemand {
         return total/observed;
     }
     double required(double percentile,double utilization){
+        return required(percentile,utilization,busyClock);
+    }
+    double requiredCpuCap(double percentile,double utilization,double busyShare){
+        // Only valid paired time earns a burst allowance. Gaps cannot dilute it.
+        double threshold=Math.max(MIN_BUSY_SECONDS,observed*busyShare);
+        double total=0;
+        for(java.util.Map.Entry<Integer,Double> bin:busySeconds.descendingMap().entrySet()){
+            total+=bin.getValue();
+            if(total>=threshold-1e-9)
+                return required(percentile,utilization,Math.max(sustainedClock,bin.getKey()));
+        }
+        return required(percentile,utilization,sustainedClock);
+    }
+    private double required(double percentile,double utilization,double floorMhz){
         if(observed<=0||!(percentile>0&&percentile<=1&&utilization>0&&utilization<=1))return Double.NaN;
         double threshold=observed*percentile,total=0;
         for(int i=minBin;i<=maxBin;i++){
             total+=seconds[i];
             if(seconds[i]>0&&total>=threshold-1e-9)
-                return Math.max(i/utilization,busyClock);
+                return Math.max(i/utilization,floorMhz);
         }
         return Double.NaN;
     }

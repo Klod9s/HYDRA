@@ -24,6 +24,8 @@ import com.hydra.kernelmanager.root.GpuRestoreHistory;
 import com.hydra.kernelmanager.root.SystemTuningTransaction;
 import com.hydra.kernelmanager.root.SystemRestoreHistory;
 import com.hydra.kernelmanager.root.ZramTransaction;
+import com.hydra.kernelmanager.root.ZramSwap;
+import com.hydra.kernelmanager.profiles.ZramBootSettings;
 import com.hydra.kernelmanager.root.CpusetTransaction;
 import com.hydra.kernelmanager.root.UclampTransaction;
 import com.hydra.kernelmanager.root.GovernorTunableTransaction;
@@ -189,6 +191,8 @@ public final class MainActivity extends AppCompatActivity {
                 }
             }
             if (ZramTransaction.validPath(d.path)) {
+                signature.add(data);
+                signature.add(coreUiReady(data));
                 signature.add(fieldsAt(data.memory,"/proc/swaps"));
                 signature.add(fieldsAt(data.memory,"/proc/meminfo"));
             }
@@ -869,7 +873,10 @@ public final class MainActivity extends AppCompatActivity {
                         || state.detail.contains("became unavailable");
                 String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
-                if((state.detail.startsWith("CPU hotplug / ")||state.detail.startsWith("CPU boost / "))&&!applied&&!isFinishing()&&!isDestroyed()){
+                if(state.detail.startsWith("ZRAM / ")&&!applied&&!isFinishing()&&!isDestroyed()){
+                    trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Check ZRAM")
+                            .setMessage(state.detail.split("\\n",2)[0]).setPositiveButton("OK",null).show());
+                }else if((state.detail.startsWith("CPU hotplug / ")||state.detail.startsWith("CPU boost / "))&&!applied&&!isFinishing()&&!isDestroyed()){
                     trackAlert(new MaterialAlertDialogBuilder(this).setTitle(state.detail.startsWith("CPU boost / ")?"CPU boost":"CPU core control")
                             .setMessage(state.detail.split("\n",2)[0]).setPositiveButton("OK",null).show());
                 }else showNotice(message, Toast.LENGTH_SHORT);
@@ -1804,13 +1811,17 @@ public final class MainActivity extends AppCompatActivity {
     /** Match ONYX's compact information affordance: same baseline as the
      * card heading, at its trailing edge. Details stay read-only and lazy. */
     private void details(LinearLayout body, List<HardwareSnapshot.Device> devices) {
+        details(body,devices,null);
+    }
+
+    private void details(LinearLayout body,List<HardwareSnapshot.Device> devices,View control) {
         if(devices.isEmpty() || body.getChildCount()==0 || !(body.getChildAt(0) instanceof TextView))return;
         String name=((TextView)body.getChildAt(0)).getText().toString();
-        attachPanelInfo(body,()->showHardwareDetails(name,devices));
+        attachPanelInfo(body,control,()->showHardwareDetails(name,devices));
     }
 
     /** Shared trailing information affordance for hardware and Settings cards. */
-    private void attachPanelInfo(LinearLayout body,Runnable action){
+    private void attachPanelInfo(LinearLayout body,View control,Runnable action){
         if(body.getChildCount()==0||!(body.getChildAt(0) instanceof TextView))return;
         TextView title=(TextView)body.getChildAt(0);
         String name=title.getText().toString();
@@ -1818,6 +1829,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout header=new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        if(control!=null)header.addView(control,new LinearLayout.LayoutParams(-2,-2));
         TextView info=new TextView(this);
         info.setText("ⓘ");
         info.setTextSize(20);
@@ -1837,7 +1849,7 @@ public final class MainActivity extends AppCompatActivity {
     private void settingsInfo(LinearLayout body,String message){
         if(body.getChildCount()==0||!(body.getChildAt(0) instanceof TextView))return;
         String name=((TextView)body.getChildAt(0)).getText().toString();
-        attachPanelInfo(body,()->{
+        attachPanelInfo(body,null,()->{
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                     .setTitle(name).setMessage(message).setPositiveButton("OK",null).create();
             dialog.show();styleDialog(dialog);
@@ -3141,6 +3153,7 @@ public final class MainActivity extends AppCompatActivity {
                 List<Object> signature=cardSignature(data,java.util.Collections.singletonList(d));
                 if (reuseCard(title,signature)) continue;
                 LinearLayout body=boundPanel(title,signature);
+                View headerControl=null;
                 if ("/proc/meminfo".equals(d.path)) {
                     metric(body, "Total RAM", HardwarePresentation.memoryKiB(d.value("MemTotal")));
                     metric(body, "Available RAM", HardwarePresentation.memoryKiB(d.value("MemAvailable")));
@@ -3173,10 +3186,9 @@ public final class MainActivity extends AppCompatActivity {
                     body.addView(label(table == null ? "Swap status unavailable." : table,
                             13, R.color.hydra_muted, false));
                 } else if (ZramTransaction.validPath(d.path)) {
-                    showZram(body, data, d);
-                } else {
+                    headerControl=showZram(body,data,d);
                 }
-                details(body, java.util.Collections.singletonList(d));
+                details(body,java.util.Collections.singletonList(d),headerControl);
             }
             if (!found) card(SYSTEM_PAGES[systemPage],"Unavailable","");
             return;
@@ -3210,13 +3222,51 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void showZram(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device) {
+    private MaterialButton zramPill(String path,boolean active,boolean enabled,Runnable request){
+        MaterialButton pill=new MaterialButton(this,null,com.google.android.material.R.attr.materialButtonOutlinedStyle){
+            // Only a refreshed swap table can confirm a change, including after cancellation.
+            @Override public void toggle() {}
+            @Override public CharSequence getAccessibilityClassName(){return android.widget.Switch.class.getName();}
+        };
+        pill.setSaveEnabled(false);
+        pill.setCheckable(true);
+        pill.setChecked(active);
+        pill.setContentDescription(basename(path)+" swap");
+        pill.setText(active?"ON":"OFF");
+        pill.setSingleLine(true);
+        pill.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        pill.setTextSize(10);
+        pill.setLetterSpacing(.08f);
+        pill.setGravity(Gravity.CENTER);
+        pill.setMinWidth(dp(80));
+        pill.setMinHeight(dp(48));
+        pill.setInsetTop(dp(10));
+        pill.setInsetBottom(dp(10));
+        pill.setPaddingRelative(dp(14),dp(10),dp(14),dp(10));
+        pill.setCornerRadius(dp(50));
+        outlineButton(pill,active);
+        android.graphics.drawable.GradientDrawable dot=new android.graphics.drawable.GradientDrawable();
+        dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dot.setColor(android.graphics.Color.WHITE);
+        pill.setIconSize(dp(7));
+        pill.setIcon(dot);
+        pill.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
+        pill.setIconPadding(dp(8));
+        pill.setIconTint(ColorStateList.valueOf(active?SignatureStyle.accent(this):color(R.color.hydra_muted)));
+        pill.setEnabled(enabled);
+        pill.setOnClickListener(v->request.run());
+        return pill;
+    }
+
+    private View showZram(LinearLayout body, HardwareSnapshot snapshot, HardwareSnapshot.Device device) {
         ZramTransaction.SwapState swap = ZramTransaction.swapState(device.path, ZramTransaction.swapTable(snapshot));
         String size = device.value("disksize");
         String init = device.value("initstate");
         String algorithm = ZramTransaction.current(device, ZramTransaction.Setting.ALGORITHM);
-        metric(body, "Swap state", swap == ZramTransaction.SwapState.ACTIVE ? "Active" :
-                swap == ZramTransaction.SwapState.INACTIVE ? "Inactive" : "Unknown");
+        boolean active=swap==ZramTransaction.SwapState.ACTIVE;
+        boolean readOnly=editingProfile!=null || swap==ZramTransaction.SwapState.UNKNOWN;
+        if(readOnly)metric(body,"Swap state",active?"Active":
+                swap==ZramTransaction.SwapState.INACTIVE?"Inactive":"Unknown");
         metric(body, "Disk size", HardwarePresentation.bytes(size));
         metric(body, "Initialization", "1".equals(init) ? "Initialized" :
                 "0".equals(init) ? "Uninitialized" : "Unknown");
@@ -3228,20 +3278,135 @@ public final class MainActivity extends AppCompatActivity {
             metric(body, "RAM used", HardwarePresentation.bytes(stats[2]));
         }
         boolean blank = swap == ZramTransaction.SwapState.INACTIVE && "0".equals(size) && "0".equals(init);
-        if (!blank) metric(body,"Access","Read-only");
-        else body.addView(label("Choose compression before size.",13,R.color.hydra_muted,false));
+        if(readOnly){
+            metric(body,"Access","Read-only");
+            return null;
+        }
+        List<Long> sizes=ZramSwap.sizes(snapshot,device);
+        List<String> algorithms=ZramSwap.algorithms(device);
+        boolean ready=coreUiReady(snapshot);
+        boolean canConfigure=!sizes.isEmpty() && !algorithms.isEmpty();
+        Runnable configure=()->chooseSwapSize(snapshot,device,sizes,algorithms,active);
+        Runnable reset=()->confirmSwap(snapshot,new ZramSwap.Target(device.path,0,""),active);
+        View pill=zramPill(device.path,active,ready && (active || canConfigure),active?reset:configure);
+        if (!ready) body.addView(label("Finish pending edits and stop automatic profiles to change ZRAM.",
+                13,R.color.hydra_muted,false));
+        else if (!active && !canConfigure) body.addView(label("Disk sizes or compression options unavailable.",
+                13,R.color.hydra_muted,false));
+        if(active)choice(body,"Change size or compression",false,configure).setEnabled(ready && canConfigure);
+        else if(!blank)choice(body,"Reset empty ZRAM",false,reset).setEnabled(ready);
+        if(!blank)return pill;
+
+        LinearLayout setup=vertical();
+        setup.setVisibility(View.GONE);
+        String title="Set up without activating swap";
+        MaterialButton expand=choice(body,title,false,()->{});
+        expand.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        expand.setIconSize(dp(20));
+        expand.setIconTint(ColorStateList.valueOf(color(R.color.hydra_muted)));
+        expand.setIconResource(R.drawable.ic_dropdown);
+        expand.setContentDescription(title+", collapsed");
+        expand.setOnClickListener(v->{
+            boolean open=setup.getVisibility()!=View.VISIBLE;
+            setup.setVisibility(open?View.VISIBLE:View.GONE);
+            expand.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+            expand.setContentDescription(title+(open?", expanded":", collapsed"));
+        });
+        expand.setEnabled(ready);
+        body.addView(setup,new LinearLayout.LayoutParams(-1,-2));
         RootController.State state = rootController.state().getValue();
         for (ZramTransaction.Setting setting : ZramTransaction.Setting.values()) {
             String current = ZramTransaction.current(device, setting);
             List<String> choices = ZramTransaction.choices(snapshot, device, setting);
             String name = setting == ZramTransaction.Setting.ALGORITHM ? "Compression algorithm" : "Initialize disk size";
-            MaterialButton button = choice(body, name, false,
+            MaterialButton button = choice(setup, name, false,
                     () -> selectZramValue(currentSnapshot(), device.path, name, setting, current, choices));
             splitControl(button,name,setting==ZramTransaction.Setting.SIZE?HardwarePresentation.bytes(current):current==null?"Unavailable":current);
             button.setEnabled(editingProfile==null && state != null && state.connected && !state.busy && state.snapshot == snapshot
                     && current != null && !choices.isEmpty() &&
                     (setting == ZramTransaction.Setting.SIZE || (choices.size() > 1 && choices.contains(current))));
         }
+        return pill;
+    }
+
+    private void chooseSwapSize(HardwareSnapshot snapshot,HardwareSnapshot.Device device,
+            List<Long> sizes,List<String> algorithms,boolean active) {
+        List<String> labels=new ArrayList<>();
+        int current=-1;
+        for(long mib:sizes){
+            if(Long.toString(mib*ZramTransaction.MIB).equals(device.value("disksize")))current=labels.size();
+            labels.add(mib+" MiB");
+        }
+        pickSwapOption("Disk size",labels,current,size->{
+            String algorithm=ZramTransaction.current(device,ZramTransaction.Setting.ALGORITHM);
+            pickSwapOption("Compression algorithm",algorithms,algorithms.indexOf(algorithm),
+                    index->confirmSwap(snapshot,new ZramSwap.Target(device.path,sizes.get(size),algorithms.get(index)),active));
+        });
+    }
+
+    private void pickSwapOption(String title,List<String> labels,int selected,java.util.function.IntConsumer next){
+        int[] position={selected};
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle(title)
+                .setSingleChoiceItems(labels.toArray(new String[0]),selected,(d,i)->{
+                    position[0]=i;
+                    ((androidx.appcompat.app.AlertDialog)d).getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);
+                }).setNegativeButton("Cancel",null)
+                .setPositiveButton("Next",(d,i)->{if(position[0]>=0)next.accept(position[0]);}).create();
+        dialog.show();styleValuePicker(dialog,selected);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(selected>=0);
+    }
+
+    private void confirmSwap(HardwareSnapshot snapshot,ZramSwap.Target target,boolean active){
+        boolean remember=active || target.mib>0;
+        ZramBootSettings boot=new ZramBootSettings(getApplicationContext());
+        ZramSwap.Target previous=boot.selected();
+        String startup=remember?"Hydra will try to restore this setting after unlock on future boots.":
+                "This reset leaves the saved startup setting unchanged.";
+        if(remember && previous!=null && !previous.path.equals(target.path))
+            startup+=" This replaces the saved setting for "+basename(previous.path)+".";
+        String message=basename(target.path)+" · "+target.label()+"\n\n"+
+                (active?"Hydra checks available RAM before moving swapped pages back into memory. Apps may close. " : "")+
+                (target.mib==0?(active?"This stops swap and resets this device.":"This clears the initialized disk if it is empty."):
+                        "This resets and formats this ZRAM device for swap. If setup fails, swap may remain off.")+
+                "\n\n"+startup;
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle(target.mib==0?(active?"Disable ZRAM?":"Reset empty ZRAM?"):active?"Reconfigure ZRAM?":"Enable ZRAM?")
+                .setMessage(message).setNegativeButton("Cancel",null).setPositiveButton(remember?"Apply and save":"Reset",(d,i)->{
+                    if(!coreUiReady(snapshot)){
+                        showNotice("Settings changed. Refresh hardware and try again.",Toast.LENGTH_LONG);
+                        return;
+                    }
+                    if(remember && !boot.beginManual()){
+                        showNotice("Could not prepare the saved ZRAM setting. Nothing was changed.",Toast.LENGTH_LONG);
+                        return;
+                    }
+                    if(!rootController.changeSwap(snapshot,target,()->true,result->{
+                        if(!remember)return;
+                        boolean saved=boot.finishManual(target,result);
+                        if(isFinishing() || isDestroyed())return;
+                        if(selected==SETTINGS)renderPreservingPosition();
+                        if(!saved && result.success)
+                            showNotice("ZRAM changed, but could not be saved for startup.",Toast.LENGTH_LONG);
+                    })){
+                        if(remember)boot.finishManual(target,null);
+                        showNotice("Settings changed. Refresh hardware and try again.",Toast.LENGTH_LONG);
+                    }
+                }).show());
+    }
+
+    private void showZramBootStatus(){
+        ZramBootSettings boot=new ZramBootSettings(this);
+        ZramSwap.Target target=boot.selected();
+        if(target==null && "Off".equals(boot.status()))return;
+        LinearLayout body=panel("ZRAM on boot");
+        if(target!=null){
+            RootController.State state=rootController.state().getValue();
+            metric(body,basename(target.path),target.label());
+            choice(body,"Forget saved ZRAM setting",false,()->{
+                if(boot.disable()){cachedTabs.clear();renderPreservingPosition();}
+                else showNotice("Could not forget the saved ZRAM setting.",Toast.LENGTH_LONG);
+            }).setEnabled(!rootController.automaticMode() && state!=null && !state.busy);
+        }
+        body.addView(label(boot.status(),13,R.color.hydra_muted,false));
     }
 
     private void selectZramValue(HardwareSnapshot snapshot, String path, String name,
@@ -3282,7 +3447,7 @@ public final class MainActivity extends AppCompatActivity {
                         trackAlert(new MaterialAlertDialogBuilder(this)
                                 .setTitle("Initialize ZRAM?")
                                 .setMessage("This initializes the blank device without activating swap. "
-                                        + "The size and algorithm cannot be changed again without a reset, which HYDRA does not perform.")
+                                        + "Enabling swap later will reset and format this empty disk.")
                                 .setNegativeButton("Cancel",null)
                                 .setPositiveButton("Initialize",(confirm,button)->submit.run()).show());
                     else submit.run();
@@ -5319,7 +5484,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean enabled=boot.enabled();
         boolean ready=!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart;
         LinearLayout body=panel("Apply on boot");
-        settingsInfo(body,"Runs once after unlock and a short startup delay. Uses a saved profile snapshot, not later edits. No automatic retry.");
+        settingsInfo(body,"Runs once after unlock and a short delay. Supports cgroup v1 cpusets and uclamp, plus eligible per-policy governor settings. Select the profile again to use later edits. No automatic retry.");
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
         row.setClipToOutline(true);
@@ -5348,6 +5513,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
         rowParams.topMargin=dp(5);body.addView(row,rowParams);
         metric(body,"Last status",boot.status());
+        showZramBootStatus();
     }
 
     private TextView bootSegment(String value,boolean toggle,Runnable action){
@@ -5376,7 +5542,7 @@ public final class MainActivity extends AppCompatActivity {
         }catch(RuntimeException ex){profileError(ex);return;}
         if(eligible.isEmpty()){
             androidx.appcompat.app.AlertDialog unavailable=new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
-                    .setMessage("Create a compatible CPU, GPU, memory or storage profile first. Advanced, legacy, scheduling and Extras controls are excluded from boot application.")
+                    .setMessage("No compatible profile for this device. Save a profile with supported CPU, GPU, scheduling, memory or storage settings. Profiles with manual-only controls or Extras can't run at boot.")
                     .setPositiveButton("OK",null).create();
             unavailable.show();styleDialog(unavailable);return;
         }

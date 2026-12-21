@@ -110,4 +110,18 @@ public class SessionStatisticsTest {
         assertTrue(Double.isNaN(s.onePercentLow));
         assertTrue(Double.isNaN(s.worstOnePercentLow));
     }
+
+    @Test public void frameSlicesKeepLegacyNumbersAndInvalidCounts() throws Exception {
+        String frames="  .125 ; 1.25e1 ; ;+3.; 0x1.8p1 ;8.12345678901234567;0.001;10000;"+
+                "10000.01;0.00099;N/A;Infinity;2.2.2;1e999;-0.0; ";
+        SessionStatistics s=read(FRAMES,"00:00,0,game,60,SF Counter,0,"+frames+"\n");
+        assertEquals(7,s.frameCount);
+        assertEquals(1,s.longIntervals);
+        assertEquals(6,s.invalidIntervals);
+        double mean=0;
+        int count=0;
+        for(double ms:new double[]{.125,12.5,3,3,8.12345678901234567,.001,10000})
+            mean+=(ms-mean)/++count;
+        assertEquals(Double.doubleToLongBits(mean),Double.doubleToLongBits(s.averageFrameMs));
+    }
 }

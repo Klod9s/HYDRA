@@ -54,7 +54,7 @@ final class KernelReview {
                     String base=path+"/"+gov+"/";
                     if("walt".equals(gov)){
                         report(base+"hispeed_freq",name+" hispeed frequency","No lower step met the workload and policy bounds.");
-                        report(base+"hispeed_load",name+" hispeed load","Only raised for light Battery workloads with room below 95%.");
+                        report(base+"hispeed_load",name+" hispeed load","Only raised for light workloads in Eco mode with room below 95%.");
                         report(base+"rtg_boost_freq",name+" RTG boost frequency","No lower active step met the demand check.");
                         report(base+"boost",name+" WALT boost","Only positive boosts of at least 25 qualify for reduction.");
                         report(base+"up_rate_limit_us",name+" WALT up rate","No supported timing step met the load and objective checks.");
@@ -67,7 +67,7 @@ final class KernelReview {
             if(gpu!=null){
                 report(gpu.path+"/governor","GPU governor","Only fixed performance or powersave modes qualify for a switch.");
                 report(gpu.path+"/min_freq","GPU minimum",gpu.minWritable?
-                        "Requires Battery mode, low demand near the floor and a lower supported step.":"Read-only on this device.");
+                        "Requires Eco mode, low demand near the floor and a lower supported step.":"Read-only on this device.");
             }else missing.add("GPU scaling: No verified GPU frequency table for this objective.");
         }
         String group=null,clampPath=null;
@@ -83,8 +83,8 @@ final class KernelReview {
         if(clamp!=null)clampPath=clamp.key.substring(0,clamp.key.lastIndexOf('/'));
         for(KernelTrials.Option option:trials.options)
             if(option.key.endsWith("/top-app/cpus")||option.key.endsWith("/top-app/cpuset.cpus"))group=option.key;
-        report(group,"Top-app cpuset","Restricting cores requires Battery mode, light load across all cores and an idle high-performance core.");
-        report(clampPath==null?null:clampPath+"/cpu.uclamp.min","Top-app uclamp min","Only a positive floor can be reduced for Battery.");
+        report(group,"Top-app cpuset","Restricting cores requires Eco mode, light load across all cores and an idle high-performance core.");
+        report(clampPath==null?null:clampPath+"/cpu.uclamp.min","Top-app uclamp min","Only a positive floor can be reduced in Eco mode.");
         report(clampPath==null?null:clampPath+"/cpu.uclamp.max","Top-app uclamp max","Requires CPU pressure and room to raise the ceiling.");
         report("/sys/devices/system/cpu/cpufreq/boost","Global CPU boost","Manual control only.");
         memoryAndStorage();
@@ -98,7 +98,7 @@ final class KernelReview {
         else if(memory>=1&&(record.delta("@pswpin")<0||record.delta("@pswpout")<0))
             missing.add("Swappiness: Swap counters are missing or reset.");
         else report(vm,"Swappiness",memory<1?String.format(Locale.US,"Memory stalls %.2f%%, below the 1%% trial threshold.",memory)
-                :objective==Objective.BATTERY?"Battery mode avoids changes to system-wide swap behavior."
+                :objective==Objective.BATTERY?"Eco mode avoids changes to system-wide swap behavior."
                 :"No supported reduction met the swap traffic and frame stability checks.");
         if(record.activeZram())keep.add("zRAM: Usage is diagnostic. This session cannot establish a better size or compression algorithm.");
         else missing.add("zRAM: No matching active swap device.");
@@ -113,7 +113,7 @@ final class KernelReview {
                 missing.add(disk+" storage: Read counters are missing or reset.");continue;
             }
             String reason=io<1?String.format(Locale.US,"I/O stalls %.2f%%, below the 1%% trial threshold.",io)
-                    :objective==Objective.BATTERY?"Battery mode keeps queue settings unchanged."
+                    :objective==Objective.BATTERY?"Eco mode keeps queue settings unchanged."
                     :"No supported change met the read traffic and frame stability checks.";
             report(path+"/scheduler",disk+" scheduler",reason);
             report(path+"/read_ahead_kb",disk+" read-ahead",reason);
@@ -124,10 +124,10 @@ final class KernelReview {
         if(key==null||!record.start.containsKey(key)){
             missing.add(label+": No recorded value.");return;
         }
-        if(!record.allows(key)){
-            missing.add(label+": "+(record.changes.contains(key)?
-                    (record.boundaryDiffers(key)?"Start and stop differ.":"Current value differs from the recording.")
-                    :"A related setting changed or is missing."));
+        String blocker=record.blocker(key);
+        if(blocker!=null){
+            if(blocker.startsWith("WALT "))blocker="CPU governor controls · "+blocker;
+            if(!missing.contains(blocker))missing.add(blocker);
             return;
         }
         String value=record.start.get(key);

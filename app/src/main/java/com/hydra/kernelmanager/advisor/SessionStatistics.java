@@ -215,10 +215,11 @@ public final class SessionStatistics {
             String encoded=r.text(cIntervals);
             if(!OnyxCsv.Row.missing(encoded))for(int start=0;start<encoded.length();){
                 int end=encoded.indexOf(';',start);if(end<0)end=encoded.length();
-                try{
-                    String token=encoded.substring(start,end).trim();
-                    if(token.isEmpty()){start=end+1;continue;}
-                    double ms=Double.parseDouble(token);
+                int limit=end;
+                while(start<limit && encoded.charAt(start)<=' ')start++;
+                while(limit>start && encoded.charAt(limit-1)<=' ')limit--;
+                if(start<limit){
+                    double ms=OnyxCsv.Row.parseNumber(encoded,start,limit);
                     if(!Double.isFinite(ms)||ms<0.001)invalidFrames++;
                     else if(ms>10000){longFrames++;frameBreak();}
                     else{
@@ -229,7 +230,7 @@ public final class SessionStatistics {
                             frameValues[frames.count-1]=ms;
                         }
                     }
-                }catch(NumberFormatException ex){invalidFrames++;}
+                }
                 start=end+1;
             }
             if(frames.count>before){

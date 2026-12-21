@@ -57,9 +57,37 @@ public final class OnyxCsv {
             return value.isEmpty()||"Unavailable".equalsIgnoreCase(value)||"N/A".equalsIgnoreCase(value)||"-".equals(value);
         }
         private static double parseNumber(String value){
-            if(missing(value))return Double.NaN;
-            try{double d=Double.parseDouble(value);return Double.isFinite(d)?d:Double.NaN;}
-            catch(NumberFormatException e){return Double.NaN;}
+            return missing(value)?Double.NaN:parseNumber(value,0,value.length());
+        }
+        // Parse common ONYX decimals directly from a cell or a frame interval.
+        // With at most 15 digits, both operands are exact doubles before the single division.
+        static double parseNumber(String value,int start,int end){
+            if(start>=end)return Double.NaN;
+            int i=start;
+            char first=value.charAt(i);
+            boolean negative=first=='-';
+            if(negative || first=='+')i++;
+            long mantissa=0,scale=1;
+            int digits=0;
+            boolean decimal=false;
+            for(;i<end;i++){
+                char c=value.charAt(i);
+                if(c>='0' && c<='9'){
+                    if(++digits>15)break;
+                    mantissa=mantissa*10+(c-'0');
+                    if(decimal)scale*=10;
+                }else if(c=='.' && !decimal)decimal=true;
+                else break;
+            }
+            if(i==end && digits>0){
+                double n=(double)mantissa/scale;
+                return negative?-n:n;
+            }
+            // Preserve platform rounding and syntax for long, scientific and legacy values.
+            try{
+                double n=Double.parseDouble(value.substring(start,end));
+                return Double.isFinite(n)?n:Double.NaN;
+            }catch(NumberFormatException e){return Double.NaN;}
         }
         public String text(String name){
             Integer i=columns.get(name.toLowerCase(Locale.ROOT));
@@ -141,7 +169,7 @@ public final class OnyxCsv {
             if(p.length>3)return Double.NaN;
             double result=0;
             for(int i=0;i<p.length;i++){
-                double n=Double.parseDouble(p[i]);
+                double n=Row.parseNumber(p[i].trim());
                 if(!Double.isFinite(n) || n<0 || (i>0 && n>=60))return Double.NaN;
                 result=result*60+n;
             }

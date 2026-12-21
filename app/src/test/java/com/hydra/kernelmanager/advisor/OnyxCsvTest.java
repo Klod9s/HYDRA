@@ -103,4 +103,19 @@ public class OnyxCsvTest {
             assertEquals("ok",rows.get(1).text("Notes"));
         }
     }
+
+    @Test public void numericCellsMatchPlatformParsingBitForBit(){
+        for(String token:new String[]{"0","-0.0","+.75","3.","  -0.125  ","999999999999999",
+                "0.00000000000001","99999999999999.9","1.234567890123456789","-5e-324",
+                "0x1.8p1","42f","NaN","-Infinity","1e500","1.2.3","-","N/A","Unavailable",""}){
+            OnyxCsv.Row row=new OnyxCsv.Row(Collections.singletonMap("fps",0),
+                    Collections.singletonList(token),0,true,1);
+            double expected;
+            try{expected=Double.parseDouble(token);}
+            catch(NumberFormatException invalid){expected=Double.NaN;}
+            if(!Double.isFinite(expected))expected=Double.NaN;
+            assertEquals(token,Double.doubleToLongBits(expected),Double.doubleToLongBits(row.number("FPS")));
+            assertEquals(token,Double.doubleToLongBits(expected),Double.doubleToLongBits(row.number(0)));
+        }
+    }
 }

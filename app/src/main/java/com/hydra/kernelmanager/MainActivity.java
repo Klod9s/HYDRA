@@ -115,20 +115,19 @@ public final class MainActivity extends AppCompatActivity {
     private RootController.State previousState;
     private int renderGeneration;
     private static final class TabViews {
-        final RootController.State state;
         final List<Object> signature;
         final java.util.ArrayList<View> children=new java.util.ArrayList<>();
         final java.util.LinkedHashMap<String,View> anchors=new java.util.LinkedHashMap<>();
         final java.util.LinkedHashMap<String,CardBinding> bindings=new java.util.LinkedHashMap<>();
         final int scrollY;
-        TabViews(RootController.State state,LinearLayout content,Map<String,View> groups,Map<String,CardBinding> cards,int scrollY,List<Object> signature) {
-            this.state=state; this.scrollY=scrollY; this.signature=signature;
+        TabViews(LinearLayout content,Map<String,View> groups,Map<String,CardBinding> cards,int scrollY,List<Object> signature) {
+            this.scrollY=scrollY; this.signature=signature;
             for (int i=0;i<content.getChildCount();i++) children.add(content.getChildAt(i));
             anchors.putAll(groups); bindings.putAll(cards);
         }
     }
     private final java.util.Map<Integer,TabViews> cachedTabs=new java.util.HashMap<>();
-    private final android.util.LruCache<String,android.graphics.drawable.Drawable> iconCache=new android.util.LruCache<>(64);
+    private final AppPickerLoader pickerLoader=new AppPickerLoader();
     private int renderedTab=-1;
     private RootController.State renderedState;
     private static final class CardBinding {
@@ -528,6 +527,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     @Override protected void onDestroy(){
+        pickerLoader.close();
         for(androidx.appcompat.app.AlertDialog d:new java.util.ArrayList<>(activeDialogs)){
             if(d!=null&&d.isShowing()){try{d.dismiss();}catch(RuntimeException ignored){}}
         }
@@ -660,7 +660,7 @@ public final class MainActivity extends AppCompatActivity {
         if (current!=null && !current.busy && renderedState==current) {
             List<Object> signature=pageSignature(current,renderedPage);
             if (signature!=null)
-                cachedTabs.put(renderedPage,new TabViews(current,content,groupAnchors,cardBindings,position,signature));
+                cachedTabs.put(renderedPage,new TabViews(content,groupAnchors,cardBindings,position,signature));
         }
     }
 
@@ -4422,33 +4422,6 @@ public final class MainActivity extends AppCompatActivity {
         dialog.show();styleDialog(dialog);
     }
 
-    private Map<String,String> launcherApps() {
-        android.content.pm.PackageManager pm=getPackageManager();
-        Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        Map<String,String> result=new java.util.TreeMap<>();
-        for (android.content.pm.ResolveInfo entry:pm.queryIntentActivities(launcher,0)) {
-            if (entry.activityInfo==null) continue;
-            String pkg=entry.activityInfo.packageName;
-            if (getPackageName().equals(pkg) || !AppAssignments.validPackage(pkg)) continue;
-            CharSequence title=entry.loadLabel(pm);
-            result.put(pkg,title==null?pkg:title.toString());
-        }
-        return result;
-    }
-
-    // ONYX-style icon-first rows, shared by both app pickers and app details.
-    private android.graphics.drawable.Drawable appIcon(String pkg) {
-        android.graphics.drawable.Drawable cached=iconCache.get(pkg);
-        if(cached!=null)return cached;
-        android.graphics.drawable.Drawable loaded;
-        try { loaded=getPackageManager().getApplicationIcon(pkg); }
-        catch (android.content.pm.PackageManager.NameNotFoundException | SecurityException e) {
-            loaded=getPackageManager().getDefaultActivityIcon();
-        }
-        if(loaded!=null)iconCache.put(pkg,loaded);
-        return loaded;
-    }
-
     private android.graphics.drawable.GradientDrawable roundedSurface(int fill,int stroke,int radius) {
         return SignatureStyle.surface(this,fill,stroke,radius);
     }
@@ -4459,6 +4432,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private final class ProfileAppRow extends LinearLayout {
         final android.widget.ImageView icon,arrow;
+        private java.util.concurrent.Future<?> pendingIcon;
         final TextView title,subtitle;
         final com.google.android.material.checkbox.MaterialCheckBox check;
         ProfileAppRow(boolean selectable) {
@@ -4498,7 +4472,10 @@ public final class MainActivity extends AppCompatActivity {
             setLayoutParams(new android.widget.AbsListView.LayoutParams(-1,-2));
         }
         void bind(String pkg,String name,String detail,boolean selected,boolean selectable) {
-            icon.setImageDrawable(appIcon(pkg));
+            if(!pkg.equals(icon.getTag())){
+                if(pendingIcon!=null)pendingIcon.cancel(false);
+                pendingIcon=pickerLoader.icon(getApplicationContext(),pkg,icon);
+            }
             title.setText(name); subtitle.setText(detail);
             check.setChecked(selected);
             setBackground(selectionBackground(selected && selectable));
@@ -4507,8 +4484,24 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void chooseAssignedApp(TuningProfile profile) {
+        androidx.appcompat.app.AlertDialog loading=new MaterialAlertDialogBuilder(this)
+                .setMessage("Loading apps…").setNegativeButton("Cancel",null).show();
+        styleDialog(loading);
+        java.lang.ref.WeakReference<MainActivity> owner=new java.lang.ref.WeakReference<>(this);
+        java.lang.ref.WeakReference<androidx.appcompat.app.AlertDialog> progress=new java.lang.ref.WeakReference<>(loading);
+        java.util.concurrent.Future<?> request=pickerLoader.apps(getApplicationContext(),(apps,error)->{
+            MainActivity activity=owner.get();
+            androidx.appcompat.app.AlertDialog dialog=progress.get();
+            if(activity==null || activity.isFinishing() || activity.isDestroyed() || dialog==null || !dialog.isShowing())return;
+            dialog.dismiss();
+            if(error!=null)activity.profileError(error);
+            else activity.showAssignedApps(profile,apps);
+        });
+        loading.setOnDismissListener(d->request.cancel(true));
+    }
+
+    private void showAssignedApps(TuningProfile profile,Map<String,String> apps) {
         try {
-            Map<String,String> apps=launcherApps();
             Map<String,String> reviewed=assignments().list();
             Map<String,String> profileNames=new java.util.HashMap<>();
             for (TuningProfile saved:profiles().list()) profileNames.put(saved.id,saved.name);

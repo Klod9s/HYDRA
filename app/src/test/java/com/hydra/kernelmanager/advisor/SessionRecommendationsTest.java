@@ -13,6 +13,9 @@ public class SessionRecommendationsTest {
         return pacingRun(180,true,every,late,441,gap?55:-1);
     }
     private SessionStatistics pacingRun(int duration,boolean opening,int every,int late,int hitch,int gapAt)throws IOException{
+        return pacingRun(duration,opening,every,late,hitch,gapAt,"");
+    }
+    private SessionStatistics pacingRun(int duration,boolean opening,int every,int late,int hitch,int gapAt,String extra)throws IOException{
         StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
         for(int i=0;i<=duration;i++){
             csv.append(i).append(',').append(i*1000).append(',').append(stable(i)).append(',');
@@ -20,11 +23,28 @@ public class SessionRecommendationsTest {
             if(i==late)stall=hitch;
             if(every>0 && i%every==0)stall=75;
             if(late==-2 && i>=176)stall=66;
+            if(i==150)csv.append(extra);
             if(stall>0)csv.append(stall).append(';');
             for(int j=0;j<120-Math.round(stall/8.33);j++)csv.append("8.33;");
             csv.append(i==gapAt?",1\n":",0\n");
         }
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test public void unrelatedBadIntervalCannotHideAValidLateHitch()throws Exception{
+        for(String extra:new String[]{"0;","NaN;","bad;","10001;"}){
+            SessionStatistics s=pacingRun(300,false,0,100,441,-1,extra);
+            assertEquals(1,s.invalidIntervals+s.longIntervals);
+            assertTrue(s.severeLatePacing);
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+            assertFalse(SessionRecommendations.has(s,SessionFindings.Kind.GPU_HEADROOM));
+            for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
+                    SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+                assertTrue(SessionRecommendations.assess(s,LOCAL,supported(),goal).trials.isEmpty());
+            }
+            SessionStatistics clean=pacingRun(300,false,0,-1,0,-1,extra);
+            assertFalse(SessionRecommendations.has(clean,SessionFindings.Kind.FRAME_PACING));
+        }
     }
 
     @Test public void oneSevereLateHitchBlocksEfficiencyEvenWithStrongFiveMinuteLow()throws Exception{

@@ -31,11 +31,13 @@ public final class AutoProfileService extends Service {
     private RootController root;
     private final java.util.concurrent.atomic.AtomicReference<Process> process=new java.util.concurrent.atomic.AtomicReference<>();
     private volatile BufferedWriter output;
-    private volatile boolean closing;
+    private volatile boolean closing,finishing;
     private boolean stopping,owned;
     private AutoProfileResume resume;
     private String sessionDevice;
-    private String lastCommittedBaselineId;
+    private final ProfileJournal journal=new ProfileJournal();
+    // Only the command writer touches this flag.
+    private boolean stopFailed;
     private SharedPreferences profiles,assignments,delaySettings;
     private final Runnable reloadDelay=()->sendDelay();
     private final SharedPreferences.OnSharedPreferenceChangeListener delayChanged=(prefs,key)->{
@@ -72,6 +74,7 @@ public final class AutoProfileService extends Service {
         if(START_TILE.equals(action))AutoProfileTileService.startDelivered();
         Log.i("HydraProfiles","Service start action="+action+" flags="+flags+" owned="+owned);
         if(STOP.equals(action)){
+            if(closing || finishing)return START_NOT_STICKY;
             if(!owned){
                 // A Stop can arrive before the replacement service has claimed its journal.
                 stopping=true;
@@ -116,12 +119,15 @@ public final class AutoProfileService extends Service {
             if(new BackupStore(this).recoveryPending())throw new IllegalStateException("Backup recovery pending; restart HYDRA");
             root=((HydraApplication)getApplication()).rootController();
             sessionDevice=Build.DEVICE+" | "+DeviceInfo.read().kernel;
-            AutoProfileResume.Saved saved=restarting?resume.load(sessionDevice):null;
-            if(restarting && saved==null){
-                Log.w("HydraProfiles","Recovery refused: "+resume.recoveryDiagnostic(sessionDevice));
-                finish("Off · no valid same-boot session to resume",false);return START_NOT_STICKY;
-            }
-            if(!restarting && !resume.disable())throw new IllegalStateException("Could not initialize session journal");
+            Future<AutoProfileResume.Saved> prepared=ProfileJournal.submit(()->{
+                if(restarting){
+                    AutoProfileResume.Saved saved=resume.load(sessionDevice);
+                    if(saved==null)Log.w("HydraProfiles","Recovery refused: "+resume.recoveryDiagnostic(sessionDevice));
+                    return saved;
+                }
+                if(!resume.disable())throw new IllegalStateException("Could not initialize session journal");
+                return null;
+            });
             // A cold QS start does not require opening MainActivity or its root shell.
             // Reserve the same manual-tuning lock; the helper connects to root itself.
             if(!((restarting || fromTile)?root.beginAutomaticRecoveryMode():root.beginAutomaticMode()))
@@ -137,14 +143,27 @@ public final class AutoProfileService extends Service {
             delaySettings.registerOnSharedPreferenceChangeListener(delayChanged);
             int initialDelay=AutoProfileSettings.effectiveSeconds(this);
             AutoProfileConfig initial=config();
-            if(initial.assignments.isEmpty())throw new IllegalStateException("Assign at least one app in HYDRA first");
+            if(!restarting && initial.assignments.isEmpty())throw new IllegalStateException("Assign at least one app in HYDRA first");
             String apk=getApplicationInfo().sourceDir;
             int pid=android.os.Process.myPid();long ticks=HelperProcessIdentity.readStartTime(pid);
             if(ticks<0)throw new IllegalStateException("Owner identity unavailable");
             ProfilePriority initialPriority=AutoProfileSettings.priority(this,initial.profiles);
-            if(saved!=null && !AutoProfileResume.compatible(saved.baseline,initial))
-                throw new IllegalStateException("Saved baseline does not match assigned settings");
-            commands.execute(()->launch(apk,pid,ticks,initial,initialDelay,initialPriority,saved));
+            commands.execute(()->{
+                try{
+                    AutoProfileResume.Saved saved=prepared.get();
+                    if(closing || finishing)return;
+                    if(restarting && saved==null){
+                        main.post(()->finish("Off · no valid same-boot session to resume",false));return;
+                    }
+                    if(saved!=null && !AutoProfileResume.compatible(saved.baseline,initial)){
+                        main.post(()->finish("Error · Saved baseline does not match assigned settings",true));return;
+                    }
+                    launch(apk,pid,ticks,initial,initialDelay,initialPriority,saved);
+                }catch(InterruptedException e){Thread.currentThread().interrupt();}
+                catch(ExecutionException | RuntimeException e){
+                    main.post(()->finish("Error · could not initialize session journal",true));
+                }
+            });
         }catch(RuntimeException e){finish("Error · "+e.getMessage(),true);return START_NOT_STICKY;}
         return START_STICKY;
     }
@@ -158,7 +177,7 @@ public final class AutoProfileService extends Service {
                     (saved==null?" 0 0":" "+saved.pid+" "+saved.ticks);
             Process child=new ProcessBuilder("su","-c",cmd).redirectErrorStream(true).start();
             process.set(child);
-            if(closing){closeChild(process.getAndSet(null));return;}
+            if(closing || finishing){closeChild(process.getAndSet(null));return;}
             output=new BufferedWriter(new OutputStreamWriter(child.getOutputStream(),StandardCharsets.UTF_8));
             Thread reader=new Thread(()->read(child),"HydraRootStatus");reader.setDaemon(true);reader.start();
             output.write(RestorationGrace.command(delay));output.write(priority.command());output.flush();
@@ -192,7 +211,7 @@ public final class AutoProfileService extends Service {
         main.post(()->{if(!closing)finish("Error · root helper exited; current values retained",true);});
     }
     private void receive(String message){
-        if(closing)return;
+        if(closing || finishing)return;
         if(message.startsWith("CHECK ")){
             ProfileHistory.receive(this,message.substring(6));
             return;
@@ -209,20 +228,17 @@ public final class AutoProfileService extends Service {
                 AutoProfileResume.Saved record=new AutoProfileResume.Saved(TuningProfile.decodeStored(parts[3]),
                         Integer.parseInt(parts[1]),Long.parseLong(parts[2]));
                 if(!sessionDevice.equals(record.baseline.device))throw new IllegalArgumentException("Baseline device mismatch");
-                // A Stop request must never be re-authorized by an in-flight baseline.
-                if(!stopping && !record.baseline.id.equals(lastCommittedBaselineId)){
-                    Log.i("HydraProfiles","Committing baseline id="+record.baseline.id);
-                    if(!resume.save(record))throw new IllegalStateException("Could not save session baseline");
-                    lastCommittedBaselineId=record.baseline.id;
-                    Log.i("HydraProfiles","Session baseline committed; helper="+record.pid+" "+resume.recoveryDiagnostic(sessionDevice));
-                }
-                commands.execute(()->{
+                // A recovered helper may need the ACK to finish restoring Normal.
+                // Once stopping, STOP is already queued and no save may re-enable recovery.
+                if(stopping){acknowledge(record.baseline.id);return;}
+                ProfileJournal.execute(()->{
                     try{
-                        if(!closing && output!=null){
-                            output.write("BASELINE_ACK "+record.baseline.id+"\n");output.flush();
-                            Log.i("HydraProfiles","Baseline ACK flushed id="+record.baseline.id);
-                        }
-                    }catch(IOException ex){main.post(()->finish("Error · baseline acknowledgment failed",true));}
+                        if(!journal.commit(record.baseline.id,()->resume.save(record)))
+                            throw new IllegalStateException("Could not save session baseline");
+                        main.post(()->acknowledge(record.baseline.id));
+                    }catch(RuntimeException e){
+                        main.post(()->finish("Error · session baseline unavailable",true));
+                    }
                 });
             }catch(RuntimeException ex){finish("Error · session baseline unavailable",true);}
             return;
@@ -234,13 +250,24 @@ public final class AutoProfileService extends Service {
         if(stopping){resetStopTimeout();return;}
         update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);
     }
+    private void acknowledge(String id){
+        if(closing || finishing)return;
+        commands.execute(()->{
+            try{
+                if(!stopFailed && !closing && !finishing && output!=null){
+                    output.write("BASELINE_ACK "+id+"\n");output.flush();
+                    Log.i("HydraProfiles","Baseline ACK flushed id="+id);
+                }
+            }catch(IOException ex){main.post(()->finish("Error · baseline acknowledgment failed",true));}
+        });
+    }
     private void sendConfig(){
         if(closing || stopping)return;
         try{
             AutoProfileConfig next=config();
             ProfilePriority priority=AutoProfileSettings.priority(this,next.profiles);
             commands.execute(()->{
-                try{if(!closing && output!=null){output.write(priority.command());next.write(output);}}
+                try{if(!closing && !finishing && output!=null){output.write(priority.command());next.write(output);}}
                 catch(IOException e){main.post(()->finish("Error · configuration delivery failed",true));}
             });
             update("Updating assignments");
@@ -253,8 +280,8 @@ public final class AutoProfileService extends Service {
         main.removeCallbacks(reload);main.removeCallbacks(reloadDelay);
         ForegroundBridgeService.invalidate();
         stopService(new Intent(this,ForegroundBridgeService.class));
-        if(resume!=null && !resume.disable()){finish("Error · could not revoke restart authorization",true);return;}
-        update(reason);resetStopTimeout();sendStop();
+        Future<Boolean> revoked=ProfileJournal.submit(this::revoke);
+        update(reason);resetStopTimeout();sendStop(revoked);
     }
     private void sendDelay(){
         if(closing || stopping)return;
@@ -262,13 +289,24 @@ public final class AutoProfileService extends Service {
         ProfilePriority priority=AutoProfileSettings.priority(this,new ProfileStore(this).list());
         commands.execute(()->{
             try{
-                if(!closing && output!=null){output.write(RestorationGrace.command(seconds));output.write(priority.command());output.flush();}
+                if(!closing && !finishing && output!=null){output.write(RestorationGrace.command(seconds));output.write(priority.command());output.flush();}
             }catch(IOException e){main.post(()->finish("Error · restoration delay delivery failed",true));}
         });
     }
-    private void sendStop(){
+    private boolean revoke(){
+        try{return resume==null || resume.disable();}
+        catch(RuntimeException e){Log.e("HydraProfiles","Resume revocation failed",e);return false;}
+    }
+    private void sendStop(Future<Boolean> revoked){
         commands.execute(()->{
-            try{if(output!=null){output.write("STOP\n");output.flush();}}
+            stopFailed=true;
+            try{
+                if(!revoked.get())throw new IllegalStateException("Resume revocation failed");
+                if(!closing && !finishing && output!=null){
+                    output.write("STOP\n");output.flush();stopFailed=false;
+                }
+            }catch(InterruptedException e){Thread.currentThread().interrupt();}
+            catch(ExecutionException | RuntimeException e){main.post(()->finish("Error · could not revoke restart authorization",true));}
             catch(IOException e){main.post(()->finish("Error · stop delivery failed",true));}
         });
     }
@@ -287,8 +325,16 @@ public final class AutoProfileService extends Service {
                 .setContentIntent(open).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
     }
     private void finish(String message,boolean error){
+        if(closing || finishing)return;
+        finishing=true;stopping=true;
+        main.removeCallbacks(stopTimeout);
+        ProfileJournal.execute(()->{
+            boolean revoked=revoke();
+            main.post(()->complete(revoked?message:"Error · could not revoke restart authorization",error || !revoked));
+        });
+    }
+    private void complete(String message,boolean error){
         if(closing)return;
-        if(resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record");
         com.hydra.kernelmanager.root.SupportDiagnostics.event("Automatic profiles",message);
         status=message;Log.i("HydraProfiles",message);release();
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -328,10 +374,11 @@ public final class AutoProfileService extends Service {
         super.onTaskRemoved(rootIntent);
     }
     @Override public void onDestroy(){
-        // Explicit Stop and terminal errors revoke the record before release.
+        // A pending terminal revoke survives command shutdown on the journal queue.
         // Unexpected framework teardown must not erase a valid restart record.
         boolean preserve=owned && !stopping && !closing;
-        if(!preserve && resume!=null && !resume.disable())Log.e("HydraProfiles","Could not revoke resume record on destroy");
+        if(!preserve && !closing && !finishing && resume!=null)
+            ProfileJournal.execute(()->{if(!revoke())Log.e("HydraProfiles","Could not revoke resume record on destroy");});
         Log.i("HydraProfiles","Profile service destroyed; preserveRestart="+preserve);
         release();super.onDestroy();
     }

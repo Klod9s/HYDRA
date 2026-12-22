@@ -192,6 +192,7 @@ public final class OnyxCsv {
         private int read()throws IOException{
             if(position>=limit){
                 if(limit<0)return -1;
+                if(Thread.currentThread().isInterrupted())throw new InterruptedIOException("Session read cancelled");
                 limit=in.read(buffer);
                 position=0;
                 if(limit<0)return -1;

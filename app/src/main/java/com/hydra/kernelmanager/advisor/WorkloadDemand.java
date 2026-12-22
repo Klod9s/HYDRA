@@ -4,7 +4,8 @@ package com.hydra.kernelmanager.advisor;
 /** Paired observations, not a calibrated model of CPU/GPU throughput. */
 final class WorkloadDemand {
     private static final int MAX_MHZ=10000;
-    private final double[] seconds=new double[MAX_MHZ+1];
+    // Grow only to observed demand. Keep exact per-MHz bins and double precision.
+    private double[] seconds=new double[0];
     private int minBin=MAX_MHZ+1,maxBin=-1;
     private static final double MIN_BUSY_SECONDS=3;
     private final java.util.TreeMap<Integer,Double> busySeconds=new java.util.TreeMap<>();
@@ -20,7 +21,7 @@ final class WorkloadDemand {
      * interval twice. The sliding window is only needed for future writes. */
     WorkloadDemand snapshot(){
         WorkloadDemand copy=new WorkloadDemand();
-        System.arraycopy(seconds,0,copy.seconds,0,seconds.length);
+        copy.seconds=java.util.Arrays.copyOf(seconds,maxBin+1);
         copy.minBin=minBin;copy.maxBin=maxBin;
         copy.observed=observed;copy.busyClock=busyClock;
         copy.busySeconds.putAll(busySeconds);
@@ -55,6 +56,10 @@ final class WorkloadDemand {
         if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)))return;
         // Use the more demanding endpoint, rather than averaging away a burst.
         int bin=(int)Math.ceil(Math.max(u0*f0,u1*f1)/100);
+        if(bin>=seconds.length){
+            int size=Math.max(bin+1,Math.max(64,seconds.length*2));
+            seconds=java.util.Arrays.copyOf(seconds,Math.min(size,MAX_MHZ+1));
+        }
         seconds[bin]+=dt;observed+=dt;
         if(bin<minBin)minBin=bin;
         if(bin>maxBin)maxBin=bin;

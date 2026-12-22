@@ -5,6 +5,20 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class WorkloadDemandAuditTest {
+    @Test public void growthAndSnapshotsPreserveZeroAndHighestBins(){
+        WorkloadDemand d=new WorkloadDemand();
+        WorkloadDemand empty=d.snapshot();
+        d.add(0,500,0,500,1);
+        d.add(50,1000,50,1000,1);
+        WorkloadDemand early=d.snapshot();
+        d.add(100,10000,100,10000,1);
+        assertTrue(Double.isNaN(empty.required(1,1)));
+        assertEquals(500,early.required(1,1),0);
+        assertEquals(.5,early.shareAbove(0),0);
+        assertEquals(10000,d.required(1,1),0);
+        assertEquals(1.0/3,d.shareAbove(9999),1e-9);
+        assertEquals(0,d.shareAbove(10000),0);
+    }
     @Test public void sparseBinsPreserveWeightedPercentileAndThresholds(){
         WorkloadDemand demand=new WorkloadDemand();
         assertTrue(Double.isNaN(demand.required(.5,1)));

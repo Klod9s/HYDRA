@@ -247,13 +247,14 @@ public final class SessionFindings {
                             +" of analyzed time. Avoid increasing performance limits without further testing."));
             boolean thermalDecline=thermalDecline(usable,out);
             // A long smooth recording can dilute even a severe stall in its overall 1% low.
-            boolean validFrames=Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
-                    &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0
-                    &&stats.longIntervals==0&&stats.invalidIntervals==0;
-            boolean poorLow=validFrames&&(stats.gapRows==0||stats.persistentPacing)
+            boolean measuredFrames=Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
+                    &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0;
+            // Bad intervals weaken aggregate lows, but do not erase a separate measured stall.
+            boolean poorLow=measuredFrames&&stats.longIntervals==0&&stats.invalidIntervals==0
+                    &&(stats.gapRows==0||stats.persistentPacing)
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs);
             boolean recovered=poorLow&&stats.pacingRecovered&&stable/total>=.80;
-            boolean lateConcern=validFrames&&(stats.severeLatePacing||stats.lateGapStall);
+            boolean lateConcern=measuredFrames&&(stats.severeLatePacing||stats.lateGapStall);
             boolean pacingBlocked=lateConcern||(poorLow&&!recovered);
             if(!pacingBlocked&&stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
                     &&!thermalPressure&&!thermalDecline&&!gpuPressure&&!cpuPressure){

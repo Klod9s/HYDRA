@@ -71,7 +71,7 @@ public class UclampTransactionTest {
         assertTrue(UclampTransaction.choices(d,MAX).contains("max"));
         assertFalse(UclampTransaction.choices(d,MAX).contains("10.00"));
     }
-    @Test public void unifiedClampRequiresVerifiedNamedLeafAndIsManualOnly(){
+    @Test public void unifiedClampRequiresVerifiedNamedLeafAndStableIdentity(){
         String path="/sys/fs/cgroup/top-app";
         String raw="SCHED\t"+path+"\tcpu.uclamp.min\t0.00\n"+
                 "SCHED\t"+path+"\tcpu.uclamp.max\tmax\n"+
@@ -86,7 +86,14 @@ public class UclampTransactionTest {
         assertFalse(UclampTransaction.supported("/sys/fs/cgroup/top-app/uid_1000"));
         String key=path+"/"+MIN.node;
         assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(key,"25.00"));
-        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(key));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.scopedKey(key));
+        com.hydra.kernelmanager.profiles.TuningProfile p=com.hydra.kernelmanager.profiles.TuningProfile.create(
+                "Group","device",java.util.Collections.singletonMap(key,"25.00"));
+        HardwareSnapshot a=HardwareSnapshot.parse(raw+"SCHED\t"+path+"\tgroup_identity\t2:1\n");
+        HardwareSnapshot b=HardwareSnapshot.parse(raw+"SCHED\t"+path+"\tgroup_identity\t2:2\n");
+        assertTrue(ProfilePlanner.sameAutomaticScope(a,a,p));
+        assertFalse(ProfilePlanner.sameAutomaticScope(a,b,p));
+        assertFalse(ProfilePlanner.sameAutomaticScope(a,HardwareSnapshot.parse(raw),p));
         Fake f=new Fake();
         f.nodes.put(path+"/"+MIN.node,"0.00");f.nodes.put(path+"/"+MAX.node,"max");
         assertEquals(APPLIED,UclampTransaction.run(f,path,MIN,"0.00","max","25.00").status);
@@ -167,5 +174,13 @@ public class UclampTransactionTest {
         assertEquals(APPLIED,io.run(MIN,"0.00","max","12.50").status);
         assertEquals(REJECTED,io.run(MIN,"12.50","90.00","14.75").status);
         assertEquals(1,io.writes);
+    }
+    @Test public void unifiedWriteChecksTheReviewedInode(){
+        String path="/sys/fs/cgroup/top-app";
+        assertTrue(RootSession.groupGuard(path,"22:174").contains("stat -c"));
+        assertTrue(RootSession.groupGuard(path,"22:174").contains("'22:174'"));
+        assertEquals("false && ",RootSession.groupGuard(path,"Unavailable"));
+        assertEquals("false && ",RootSession.groupGuard(path,"1:2'"));
+        assertEquals("false && ",RootSession.groupGuard(path+"/child","22:174"));
     }
 }

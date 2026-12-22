@@ -1707,7 +1707,7 @@ public final class MainActivity extends AppCompatActivity {
         Runnable update=()->{
             int count=0;
             List<RootController.BatchItem> selection=new ArrayList<>();
-            boolean cpuset=false,profileEligible=false,sharedSchedutil=false,schedutil=false,governorChange=false,advancedVm=false,ioTunable=false;
+            boolean cpuset=false,profileEligible=false,sharedSchedutil=false,advancedVm=false,ioTunable=false;
             for (int i=0;i<checks.size();i++) if (checks.get(i).isChecked()) {
                 count++;
                 RootController.BatchItem item=items.get(i);
@@ -1716,8 +1716,6 @@ public final class MainActivity extends AppCompatActivity {
                 profileEligible|=TuningProfile.valid(item.key,item.requested);
                 ioTunable|=SystemTuningTransaction.schedulerSetting(item.key)!=null;
                 sharedSchedutil|=item.key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
-                schedutil|=SchedutilCatalog.rateKey(item.key);
-                governorChange|=item.key.startsWith(SchedutilCatalog.ROOT)&&item.key.endsWith("/scaling_governor");
                 if(item.key.startsWith(SystemTuningTransaction.VM+"/")){
                     SystemTuningTransaction.Setting setting=TuningProfile.system(item.key.substring(item.key.lastIndexOf('/')+1));
                     advancedVm|=setting!=null&&setting.advancedVm();
@@ -1725,20 +1723,19 @@ public final class MainActivity extends AppCompatActivity {
             }
             selectedCount.setText(count+" of "+items.size()+" selected");
             String problem=ProfilePlanner.selectionProblem(snapshot,selection);
-            confirm.setEnabled(count>0&&!(schedutil&&governorChange)&&problem==null);
+            confirm.setEnabled(count>0&&problem==null);
             for (int k=0;k<checks.size();k++) rows.get(k).setBackground(selectionBackground(checks.get(k).isChecked()));
             select.setText(count==checks.size()?"Clear all":"Select all");
             if (saveButton!=null) saveButton.setEnabled(profileEligible&&!sharedSchedutil&&!advancedVm&&!ioTunable);
             String warning=count>1?"Stops on failure; earlier changes remain.":"";
             if(problem!=null)warning=problem;
-            if(schedutil&&governorChange)warning+=(warning.isEmpty()?"":"\n")+"Apply governor changes separately from schedutil rates; the active scope must remain stable.";
             if(sharedSchedutil)warning+=(warning.isEmpty()?"":"\n")+"Shared schedutil affects all active policies and cannot be saved in a profile.";
             if(ioTunable)warning+=(warning.isEmpty()?"":"\n")+"Scheduler settings are manual only. Review changes to I/O latency and throughput.";
             if(advancedVm)warning+=(warning.isEmpty()?"":"\n")+"Advanced VM changes affect system-wide memory behavior and are manual only. Use small adjustments; review before applying.";
             for(int i=0;i<items.size();i++)if(checks.get(i).isChecked()){
                 String key=items.get(i).key;
                 if(com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.isLegacy(key.substring(0,key.lastIndexOf('/')))){
-                    warning+=(warning.isEmpty()?"":"\n")+"Legacy CPU settings are manual only; no saved profile or restore history.";
+                    warning+=(warning.isEmpty()?"":"\n")+"Legacy CPU controls require a verified shared policy. Manual edits have no restore history.";
                     break;
                 }
             }
@@ -1975,7 +1972,7 @@ public final class MainActivity extends AppCompatActivity {
         info.setGravity(Gravity.CENTER);info.setTextColor(color(R.color.hydra_muted));
         info.setContentDescription("CPU core control information");info.setTooltipText("Details");
         info.setOnClickListener(v->{
-            String message="Manual only. Select cores, then Apply. Restore returns to the original verified mask in this app session. CPU0 and at least two online cores are protected. Each offline write checks Cpuset dependencies. Core changes can invalidate CPU policy restore history.";
+            String message="Select cores, then Apply. To reuse a tested mask at boot, enable a boot profile without CPU or scheduling settings. Restore returns to the original verified mask in this app session. CPU0 and at least two online cores are protected. Each offline write checks Cpuset dependencies. Core changes can invalidate CPU policy restore history.";
             HardwareSnapshot.Device device=CpusetTransaction.find(data,CpuHotplugTransaction.INFO);
             if(device!=null)message+="\n\n"+device.fields.toString();
             trackAlert(new MaterialAlertDialogBuilder(this).setTitle("CPU core control").setMessage(message).setPositiveButton("OK",null).show());
@@ -2118,7 +2115,7 @@ public final class MainActivity extends AppCompatActivity {
             body.addView(label("Legacy CPUFreq · Identity unavailable; read-only",13,R.color.hydra_muted,false));
             return;
         }
-        body.addView(label("Legacy CPUFreq · Manual profiles only",13,R.color.hydra_muted,false));
+        body.addView(label("Legacy CPUFreq · Shared policy",13,R.color.hydra_muted,false));
         for(CpuLimitTransaction.Limit limit:CpuLimitTransaction.Limit.values()){
             CpuFrequencyChoices choices=CpuFrequencyChoices.legacy(d,limit);
             List<String> values=new ArrayList<>();
@@ -2473,7 +2470,7 @@ public final class MainActivity extends AppCompatActivity {
         metric(body,"Driver",candidate.driver);
         metric(body,"Current (snapshot)",freq(device,"cur_freq",1000000));
         if(editingProfile!=null){
-            body.addView(label("App and boot profiles can use verified frequency limits. The governor is manual only. Restore uses the observed limits, which can differ from the original driver request.",13,R.color.hydra_muted,false));
+            body.addView(label("Profiles require a stable driver and a verified return value. Restore uses the observed limits.",13,R.color.hydra_muted,false));
             for(StandardGpuTransaction.Field field:StandardGpuTransaction.Field.values()){
                 String key=candidate.path+"/"+field.node;
                 String current=StandardGpuTransaction.current(snapshot,field);
@@ -2787,7 +2784,7 @@ public final class MainActivity extends AppCompatActivity {
                 if(com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(d.path)){
                     if(d.fields.containsKey("cpuset.cpus.effective"))
                         metric(body,"Effective CPUs",SchedulingPresentation.cpuSummary(d.value("cpuset.cpus.effective")));
-                    body.addView(label("Manual only. Configured clamps may be constrained by parent groups.",12,R.color.hydra_muted,false));
+                    body.addView(label("Parent groups may constrain these limits.",12,R.color.hydra_muted,false));
                 }
             } else if (GovernorTunableTransaction.supported(d.path)) {
                 addGovernorTunableControls(body,data,d);
@@ -4691,7 +4688,7 @@ public final class MainActivity extends AppCompatActivity {
                 boolean compatible=profile.device.equals(profileDevice());
                 MaterialButton button=choice(list,profile.name+"\n"+count+(count==1?" app":" apps")+
                         (!compatible?" • Different kernel":!AutoProfilePlan.exclusions(profile,false).isEmpty()?
-                            " • Manual only":profile.values.keySet().stream().anyMatch(TuningProfile::standardGpuKey)?
+                            " • Unavailable for apps":profile.values.keySet().stream().anyMatch(TuningProfile::standardGpuKey)?
                             " • Experimental GPU":""),false,()->{
                     holder[0].dismiss(); chooseAssignedApp(profile);
                 });
@@ -5041,10 +5038,14 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();beginProfileEditor(active[0]);
         });
         edit.setEnabled(compatible && currentSnapshot()!=null && !rootController.automaticMode());
-        choice(body,"Review compatibility",false,()->{
-            holder[0].dismiss();
-            reviewProfileCompatibility(active[0],false);
-        });
+        if(compatible){
+            boolean appsBlocked=!AutoProfilePlan.exclusions(profile,false).isEmpty();
+            boolean bootBlocked=!AutoProfilePlan.exclusions(profile,true).isEmpty();
+            if(appsBlocked||bootBlocked)choice(body,"Unavailable settings",false,()->{
+                holder[0].dismiss();
+                reviewProfileCompatibility(active[0],!appsBlocked);
+            });
+        }
         choice(body,"Review",false,()->{
             holder[0].dismiss();
             showSavedProfileReview(active[0]);
@@ -5651,7 +5652,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean enabled=boot.enabled();
         boolean ready=!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart;
         LinearLayout body=panel("Apply on boot");
-        settingsInfo(body,"Runs once after unlock and a short delay. Supports cgroup v1 cpusets and uclamp, plus eligible per-policy governor settings. Select the profile again to use later edits. No automatic retry.");
+        settingsInfo(body,"Runs once after unlock. HYDRA checks controls before applying them. Select the profile again after editing. To include an online CPU mask, first apply it on the CPU page and use a profile without CPU or scheduling settings.");
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
         row.setClipToOutline(true);
@@ -5679,6 +5680,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
         rowParams.topMargin=dp(5);body.addView(row,rowParams);
+        if(enabled&&!boot.coreMask().isEmpty())metric(body,"Online CPUs",boot.coreMask().substring(boot.coreMask().indexOf('|')+1));
         metric(body,"Last status",boot.status());
         addZramBootToggle(body,ready);
     }
@@ -5709,7 +5711,7 @@ public final class MainActivity extends AppCompatActivity {
         }catch(RuntimeException ex){profileError(ex);return;}
         if(eligible.isEmpty()){
             androidx.appcompat.app.AlertDialog unavailable=new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
-                    .setMessage("No compatible profile for this device. Save a profile with supported CPU, GPU, scheduling, memory or storage settings. Profiles with manual-only controls or Extras can't run at boot. Open Profiles and choose Review compatibility to see exclusions.")
+                    .setMessage("No eligible profile for this device. Open Manage profiles and tap a profile name to review unavailable settings.")
                     .setPositiveButton("OK",null).create();
             unavailable.show();styleDialog(unavailable);return;
         }
@@ -5740,15 +5742,29 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void confirmBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot,TuningProfile profile){
-        androidx.appcompat.app.AlertDialog confirm=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
+        HardwareSnapshot reviewed=currentSnapshot();
+        String mask=com.hydra.kernelmanager.profiles.BootProfileSettings.availableMask(profile,reviewed);
+        com.google.android.material.checkbox.MaterialCheckBox cores=new com.google.android.material.checkbox.MaterialCheckBox(this);
+        cores.setChecked(false);
+        if(!mask.isEmpty()){
+            cores.setText("Also use online CPUs "+mask.substring(mask.indexOf('|')+1)+" after unlock");
+            styleCheck(cores);
+            cores.setPadding(dp(20),dp(8),dp(20),dp(8));
+        }
+        MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
                 .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings."+
                         (profile.values.keySet().stream().anyMatch(TuningProfile::standardGpuKey)?
-                        "\n\nExperimental GPU limits depend on live driver support. Test them manually first.":""))
+                        "\n\nExperimental GPU settings depend on live driver support. Test them manually first.":""))
                 .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
                     if(rootController.automaticMode()||AutoProfileService.isActive()||pendingAutomaticStart)return;
-                    if(!boot.enable(profile))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);
+                    if(cores.isChecked() && (reviewed!=currentSnapshot()||rootController.hasPendingCoreEdits())){
+                        showNotice("CPU settings changed. Review the current cores first.",Toast.LENGTH_LONG);return;
+                    }
+                    if(!boot.enable(profile,cores.isChecked()?reviewed:null))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);
                     renderPreservingPosition();
-                }).create();
+                });
+        if(!mask.isEmpty())builder.setView(cores);
+        androidx.appcompat.app.AlertDialog confirm=builder.create();
         confirm.show();styleDialog(confirm);
     }
 

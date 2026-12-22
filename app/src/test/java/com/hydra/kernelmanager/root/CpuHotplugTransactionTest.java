@@ -67,4 +67,15 @@ public class CpuHotplugTransactionTest {
         assertEquals(Arrays.asList(true,false,false),new java.util.ArrayList<>(mixed.values()));
     }
 
+    @Test public void bootMaskRequiresMatchingPresentCoresAndAReversibleReduction(){
+        CpuHotplugTransaction.Topology all=topology("0-3","1"),reduced=topology("0-2","0");
+        String mask=CpuHotplugTransaction.bootMask(reduced);
+        assertEquals("0-3|0-2",mask);
+        assertEquals("",CpuHotplugTransaction.bootMask(all));
+        assertEquals(reduced.online,CpuHotplugTransaction.bootTarget(all,mask));
+        assertEquals(reduced.online,CpuHotplugTransaction.bootTarget(reduced,mask));
+        for(String invalid:Arrays.asList("0-7|0-2","0-3|1-3","0-3|0","0-3|0-1","0-3|0-3","0-3|bad",""))
+            assertNull(CpuHotplugTransaction.bootTarget(all,invalid));
+        assertNull(CpuHotplugTransaction.bootTarget(reduced,"0-3|0,3"));
+    }
 }

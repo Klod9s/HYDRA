@@ -222,13 +222,15 @@ public class StandardGpuTransactionTest {
         assertEquals(2,raise.changes.size());assertEquals(PATH+"/max_freq",raise.changes.get(0).key);
         assertEquals(2,lower.changes.size());assertEquals(PATH+"/min_freq",lower.changes.get(0).key);
     }
-    @Test public void rejectUnrestorableBoundsAndManualGovernor(){
+    @Test public void rejectUnrestorableBoundsAndAllowVerifiedGovernor(){
         HardwareSnapshot odd=snapshot("200000000","800000001","simple_ondemand","mali",REAL,TABLE.replace("800000000","800000001"),true);
         assertFalse(ProfilePlanner.reviewAutomatic(odd,limits("600000000")).blocked.isEmpty());
         TuningProfile gov=TuningProfile.create("Manual","device",Map.of(PATH+"/governor","performance"));
         assertEquals(1,ProfilePlanner.review(normal(),gov).changes.size());
-        assertEquals(1,ProfilePlanner.reviewAutomatic(normal(),gov).blocked.size());
-        assertFalse(BootProfileSettings.eligible(gov));
+        assertEquals(1,ProfilePlanner.reviewAutomatic(normal(),gov).changes.size());
+        assertTrue(BootProfileSettings.eligible(gov));
+        assertTrue(ProfilePlanner.sameAutomaticScope(normal(),normal(),gov));
+        assertFalse(ProfilePlanner.sameAutomaticScope(normal(),snapshot("200000000","600000000","performance","mali",REAL,TABLE,true),gov));
     }
     @Test public void automaticLimitsNeedPositiveIdentityEvenWhenAliasMatches(){
         for(String driver:List.of("sgpu","exynos-amdgpu","mali_kbase","panthor","panfrost")){

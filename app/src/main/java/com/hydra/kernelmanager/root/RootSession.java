@@ -343,6 +343,10 @@ public final class RootSession implements AutoCloseable {
         return changeCoreMask(reviewed,desired);
     }
     public synchronized Result changeCoreMask(HardwareSnapshot reviewed,java.util.Collection<Integer> desired){
+        return changeCoreMask(reviewed,desired,()->true);
+    }
+    synchronized Result changeCoreMask(HardwareSnapshot reviewed,java.util.Collection<Integer> desired,
+            java.util.function.BooleanSupplier authorized){
         CpuHotplugTransaction.Topology expected=CpuHotplugTransaction.inspect(reviewed);
         java.util.Map<Integer,Boolean> plan=CpuHotplugTransaction.plan(expected,desired);
         if(plan==null||plan.isEmpty())
@@ -385,6 +389,7 @@ public final class RootSession implements AutoCloseable {
                         "' && test \"$(/system/bin/cat '"+CpuHotplugTransaction.ROOT+"/present')\" = '"+present+
                         "' && test \"$(/system/bin/cat '"+path+"')\" = '"+before+
                         "' && test -w '"+path+"' && printf '%s\\n' '"+target+"' > '"+path+"')";
+                if(!authorized.getAsBoolean()){reason="Authorization changed.";break;}
                 attempted=true;
                 Reply write=execute(guard,5000);
                 last=CpuHotplugTransaction.inspect(readCoreInfo());
@@ -975,8 +980,7 @@ public final class RootSession implements AutoCloseable {
         return result.withTrace(trace.toString());
     }
 
-    // Separate manual legacy backend; no staged/automatic profile or restore-history
-    // keys are translated into legacy paths.
+    // Legacy profiles retain their own paths and revalidate policy ownership.
     private LegacyCpuTransaction.Access legacyAccess(HardwareSnapshot snapshot){
         return new LegacyCpuTransaction.Access(){
             @Override public HardwareSnapshot discover()throws IOException{
@@ -1369,12 +1373,17 @@ public final class RootSession implements AutoCloseable {
                 result.original, result.requested, result.observed);
     }
 
+    static String groupGuard(String path,String identity){
+        if(identity==null)return "";
+        if(!CpusetTransaction.unified(path)||!identity.matches("[0-9]+:[1-9][0-9]*"))return "false && ";
+        return "test \"$(stat -c '%d:%i' '"+path+"')\" = '"+identity+"' && ";
+    }
     public synchronized SystemTuningTransaction.Result applyCpuset(String path, String expected, String requested,
             java.util.List<Integer> allowed) {
-        return applyCpuset(path,expected,requested,allowed,false,()->true);
+        return applyCpuset(path,expected,requested,allowed,false,()->true,null);
     }
     synchronized SystemTuningTransaction.Result applyCpuset(String path,String expected,String requested,
-            java.util.List<Integer> allowed,boolean automatic,java.util.function.BooleanSupplier stillCurrent){
+            java.util.List<Integer> allowed,boolean automatic,java.util.function.BooleanSupplier stillCurrent,String identity){
         if (!CpusetTransaction.supported(path) || !CpusetTransaction.validMask(expected)
                 || !CpusetTransaction.permits(path,allowed,requested))
             return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
@@ -1429,7 +1438,7 @@ public final class RootSession implements AutoCloseable {
                     throw new IOException("Invalid cpuset write.");
                 trace.append("\nWrite ").append(node).append(" = ").append(value);
                 if(!unified&&tryDirectWrite(node,value,trace))return true;
-                String guard=unified?com.hydra.kernelmanager.hardware.CgroupV2.cpusetGuard(path)+" && test -w '"+node+"' && ":"";
+                String guard=unified?com.hydra.kernelmanager.hardware.CgroupV2.cpusetGuard(path)+" && "+groupGuard(path,identity)+"test -w '"+node+"' && ":"";
                 Reply reply = transactionCommand(guard+"printf '%s\\n' '" + value + "' > '" + node + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -1443,6 +1452,10 @@ public final class RootSession implements AutoCloseable {
 
     public synchronized SystemTuningTransaction.Result applyUclamp(String path,UclampTransaction.Setting setting,
             String expected,String companion,String requested) {
+        return applyUclamp(path,setting,expected,companion,requested,null);
+    }
+    synchronized SystemTuningTransaction.Result applyUclamp(String path,UclampTransaction.Setting setting,
+            String expected,String companion,String requested,String identity) {
         if (!UclampTransaction.supported(path) || !UclampTransaction.permits(setting,expected,companion,requested))
             return new SystemTuningTransaction.Result(CpuLimitTransaction.Status.REJECTED,
                     "Invalid clamp request.", null, requested, null);
@@ -1496,7 +1509,7 @@ public final class RootSession implements AutoCloseable {
                     throw new IOException("Invalid clamp write.");
                 trace.append("\nWrite ").append(node).append(" = ").append(value);
                 if(!unified&&tryDirectWrite(node,value,trace))return true;
-                String guard=unified?com.hydra.kernelmanager.hardware.CgroupV2.clampGuard(path)+" && test -w '"+node+"' && ":"";
+                String guard=unified?com.hydra.kernelmanager.hardware.CgroupV2.clampGuard(path)+" && "+groupGuard(path,identity)+"test -w '"+node+"' && ":"";
                 Reply reply = transactionCommand(guard+"printf '%s\\n' '" + value + "' > '" + node + "'");
                 trace.append("\nShell exit=").append(reply.code).append(" output=").append(shortOutput(reply.output));
                 return reply.code == 0;
@@ -1700,8 +1713,10 @@ public final class RootSession implements AutoCloseable {
                 Result fresh=refresh(snapshot,groupScope.getValue()?"CPUSET":"UCLAMP",path);
                 if(fresh.status!=Status.CONNECTED)return fresh;
                 HardwareSnapshot.Device group=CpusetTransaction.find(fresh.snapshot,path);
-                if(fresh.snapshot==null||group==null)
-                    return new Result(Status.CONNECTED,"Final unified group unavailable; rescan.");
+                HardwareSnapshot.Device beforeGroup=CpusetTransaction.find(snapshot,path);
+                if(fresh.snapshot==null||group==null||beforeGroup==null
+                        || (automatic&&!beforeGroup.value("group_identity").equals(group.value("group_identity"))))
+                    return new Result(Status.CONNECTED,"Final unified group unavailable or changed; rescan.");
                 for(String key:expected.keySet()){
                     if(!key.startsWith(path+"/"))continue;
                     String node=key.substring(path.length()+1);

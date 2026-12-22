@@ -46,7 +46,18 @@ public final class SchedutilTransaction {
         SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
         return new TreeSet<>(a.policies).equals(new TreeSet<>(b.policies))&&topology(before).equals(topology(after));
     }
-    /** Manual batches may include more than one rate, but never a governor switch.
+    /** Ignore only governor values deliberately managed on other policies. */
+    static boolean sameManagedScope(HardwareSnapshot before,HardwareSnapshot after,String path,Set<String> keys){
+        if(!SchedutilCatalog.profileEligible(before,path)||!SchedutilCatalog.profileEligible(after,path))return false;
+        Map<String,List<String>> a=topology(before),b=topology(after);
+        if(!a.keySet().equals(b.keySet()))return false;
+        for(String policy:a.keySet()){
+            int from=!path.equals(policy+"/schedutil")&&keys.contains(policy+"/scaling_governor")?1:0;
+            if(!a.get(policy).subList(from,3).equals(b.get(policy).subList(from,3)))return false;
+        }
+        return SchedutilCatalog.find(before,path).policies.equals(SchedutilCatalog.find(after,path).policies);
+    }
+    /** Manual batches may include more than one rate, but never a governor switch on that policy.
      * Compare ownership independently of other intentionally changed rates. */
     static boolean sameManualScope(HardwareSnapshot before,HardwareSnapshot after,String path){
         SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);
@@ -55,12 +66,13 @@ public final class SchedutilTransaction {
                 &&topology(before).equals(topology(after));
     }
     static boolean compatibleBatchKeys(Collection<String> keys){
-        boolean rate=false,governor=false;
+        boolean global=false,governor=false;
         for(String key:keys){
-            rate|=SchedutilCatalog.rateKey(key);
+            if(com.hydra.kernelmanager.profiles.AutoProfilePlan.conflictingRate(key,keys))return false;
+            global|=key.equals(SchedutilCatalog.GLOBAL+"/"+SchedutilCatalog.RATE);
             governor|=key.startsWith(SchedutilCatalog.ROOT)&&key.endsWith("/scaling_governor");
         }
-        return !rate||!governor;
+        return !global||!governor;
     }
     static boolean confirms(HardwareSnapshot before,HardwareSnapshot after,String path,String value){
         SchedutilCatalog.Candidate a=SchedutilCatalog.find(before,path),b=SchedutilCatalog.find(after,path);

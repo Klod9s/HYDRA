@@ -31,12 +31,12 @@ public class AdapterProfileTest {
         assertFalse(RootSession.validTransactionPath("/proc/sys/gpu:other"));
         assertFalse(TuningProfile.valid("/proc/gpufreqv2/gpufreq_status","600000000"));
     }
-    @Test public void manualOnlyAdaptersCannotBecomeAutomatic(){
+    @Test public void scopedAdaptersRequireLiveValidation(){
         for(String key:Arrays.asList(L+"/scaling_max_freq",G+"/governor","/sys/fs/cgroup/top-app/cpu.uclamp.min","/sys/fs/cgroup/top-app/cpuset.cpus")){
             String value=key.endsWith("/governor")?"performance":key.endsWith("/cpuset.cpus")?"0-3":key.endsWith("/cpu.uclamp.min")?"25.00":"900000";
             TuningProfile p=TuningProfile.create("Manual","device",Collections.singletonMap(key,value));
-            try{AutoProfilePlan.assignedKeys(Collections.singletonList(p),Collections.singletonMap("com.test.app",p.id),"device");fail();}
-            catch(IllegalArgumentException expected){}
+            assertTrue(TuningProfile.scopedKey(key));
+            assertEquals(p.values.keySet(),AutoProfilePlan.assignedKeys(Collections.singletonList(p),Collections.singletonMap("com.test.app",p.id),"device"));
         }
     }
     @Test public void genericGpuPairsCannotBeInverted(){
@@ -57,5 +57,13 @@ public class AdapterProfileTest {
         assertEquals("1200000",ProfilePlanner.capture(s).get(key));
         assertEquals(1,ProfilePlanner.review(s,p).changes.size());
         assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(s,p).blocked);
+        HardwareSnapshot writable=HardwareSnapshot.parse("CPU\t"+L+"\tscaling_max_freq_writable\tyes\n"+
+                "CPU\t"+L+"\tinterface\tlegacy_cpufreq\nCPU\t"+L+"\tcanonical_path\t"+L+"\nCPU\t"+L+"\trelated_cpus\t0 1\n"+
+                "CPU\t"+L+"\tscaling_driver\ttest\nCPU\t"+L+"\tscaling_available_frequencies\t300000 600000 900000 1200000\n"+
+                "CPU\t"+L+"\tcpuinfo_min_freq\t300000\nCPU\t"+L+"\tcpuinfo_max_freq\t1200000\n"+
+                "CPU\t"+L+"\tscaling_min_freq\t300000\nCPU\t"+L+"\tscaling_max_freq\t1200000\n");
+        assertTrue(ProfilePlanner.sameAutomaticScope(writable,writable,p));
+        assertFalse(ProfilePlanner.sameAutomaticScope(writable,s,p));
+        assertEquals(1,ProfilePlanner.reviewAutomatic(writable,p).changes.size());
     }
 }

@@ -265,8 +265,7 @@ final class RootAutoProfileEngine {
                 try{
                     Map<String,String> baseline=new LinkedHashMap<>();
                     boolean recovered=recoveryBaseline!=null;
-                    boolean schedutil=keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey);
-                    boolean scoped=schedutil || keys.stream().anyMatch(TuningProfile::standardGpuKey);
+                    boolean scoped=keys.stream().anyMatch(TuningProfile::scopedKey);
                     if(scoped && recovered)throw new IllegalArgumentException("Hardware identity cannot be recovered. Review current settings manually.");
                     if(recovered){
                         if(!AutoProfileResume.compatible(recoveryBaseline,config))
@@ -281,7 +280,7 @@ final class RootAutoProfileEngine {
                     String unrestorableExtra=ProfilePlanner.unrestorableExtraBaseline(snapshot,awaitingPlan.fallback);
                     if(unrestorableExtra!=null)throw new IllegalArgumentException("Normal Extras value not restorable: "+unrestorableExtra);
                     if(scoped && !ProfilePlanner.sameAutomaticScope(snapshot,snapshot,awaitingPlan.fallback))
-                        throw new IllegalArgumentException("Cannot verify a restorable GPU or schedutil baseline.");
+                        throw new IllegalArgumentException("Cannot verify the original hardware settings for restoration.");
                     adapterScopeBaseline=scoped?snapshot:null;
                     awaitingConfig=config;awaitingRecovered=recovered;
                     inFlight=true;
@@ -317,7 +316,7 @@ final class RootAutoProfileEngine {
         if(failure!=null || !transition.current(epoch)){inFlight=false;pump();return;}
         if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
         if(!ProfilePlanner.sameAutomaticScope(adapterScopeBaseline,snapshot,target)){
-            pause(target,"GPU or schedutil configuration changed. Review current settings.");return;
+            pause(target,"Hardware identity or control availability changed. Review current settings.");return;
         }
         if(applied!=null && !AutoProfilePlan.sameValues(applied,target))
             observe(applied,snapshot,ProfileEvidence.Source.EXIT);

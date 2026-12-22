@@ -2,16 +2,17 @@
 
 ## Profiles
 
-- Every saved profile now shows **Review compatibility**. Save a compatible copy without editing the original. HYDRA checks the combined settings before switching.
+- HYDRA shows unavailable settings when restrictions apply. **Review copy** saves compatible settings separately.
 - Open **Hardware diagnostics → View log → Profiles** to review matches, unavailable readings and possible overrides. HYDRA checks automatically before switching to different settings. History is local and includes up to 96 checks across profiles.
-- Supported standard devfreq limits can be used in app and boot profiles when the GPU identity, frequency steps and return values can be verified. Governor changes remain manual.
+- App and boot profiles support verified legacy CPU controls, standard devfreq governors and limits, named cgroup v2 controls and selected Extras. Test changes manually before enabling automation.
+- Apply on boot also supports eligible Doze and charging settings. A separate opt-in can repeat a manually tested CPU core selection with a compatible profile.
 
 ## Hardware
 
 - The GPU picker shows every frequency step and labels blocked choices. Lowering the maximum no longer hides higher steps when KGSL mirrors that setting.
 
 - The GPU page identifies supported driver families and explains why some interfaces stay read-only. Restore the previous displayed minimum, maximum or governor after a verified manual devfreq change while the snapshot is still current.
-- Supported Qualcomm devices gain a manual KGSL idle timer under **System → Extras**. The driver may round requests. Keep a record of the original value.
+- Supported Qualcomm devices gain a KGSL idle timer under **System → Extras**. Driver rounding can prevent verification.
 - MediaTek vendor reports and Mali performance hints remain read-only. Support varies by kernel and device.
 
 ## Advisor and settings

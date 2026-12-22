@@ -5,7 +5,7 @@ import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import java.util.*;
 
-/** Manual hotplug only. No arbitrary paths or persistent CPU state. */
+/** Guarded hotplug plans. Only fixed CPU online nodes can be targeted. */
 public final class CpuHotplugTransaction {
     public static final String ROOT="/sys/devices/system/cpu";
     public static final String INFO=ROOT+"/hydra_core_control";
@@ -67,6 +67,22 @@ public final class CpuHotplugTransaction {
     }
     /** Plan a reviewed final mask, enabling before disabling to preserve capacity.
      * Every individual offline still requires live Cpuset validation at execution. */
+    /** Only arm a tested reduced mask. Every missing core must be controllable. */
+    public static String bootMask(Topology t){
+        if(t==null||t.present.equals(t.online)||plan(t,t.online)==null)return "";
+        for(int cpu:t.present)if(!t.online.contains(cpu)&&!t.canToggle(cpu))return "";
+        return CpusetTransaction.canonical(t.present)+"|"+CpusetTransaction.canonical(t.online);
+    }
+    static List<Integer> bootTarget(Topology live,String mask){
+        if(live==null||mask==null||mask.length()>1024)return null;
+        String prefix=CpusetTransaction.canonical(live.present)+"|";
+        if(!mask.startsWith(prefix))return null;
+        String raw=mask.substring(prefix.length());
+        List<Integer> target=SchedulingPresentation.cpuList(raw);
+        if(target.isEmpty()||!raw.equals(CpusetTransaction.canonical(target))||target.equals(live.present)
+                ||!live.online.containsAll(target)||plan(live,target)==null)return null;
+        return target;
+    }
     public static Map<Integer,Boolean> plan(Topology topology,Collection<Integer> desired){
         if(topology==null||desired==null||desired.size()>128)return null;
         Set<Integer> target=new HashSet<>(desired);

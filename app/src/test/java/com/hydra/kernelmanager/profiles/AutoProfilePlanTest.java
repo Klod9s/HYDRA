@@ -83,21 +83,21 @@ public class AutoProfilePlanTest {
     @Test public void compatibleCopiesExplainExclusionsAndPreserveOriginal(){
         String gpu="/sys/class/devfreq/13000000.mali/",extra="/hydra/extras/ksm";
         Map<String,String> original=Map.of(SWAP,"80",gpu+"max_freq","600000000",
-                gpu+"governor","performance",extra,"1","/sys/fs/cgroup/top-app/cpuset.cpus","0-3");
+                "/hydra/extras/charge_end","80",extra,"1","/hydra/extras/mic_gain","1");
         TuningProfile p=TuningProfile.create("Gaming",DEVICE,original);
         assertEquals(2,AutoProfilePlan.exclusions(p,false).size());
-        assertEquals(3,AutoProfilePlan.exclusions(p,true).size());
+        assertEquals(1,AutoProfilePlan.exclusions(p,true).size());
         TuningProfile apps=AutoProfilePlan.compatibleCopy(p,false,"Apps");
         TuningProfile boot=AutoProfilePlan.compatibleCopy(p,true,"Boot");
         assertEquals(Map.of(SWAP,"80",gpu+"max_freq","600000000",extra,"1"),apps.values);
-        assertEquals(Map.of(SWAP,"80",gpu+"max_freq","600000000"),boot.values);
+        assertEquals(Map.of(SWAP,"80",gpu+"max_freq","600000000",extra,"1","/hydra/extras/charge_end","80"),boot.values);
         assertEquals(original,p.values);assertNotEquals(p.id,apps.id);assertNotEquals(apps.id,boot.id);
-        assertTrue(BootProfileSettings.eligible(boot));assertFalse(BootProfileSettings.eligible(apps));
+        assertTrue(BootProfileSettings.eligible(boot));assertTrue(BootProfileSettings.eligible(apps));
         assertEquals(apps.values.keySet(),AutoProfilePlan.assignedKeys(List.of(apps),Map.of("com.game",apps.id),DEVICE));
     }
     @Test(expected=IllegalArgumentException.class) public void cannotCreateEmptyCompatibleCopy(){
         AutoProfilePlan.compatibleCopy(TuningProfile.create("Manual",DEVICE,
-                Map.of("/sys/class/devfreq/gpu/governor","performance")),false,"Empty");
+                Map.of("/hydra/extras/speaker_gain","1")),false,"Empty");
     }
     @Test public void conflictingGpuProfilesNeverMixWithKgsl(){
         String q="/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",g="/sys/class/devfreq/gpu/max_freq";
@@ -118,7 +118,7 @@ public class AutoProfilePlanTest {
     }
 
     @Test public void validateProposedMembershipAndAlwaysPermitRemoval(){
-        TuningProfile manual=TuningProfile.create("Manual",DEVICE,Map.of("/sys/fs/cgroup/top-app/cpuset.cpus","0-3"));
+        TuningProfile manual=TuningProfile.create("Manual",DEVICE,Map.of("/hydra/extras/mic_gain","1"));
         TuningProfile good=TuningProfile.create("Good",DEVICE,Map.of(SWAP,"80"));
         List<TuningProfile> profiles=Arrays.asList(manual,good);
         Map<String,String> old=Map.of("com.test.app",manual.id);

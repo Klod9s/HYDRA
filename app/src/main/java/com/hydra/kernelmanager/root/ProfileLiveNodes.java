@@ -16,7 +16,8 @@ final class ProfileLiveNodes {
         Set<String> out=new LinkedHashSet<>();
         for(String key:profile.values.keySet()){
             // A class alias cannot establish driver identity. Fall back to full page discovery.
-            if(TuningProfile.standardGpuKey(key)||TuningProfile.manualOnlyKey(key))return null;
+            if(TuningProfile.standardGpuKey(key)||TuningProfile.legacyCpuKey(key)||TuningProfile.unifiedClampKey(key)
+                    ||TuningProfile.unifiedCpusetKey(key)||TuningProfile.manualOnlyKey(key))return null;
             HardwareSnapshot.Page page=TuningProfile.page(key);
             if(!snapshot.loaded(page))return null;
             String base=key.substring(0,key.lastIndexOf('/'));

@@ -33,6 +33,8 @@ public final class DiscoveryCommands {
             "case \"$n\" in ''|*[!0-9]*) continue;; esac; " +
             "[ \"$count\" -lt 128 ] || break; count=$((count+1)); " +
             "emit CPU \"$p\" interface legacy_cpufreq; " +
+            "for k in scaling_min_freq scaling_max_freq scaling_governor; do "+
+            "if [ -w \"$p/$k\" ]; then emit CPU \"$p\" \"${k}_writable\" yes; fi; done; " +
             "real=$(readlink -f \"$p\" 2>/dev/null) || real=; " +
             "case \"$real\" in /sys/devices/system/cpu/*) emit CPU \"$p\" canonical_path \"$real\";; esac; " +
             "fields CPU \"$p\" related_cpus affected_cpus scaling_driver scaling_governor " +
@@ -243,7 +245,8 @@ public final class DiscoveryCommands {
         String prefix=includeHeader?SCHED_HELPERS+"if [ -d /sys/fs/cgroup ]; then sched_fields /sys/fs/cgroup "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; fi; ":"";
         return prefix+"d='"+path+"'; if [ -d \"$d\" ]; then "+
                 (includeHeader?"":"")+
-                "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+clamp+
+                "sched_fields \"$d\" "+GROUP_FIELDS+" "+V2_GROUP_FIELDS+"; "+
+                "identity=$(stat -c '%d:%i' \"$d\" 2>/dev/null) && emit SCHED \"$d\" group_identity \"$identity\"; "+clamp+
                 "if [ -f \"$d/cpuset.cpus\" ] && "+CgroupV2.cpusetGuard(path)+"; then "+
                 "emit SCHED \"$d\" cpuset2_verified yes; emit SCHED \"$d\" leaf yes; "+
                 "if [ -w \"$d/cpuset.cpus\" ]; then v=yes; else v=no; fi; emit SCHED \"$d\" cpuset.cpus_writable \"$v\"; fi; fi; :";

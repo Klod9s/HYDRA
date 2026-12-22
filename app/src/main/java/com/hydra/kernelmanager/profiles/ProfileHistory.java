@@ -24,10 +24,21 @@ public final class ProfileHistory {
                     com.hydra.kernelmanager.root.RootController.batchValue(snapshot,key)));
         }catch(RuntimeException ignored){}
     }
+    /** Keep the most recent blocked transition alongside the bounded profile checks. */
+    public static synchronized void blocked(Context context,String reason){
+        try{
+            String line=reason.replace('\n',' ').replace('\r',' ');
+            String time=java.text.DateFormat.getDateTimeInstance().format(new java.util.Date());
+            prefs(context).edit().putString("blocked",time+" · "+line.substring(0,Math.min(320,line.length()))).apply();
+        }catch(RuntimeException ignored){/* Diagnostics must not interrupt recovery. */}
+    }
     public static String report(Context context,java.util.List<TuningProfile> profiles){
-        return ProfileEvidence.report(prefs(context).getString("checks",""),profiles);
+        SharedPreferences store=prefs(context);
+        String last=store.getString("blocked","");
+        return (last.isEmpty()?"":"Last blocked change\n"+last+"\n\n")
+                +ProfileEvidence.report(store.getString("checks",""),profiles);
     }
     public static synchronized void clear(Context context){
-        prefs(context).edit().putString("checks","").apply();
+        prefs(context).edit().remove("blocked").putString("checks","").apply();
     }
 }

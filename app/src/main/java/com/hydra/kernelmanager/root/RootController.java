@@ -113,6 +113,12 @@ public final class RootController extends ViewModel {
     }
 
     // Main-thread only. Prevent manual staging/batches while the service owns tuning.
+    private boolean bootMode;
+    public boolean beginBootMode(){
+        if(!beginAutomaticRecoveryMode())return false;
+        bootMode=true;
+        return true;
+    }
     private boolean automaticMode;
     public boolean automaticMode() { return automaticMode; }
     public boolean beginAutomaticMode() {
@@ -141,7 +147,7 @@ public final class RootController extends ViewModel {
     }
     public void endAutomaticMode() {
         if (!automaticMode) return;
-        automaticMode=false;
+        bootMode=false;automaticMode=false;
         updateManualDiscoveryVisibility();
         State current=state.getValue();
         if (current!=null) state.setValue(current);
@@ -267,9 +273,10 @@ public final class RootController extends ViewModel {
         if(!automatic && ProfilePlanner.selectionProblem(snapshot,items)!=null)return false;
         java.util.HashSet<String> keys=new java.util.HashSet<>();
         for (BatchItem item:items) if (item==null || item.key==null || !keys.add(item.key)) return false;
+        if(automatic && keys.stream().anyMatch(k->TuningProfile.manualOnlyKey(k)||(!bootMode && TuningProfile.bootOnlyKey(k))))return false;
         if(!SchedutilTransaction.compatibleBatchKeys(keys))return false;
         java.util.Map<String,HardwareSnapshot.Device> legacy=legacyBatchIdentities(snapshot,items);
-        if(legacy==null || (automatic && !legacy.isEmpty()))return false;
+        if(legacy==null)return false;
         batchLegacyIdentities=legacy;
         automaticBatchCurrent=stillCurrent;
         manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
@@ -710,7 +717,7 @@ public final class RootController extends ViewModel {
             String base=item.key.substring(0,split),node=item.key.substring(split+1);
             if (CpusetTransaction.supported(base) && CpusetTransaction.node(base).equals(node))
                 expected.put(base+"/"+CpusetTransaction.effectiveNode(base),item.requested);
-            if (UclampTransaction.supported(base)) {
+            if (UclampTransaction.supported(base) && TuningProfile.clamp(node)!=null) {
                 for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
                     addBatchCompanion(expected,current.snapshot,base+"/"+setting.node);
             }
@@ -1238,7 +1245,8 @@ public final class RootController extends ViewModel {
         HardwareSnapshot.Device node=com.hydra.kernelmanager.hardware.ExtraControls.observed(snapshot,spec);
         State current=currentState();
         if(current==null||current.busy||!current.connected||current.snapshot!=snapshot||worker.isShutdown()
-                ||(automaticMode&&(!batchRunning||!dispatching||!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+id)))
+                ||(automaticMode&&(!batchRunning||!dispatching||!(bootMode?com.hydra.kernelmanager.hardware.ExtraControls.bootKey(com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+id)
+                :com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(com.hydra.kernelmanager.hardware.ExtraControls.BASE+"/"+id))))
                 ||(!batchRunning&&!stagedItems().isEmpty())
                 ||!com.hydra.kernelmanager.hardware.ExtraControls.editable(spec,node)
                 ||!expected.equals(com.hydra.kernelmanager.hardware.ExtraControls.current(node))
@@ -1327,6 +1335,49 @@ public final class RootController extends ViewModel {
         },false);
         return true;
     }
+    /** Boot-only consent. Re-probe independently before and after changing core state. */
+    public boolean applyBootCores(String mask,java.util.function.BooleanSupplier authorized,
+            java.util.function.Consumer<Boolean> completed){
+        State before=state.getValue();
+        if(!bootMode || batchRunning || before==null || before.busy || !before.connected ||
+                before.snapshot==null || worker.isShutdown() || !authorized.getAsBoolean())return false;
+        state.setValue(new State("Applying…","Checking boot cores",true,true,before.snapshot));
+        worker.execute(()->{
+            boolean connected=false;
+            HardwareSnapshot refreshed=null;
+            try{
+                RootSession.Result scan=session.scanCoreControl(before.snapshot);
+                connected=scan.status==RootSession.Status.CONNECTED;
+                CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(scan.snapshot);
+                java.util.List<Integer> desired=CpuHotplugTransaction.bootTarget(live,mask);
+                if(scan.status==RootSession.Status.CONNECTED && desired!=null && authorized.getAsBoolean()){
+                    boolean changed=!live.online.equals(desired);
+                    if(changed){
+                        restoreHistory.invalidateTopology();
+                        schedulingRestoreHistory.invalidateTopology();
+                        schedutilUndo=null;
+                        scan=session.changeCoreMask(scan.snapshot,desired,authorized);
+                        connected=scan.status==RootSession.Status.CONNECTED;
+                    }
+                    CpuHotplugTransaction.Topology after=CpuHotplugTransaction.inspect(scan.snapshot);
+                    boolean ok=connected && after!=null && live.present.equals(after.present)
+                            && desired.equals(after.online) && (!changed||scan.detail.startsWith("CPU hotplug / cores: APPLIED"));
+                    if(ok)refreshed=scan.snapshot;
+                    diagnosticLog.add(scan.detail);
+                }
+            }catch(RuntimeException e){connected=false;diagnosticLog.add("Boot CPU mask verification failed.");}
+            final HardwareSnapshot result=refreshed;
+            final boolean online=connected;
+            mainHandler.post(()->{
+                boolean verified=result!=null && authorized.getAsBoolean();
+                state.setValue(new State(online?"Connected":"Disconnected",verified?"Boot CPU mask verified":"Boot CPU mask unavailable",
+                        false,online,result));
+                completed.accept(verified);
+            });
+        });
+        return true;
+    }
+
     /** Manual hotplug batch, isolated from policy edits and automatic profiles. */
     public boolean changeCoreMask(HardwareSnapshot snapshot,java.util.Collection<Integer> desired){
         return coreControlReady(snapshot)&&dispatchCoreMask(snapshot,desired);
@@ -1475,7 +1526,7 @@ public final class RootController extends ViewModel {
     /** Manual staged legacy edits only. The reviewed identity is captured by the picker. */
     public boolean applyLegacyCpu(HardwareSnapshot snapshot,HardwareSnapshot.Device reviewed,String node,String expected,String requested){
         State current=currentState();
-        if(automaticMode || !batchRunning || !dispatching || current==null || !current.connected || current.busy
+        if(!batchRunning || !dispatching || current==null || !current.connected || current.busy
                 || current.snapshot!=snapshot || snapshot==null || worker.isShutdown() || reviewed==null)return false;
         String path=reviewed.path;
         HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,path);
@@ -2183,11 +2234,12 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed,automatic,stillCurrent);
+                SystemTuningTransaction.Result result = session.applyCpuset(path,expected,requested,allowed,automatic,stillCurrent,
+                        automatic&&CpusetTransaction.unified(path)?group.value("group_identity"):null);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.CPUSET,result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraCpusetWrite",detail);
-                RootSession.Result refreshed = automatic && result.status==CpuLimitTransaction.Status.APPLIED
+                RootSession.Result refreshed = automatic && !CpusetTransaction.unified(path) && result.status==CpuLimitTransaction.Status.APPLIED
                         ?session.refreshVerifiedAutomaticCpuset(snapshot,path,requested)
                         :session.refresh(snapshot,"CPUSET",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
@@ -2261,11 +2313,12 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested);
+                SystemTuningTransaction.Result result=session.applyUclamp(path,setting,expected,companion,requested,
+                        automatic&&com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(path)?d.value("group_identity"):null);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraUclampWrite",detail);
-                RootSession.Result refreshed=automatic && result.status==CpuLimitTransaction.Status.APPLIED
+                RootSession.Result refreshed=automatic && !com.hydra.kernelmanager.hardware.CgroupV2.clampGroup(path) && result.status==CpuLimitTransaction.Status.APPLIED
                         ?session.refreshVerifiedAutomaticUclamp(snapshot,path,setting,requested,companion)
                         :session.refresh(snapshot,"UCLAMP",path);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)

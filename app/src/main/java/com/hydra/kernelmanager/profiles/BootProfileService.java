@@ -22,7 +22,7 @@ public final class BootProfileService extends Service {
     private ZramBootSettings zram;
     private ZramSwap.Target swap;
     private int boot=-1;
-    private boolean started,owned,connecting,operation;
+    private boolean started,owned,connecting,operation,coresVerified;
     private volatile boolean finished,destroyed;
     private final Runnable start=this::apply;
     private final Observer<RootController.State> connection=this::connected;
@@ -62,7 +62,7 @@ public final class BootProfileService extends Service {
             finish("Skipped: recovery pending or safe mode");return;
         }
         root=((HydraApplication)getApplication()).rootController();
-        if(!root.beginAutomaticRecoveryMode()){finish("Skipped: root busy or app profiles running");return;}
+        if(!root.beginBootMode()){finish("Skipped: root busy or app profiles running");return;}
         owned=true;
         RootController.State state=root.state().getValue();
         if(state!=null&&state.connected){applySettings();return;}
@@ -102,8 +102,23 @@ public final class BootProfileService extends Service {
             operation=false;
             if(!current()){finish("Stopped: authorization changed");return;}
             if(snapshot==null){finish("Failed: hardware discovery");return;}
+            if(!ProfilePlanner.sameAutomaticScope(snapshot,snapshot,profile)){
+                finish("Skipped: control identity or restoration check failed");return;
+            }
             ProfilePlanner.Review review=ProfilePlanner.reviewAutomatic(snapshot,profile);
-            if(!review.blocked.isEmpty()){finish("Skipped: incompatible settings ("+review.blocked.size()+")");return;}
+            if(!review.blocked.isEmpty()){finish("Skipped: incompatible setting "+review.blocked.get(0));return;}
+            String mask=settings.coreMask();
+            if(!coresVerified && !mask.isEmpty()){
+                if(!settings.beginWrites(boot)){finish("Skipped: CPU authorization changed");return;}
+                operation=true;
+                if(!root.applyBootCores(mask,this::current,ok->{
+                    operation=false;
+                    if(!ok||!current()){finish("Stopped: CPU mask could not be verified");return;}
+                    coresVerified=true;
+                    preflight();
+                })){operation=false;finish("Stopped: boot core check unavailable");}
+                return;
+            }
             if(review.changes.isEmpty()){verify();return;}
             // Only clear this durable marker after independent final verification.
             // If the service dies first, the next boot will disarm the profile.
@@ -140,7 +155,10 @@ public final class BootProfileService extends Service {
         if(finished){release();return;}
         finished=true;main.removeCallbacks(start);
         if(status!=null&&swap!=null)zram.skipped(status);
-        if(status!=null&&profile!=null)settings.status(status);
+        if(status!=null&&profile!=null){
+            settings.status(status);
+            if(!status.startsWith("Applied and verified"))ProfileHistory.blocked(this,"Boot · "+status);
+        }
         release();
         stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();
     }

@@ -22,7 +22,7 @@ public final class AutoProfilePlan {
         TuningProfile fallback=byId.get(defaultId);
         if (fallback==null || !fallback.device.equals(device))
             throw new IllegalArgumentException("Choose a compatible default profile.");
-        validateAutomaticKeys(fallback.values.keySet());
+        validateAutomaticKeys(fallback.values.keySet(),fallback.values);
         ProfileDraft.validateWalt(fallback.values);
         Map<String,TuningProfile> result=new LinkedHashMap<>();
         for (Map.Entry<String,String> entry:assignments.entrySet()) {
@@ -35,6 +35,7 @@ public final class AutoProfilePlan {
                 throw new IllegalArgumentException("Default profile must cover every setting used by app profiles.");
             Map<String,String> merged=new LinkedHashMap<>(fallback.values);
             merged.putAll(profile.values);
+            validateAutomaticKeys(merged.keySet(),merged);
             ProfileDraft.validatePairs(merged);
             result.put(pkg,new TuningProfile(profile.id,profile.name,device,merged));
         }
@@ -47,16 +48,18 @@ public final class AutoProfilePlan {
         Map<String,TuningProfile> byId=new HashMap<>();
         for(TuningProfile p:profiles) byId.put(p.id,p);
         Set<String> keys=new LinkedHashSet<>();
+        Map<String,String> switches=new HashMap<>();
         for(String id:assignments.values()) {
             TuningProfile p=byId.get(id);
             if(p==null || !p.device.equals(device)) throw new IllegalArgumentException("Remove incompatible or missing assignments first.");
             for(String key:p.values.keySet()){
                 keys.add(key);
+                if(key.endsWith("/scaling_governor") && !"schedutil".equals(p.values.get(key)))switches.put(key,p.values.get(key));
             }
         }
         if(keys.isEmpty() || keys.size()>TuningProfile.MAX_SETTINGS)
             throw new IllegalArgumentException("Assign apps with at most "+TuningProfile.MAX_SETTINGS+" distinct settings.");
-        validateAutomaticKeys(keys);
+        validateAutomaticKeys(keys,switches);
         return keys;
     }
 
@@ -73,18 +76,14 @@ public final class AutoProfilePlan {
     public static Map<String,String> exclusions(TuningProfile profile,boolean boot){
         Map<String,String> reasons=new LinkedHashMap<>();
         boolean mixedGpu=mixedGpuEndpoints(profile.values.keySet());
-        boolean mixedSchedutil=!boot && mixesSchedutilAndGovernor(profile.values.keySet());
+
         for(String key:profile.values.keySet()){
             String reason=null;
             if(mixedGpu && TuningProfile.standardGpuKey(key))reason="Conflicting GPU endpoints";
-            else if(mixedSchedutil && com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key))
+            else if(conflictingRate(key,profile.values))
                 reason="Cannot combine schedutil rates with CPU governor switching";
-            else if(TuningProfile.legacyCpuKey(key))reason="Legacy CPU control";
-            else if(TuningProfile.unifiedClampKey(key)||TuningProfile.unifiedCpusetKey(key))reason="Unified cgroup";
-            else if(TuningProfile.standardGpuKey(key)&&key.endsWith("/governor"))reason="Experimental GPU governor";
+            else if(!boot && TuningProfile.bootOnlyKey(key))reason="Boot or manual only";
             else if(TuningProfile.manualOnlyKey(key))reason="Manual control";
-            else if(boot && TuningProfile.page(key)==com.hydra.kernelmanager.hardware.HardwareSnapshot.Page.EXTRAS)
-                reason="Extras cannot run at boot";
             if(reason!=null)reasons.put(key,reason);
         }
         return reasons;
@@ -98,7 +97,7 @@ public final class AutoProfilePlan {
         TuningProfile copy=TuningProfile.create(name,profile.device,values);
         if(boot){
             if(!BootProfileSettings.eligible(copy))throw new IllegalArgumentException("Review settings before using Apply on boot.");
-        }else validateAutomaticKeys(values.keySet());
+        }else validateAutomaticKeys(values.keySet(),values);
         return copy;
     }
 
@@ -113,18 +112,22 @@ public final class AutoProfilePlan {
         return false;
     }
 
-    private static boolean mixesSchedutilAndGovernor(Set<String> keys){
-        return keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)
-                && keys.stream().anyMatch(k->k.endsWith("/scaling_governor")&&!TuningProfile.legacyCpuKey(k));
+    public static boolean conflictingRate(String key,java.util.Collection<String> keys){
+        if(!com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key))return false;
+        return keys.contains(key.substring(0,key.lastIndexOf("/schedutil/"))+"/scaling_governor");
     }
 
-    private static void validateAutomaticKeys(Set<String> keys){
+    private static boolean conflictingRate(String key,Map<String,String> values){
+        if(!conflictingRate(key,values.keySet()))return false;
+        return !"schedutil".equals(values.get(key.substring(0,key.lastIndexOf("/schedutil/"))+"/scaling_governor"));
+    }
+    private static void validateAutomaticKeys(Set<String> keys,Map<String,String> values){
         if(mixedGpuEndpoints(keys))
             throw new IllegalArgumentException("Assigned profiles must use the same GPU endpoint.");
-        if(keys.stream().anyMatch(TuningProfile::manualOnlyKey))
-            throw new IllegalArgumentException("Manual-only settings found. Open Profiles and review compatibility before assigning apps.");
-        if(mixesSchedutilAndGovernor(keys))
-            throw new IllegalArgumentException("Schedutil automatic profiles cannot change CPU governors in the same session.");
+        if(keys.stream().anyMatch(k->TuningProfile.manualOnlyKey(k)||TuningProfile.bootOnlyKey(k)))
+            throw new IllegalArgumentException("This profile includes boot-only or manual settings. Open Manage profiles to review exclusions.");
+        if(keys.stream().anyMatch(k->conflictingRate(k,values)))
+            throw new IllegalArgumentException("Schedutil automatic profiles cannot change CPU governors on the same policy.");
     }
 
     public static AutoProfilePlan fromBaseline(List<TuningProfile> profiles,Map<String,String> assignments,

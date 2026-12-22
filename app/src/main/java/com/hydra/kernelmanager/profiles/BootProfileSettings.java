@@ -14,21 +14,34 @@ public final class BootProfileSettings {
     private static final String APPLYING="applying_boot";
     private final Context app;
     private volatile String claimedProfile;
+    private volatile String claimedMask;
+    public String coreMask(){return prefs.getString("core_mask","");}
+    static boolean supportsMask(TuningProfile profile){
+        for(HardwareSnapshot.Page page:profile.pages()){
+            if(page==HardwareSnapshot.Page.CPU||page==HardwareSnapshot.Page.GOVERNOR
+                    ||page==HardwareSnapshot.Page.CPUSET||page==HardwareSnapshot.Page.UCLAMP)return false;
+        }
+        return true;
+    }
+    public static String availableMask(TuningProfile profile,HardwareSnapshot snapshot){
+        if(snapshot==null || !supportsMask(profile))return "";
+        return com.hydra.kernelmanager.root.CpuHotplugTransaction.bootMask(
+                com.hydra.kernelmanager.root.CpuHotplugTransaction.inspect(snapshot));
+    }
     private final SharedPreferences prefs;
     public BootProfileSettings(Context context){
         app=context.getApplicationContext();
         prefs=app.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
     }
     public static boolean eligible(TuningProfile profile){
-        if(profile==null || AutoProfilePlan.mixedGpuEndpoints(profile.values.keySet()))return false;
+        if(profile==null || !AutoProfilePlan.exclusions(profile,true).isEmpty())return false;
         for(String key:profile.values.keySet()){
             HardwareSnapshot.Page page=TuningProfile.page(key);
-            // Keep manual-only adapters and Extras out of boot profiles.
             // The automatic planner checks the live groups and policies after unlock.
             if(TuningProfile.manualOnlyKey(key)||!(page==HardwareSnapshot.Page.CPU
                     ||page==HardwareSnapshot.Page.GPU||page==HardwareSnapshot.Page.MEMORY
                     ||page==HardwareSnapshot.Page.STORAGE||page==HardwareSnapshot.Page.CPUSET
-                    ||page==HardwareSnapshot.Page.UCLAMP||page==HardwareSnapshot.Page.GOVERNOR))return false;
+                    ||page==HardwareSnapshot.Page.EXTRAS||page==HardwareSnapshot.Page.UCLAMP||page==HardwareSnapshot.Page.GOVERNOR))return false;
         }
         try{ProfileDraft.validatePairs(profile.values);return true;}
         catch(IllegalArgumentException ex){return false;}
@@ -66,10 +79,13 @@ public final class BootProfileSettings {
         return eligible(profile)&&device().equals(profile.device)
                 &&Build.FINGERPRINT.equals(prefs.getString("fingerprint",""));
     }
-    public boolean enable(TuningProfile profile){
+    public boolean enable(TuningProfile profile){return enable(profile,null);}
+    public boolean enable(TuningProfile profile,HardwareSnapshot reviewed){
+        String mask=reviewed==null?"":availableMask(profile,reviewed);
+        if(reviewed!=null && mask.isEmpty())return false;
         int boot=bootCount();
         if(boot<0||!eligible(profile)||!device().equals(profile.device))return false;
-        return prefs.edit().putString("profile",profile.encodeStored())
+        return prefs.edit().putString("core_mask",mask).putString("profile",profile.encodeStored())
                 .putString("preferred_profile",profile.encodeStored())
                 .putString("fingerprint",Build.FINGERPRINT).putInt("configured_boot",boot)
                 .remove(APPLYING).putString("status","Armed for the next reboot").commit();
@@ -77,7 +93,7 @@ public final class BootProfileSettings {
     public boolean disable(){return disarm("Off");}
     private boolean disarm(String reason){
         TuningProfile armed=selected();
-        SharedPreferences.Editor edit=prefs.edit().remove("profile").remove("fingerprint").remove("configured_boot")
+        SharedPreferences.Editor edit=prefs.edit().remove("core_mask").remove("profile").remove("fingerprint").remove("configured_boot")
                 .remove(APPLYING).putString("status",reason);
         if(armed!=null)edit.putString("preferred_profile",armed.encodeStored());
         return edit.commit();
@@ -88,7 +104,7 @@ public final class BootProfileSettings {
     // worker step, including revocation or re-arming the same profile this boot.
     boolean authorized(int boot){
         int configured=prefs.getInt("configured_boot",-1);
-        return claimedProfile!=null && configured>=0 && configured<boot
+        return claimedProfile!=null && coreMask().equals(claimedMask) && configured>=0 && configured<boot
                 && prefs.getInt("attempt",-1)==boot
                 && claimedProfile.equals(prefs.getString("profile",null))
                 && Build.FINGERPRINT.equals(prefs.getString("fingerprint",""));
@@ -120,6 +136,8 @@ public final class BootProfileSettings {
         // Commit before any root operation, including interrupted or failed runs.
         if(!prefs.edit().putInt("attempt",boot).putString("status","Boot attempt started").commit())return null;
         if(!compatible(profile)){status("Skipped: device or ROM changed. Select profile again.");return null;}
+        claimedMask=coreMask();
+        if(!claimedMask.isEmpty()&&!supportsMask(profile)){status("Skipped: CPU mask conflicts with profile");return null;}
         claimedProfile=prefs.getString("profile",null);
         return profile;
     }

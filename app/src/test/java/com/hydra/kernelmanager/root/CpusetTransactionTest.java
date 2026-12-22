@@ -75,7 +75,7 @@ public class CpusetTransactionTest {
         assertEquals(ALL,CpusetTransaction.allowed(snapshot,CpusetTransaction.find(snapshot,V2_GROUP)));
         String key=V2_GROUP+"/cpuset.cpus";
         assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(key,"0-6"));
-        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(key));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.scopedKey(key));
         assertEquals("0-7",RootController.batchValue(snapshot,key));
         assertEquals("0-7",ProfilePlanner.capture(snapshot).get(key));
         assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.valid(V2_GROUP+"/cpus","0-6"));
@@ -85,9 +85,9 @@ public class CpusetTransactionTest {
         assertEquals(APPLIED,CpusetTransaction.run(f,V2_GROUP,"0-7","0-6",ALL).status);
         assertEquals("0-6",f.nodes.get(V2_GROUP+"/cpuset.cpus.effective"));
         assertEquals(APPLIED,CpusetTransaction.run(f,V2_GROUP,"0-6","0-7",ALL).status);
-        assertEquals(REJECTED,CpusetTransaction.run(f,V2_GROUP,"0-7","0-6",ALL,true,()->true).status);
+        assertEquals(APPLIED,CpusetTransaction.run(f,V2_GROUP,"0-7","0-6",ALL,true,()->true).status);
         assertEquals("0-7",f.nodes.get(GROUP+"/cpus"));
-        assertEquals(2,f.writes);
+        assertEquals(3,f.writes);
     }
     @Test public void unifiedCpusetRejectsInheritedUnverifiedAndMismatchedMasks(){
         for(String raw:new String[]{v2Rows("<empty>","0-7"),v2Rows("0-7","0-6"),
@@ -259,5 +259,14 @@ public class CpusetTransactionTest {
         Fake f=new Fake();
         SystemTuningTransaction.Result result=CpusetTransaction.run(f,GROUP,"0-7","0-6",ALL,true,()->false);
         assertEquals(REJECTED,result.status);assertTrue(result.retryableCpusetConflict);assertEquals(0,f.writes);
+    }
+
+    @Test public void automaticCpusetDoesNotRequireUclampOnUnifiedHierarchy(){
+        HardwareSnapshot s=HardwareSnapshot.parse(v2Rows("0-7","0-7")+
+                "SCHED\t"+V2_GROUP+"\tgroup_identity\t1:99\n");
+        com.hydra.kernelmanager.profiles.TuningProfile p=com.hydra.kernelmanager.profiles.TuningProfile.create(
+                "Group","device",java.util.Collections.singletonMap(V2_GROUP+"/cpuset.cpus","0-7"));
+        assertTrue(ProfilePlanner.sameAutomaticScope(s,s,p));
+        assertNotNull(ProfilePlanner.launchExpected(s,p,true));
     }
 }

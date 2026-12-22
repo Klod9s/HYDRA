@@ -65,4 +65,17 @@ public class SchedutilProfileTest {
         try{AutoProfilePlan.assignedKeys(Collections.singletonList(p),Collections.singletonMap("com.test.app",p.id),"device");fail();}
         catch(IllegalArgumentException expected){}
     }
+    @Test public void ratesAllowAnUnchangedGovernorAndIndependentPolicySwitches(){
+        String gov=P+"/scaling_governor",other=gov.replace("policy0","policy4");
+        TuningProfile p=TuningProfile.create("Same","device",Map.of(K,"500",gov,"schedutil"));
+        assertTrue(BootProfileSettings.eligible(p));
+        assertTrue(ProfilePlanner.reviewAutomatic(snapshot("1000","test","schedutil",false),p).blocked.isEmpty());
+        assertFalse(ProfilePlanner.reviewAutomatic(snapshot("1000","test","walt",false),p).blocked.isEmpty());
+        TuningProfile independent=TuningProfile.create("Other","device",Map.of(other,"performance"));
+        assertEquals(3,AutoProfilePlan.assignedKeys(List.of(p,independent),
+                Map.of("com.test.app",p.id,"com.other.app",independent.id),"device").size());
+        TuningProfile conflict=TuningProfile.create("Bad","device",Map.of(gov,"performance"));
+        assertThrows(IllegalArgumentException.class,()->AutoProfilePlan.assignedKeys(List.of(p,conflict),
+                Map.of("com.test.app",p.id,"com.other.app",conflict.id),"device"));
+    }
 }

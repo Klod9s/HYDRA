@@ -55,12 +55,14 @@ public final class ProfilePlanner {
         HardwareSnapshot.Device d=find(s,page,path);
         String current=RootController.batchValue(s,key);
         if (d==null || !TuningProfile.valid(key,current)) return null;
+        if(automatic && (TuningProfile.unifiedClampKey(key)||TuningProfile.unifiedCpusetKey(key))
+                && !d.value("group_identity").matches("[0-9]+:[1-9][0-9]*"))return null;
         RootController.BatchAction action;
         switch(page) {
             case CPU: {
                 if(TuningProfile.legacyCpuKey(key)){
                     HardwareSnapshot.Device identity=LegacyCpuDiscovery.writableRepresentative(s,path);
-                    if(identity==null)return null;
+                    if(identity==null || (automatic && !"yes".equals(identity.value(node+"_writable"))))return null;
                     if("scaling_governor".equals(node)){
                         List<String> choices=CpuGovernorTransaction.available(d.value("scaling_available_governors"));
                         if(!choices.contains(current)||!choices.contains(desired))return null;
@@ -131,7 +133,8 @@ public final class ProfilePlanner {
             }
             case CPUSET:
                 if (!CpusetTransaction.permits(path,CpusetTransaction.allowed(s,d),desired)) return null;
-                action=(c,f)->c.applyCpuset(f,path,current,desired);
+                action=(c,f)->(!automatic||!CpusetTransaction.unified(path)||sameGroup(s,f,path))
+                        && c.applyCpuset(f,path,current,desired);
                 break;
             case UCLAMP: {
                 UclampTransaction.Setting setting=TuningProfile.clamp(node);
@@ -144,7 +147,8 @@ public final class ProfilePlanner {
                 // the reviewed live value. applyUclamp accepts a new companion only
                 // when a preceding selected step actually set it.
                 String companion=automatic?planned:observed;
-                action=(c,f)->c.applyUclamp(f,path,setting,current,companion,desired);
+                action=(c,f)->(!automatic||!CgroupV2.clampGroup(path)||sameGroup(s,f,path))
+                        && c.applyUclamp(f,path,setting,current,companion,desired);
                 break;
             }
             case GOVERNOR: {
@@ -251,7 +255,7 @@ public final class ProfilePlanner {
                 if (explicit!=null && !"walt".equals(explicit)) return null;
                 expected.put(governor,"walt");
             }
-            if (UclampTransaction.supported(base)) {
+            if (UclampTransaction.supported(base) && TuningProfile.clamp(node)!=null) {
                 for (UclampTransaction.Setting setting:UclampTransaction.Setting.values())
                     if (!companion(expected,snapshot,base+"/"+setting.node)) return null;
             }
@@ -351,6 +355,8 @@ public final class ProfilePlanner {
                 return "The selected minimum exceeds the maximum. Adjust the limits or select the required paired setting.";
             }
         }
+        if(!SchedutilTransaction.compatibleBatchKeys(planned.keySet()))
+            return "Keep the governor unchanged on policies with schedutil rates.";
         for(String key:planned.keySet()){
             if(com.hydra.kernelmanager.profiles.ProfileDraft.conflictsWithWalt(key,planned))
                 return "Keep the WALT governor selected or clear its settings for this policy.";
@@ -418,7 +424,12 @@ public final class ProfilePlanner {
         return null;
     }
 
-    /** Session-only schedutil and GPU identity. No cached topology is trusted across transitions. */
+    private static boolean sameGroup(HardwareSnapshot before,HardwareSnapshot now,String path){
+        HardwareSnapshot.Device first=find(before.scheduling,path),fresh=find(now.scheduling,path);
+        return first!=null && fresh!=null && first.value("group_identity").matches("[0-9]+:[1-9][0-9]*")
+                && first.value("group_identity").equals(fresh.value("group_identity"));
+    }
+    /** Session-only identity. No cached topology is trusted across transitions. */
     public static boolean sameAutomaticScope(HardwareSnapshot baseline,HardwareSnapshot current,TuningProfile profile){
         if(profile==null)return false;
         Set<String> keys=profile.values.keySet();
@@ -426,11 +437,27 @@ public final class ProfilePlanner {
         for(String key:keys){
             if(TuningProfile.standardGpuKey(key)){
                 String path=key.substring(0,key.lastIndexOf('/'));
-                if(key.endsWith("/governor") || (gpu!=null&&!gpu.equals(path)))return false;
+                if(gpu!=null&&!gpu.equals(path))return false;
                 gpu=path;
+            }else if(TuningProfile.legacyCpuKey(key)||TuningProfile.unifiedClampKey(key)||TuningProfile.unifiedCpusetKey(key)){
+                if(baseline==null||current==null)return false;
+                String path=key.substring(0,key.lastIndexOf('/'));
+                if(TuningProfile.legacyCpuKey(key)){
+                    HardwareSnapshot.Device a=LegacyCpuDiscovery.writableRepresentative(baseline,path);
+                    HardwareSnapshot.Device b=LegacyCpuDiscovery.writableRepresentative(current,path);
+                    if(!LegacyCpuDiscovery.sameIdentity(a,b)
+                            ||!a.value("scaling_available_frequencies").equals(b.value("scaling_available_frequencies"))
+                            ||!a.value("scaling_available_governors").equals(b.value("scaling_available_governors")))return false;
+                }else{
+                    HardwareSnapshot.Device a=find(baseline.scheduling,path),b=find(current.scheduling,path);
+                    if(!sameGroup(baseline,current,path))return false;
+                    if(TuningProfile.unifiedCpusetKey(key)&&!CpusetTransaction.allowed(baseline,a).equals(CpusetTransaction.allowed(current,b)))return false;
+                }
+                if(target(baseline,key,RootController.batchValue(baseline,key),null,true)==null
+                        ||target(current,key,RootController.batchValue(current,key),null,true)==null)return false;
             }else if(SchedutilCatalog.profileKey(key)){
                 String path=key.substring(0,key.lastIndexOf('/'));
-                if(!SchedutilTransaction.sameProfileScope(baseline,current,path))return false;
+                if(!SchedutilTransaction.sameManagedScope(baseline,current,path,keys))return false;
             }
         }
         if(gpu!=null&&!StandardGpuTransaction.automaticScope(baseline,current,gpu,keys))return false;
@@ -446,18 +473,22 @@ public final class ProfilePlanner {
     private static Review review(HardwareSnapshot snapshot,TuningProfile profile,boolean automatic) {
         Review result=new Review();
         Map<String,String> accepted=new HashMap<>();
-        boolean schedutil=profile.values.keySet().stream().anyMatch(SchedutilCatalog::profileKey);
+        Set<String> conflicts=new HashSet<>();
+        for(String rate:profile.values.keySet())if(SchedutilCatalog.profileKey(rate)){
+            String gov=rate.substring(0,rate.lastIndexOf("/schedutil/"))+"/scaling_governor";
+            if(profile.values.containsKey(gov)&&!profile.values.get(gov).equals(RootController.batchValue(snapshot,gov))){
+                conflicts.add(gov);conflicts.add(rate);
+            }
+        }
         boolean badPairs=false;
         try{com.hydra.kernelmanager.profiles.ProfileDraft.validatePairs(profile.values);}
         catch(IllegalArgumentException invalid){badPairs=true;}
-        boolean switchesGovernor=schedutil && profile.values.entrySet().stream().anyMatch(e->
-                e.getKey().endsWith("/scaling_governor") && !e.getValue().equals(RootController.batchValue(snapshot,e.getKey())));
         for (String key:orderedKeys(snapshot,profile)) {
             if(com.hydra.kernelmanager.profiles.ProfileDraft.conflictsWithWalt(key,profile.values)){
                 result.blocked.add(key);continue;
             }
-            if(badPairs && (TuningProfile.manualOnlyKey(key)||TuningProfile.standardGpuKey(key))){result.blocked.add(key);continue;}
-            if(switchesGovernor && (SchedutilCatalog.profileKey(key) || key.endsWith("/scaling_governor"))){
+            if(badPairs && (automatic||TuningProfile.manualOnlyKey(key)||TuningProfile.scopedKey(key))){result.blocked.add(key);continue;}
+            if(conflicts.contains(key)){
                 result.blocked.add(key);continue;
             }
             // Both the boot service and the per-app engine use this preflight.

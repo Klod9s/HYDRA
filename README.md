@@ -57,7 +57,7 @@ Available controls depend on the kernel, ROM, hardware and root permissions.
 4. Use **Restore** to return eligible settings to their tracked original values. If a write is uncertain, refresh and verify the live value before trying again.
 5. Open **Home → Manage profiles** to save a configuration. Test it manually before assigning it under **Home → App profiles**.
 
-**CPU core switches are manual only.** Hydra lets you review, apply and restore core changes separately. They stay out of saved profiles, automatic switching and Apply on boot.
+**CPU core switches** stay separate from app profiles. To repeat a reduced core configuration at boot, test it manually under **CPU**. Then open **Settings → Apply on boot**, choose a profile without CPU, governor, Cpuset or Uclamp settings and opt in to the displayed core list. CPU 0 and at least one other core must stay online. HYDRA checks the topology and Cpuset dependencies again at boot.
 
 When editing a profile, choose **Save edited settings** to keep its existing settings and your edits. **Include current settings** also brings in supported live CPU, GPU, scheduling, memory and storage values. Only saved or edited Extras are included. Saving a profile leaves the running kernel unchanged.
 
@@ -69,7 +69,7 @@ When you open an assigned app, Hydra captures the original values of the setting
 - Keep a CPU policy on WALT across assigned profiles if you use its WALT settings. Switching governors on that policy can remove controls needed to restore Normal.
 - Kernel settings affect the whole device. An interrupted process, a failed write or another tuning tool can leave values changed. Restore uses tracked originals, which can differ from factory defaults.
 
-**Review compatibility.** Open **Home → Manage profiles**, tap the profile name and select **Review compatibility**. Every saved profile shows its eligibility for apps and boot. If only some settings qualify, **Review copy** lets you save a separate profile. The original and its assignments stay unchanged. Hardware checks still run before applying settings.
+**Unavailable settings** appears when restrictions apply. Use **Review copy** to save eligible settings separately. The original profile and its assignments stay unchanged. Check **Hardware diagnostics → View log → Profiles** for the last blocked change.
 
 **Profile checks and overrides.** Open **Home → Hardware diagnostics → View log → Profiles**. HYDRA automatically logs possible overrides when it checks an active app profile before switching to different settings. The first mismatch shows the saved and observed values when available. **Operations** keeps the session log and **Verify CPU**.
 
@@ -77,17 +77,19 @@ HYDRA keeps the last 96 checks across profiles on this device. The log groups ch
 
 Manual applications, verified launches and boot profiles can add entries. Automatic profiles reuse verification and the next preflight before a different set of values takes effect. Identical effective settings can skip a transition. Missing readings are marked unavailable. A possible override means an observed value differed from the profile. The history cannot identify who changed it or detect a temporary change between checks. It never triggers a write. Use ONYX session comparisons to measure actual FPS and power changes.
 
-**GPU support.** HYDRA checks kernel interfaces on each device. Qualcomm KGSL has dedicated controls. **System → Extras** offers an optional manual idle timer when KGSL exposes a writable value within the supported range. Keep your original value for restoration. Driver rounding can cause verification to fail.
+**GPU support.** HYDRA checks kernel interfaces on each device. Qualcomm KGSL has dedicated controls, including an idle timer under **System → Extras** on supported devices. Test it manually first. Driver rounding can cause verification to fail.
 
 Mali, Samsung GPU, AMD and PowerVR drivers can expose a standard devfreq interface. A recognized driver name alone does not enable writes. After a verified manual adjustment, **Restore** offers the previous displayed value while the same snapshot and valid choices remain available. Refreshing, switching hardware state or making another change can end that opportunity.
 
-**Experimental GPU profiles.** On supported standard devfreq drivers, app and boot profiles can set minimum and maximum frequencies. The governor stays manual. Hydra requires one identifiable GPU, a matching driver and frequency table, writable bounds and an exact return step. Qualcomm KGSL uses its own controls. MediaTek vendor tables and Mali performance hints are read-only diagnostics.
+**Experimental GPU profiles.** On supported standard devfreq drivers, app and boot profiles can set frequency limits and the governor. HYDRA checks GPU identity, supported choices, writable controls and return values. MediaTek vendor tables and Mali performance hints remain read-only.
 
 Test limits manually first. App switching restores the effective limits seen when automation started. A thermal or vendor constraint can hide the underlying request. If the root helper dies, Hydra cannot confirm the same GPU identity across processes and refuses automatic recovery for these profiles. Check the current settings before restarting.
 
 **Apply on boot** is opt-in and runs once after unlock and a short delay. It uses the copy saved when you enable it. Select the profile again to include later edits.
 
-You can include supported CPU, GPU, memory and storage settings, cgroup v1 cpusets and uclamp, and per-policy WALT or schedutil settings. A single manual-only control (including cgroup v2 controls or legacy per-core CPU frequency paths) or Extras setting excludes the whole profile. Hydra checks the live configuration before applying settings and verifies the result. Android or another service can change those values later.
+Both modes support eligible CPU, GPU, memory and storage controls, including verified legacy CPU paths, named cgroup v2 leaves, and per-policy WALT or schedutil settings. Keep the required governor active on policies with dependent tunables. Supported Extras include TCP, KSM/UKSM, workqueues, KGSL idle timer, display calibration, gestures and vibration.
+
+Doze and charging thresholds are eligible for boot only. Audio stays manual. ZRAM has a separate boot switch. HYDRA checks the live configuration and verifies the result. Android or another service can still change those values later.
 
 If a boot write starts and Hydra cannot record final verification, Hydra disables this feature on the next boot. It cannot detect a crash that occurs after successful verification.
 

@@ -229,6 +229,7 @@ public final class AutoProfileService extends Service {
         }
         if(message.startsWith("PROFILE_APPLIED "))return; // Older helper compatibility.
         if(message.startsWith("STOPPED ")){finish("Off · "+message.substring(8),false);return;}
+        if(message.startsWith("ERROR ")||message.startsWith("PAUSED "))ProfileHistory.blocked(this,message);
         if(message.startsWith("ERROR ")){finish("Error · "+message.substring(6),true);return;}
         if(stopping){resetStopTimeout();return;}
         update(message.startsWith("ACTIVE ")?"Active · "+message.substring(7):message);

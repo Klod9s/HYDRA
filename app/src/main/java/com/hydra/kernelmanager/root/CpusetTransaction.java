@@ -114,7 +114,7 @@ public final class CpusetTransaction {
     }
     static SystemTuningTransaction.Result run(Io io,String path,String expected,String requested,List<Integer> offered,
             boolean automatic,java.util.function.BooleanSupplier stillCurrent){
-        if (!supported(path) || (automatic&&unified(path)) || !validMask(expected) || !permits(path,offered,requested))
+        if (!supported(path) || !validMask(expected) || !permits(path,offered,requested))
             return result(CpuLimitTransaction.Status.REJECTED,"Invalid cpuset request.",null,requested,null);
         String original = null;
         boolean attempted = false;

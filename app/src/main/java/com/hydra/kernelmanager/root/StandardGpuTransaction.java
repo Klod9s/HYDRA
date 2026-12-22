@@ -8,7 +8,7 @@ import java.util.*;
 
 /**
  * Standard devfreq transactions. No KGSL or vendor fallback.
- * Automatic profiles manage frequency limits only.
+ * Automatic profiles require an exact return value for each managed field.
  * Upstream min/max show effective QoS bounds, not necessarily original requests.
  */
 public final class StandardGpuTransaction {
@@ -122,7 +122,7 @@ public final class StandardGpuTransaction {
     /** Unattended changes require an exact, writable return step. Never treat KGSL
      * as a standard device, even if only its parent was visible during discovery. */
     public static boolean automaticLimit(HardwareSnapshot snapshot,String path,Field field){
-        if(field!=Field.MIN && field!=Field.MAX)return false;
+        if(field==null)return false;
         Live live=inspect(snapshot);
         if(live==null || !live.candidate.path.equals(path))return false;
         return live.choices(field).contains(live.value(field));
@@ -133,8 +133,7 @@ public final class StandardGpuTransaction {
     static boolean automaticScope(HardwareSnapshot baseline,HardwareSnapshot now,String path,Set<String> managed){
         if(!sameProfileScope(baseline,now,path))return false;
         Live first=inspect(baseline),current=inspect(now);
-        if(!first.governor.equals(current.governor))return false;
-        for(Field field:new Field[]{Field.MIN,Field.MAX}){
+        for(Field field:Field.values()){
             if(managed.contains(path+"/"+field.node)){
                 if(!automaticLimit(baseline,path,field)||!automaticLimit(now,path,field))return false;
             }else if(!first.value(field).equals(current.value(field)))return false;

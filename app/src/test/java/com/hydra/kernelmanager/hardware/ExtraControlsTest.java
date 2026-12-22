@@ -71,7 +71,7 @@ public class ExtraControlsTest {
         String base=ExtraControls.BASE+"/";
         assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.valid(base+"window","1"));
         assertFalse(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(base+"window"));
-        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.manualOnlyKey(base+"charge_end"));
+        assertTrue(com.hydra.kernelmanager.profiles.TuningProfile.bootOnlyKey(base+"charge_end"));
         assertTrue(ExtraControls.automaticKey(base+"tcp"));
         assertFalse(ExtraControls.automaticKey(base+"selinux"));
         assertFalse(ExtraControls.automaticKey(base+"doze_light"));
@@ -100,14 +100,23 @@ public class ExtraControlsTest {
         assertFalse(ExtraControls.discovery(ExtraControls.find("window"))[0].contains("tcp_sack"));
     }
 
-    @Test public void kgslIdleIsBoundedAndManualOnly(){
+    @Test public void kgslIdleIsBoundedAndAutomatable(){
         ExtraControls.Spec spec=ExtraControls.find("kgsl_idle");
         HardwareSnapshot.Device d=ExtraControls.observed(state("kgsl_idle","80",null),spec);
         assertTrue(ExtraControls.editable(spec,d));
-        assertFalse(ExtraControls.automaticKey(ExtraControls.BASE+"/kgsl_idle"));
+        assertTrue(ExtraControls.automaticKey(ExtraControls.BASE+"/kgsl_idle"));
         assertFalse(ExtraControls.valid(spec,d,"0"));
         assertFalse(ExtraControls.valid(spec,d,"1001"));
         assertNull(ExtraControls.guardedWrite(spec,d,"70","90"));
         assertTrue(ExtraControls.guardedWrite(spec,d,"80","90").contains("/sys/class/kgsl/kgsl-3d0/idle_timer"));
+    }
+    @Test public void verifiedDisplayVibrationAndGestureKeysCanEnterBothModes(){
+        for(String id:new String[]{"kgsl_idle","kcal_red","klapse_target_r","vib_amp","s2s","dt2w","workqueue","ksm","tcp"}){
+            String key=ExtraControls.BASE+"/"+id;
+            assertTrue(ExtraControls.automaticKey(key));
+            assertTrue(ExtraControls.bootKey(key));
+        }
+        assertFalse(ExtraControls.bootKey(ExtraControls.BASE+"/selinux"));
+        assertFalse(ExtraControls.bootKey(ExtraControls.BASE+"/unknown"));
     }
 }

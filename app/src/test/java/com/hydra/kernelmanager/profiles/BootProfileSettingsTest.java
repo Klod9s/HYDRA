@@ -32,16 +32,16 @@ public class BootProfileSettingsTest {
                 "/sys/devices/system/cpu/cpufreq/policy7/scaling_governor","performance",
                 "/sys/devices/system/cpu/cpufreq/policy7/walt/hispeed_load","80"))));
     }
-    @Test public void manualOnlyAndExtrasExcludeTheEntireProfile(){
-        assertFalse(BootProfileSettings.eligible(TuningProfile.create("Boot","device",Map.of(
+    @Test public void supportedAdaptersRequireLivePreflight(){
+        assertTrue(BootProfileSettings.eligible(TuningProfile.create("Boot","device",Map.of(
                 "/dev/cpuset/top-app/cpus","0-3","/hydra/extras/ksm","1"))));
-        assertFalse(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
+        assertTrue(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
                 Collections.singletonMap("/sys/fs/cgroup/top-app/cpuset.cpus","0-3"))));
-        assertFalse(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
+        assertTrue(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
                 Collections.singletonMap("/sys/fs/cgroup/top-app/cpu.uclamp.max","max"))));
-        assertFalse(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
+        assertTrue(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
                 Collections.singletonMap("/sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq","1920000"))));
-        assertFalse(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
+        assertTrue(BootProfileSettings.eligible(TuningProfile.create("Boot","device",
                 Collections.singletonMap("/sys/class/devfreq/gpu/governor","simple_ondemand"))));
     }
     @Test public void unfinishedWritesDisarmOnlyOnALaterBoot(){
@@ -50,5 +50,20 @@ public class BootProfileSettingsTest {
         assertFalse(BootProfileSettings.unfinished(11,-1));
         assertTrue(BootProfileSettings.unfinished(11,12));
         assertTrue(BootProfileSettings.unfinished(11,18));
+    }
+    @Test public void bootOnlyAndManualExtrasAreSeparated(){
+        for(String id:new String[]{"charge_end","doze_light","doze_deep"}){
+            TuningProfile p=TuningProfile.create("Boot","device",Map.of("/hydra/extras/"+id,id.equals("charge_end")?"80":"1"));
+            assertTrue(BootProfileSettings.eligible(p));
+            assertFalse(AutoProfilePlan.exclusions(p,false).isEmpty());
+            assertTrue(AutoProfilePlan.exclusions(p,true).isEmpty());
+        }
+        for(String id:new String[]{"speaker_gain","mic_gain","tx_wlan0"}){
+            TuningProfile p=TuningProfile.create("Manual","device",Map.of("/hydra/extras/"+id,id.equals("tx_wlan0")?"100":"1"));
+            assertFalse(BootProfileSettings.eligible(p));
+            assertFalse(AutoProfilePlan.exclusions(p,false).isEmpty());
+        }
+        assertFalse(BootProfileSettings.supportsMask(TuningProfile.create("Cpu","device",Map.of("/dev/cpuset/top-app/cpus","0-3"))));
+        assertTrue(BootProfileSettings.supportsMask(TuningProfile.create("Ram","device",Map.of("/proc/sys/vm/swappiness","60"))));
     }
 }

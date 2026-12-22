@@ -109,7 +109,8 @@ public class SchedutilTransactionTest {
         assertFalse(SchedutilCatalog.rateKey(GLOBAL+"/up_rate_limit_us"));
         assertTrue(SchedutilTransaction.compatibleBatchKeys(java.util.Arrays.asList(GLOBAL+"/rate_limit_us",P0+"/scaling_max_freq")));
         assertFalse(SchedutilTransaction.compatibleBatchKeys(java.util.Arrays.asList(GLOBAL+"/rate_limit_us",P4+"/scaling_governor")));
-        assertFalse(SchedutilTransaction.compatibleBatchKeys(java.util.Arrays.asList(L0+"/rate_limit_us",P4+"/scaling_governor")));
+        assertFalse(SchedutilTransaction.compatibleBatchKeys(java.util.Arrays.asList(L0+"/rate_limit_us",P0+"/scaling_governor")));
+        assertTrue(SchedutilTransaction.compatibleBatchKeys(java.util.Arrays.asList(L0+"/rate_limit_us",P4+"/scaling_governor")));
         assertTrue(SchedutilTransaction.sameManualScope(shared("1000"),shared("1500"),GLOBAL));
         assertTrue(SchedutilTransaction.sameManualScope(local("500","1000"),local("500","2000"),L0));
         assertFalse(SchedutilTransaction.sameManualScope(shared("1000"),local("1000","1000"),GLOBAL));

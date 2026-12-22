@@ -121,7 +121,14 @@ public final class ExtraControls {
     public static boolean automaticKey(String key){
         Spec spec=forKey(key);
         return spec!=null&&Arrays.asList("tcp","window","sack","dsack","slowstart","timestamps","ecn","fastopen",
-                "ksm","ksm_sleep","ksm_pages","uksm","workqueue").contains(spec.id);
+                "ksm","ksm_sleep","ksm_pages","uksm","workqueue","kgsl_idle",
+                "kcal_red","kcal_green","kcal_blue","kcal_enable","kcal_sat","kcal_cont",
+                "klapse_mode","klapse_start","klapse_stop","klapse_target_r","klapse_target_g","klapse_target_b",
+                "dt2w","s2s","vib_amp","vib_level").contains(spec.id);
+    }
+    public static boolean bootKey(String key){
+        Spec spec=forKey(key);
+        return automaticKey(key) || (spec!=null && Arrays.asList("charge_end","doze_light","doze_deep").contains(spec.id));
     }
     public static boolean profileValue(String key,String value){
         Spec spec=forKey(key);

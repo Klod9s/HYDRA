@@ -44,6 +44,16 @@ public class GpuLimitTransactionTest {
         }
     }
 
+    @Test public void mirroredCapAllowsReturningToHighestStep() {
+        Fake io = new Fake();
+        io.max = 1150000000;
+        io.ceiling = Long.toString(io.max);
+        assertEquals(APPLIED, io.max(io.max, 510000000, false).status);
+        io.ceiling = Long.toString(io.max);
+        assertEquals(APPLIED, io.max(io.max, 1150000000, false).status);
+        assertEquals(1150000000L, io.max);
+    }
+
     @Test public void independentCeilingBlocksBothBoundsBeforeWriting() {
         Fake io = new Fake();
         io.ceiling = "510000000";

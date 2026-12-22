@@ -1493,6 +1493,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog,int initial) {
+        styleValuePicker(dialog,initial,null);
+    }
+
+    private void styleValuePicker(androidx.appcompat.app.AlertDialog dialog,int initial,boolean[] blocked) {
         styleDialog(dialog);
         android.widget.ListView list=dialog.getListView();
         if (list==null) return;
@@ -1505,6 +1509,8 @@ public final class MainActivity extends AppCompatActivity {
         final String[] labels=new String[count];
         for(int i=0;i<count;i++) labels[i]=String.valueOf(original.getItem(i));
         android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,labels) {
+            @Override public boolean areAllItemsEnabled(){return blocked==null;}
+            @Override public boolean isEnabled(int position){return blocked==null || !blocked[position];}
             @Override public View getView(int position,View convertView,android.view.ViewGroup parent) {
                 android.widget.FrameLayout wrapper;
                 LinearLayout row;
@@ -1529,6 +1535,8 @@ public final class MainActivity extends AppCompatActivity {
                     wrapper.setTag(new View[]{row,title,marker});
                 }
                 boolean active=activePosition[0]==position;
+                wrapper.setEnabled(isEnabled(position));
+                row.setAlpha(isEnabled(position)?1f:.55f);
                 row.setBackground(selectionBackground(active));
                 title.setText(getItem(position));
                 title.setTextColor(active?SignatureStyle.accent(MainActivity.this):color(R.color.hydra_on_surface));
@@ -1549,6 +1557,7 @@ public final class MainActivity extends AppCompatActivity {
         if(selected>=0 && selected<count)list.setItemChecked(selected,true);
         adapter.notifyDataSetChanged();
         list.setOnItemClickListener((parent,view,position,id)->{
+            if(!adapter.isEnabled(position))return;
             activePosition[0]=position;list.setItemChecked(position,true);
             if(listener!=null) listener.onItemClick(parent,view,position,id);
             adapter.notifyDataSetChanged();
@@ -2431,13 +2440,7 @@ public final class MainActivity extends AppCompatActivity {
                     if (GpuLimitTransaction.PATH.equals(devfreq.path)) {
                         GpuLimitTransaction.Capabilities capability = GpuLimitTransaction.inspect(devfreq);
                         long ceiling = GpuLimitTransaction.reportedCeiling(kgsl, capability);
-                        long pickerCeiling=GpuLimitTransaction.pickerCeiling(capability,ceiling,
-                                rootController.originalGpuValue(CpuRestoreHistory.Field.MAX));
-                        if (pickerCeiling > 0)
-                            body.addView(label("Selectable up to " + HardwarePresentation.frequency(
-                                    Long.toString(pickerCeiling),1000000) + (pickerCeiling > ceiling
-                                    ? " • Previous verified maximum" : " • KGSL maximum"),13,R.color.hydra_muted,false));
-                        addGpuFrequencyControls(body, capability, pickerCeiling);
+                        addGpuFrequencyControls(body, capability, ceiling);
                         addGpuGovernorControl(body, devfreq);
                         addGpuRestoreControls(body, devfreq, ceiling);
                     } else {
@@ -2691,23 +2694,29 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void selectGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Capabilities caps,
             GpuLimitTransaction.Limit limit, String name, long ceiling) {
-        List<Long> choices = new java.util.ArrayList<>(draftGpuChoices(caps,limit));
+        List<Long> choices = caps.steps;
+        List<Long> allowed = draftGpuChoices(caps,limit);
         long current = limit == GpuLimitTransaction.Limit.MIN ? caps.min : caps.max;
-        if (editingProfile==null && (!choices.contains(current) || !caps.canEdit(limit))) return;
-        if (ceiling > 0) choices.removeIf(step -> step > ceiling);
+        if (allowed.isEmpty() || (editingProfile==null && !caps.canEdit(limit))) return;
         int currentIndex = choices.indexOf(current);
-        if(choices.isEmpty() || (editingProfile==null && choices.size()==1 && currentIndex==0)){
-            showNotice("No other frequency within the KGSL limit.", Toast.LENGTH_SHORT);
-            return;
-        }
         String[] options = new String[choices.size()];
-        for (int i = 0; i < options.length; i++)
-            options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000);
+        boolean[] blocked = new boolean[choices.size()];
+        for (int i = 0; i < options.length; i++) {
+            long step = choices.get(i);
+            String reason = "";
+            if (caps.aboveIndependentCeiling(step,ceiling)) reason = "Above KGSL limit";
+            else if (!allowed.contains(step)) reason = limit == GpuLimitTransaction.Limit.MIN
+                    ? "Above maximum" : "Below minimum";
+            blocked[i] = !reason.isEmpty();
+            options[i] = HardwarePresentation.frequency(Long.toString(step), 1000000)
+                    + (blocked[i] ? " • " + reason : "");
+        }
         final int initial=pendingIndex(GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),choices,currentIndex);
         final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
                 .setTitle("GPU — " + name)
                 .setSingleChoiceItems(options, initial, (d, which) -> {
+                    if (blocked[which]) return;
                     selectedIndex[0] = which;
                     ((androidx.appcompat.app.AlertDialog) d)
                             .getButton(android.content.DialogInterface.BUTTON_POSITIVE)
@@ -2715,12 +2724,13 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
-                    submitGpuFrequency(snapshot, limit, current, choices.get(selectedIndex[0]));
+                    int index = selectedIndex[0];
+                    if (index >= 0 && !blocked[index]) submitGpuFrequency(snapshot, limit, current, choices.get(index));
                 })
                 .create();
         dialog.show();
-        styleValuePicker(dialog,initial);
-        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && selectedIndex[0]>=0);
+        styleValuePicker(dialog,initial,blocked);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(editingProfile!=null && initial>=0 && !blocked[initial]);
     }
 
     private void submitGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Limit limit,

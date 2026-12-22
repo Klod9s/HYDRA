@@ -47,6 +47,13 @@ public final class GpuLimitTransaction {
             return Collections.unmodifiableList(result);
         }
 
+        /** Always display steps. A KGSL value tracking max_freq must not lock the picker
+         * to a user cap, even after the controller's restore history is gone. */
+        public boolean aboveIndependentCeiling(long step, long reported) {
+            long ceiling = warningCeiling(this, reported);
+            return ceiling > 0 && step > ceiling;
+        }
+
         public boolean canEdit(Limit limit) {
             return canEdit(limit, null);
         }
@@ -96,15 +103,6 @@ public final class GpuLimitTransaction {
         return caps!=null && caps.supported() && reported>0 && reported!=caps.max?reported:-1;
     }
 
-    /** A mirrored maximum alone does not establish that a higher table step works.
-     * Keep the verified pre-edit range available while we own the lower cap. */
-    public static long pickerCeiling(Capabilities caps, long reported, CpuRestoreHistory.Entry previous) {
-        if (reported <= 0 || reported != caps.max || previous == null
-                || !previous.canRestore(Long.toString(caps.max))) return reported;
-        long original = number(previous.original);
-        return caps.steps.contains(original) ? Math.max(reported, original) : reported;
-    }
-
     private static Capabilities capabilities(String min, String max, String table, boolean minWritable, boolean maxWritable) {
         TreeSet<Long> steps = new TreeSet<>();
         for (String token : table.trim().split("\\s+")) {
@@ -143,7 +141,7 @@ public final class GpuLimitTransaction {
                         "GPU limits or frequency table changed during validation. Rescan.",
                         original, requested, freshTarget);
             long reported = number(io.read(MAX_CLOCK));
-            if (fresh.steps.contains(reported) && warningCeiling(fresh, reported) > 0 && requested > reported)
+            if (fresh.steps.contains(reported) && fresh.aboveIndependentCeiling(requested, reported))
                 return result(CpuLimitTransaction.Status.REJECTED,
                         "Frequency exceeds the KGSL maximum. No change made.", original, requested, original);
             if (dryRun)

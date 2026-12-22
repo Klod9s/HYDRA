@@ -8,7 +8,7 @@
 
 ## Hardware
 
-- The KGSL picker hides steps above the reported maximum. If the maximum follows a lower cap set in HYDRA, you can return to the verified original while its edit history is available.
+- The GPU picker shows every frequency step and labels blocked choices. Lowering the maximum no longer hides higher steps when KGSL mirrors that setting.
 
 - The GPU page identifies supported driver families and explains why some interfaces stay read-only. Restore the previous displayed minimum, maximum or governor after a verified manual devfreq change while the snapshot is still current.
 - Supported Qualcomm devices gain a manual KGSL idle timer under **System → Extras**. The driver may round requests. Keep a record of the original value.

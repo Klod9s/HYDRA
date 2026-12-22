@@ -154,6 +154,16 @@ public final class SessionRecommendations {
         for(SessionFindings.Finding finding:stats.findings.findings)if(finding.kind==kind)return true;
         return false;
     }
+    private static String pacingMessage(SessionStatistics stats){
+        long second=(long)stats.longestFrameSampleSeconds;
+        String when=Double.isFinite(stats.longestFrameSampleSeconds)&&second>=0?
+                String.format(Locale.US," near %d:%02d",second/60,second%60):"";
+        return String.format(Locale.US,
+                "Uneven frame pacing. The 1%% low was %.1f FPS and the longest frame took %.0f ms%s. "+
+                "Lower CPU or GPU limits could worsen stutters. If you just reduced a limit, compare this run with your previous settings.",
+                stats.onePercentLow,stats.longestFrameMs,when);
+    }
+
     private static boolean covered(SessionStatistics.Metric m){return m!=null&&m.coverage>=.80;}
     /** Power describes battery flow, not total device consumption. Eligibility is
      * based on gameplay evidence and thermal/hardware limits, not battery polarity. */
@@ -220,6 +230,17 @@ public final class SessionRecommendations {
             if(gpu.trials.isEmpty())skipped.add("GPU: "+gpu.message);
             return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                     "Experimental trials. Select one or more compatible limits to review.",all,skipped);
+        }
+        // Explain a shared blocker once. Never infer the cause from a game restart
+        // or a high average FPS, and never suppress a supported pressure trial.
+        if(!optimize && !cpuPressure && !gpuPressure && objective!=Objective.PERFORMANCE
+                && stats.session.durationSeconds>=120 && !has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)
+                && !has(stats,SessionFindings.Kind.THERMAL_PRESSURE)
+                && !has(stats,SessionFindings.Kind.THERMAL_DEGRADATION)){
+            if(has(stats,SessionFindings.Kind.FRAME_PACING))
+                return result(Status.NOT_ELIGIBLE,pacingMessage(stats));
+            if(!stable)
+                return result(Status.NOT_ELIGIBLE,"FPS varied too much to recommend lower CPU or GPU limits. Record comparable gameplay at a steady FPS target.");
         }
         if(cpu.message.equals(gpu.message))return gpu;
         Status status=cpu.status==Status.NO_SUPPORTED_TRIAL||gpu.status==Status.NO_SUPPORTED_TRIAL

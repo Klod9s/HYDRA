@@ -3379,7 +3379,9 @@ public final class MainActivity extends AppCompatActivity {
         boolean remember=active || target.mib>0;
         ZramBootSettings boot=new ZramBootSettings(getApplicationContext());
         ZramSwap.Target previous=boot.selected();
-        String startup=remember?"Hydra will try to restore this setting after unlock on future boots.":
+        String startup=remember?(previous!=null && !boot.enabled()?
+                "This saves the setting. ZRAM restoration stays off in Apply on boot.":
+                "Hydra will try to restore this setting after unlock on future boots.") :
                 "This reset leaves the saved startup setting unchanged.";
         if(remember && previous!=null && !previous.path.equals(target.path))
             startup+=" This replaces the saved setting for "+basename(previous.path)+".";
@@ -3412,20 +3414,35 @@ public final class MainActivity extends AppCompatActivity {
                 }).show());
     }
 
-    private void showZramBootStatus(){
+    private void addZramBootToggle(LinearLayout body,boolean ready){
         ZramBootSettings boot=new ZramBootSettings(this);
         ZramSwap.Target target=boot.selected();
-        if(target==null && "Off".equals(boot.status()))return;
-        LinearLayout body=panel("ZRAM on boot");
-        if(target!=null){
-            RootController.State state=rootController.state().getValue();
-            metric(body,basename(target.path),target.label());
-            choice(body,"Forget saved ZRAM setting",false,()->{
-                if(boot.disable()){cachedTabs.clear();renderPreservingPosition();}
-                else showNotice("Could not forget the saved ZRAM setting.",Toast.LENGTH_LONG);
-            }).setEnabled(!rootController.automaticMode() && state!=null && !state.busy);
-        }
-        body.addView(label(boot.status(),13,R.color.hydra_muted,false));
+        boolean enabled=boot.enabled();
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
+        row.setClipToOutline(true);
+        String saved=target==null?"Save a setting in System first":basename(target.path)+" · "+target.label();
+        TextView title=label("ZRAM\\n"+saved,14,R.color.hydra_on_surface,false);
+        title.setPadding(dp(12),dp(8),dp(8),dp(8));
+        row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
+        View separator=new View(this);separator.setBackgroundColor(color(R.color.hydra_outline));
+        row.addView(separator,new LinearLayout.LayoutParams(dp(1),dp(24)));
+        TextView toggle=bootSegment(enabled?"On":"Off",true,()->{
+            RootController.State current=rootController.state().getValue();
+            if(current==null || current.busy || !boot.setEnabled(!enabled))
+                showNotice("Could not change ZRAM startup. Check the saved setting in System.",Toast.LENGTH_LONG);
+            cachedTabs.clear();renderPreservingPosition();
+        });
+        RootController.State state=rootController.state().getValue();
+        toggle.setEnabled(ready && target!=null && !boot.changing() && state!=null && !state.busy);
+        toggle.setAlpha(toggle.isEnabled()?1f:.45f);
+        toggle.setContentDescription("Restore saved ZRAM after unlock, "+(enabled?"On":"Off"));
+        row.addView(toggle,new LinearLayout.LayoutParams(dp(88),-2));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(8);body.addView(row,params);
+        String status=boot.status();
+        if(!"Off".equals(status)&&!"Saved for next boot".equals(status))
+            body.addView(label(status,13,R.color.hydra_muted,false));
     }
 
     private void selectZramValue(HardwareSnapshot snapshot, String path, String name,
@@ -5580,7 +5597,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);
         rowParams.topMargin=dp(5);body.addView(row,rowParams);
         metric(body,"Last status",boot.status());
-        showZramBootStatus();
+        addZramBootToggle(body,ready);
     }
 
     private TextView bootSegment(String value,boolean toggle,Runnable action){

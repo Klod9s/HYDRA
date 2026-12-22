@@ -48,7 +48,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private OnyxSessionSource onyx;
     private ImportedSessionStore imports;
     private SessionNames names;
-    private boolean comparing,resumedOnce,hasTrialHistory;
+    private boolean comparing,resumedOnce,hasTrialHistory,refreshHistoryOnReturn;
     private SessionChoice baseline,tuned;
     private LinearLayout content;
     private ScrollView scroll;
@@ -122,7 +122,12 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     @Override protected void onResume(){
         super.onResume();
-        if(resumedOnce&&!busy&&!detail&&!comparing)load(true);
+        // Preserve the open recording and any review in progress. ONYX may
+        // have saved another recording while the game was in front.
+        if(resumedOnce && !comparing){
+            refreshHistoryOnReturn=true;
+            if(!busy&&!detail)load(true);
+        }
         resumedOnce=true;
     }
     @Override protected void onDestroy(){
@@ -220,7 +225,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private static String message(Exception e){return e.getMessage()==null?"Session operation failed":e.getMessage();}
     private void load(boolean reset){
         if(busy)return;
-        if(reset){offset=0;remote.clear();more=false;baseline=null;tuned=null;}
+        if(reset){refreshHistoryOnReturn=false;offset=0;remote.clear();more=false;baseline=null;tuned=null;}
         final int start=offset;
         begin("Loading session history…");
         worker.execute(()->{
@@ -256,6 +261,7 @@ public final class AdvisorActivity extends AppCompatActivity {
 
     private void renderHistory(){
         detail=false;
+        if(refreshHistoryOnReturn&&!comparing&&!busy){load(true);return;}
         importButton=null;
         // Returning from a comparison (or a failed read) retains the baseline and
         // lets the next distinct session launch a new comparison immediately.

@@ -91,7 +91,7 @@ Open **System → ZRAM** with root access. The **ON/OFF** pill beside each devic
 - Changing an active device stops swap, resets the disk and creates a new swap area. Hydra checks each step and stops on error. A partial change can leave swap off. Check the current state before trying again.
 - Hydra targets one ZRAM device at a time. It skips ambiguous swap entries, mounted devices, devices with holders or backing storage, and unsupported tools or kernel controls.
 
-**Apply and save** remembers the last verified choice for one device, including **Off**. After each reboot, Hydra tries to restore it once after unlock, before any regular boot profile. Root access and the same safety checks are required. A rejected preflight keeps the previous choice. An interrupted or unverified write disables automatic restoration. Use **Settings → ZRAM on boot** to check the status or forget the choice without changing live swap. Avoid running a boot script that changes the same device.
+**Apply and save** remembers the last verified choice for one device, including **Off**. After each reboot, Hydra tries to restore it once after unlock, before any regular boot profile. Root access and the same safety checks are required. A rejected preflight keeps the previous choice. An interrupted or unverified write disables automatic restoration. Use the **ZRAM** toggle under **Settings → Apply on boot** to pause or resume restoration independently of your profile. Turning it off keeps the saved choice and leaves live swap unchanged. Avoid running a boot script that changes the same device.
 
 ## ONYX integration
 

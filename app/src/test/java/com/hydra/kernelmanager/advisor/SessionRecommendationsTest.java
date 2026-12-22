@@ -289,4 +289,27 @@ public class SessionRecommendationsTest {
         assertFalse(activeGpu.optionalGpuCap());
         assertEquals("510000000",activeGpu.after);
     }
+
+    @Test public void stableAverageWithMidRunStallsExplainsWhyBothLimitsAreWithheld()throws Exception{
+        StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms)\n");
+        for(int i=0;i<=185;i++){
+            csv.append(i).append(',').append(577+i*1000).append(',').append(stable(i)).append(',');
+            if(i==100)csv.append("441.258;");
+            for(int j=0;j<120;j++)csv.append(i%5==0&&j==0?"66.6;":"8.33;");
+            csv.append('\n');
+        }
+        SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+        assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.STABLE_RELATIVE_FPS));
+        assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+        for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
+                SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+            SessionRecommendations decision=SessionRecommendations.assess(s,LOCAL,supported(),goal);
+            assertTrue(decision.trials.isEmpty());
+            assertTrue(decision.message,decision.message.contains("1% low"));
+            assertTrue(decision.message,decision.message.contains("441 ms near 1:40"));
+            assertTrue(SessionRecommendations.pages(s,LOCAL,goal).isEmpty());
+        }
+        // A second recording of the same game is evaluated independently.
+        assertNotNull(SessionRecommendations.assess(read(META,this::stable),LOCAL,supported()).trial);
+    }
 }

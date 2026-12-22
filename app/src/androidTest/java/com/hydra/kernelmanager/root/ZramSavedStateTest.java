@@ -40,8 +40,13 @@ public class ZramSavedStateTest {
                 assertEquals(target.mib,saved.mib);
                 assertEquals(target.algorithm,saved.algorithm);
             }
-            assertTrue(settings.disable());
-            assertNull(new ZramBootSettings(context).selected());
+            assertTrue(settings.enabled());
+            assertTrue(settings.setEnabled(false));
+            ZramBootSettings reopened=new ZramBootSettings(context);
+            assertFalse(reopened.enabled());
+            assertEquals(ON.mib,reopened.selected().mib);
+            assertTrue(reopened.setEnabled(true));
+            assertTrue(settings.enabled());
         });
     }
 
@@ -56,6 +61,23 @@ public class ZramSavedStateTest {
             assertTrue(settings.beginManual());
             assertFalse(settings.finishManual(ON,new ZramSwap.Result(false,true,"Unverified")));
             assertNull(new ZramBootSettings(context).selected());
+        });
+    }
+
+    @Test public void offSurvivesManualChangesAndDoesNotEraseSavedSwapOff(){
+        withSettings(context->{
+            ZramBootSettings settings=new ZramBootSettings(context);
+            assertFalse(settings.setEnabled(true));
+            assertTrue(settings.finishManual(ON,VERIFIED));
+            assertTrue(settings.setEnabled(false));
+            assertTrue(settings.beginManual());
+            assertFalse(settings.setEnabled(true));
+            assertTrue(settings.finishManual(OFF,VERIFIED));
+            assertFalse(settings.enabled());
+            assertEquals(0,settings.selected().mib);
+            assertTrue(settings.setEnabled(true));
+            assertTrue(settings.enabled());
+            assertEquals(0,settings.selected().mib);
         });
     }
 }

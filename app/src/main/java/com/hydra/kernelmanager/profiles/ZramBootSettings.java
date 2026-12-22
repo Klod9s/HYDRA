@@ -24,6 +24,24 @@ public final class ZramBootSettings {
         try { return new ZramSwap.Target(fields[0],Long.parseLong(fields[1]),fields[2]); }
         catch (IllegalArgumentException e) { return null; }
     }
+    // Older installations armed a target by saving it, without a separate flag.
+    public boolean enabled(){return selected()!=null && prefs.getBoolean("enabled",true);}
+    public boolean changing(){return prefs.contains("writing");}
+
+    public boolean setEnabled(boolean enabled){
+        if(selected()==null || changing())return false;
+        SharedPreferences.Editor edit=prefs.edit().putBoolean("enabled",enabled).remove("attempt");
+        if(enabled){
+            int boot=boots.bootCount();
+            if(boot<0 || !sameDevice())return false;
+            edit.putInt("configured",boot);
+        }
+        return edit.putString("status",enabled?"Saved for next boot":"Off").commit();
+    }
+    private boolean sameDevice(){
+        return Build.FINGERPRINT.equals(prefs.getString("rom","")) &&
+                boots.device().equals(prefs.getString("device",""));
+    }
     public String status() { return prefs.getString("status","Off"); }
     void status(String message) {
         prefs.edit().putString("status",message).apply();
@@ -33,7 +51,7 @@ public final class ZramBootSettings {
      * The existing unfinished-write guard also covers process death during the change. */
     public boolean beginManual() {
         if (selected()==null) return true;
-        if (prefs.contains("writing")) return disable();
+        if (changing()) return false;
         int boot=boots.bootCount();
         return boot>=0 && prefs.edit().putInt("configured",boot).putInt("writing",boot).commit();
     }
@@ -53,11 +71,11 @@ public final class ZramBootSettings {
     private boolean save(ZramSwap.Target target) {
         int boot=boots.bootCount();
         if (boot<0 || target==null) return false;
-        return prefs.edit().clear().putString("target",target.path+":"+target.mib+":"+target.algorithm)
+        boolean restore=prefs.getBoolean("enabled",true);
+        return prefs.edit().clear().putBoolean("enabled",restore).putString("target",target.path+":"+target.mib+":"+target.algorithm)
                 .putString("rom",Build.FINGERPRINT).putString("device",boots.device())
-                .putInt("configured",boot).putString("status","Saved for next boot").commit();
+                .putInt("configured",boot).putString("status",restore?"Saved for next boot":"Off").commit();
     }
-    public boolean disable() { return prefs.edit().clear().commit(); }
     private boolean disarm(String reason) {
         prefs.edit().clear().putString("status",reason).commit();
         android.util.Log.i("HydraBoot","ZRAM · "+reason);
@@ -68,10 +86,9 @@ public final class ZramBootSettings {
         if (selected()==null || boot<0) return false;
         if (BootProfileSettings.unfinished(prefs.getInt("writing",-1),boot))
             return disarm("Off · Previous ZRAM change was not verified");
-        if (!Build.FINGERPRINT.equals(prefs.getString("rom","")) ||
-                !boots.device().equals(prefs.getString("device","")))
+        if (!sameDevice())
             return disarm("Off · Device or ROM changed");
-        return BootProfileSettings.mayClaim(prefs.getInt("configured",-1),prefs.getInt("attempt",-1),boot);
+        return enabled() && !changing() && BootProfileSettings.mayClaim(prefs.getInt("configured",-1),prefs.getInt("attempt",-1),boot);
     }
     ZramSwap.Target claim() {
         if (!pending()) return null;
@@ -82,7 +99,7 @@ public final class ZramBootSettings {
         return selected();
     }
     boolean authorized() {
-        return claimed!=null && claimed.equals(prefs.getString("target",null)) &&
+        return enabled() && claimed!=null && claimed.equals(prefs.getString("target",null)) &&
                 prefs.getInt("attempt",-1)==attempt && prefs.getInt("configured",-1)<attempt;
     }
     boolean begin() {

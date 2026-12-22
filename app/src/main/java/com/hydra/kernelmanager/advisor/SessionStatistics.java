@@ -38,6 +38,7 @@ public final class SessionStatistics {
     public final boolean mixedApps,mixedFpsSources,frameLimitReached;
     /** Single recorded measurement identity; empty means unavailable or mixed. */
     public final String fpsSource,accessMode;
+    final double longestFrameMs,longestFrameSampleSeconds;
     public final double positivePowerSeconds,longestPositivePowerRun;
     public final boolean sustainedPositivePower;
     public final List<String> warnings;
@@ -68,6 +69,8 @@ public final class SessionStatistics {
         fpsPerWatt=session.durationSeconds>0 && pairedSeconds/session.durationSeconds>=MIN_PAIRED_COVERAGE
                 && !mixedApps && !mixedFpsSources && c.pairJoules>0 && c.estimatedFrames>0
                 ?c.estimatedFrames/c.pairJoules:Double.NaN;
+        longestFrameMs=frameCount>0?c.frames.max:Double.NaN;
+        longestFrameSampleSeconds=c.longestFrameSampleSeconds;
         averageFrameMs=frameCount>0?c.frames.mean:Double.NaN;
         frameDeviationMs=frameCount>0?Math.sqrt(Math.max(0,c.frames.m2/frameCount)):Double.NaN;
         frameLimitReached=c.frames.count>MAX_FRAME_VALUES;
@@ -137,6 +140,7 @@ public final class SessionStatistics {
         final Map<String,Integer> apps=new HashMap<>();
         final Set<String> sources=new HashSet<>(),frameApps=new HashSet<>(),frameSources=new HashSet<>();
         final Accumulator frames=new Accumulator();
+        double longestFrameSampleSeconds=Double.NaN;
         final SessionFindings.Collector evidence=new SessionFindings.Collector();
         final BitSet frameBreaks=new BitSet();
         double[] frameValues=new double[1024];
@@ -223,6 +227,7 @@ public final class SessionStatistics {
                     if(!Double.isFinite(ms)||ms<0.001)invalidFrames++;
                     else if(ms>10000){longFrames++;frameBreak();}
                     else{
+                        if(ms>frames.max)longestFrameSampleSeconds=r.seconds;
                         frames.add(ms);
                         if(frames.count<=MAX_FRAME_VALUES){
                             if(frames.count>frameValues.length)

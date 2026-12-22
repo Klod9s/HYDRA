@@ -149,6 +149,7 @@ public final class KernelGuide {
         add(m,"Sweep to wake","Reports a supported wake gesture configuration.","Read-only; use vendor behavior.","May affect standby consumption.");
         add(m,"Vibration voltage","Reports a vendor haptic voltage setting.","Read-only; keep hardware calibration.","Improper voltage can damage hardware.");
         add(m,"Power suspend mode","Reports vendor power-suspend behavior.","Read-only; keep vendor policy.","Changes can affect sleep and wake reliability.");
+        add(m,"GPU idle timer (ms)","Sets how long the KGSL driver waits before checking whether the GPU can idle.","Keep the observed value unless you are comparing wake latency and idle consumption.","A longer wait can waste power. A shorter wait can delay work on wake. Some drivers round the request.");
         add(m,"CPU idle governor","Selects eligible CPU idle states according to expected idle time and latency.","Read-only; keep vendor governor.","Idle-state choices trade wake latency against power.");
         add(m,"CPU0 idle state","Reports an exposed CPU idle state name.","Read-only; no tuning needed.","A name alone does not establish residency.");
         add(m,"Battery charge start (%)","Reports the driver's charging restart threshold.","Read-only; interpret with the charging ceiling.","Support and hysteresis vary by driver.");

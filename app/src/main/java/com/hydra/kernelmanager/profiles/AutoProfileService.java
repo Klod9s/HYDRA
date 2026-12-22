@@ -193,6 +193,10 @@ public final class AutoProfileService extends Service {
     }
     private void receive(String message){
         if(closing)return;
+        if(message.startsWith("CHECK ")){
+            ProfileHistory.receive(this,message.substring(6));
+            return;
+        }
         if(message.startsWith("FOREGROUND ")){
             if(!stopping)try{ForegroundBridgeService.observation(ForegroundObservation.parse(message.substring(11)));}
             catch(RuntimeException e){Log.w("HydraForegroundShare","Invalid helper observation",e);}

@@ -116,4 +116,22 @@ public class AutoProfilePlanTest {
         assertEquals(Map.of(GOVERNOR,"performance"),AutoProfilePlan.compatibleCopy(profile,false,"Copy").values);
         assertEquals(2,profile.values.size());
     }
+
+    @Test public void validateProposedMembershipAndAlwaysPermitRemoval(){
+        TuningProfile manual=TuningProfile.create("Manual",DEVICE,Map.of("/sys/fs/cgroup/top-app/cpuset.cpus","0-3"));
+        TuningProfile good=TuningProfile.create("Good",DEVICE,Map.of(SWAP,"80"));
+        List<TuningProfile> profiles=Arrays.asList(manual,good);
+        Map<String,String> old=Map.of("com.test.app",manual.id);
+        AutoProfilePlan.validateMembership(profiles,manual,old,Collections.emptySet());
+        AutoProfilePlan.validateMembership(profiles,good,old,Set.of("com.test.app"));
+        assertThrows(IllegalArgumentException.class,()->AutoProfilePlan.validateMembership(profiles,manual,old,Set.of("com.other.game")));
+        assertThrows(IllegalArgumentException.class,()->AutoProfilePlan.validateMembership(profiles,good,old,Set.of("com.other.game")));
+    }
+    @Test public void rejectSparseBoundsThatInvertTheCapturedRange(){
+        String gpu="/sys/class/devfreq/13000000.mali/";
+        TuningProfile normal=TuningProfile.create("Normal",DEVICE,Map.of(gpu+"min_freq","400000000",gpu+"max_freq","800000000"));
+        TuningProfile low=TuningProfile.create("Low",DEVICE,Map.of(gpu+"max_freq","200000000"));
+        assertThrows(IllegalArgumentException.class,()->AutoProfilePlan.create(Arrays.asList(normal,low),
+                Map.of("com.test.app",low.id),normal.id,DEVICE,"com.hydra.kernelmanager"));
+    }
 }

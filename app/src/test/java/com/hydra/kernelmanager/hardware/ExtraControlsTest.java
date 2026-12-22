@@ -99,4 +99,15 @@ public class ExtraControlsTest {
         assertEquals(1,ExtraControls.discovery(ExtraControls.find("window")).length);
         assertFalse(ExtraControls.discovery(ExtraControls.find("window"))[0].contains("tcp_sack"));
     }
+
+    @Test public void kgslIdleIsBoundedAndManualOnly(){
+        ExtraControls.Spec spec=ExtraControls.find("kgsl_idle");
+        HardwareSnapshot.Device d=ExtraControls.observed(state("kgsl_idle","80",null),spec);
+        assertTrue(ExtraControls.editable(spec,d));
+        assertFalse(ExtraControls.automaticKey(ExtraControls.BASE+"/kgsl_idle"));
+        assertFalse(ExtraControls.valid(spec,d,"0"));
+        assertFalse(ExtraControls.valid(spec,d,"1001"));
+        assertNull(ExtraControls.guardedWrite(spec,d,"70","90"));
+        assertTrue(ExtraControls.guardedWrite(spec,d,"80","90").contains("/sys/class/kgsl/kgsl-3d0/idle_timer"));
+    }
 }

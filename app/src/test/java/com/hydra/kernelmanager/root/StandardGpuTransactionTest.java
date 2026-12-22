@@ -240,4 +240,25 @@ public class StandardGpuTransactionTest {
             assertEquals(1,ProfilePlanner.reviewAutomatic(s,limits("400000000")).blocked.size());
         }
     }
+
+    @Test public void supportedDriverFamiliesVerifyLimitsAndRestore(){
+        for(String driver:List.of("mali_kbase","panfrost","panthor","sgpu","exynos-amdgpu","amdgpu","pvrsrvkm")){
+            String real="/sys/devices/platform/1234.gpu/devfreq/1234.gpu";
+            HardwareSnapshot before=snapshot("200000000","800000000","simple_ondemand",driver,real,TABLE,true);
+            HardwareSnapshot after=snapshot("200000000","600000000","simple_ondemand",driver,real,TABLE,true);
+            assertTrue(StandardGpuTransaction.automaticLimit(before,PATH,MAX));
+            assertEquals(APPLIED,StandardGpuTransaction.run(new Fake(before,before,after),before,MAX,"600000000",false).status);
+            assertTrue(new StandardGpuTransaction.Undo(after,MAX,"800000000").available(after));
+            assertEquals(APPLIED,StandardGpuTransaction.run(new Fake(after,after,before),after,MAX,"800000000",false).status);
+        }
+    }
+    @Test public void undoOnlyOffersVerifiedReachableStepsOnTheSameSnapshot(){
+        HardwareSnapshot s=normal();
+        StandardGpuTransaction.Undo undo=new StandardGpuTransaction.Undo(s,MAX,"600000000");
+        assertTrue(undo.available(s));
+        assertFalse(undo.available(normal()));
+        assertFalse(new StandardGpuTransaction.Undo(s,MIN,"123").available(s));
+        assertFalse(new StandardGpuTransaction.Undo(s,MAX,"800000000").available(s));
+        assertFalse(undo.available(null));
+    }
 }

@@ -34,6 +34,17 @@ public final class GpuAdapterCatalog {
             this.min=min;this.max=max;this.minWritable=minWritable;this.maxWritable=maxWritable;
             eligible=reason.isEmpty();
         }
+        public String family(){
+            if(adapter==Adapter.KGSL)return "Adreno";
+            switch(driver){
+                case "mali":case "mali_kbase":case "mali-kbase":case "kbase":
+                case "panfrost":case "panthor":return "Mali";
+                case "exynos-amdgpu":case "sgpu":return "Samsung GPU";
+                case "amdgpu":return "AMD GPU";
+                case "pvr":case "powervr":case "pvrsrvkm":return "PowerVR";
+                default:return "GPU";
+            }
+        }
         public double toMhz(long nativeValue){
             return eligible&&unit==Unit.HZ&&nativeValue>0&&nativeValue<=MAX_HZ?nativeValue/1_000_000.0:Double.NaN;
         }
@@ -45,6 +56,14 @@ public final class GpuAdapterCatalog {
     private GpuAdapterCatalog(List<Candidate> candidates,State state,Candidate preferred){
         this.candidates=Collections.unmodifiableList(new ArrayList<>(candidates));
         this.state=state;this.preferred=preferred;
+    }
+
+    public String restriction(String path){
+        if(state==State.AMBIGUOUS)return "Multiple GPU devices detected. No single target can be verified.";
+        for(Candidate candidate:candidates)
+            if(candidate.path.equals(path)&&!candidate.reason.isEmpty())return candidate.reason;
+        if(state==State.INCOMPLETE)return "Incomplete GPU scan. Refresh hardware to check the available controls.";
+        return "No verified control for this GPU interface.";
     }
 
     public static GpuAdapterCatalog inspect(HardwareSnapshot snapshot){

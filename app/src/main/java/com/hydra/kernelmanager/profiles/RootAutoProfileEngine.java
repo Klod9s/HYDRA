@@ -235,6 +235,9 @@ final class RootAutoProfileEngine {
         if(!pendingCpu.waiting() && AutoProfilePlan.sameValues(applied,desired)){
             if(stopping){finish("STOPPED Normal");return;}
             if(loaded!=requested){load(requested);return;}
+            // Equal settings can belong to two apps. Attribute the next observed
+            // switch to the most recent logical owner without another write.
+            applied=desired;
             report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Lower-priority switch pending":""));
             return;
         }
@@ -299,12 +302,25 @@ final class RootAutoProfileEngine {
         Log.i("HydraRootProfiles","Obsolete profile stopped; reconcile latest foreground");
         applied=null;staleRetries=0;inFlight=false;pump();
     }
+    // Use the existing verified snapshot and the next fresh preflight. The merged
+    // automatic target includes Normal values, so count only the saved profile keys.
+    private void observe(TuningProfile target,HardwareSnapshot snapshot,ProfileEvidence.Source source){
+        if(target==null||loaded==null||target==plan.fallback||snapshot==null)return;
+        try{
+            for(TuningProfile saved:loaded.profiles)if(saved.id.equals(target.id)){
+                status.accept("CHECK "+ProfileEvidence.event(saved,source,key->RootController.batchValue(snapshot,key)));
+                return;
+            }
+        }catch(RuntimeException ignored){Log.w("HydraRootProfiles","Profile history unavailable");}
+    }
     private void preflight(TuningProfile target,long epoch,HardwareSnapshot snapshot){
         if(failure!=null || !transition.current(epoch)){inFlight=false;pump();return;}
         if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
         if(!ProfilePlanner.sameAutomaticScope(adapterScopeBaseline,snapshot,target)){
             pause(target,"GPU or schedutil configuration changed. Review current settings.");return;
         }
+        if(applied!=null && !AutoProfilePlan.sameValues(applied,target))
+            observe(applied,snapshot,ProfileEvidence.Source.EXIT);
         boolean inheritedPending=!AutoProfilePlan.sameValues(pendingProfile,target);
         if(inheritedPending && !pendingCpu.waiting())clearPendingCpu();
         if(pendingCpu.waiting()){
@@ -439,6 +455,7 @@ final class RootAutoProfileEngine {
                 fail("Profile verification failed; current values retained");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;
+            if(checked!=null)observe(target,checked.snapshot,ProfileEvidence.Source.AUTO);
             // Publish the current logical identity and grace state only in pump.
             pump();
         })){inFlight=false;fail("Verification rejected");}

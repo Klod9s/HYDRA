@@ -127,6 +127,8 @@ public final class RootForegroundHelper {
 
     private void status(String message) {
         String safe=message.replace('\n',' ').replace('\r',' ');
+        // Diagnostic observations must not evict baseline or lifecycle messages.
+        if(safe.startsWith("CHECK ") && statuses.remainingCapacity()<4)return;
         if(!statuses.offer(safe)){statuses.poll();statuses.offer(safe);}
         statusWake.release();
     }

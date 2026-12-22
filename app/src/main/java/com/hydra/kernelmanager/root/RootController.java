@@ -236,7 +236,11 @@ public final class RootController extends ViewModel {
 
     /** Explicit manual profile apply only. Never relax restore, staged edits or app-launch verification. */
     public boolean runManualProfileBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items){
-        return runBatchInternal(snapshot,items,null,false,true,()->true);
+        return runManualProfileBatch(snapshot,items,null);
+    }
+    public boolean runManualProfileBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
+                                         java.util.function.Consumer<Boolean> completion){
+        return runBatchInternal(snapshot,items,completion,false,true,()->true);
     }
 
     public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
@@ -1658,20 +1662,12 @@ public final class RootController extends ViewModel {
         return true;
     }
 
-    private static final class StandardGovernorUndo {
-        final HardwareSnapshot snapshot;
-        final String previous;
-        StandardGovernorUndo(HardwareSnapshot snapshot,String previous){
-            this.snapshot=snapshot;this.previous=previous;
-        }
-    }
-    private volatile StandardGovernorUndo standardGovernorUndo;
-    /** One-step undo, deliberately invalidated by a later snapshot or generic edit. */
-    public String standardGpuPreviousGovernor(HardwareSnapshot snapshot){
-        StandardGovernorUndo entry=standardGovernorUndo;
-        return entry!=null&&snapshot!=null&&entry.snapshot==snapshot
-                &&StandardGpuTransaction.choices(snapshot,StandardGpuTransaction.Field.GOVERNOR).contains(entry.previous)
-                ?entry.previous:null;
+    private volatile StandardGpuTransaction.Undo standardGpuUndo;
+
+    /** An undo belongs to one manual write and its verified snapshot only. */
+    public StandardGpuTransaction.Undo standardGpuUndo(HardwareSnapshot snapshot){
+        StandardGpuTransaction.Undo undo=standardGpuUndo;
+        return undo!=null && undo.available(snapshot)?undo:null;
     }
 
     /** Profile writes use the same typed transaction and fresh identity guard. */
@@ -1694,7 +1690,7 @@ public final class RootController extends ViewModel {
                 ||(!profile&&!stagedItems().isEmpty())||field==null||requested==null
                 ||!StandardGpuTransaction.choices(expectedSnapshot,field).contains(requested)
                 ||requested.equals(StandardGpuTransaction.current(expectedSnapshot,field)))return false;
-        standardGovernorUndo=null;
+        standardGpuUndo=null;
         String prefix="GPU Devfreq / "+field.name()+": ";
         beginStep(new State("Applying…",prefix+"Validating and writing experimental control…",true,true,current.snapshot));
         worker.execute(()->{
@@ -1719,9 +1715,8 @@ public final class RootController extends ViewModel {
                     snapshot=null;
                     detail+="\nScan hardware manually before making another change. No automatic retry or rollback.";
                 }
-                if(snapshot!=null&&field==StandardGpuTransaction.Field.GOVERNOR
-                        &&result.status==CpuLimitTransaction.Status.APPLIED)
-                    standardGovernorUndo=new StandardGovernorUndo(snapshot,result.original);
+                if(!profile && connected && snapshot!=null && result.status==CpuLimitTransaction.Status.APPLIED)
+                    standardGpuUndo=new StandardGpuTransaction.Undo(snapshot,field,result.original);
                 reconcileHistory(snapshot);
                 android.util.Log.i("HydraGpuWrite",detail);
                 publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,snapshot));

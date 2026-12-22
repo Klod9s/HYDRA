@@ -101,6 +101,8 @@ public final class ExtraControls {
         number("vib_level",g,"Vibration level","/sys/class/timed_output/vibrator/level",0,25,"May change haptic intensity.");
         read("vib_mv",g,"Vibration voltage","/sys/class/timed_output/vibrator/vmax_mv");
         read("power_suspend",power,"Power suspend mode","/sys/kernel/power_suspend/power_suspend_mode");
+        number("kgsl_idle","Adreno GPU","GPU idle timer (ms)","/sys/class/kgsl/kgsl-3d0/idle_timer",1,1000,
+                "A longer delay can increase idle power. A shorter delay can increase wake-up latency. The driver may round the value.");
         read("idle_governor",power,"CPU idle governor","/sys/devices/system/cpu/cpuidle/current_governor");
         read("idle_states",power,"CPU0 idle state","/sys/devices/system/cpu/cpu0/cpuidle/state0/name");
         number("charge_end",power,"Battery charge limit (%)","/sys/class/power_supply/battery/charge_control_end_threshold",50,100,

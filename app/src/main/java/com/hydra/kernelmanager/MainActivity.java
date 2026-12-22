@@ -44,6 +44,8 @@ import com.hydra.kernelmanager.root.RootController;
 import com.hydra.kernelmanager.root.ProfilePlanner;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.profiles.ProfileStore;
+import com.hydra.kernelmanager.profiles.ProfileEvidence;
+import com.hydra.kernelmanager.profiles.ProfileHistory;
 import com.hydra.kernelmanager.profiles.ProfileExchange;
 import com.hydra.kernelmanager.profiles.AppAssignments;
 import com.hydra.kernelmanager.profiles.AutoProfilePlan;
@@ -636,7 +638,7 @@ public final class MainActivity extends AppCompatActivity {
             GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(data).preferred;
             if(candidate!=null&&candidate.adapter==GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ){
                 signature.add(data);
-                signature.add(rootController.standardGpuPreviousGovernor(data));
+                signature.add(rootController.standardGpuUndo(data));
                 signature.add(rootController.automaticMode());
             }
         }
@@ -2405,7 +2407,7 @@ public final class MainActivity extends AppCompatActivity {
             if(kgsl==null){
                 // Generic selection depends on every discovered GPU, not just this card.
                 signature.add(gpuSnapshot);
-                signature.add(rootController.standardGpuPreviousGovernor(gpuSnapshot));
+                signature.add(rootController.standardGpuUndo(gpuSnapshot));
                 signature.add(editingProfile!=null);
                 signature.add(rootController.automaticMode());
             }
@@ -2437,7 +2439,8 @@ public final class MainActivity extends AppCompatActivity {
                     }
                 } else {
                     if(!showStandardGpu(body,gpuSnapshot,devfreq)){
-                        metric(body,"Access","Read-only · compatibility testing");
+                        metric(body,"Access","Read-only");
+                        body.addView(label(GpuAdapterCatalog.inspect(gpuSnapshot).restriction(devfreq.path),12,R.color.hydra_muted,false));
                         metric(body,"Governor",devfreq.value("governor"));
                         metric(body, "Current (raw)", devfreq.value("cur_freq"));
                         metric(body, "Minimum (raw)", devfreq.value("min_freq"));
@@ -2454,7 +2457,7 @@ public final class MainActivity extends AppCompatActivity {
         GpuAdapterCatalog.Candidate candidate=catalog.preferred;
         if(candidate==null||candidate.adapter!=GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ
                 ||!candidate.path.equals(device.path))return false;
-        metric(body,"Access","Experimental · standard devfreq");
+        metric(body,"Access",candidate.family()+" · Experimental devfreq");
         metric(body,"Driver",candidate.driver);
         metric(body,"Current (snapshot)",freq(device,"cur_freq",1000000));
         if(editingProfile!=null){
@@ -2490,16 +2493,21 @@ public final class MainActivity extends AppCompatActivity {
             splitControl(control,name,standardGpuDisplay(field,current));
             control.setEnabled(currentSnapshot()==snapshot&&!rootController.automaticMode());
         }
-        String previous=rootController.standardGpuPreviousGovernor(snapshot);
+        StandardGpuTransaction.Undo previous=rootController.standardGpuUndo(snapshot);
         if(previous!=null){
-            MaterialButton undo=choice(body,"Restore previous governor · "+previous,false,()->{
-                if(!standardGpuReady(snapshot)||!previous.equals(rootController.standardGpuPreviousGovernor(snapshot)))return;
-                trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Restore previous governor")
-                        .setMessage("Return to "+previous+"? The GPU interface and current values will be verified again.")
+            String name=standardGpuFieldName(previous.field);
+            String value=standardGpuDisplay(previous.field,previous.previous);
+            MaterialButton undo=choice(body,"Restore · "+name+" · "+value,false,()->{
+                if(!standardGpuReady(snapshot)||previous!=rootController.standardGpuUndo(snapshot))return;
+                String warning=previous.field==StandardGpuTransaction.Field.GOVERNOR?
+                        "The GPU interface and current governor will be verified again.":
+                        "This restores the previous displayed limit. Android or the driver may have constrained it.";
+                trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Restore "+name.toLowerCase(java.util.Locale.ROOT))
+                        .setMessage("Return to "+value+"? "+warning)
                         .setNegativeButton("Cancel",null)
                         .setPositiveButton("Restore",(d,w)->{
-                            if(standardGpuReady(snapshot)&&previous.equals(rootController.standardGpuPreviousGovernor(snapshot))
-                                    &&!rootController.applyStandardGpu(snapshot,StandardGpuTransaction.Field.GOVERNOR,previous))
+                            if(standardGpuReady(snapshot) && (previous!=rootController.standardGpuUndo(snapshot)
+                                    ||!rootController.applyStandardGpu(snapshot,previous.field,previous.previous)))
                                 showNotice("State changed. Refresh GPU and try again.", Toast.LENGTH_LONG);
                         }).show());
             });
@@ -4455,7 +4463,6 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void chooseAssignedApp(TuningProfile profile) {
-        if (!profile.device.equals(profileDevice())) return;
         try {
             Map<String,String> apps=launcherApps();
             Map<String,String> reviewed=assignments().list();
@@ -4468,6 +4475,11 @@ public final class MainActivity extends AppCompatActivity {
                     // Allow users to remove assignments for uninstalled apps.
                     apps.putIfAbsent(entry.getKey(),entry.getKey());
                 }
+            }
+            boolean removeOnly=!profile.device.equals(profileDevice())||!AutoProfilePlan.exclusions(profile,false).isEmpty();
+            if(removeOnly){
+                if(selectedApps.isEmpty()){if(profile.device.equals(profileDevice()))reviewProfileCompatibility(profile,false);return;}
+                apps.keySet().retainAll(selectedApps);
             }
             List<String> packages=new java.util.ArrayList<>(apps.keySet());
             packages.sort(java.util.Comparator.comparing((String p)->apps.get(p),String.CASE_INSENSITIVE_ORDER).thenComparing(p->p));
@@ -4535,7 +4547,7 @@ public final class MainActivity extends AppCompatActivity {
             });
             filter.run();
             androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                    .setTitle(profile.name+" · Select apps")
+                    .setTitle(profile.name+(removeOnly?" · Remove assignments":" · Select apps"))
                     .setView(body).setNegativeButton("Cancel",(d,w)->showAppProfiles())
                     .setPositiveButton("Done",null).create();
             dialog.show();
@@ -4549,9 +4561,10 @@ public final class MainActivity extends AppCompatActivity {
                 }
                 Runnable save=()->{
                     try {
-                        boolean stillExists=false;
-                        for (TuningProfile p:profiles().list())
-                            if (p.id.equals(profile.id) && p.device.equals(profileDevice())) stillExists=true;
+                        List<TuningProfile> latest=profiles().list();
+                        boolean stillExists=latest.stream().anyMatch(p->p.id.equals(profile.id)
+                                && p.device.equals(profile.device) && p.values.equals(profile.values));
+                        if(stillExists)AutoProfilePlan.validateMembership(latest,profile,reviewed,chosen);
                         if (!stillExists || !assignments().replaceMembership(profile.id,reviewed,chosen)) {
                             showNotice("Assignments changed. Reopen the picker.", Toast.LENGTH_LONG);
                             dialog.dismiss(); showAppProfiles(); return;
@@ -4631,7 +4644,7 @@ public final class MainActivity extends AppCompatActivity {
                             " • Experimental GPU":""),false,()->{
                     holder[0].dismiss(); chooseAssignedApp(profile);
                 });
-                button.setEnabled(compatible);
+                button.setEnabled(compatible||count>0);
             }
             // Keep orphaned assignments removable even when a profile is unreadable.
             for (Map.Entry<String,String> entry:assigned.entrySet()) {
@@ -4893,7 +4906,10 @@ public final class MainActivity extends AppCompatActivity {
         if (isFinishing() || isDestroyed() || selected!=HOME ||
                 !getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return;
         if (!rootController.verifyProfileForLaunch(profile,success->{
-            if (success) launchVerifiedApp(pkg,profile);
+            if (success) {
+                ProfileHistory.record(this,profile,ProfileEvidence.Source.LAUNCH,currentSnapshot());
+                launchVerifiedApp(pkg,profile);
+            }
             else if (!isFinishing() && !isDestroyed())
                 showNotice("Profile not fully verified. App not launched.", Toast.LENGTH_LONG);
         })) showNotice("Profile state changed. App not launched.", Toast.LENGTH_LONG);
@@ -4950,14 +4966,41 @@ public final class MainActivity extends AppCompatActivity {
         dialog.show();styleDialog(dialog);
     }
 
+    private void showProfileHistory(TuningProfile profile){
+        MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this)
+                .setTitle("Profile history")
+                .setMessage(ProfileHistory.describe(this,profile)+"\n\nChecks compare saved settings with observed values. A change may come from Android, thermal limits or another app.")
+                .setNegativeButton("Close",null)
+                .setNeutralButton("Clear",(dialog,which)->trackAlert(new MaterialAlertDialogBuilder(this)
+                        .setTitle("Clear checks for "+profile.name+"?")
+                        .setNegativeButton("Cancel",null)
+                        .setPositiveButton("Clear",(d,w)->ProfileHistory.clear(this,profile)).show()));
+        if(!rootController.automaticMode() && profile.device.equals(profileDevice()))
+            builder.setPositiveButton("Check now",(dialog,which)->{
+                if(rootController.automaticMode() || !rootController.prepareProfile(profile,snapshot->{
+                    if(isFinishing()||isDestroyed())return;
+                    if(snapshot==null || currentSnapshot()!=snapshot){
+                        showNotice("Could not verify live settings.",Toast.LENGTH_LONG);return;
+                    }
+                    ProfileHistory.record(this,profile,ProfileEvidence.Source.CHECK,snapshot);
+                    showProfileHistory(profile);
+                }))showNotice("Connect root and finish pending edits first.",Toast.LENGTH_LONG);
+            });
+        trackAlert(builder.show());
+    }
+
     private void showProfileActions(TuningProfile profile) {
         final TuningProfile[] active={profile};
         boolean compatible=profile.device.equals(profileDevice());
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(6),dp(20),dp(12));
         if (!compatible) body.addView(label("Saved for a different device or kernel.",13,R.color.hydra_muted,false));
-        body.addView(label(profile.values.size()+" saved settings",14,R.color.hydra_muted,false));
+        String availability=compatible?(AutoProfilePlan.exclusions(profile,false).isEmpty()?" · Apps":"")
+                +(com.hydra.kernelmanager.profiles.BootProfileSettings.eligible(profile)?" · Boot":""):"";
+        if(compatible && availability.isEmpty())availability=" · Manual only";
+        body.addView(label(profile.values.size()+" saved settings"+availability,14,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
+        choice(body,"Profile history",false,()->{holder[0].dismiss();showProfileHistory(active[0]);});
         MaterialButton edit=choice(body,"Edit",false,()->{
             holder[0].dismiss();beginProfileEditor(active[0]);
         });
@@ -5043,7 +5086,9 @@ public final class MainActivity extends AppCompatActivity {
             if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){saveName.run();return true;}
             return false;
         });
-        holder[0]=new MaterialAlertDialogBuilder(this).setCustomTitle(titleRow).setView(body)
+        ScrollView actionScroll=new ScrollView(this);
+        actionScroll.addView(body);
+        holder[0]=new MaterialAlertDialogBuilder(this).setCustomTitle(titleRow).setView(actionScroll)
                 .setNegativeButton("Back",null).create();
         holder[0].show();
         styleDialog(holder[0]);
@@ -5325,7 +5370,11 @@ public final class MainActivity extends AppCompatActivity {
         showProfileEditor(profile,profile.values,profile.values.keySet(),true,this::showProfiles);
     }
 
-    /** Apply all saved values on explicit request; preflight is not a confirmation dialog. */
+    private boolean applyWithHistory(TuningProfile profile,HardwareSnapshot snapshot,List<RootController.BatchItem> items){
+        return rootController.runManualProfileBatch(snapshot,items,success->
+                ProfileHistory.record(this,profile,success?ProfileEvidence.Source.MANUAL:ProfileEvidence.Source.FAILED,currentSnapshot()));
+    }
+    /** Apply all saved values after a fresh preflight. */
     private void applyProfileDirect(TuningProfile profile) {
         if(rootController.automaticMode()){
             showNotice("Stop automatic switching before applying a manual profile.", Toast.LENGTH_SHORT);return;
@@ -5348,6 +5397,7 @@ public final class MainActivity extends AppCompatActivity {
                     showNotice(review.blocked.size()+" incompatible settings. Open Review to inspect them. Nothing applied.", Toast.LENGTH_LONG);return;
                 }
                 if(review.changes.isEmpty()){
+                    ProfileHistory.record(this,profile,ProfileEvidence.Source.CHECK,snapshot);
                     showNotice("Profile already applied", Toast.LENGTH_SHORT);return;
                 }
                 for(RootController.BatchItem item:review.changes){
@@ -5357,7 +5407,7 @@ public final class MainActivity extends AppCompatActivity {
                         showPreparedProfile(profile,snapshot,review,null);return;
                     }
                 }
-                if(!rootController.runManualProfileBatch(snapshot,review.changes))
+                if(!applyWithHistory(profile,snapshot,review.changes))
                     showNotice("Profile state changed. Try again.", Toast.LENGTH_SHORT);
             }catch(RuntimeException e){profileError(e);}
         }))showNotice("Root is not ready.", Toast.LENGTH_SHORT);
@@ -5462,7 +5512,7 @@ public final class MainActivity extends AppCompatActivity {
                         showNotice("Profile not fully verified. App not launched.", Toast.LENGTH_LONG);
                 })) dialog.dismiss();
                 else showNotice("State changed. Review profile again.", Toast.LENGTH_SHORT);
-            } else if (!items.isEmpty() && rootController.runManualProfileBatch(snapshot,items)) dialog.dismiss();
+            } else if (!items.isEmpty() && applyWithHistory(profile,snapshot,items)) dialog.dismiss();
             else showNotice("State changed. Review profile again.", Toast.LENGTH_SHORT);
         });
         update.run();

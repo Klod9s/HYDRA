@@ -16,17 +16,17 @@ Pair Hydra with [ONYX Performance Monitor](https://github.com/Klod9s/ONYX) to se
 
 </div>
 
-> **Current source: v1.1.0 (build 48)** · [Download a published APK](https://github.com/Klod9s/HYDRA/releases) · [Release notes](RELEASE_NOTES.md)
+> **Current source: v1.2.0 (build 49)** · [Download a published APK](https://github.com/Klod9s/HYDRA/releases) · [Release notes](RELEASE_NOTES.md)
 >
 > Check the version on GitHub Releases before installing. The source on `main` may be newer.
 
-## What's new in 1.1.0
+## What's new in 1.2.0
 
-- **Advisor** can compare the kernel settings at the start and end of an ONYX recording with the settings on your phone now.
-- **Session comparison** puts FPS, frame lows, power and efficiency side by side. Expand the verdict to see what influenced it or why the result was inconclusive.
-- **Kernel controls** include expandable explanations, staged CPU core changes, and additional checks for conflicting frequency limits, governors and scheduling settings.
-- **Appearance** adds the green HYDRA theme, an animated logo and redesigned dialogs. Light and Dark are also available.
-- **About** now includes manual and optional automatic GitHub update checks.
+- **Profile history** shows which saved settings still matched before automatic profile switches. Use **Check now** to read live settings without applying anything.
+- **Compatibility** checks assignments before saving and explains which controls a profile can use. You can create a separate compatible copy.
+- **GPU controls** identify supported driver families, explain read-only interfaces and offer one-step restore for verified manual devfreq changes.
+- **Advisor** distinguishes early frame drops followed by recovery from sustained stuttering. It can still evaluate CPU maximums when only WALT scheduler boost changed.
+- **Settings** includes a separate ZRAM boot toggle and a shorter backup preview with expandable details.
 
 ## Features
 
@@ -70,6 +70,14 @@ When you open an assigned app, Hydra captures the original values of the setting
 - Kernel settings affect the whole device. An interrupted process, a failed write or another tuning tool can leave values changed. Restore uses tracked originals, which can differ from factory defaults.
 
 **Review compatibility.** Open a saved profile with excluded settings and tap **Review compatibility**. Review which settings prevent app switching or boot use, then save a separate copy with the remaining controls. The original and its assignments stay unchanged. Assign the copy yourself. Hardware checks still run before applying it.
+
+**Profile history.** Open **Home → Profiles**, tap a profile name, then **Profile history**. HYDRA keeps the last 96 checks across all profiles on this device. Renaming preserves history. Editing values shows checks matching the new settings. **Clear** removes checks for the displayed revision. Checks are excluded from profile exports and backups.
+
+Manual applications, verified launches and boot profiles can add entries. Automatic profiles reuse verification and the next preflight before a different set of values takes effect. Identical effective settings can skip a transition. Missing readings are marked unavailable. A possible override means an observed value differed from the profile. The history cannot identify who changed it or detect a temporary change between checks. It never triggers a write. Use ONYX session comparisons to measure actual FPS and power changes.
+
+**GPU support.** HYDRA checks kernel interfaces on each device. Qualcomm KGSL has dedicated controls. **System → Extras** offers an optional manual idle timer when KGSL exposes a writable value within the supported range. Keep your original value for restoration. Driver rounding can cause verification to fail.
+
+Mali, Samsung GPU, AMD and PowerVR drivers can expose a standard devfreq interface. A recognized driver name alone does not enable writes. After a verified manual adjustment, **Restore** offers the previous displayed value while the same snapshot and valid choices remain available. Refreshing, switching hardware state or making another change can end that opportunity.
 
 **Experimental GPU profiles.** On supported standard devfreq drivers, app and boot profiles can set minimum and maximum frequencies. The governor stays manual. Hydra requires one identifiable GPU, a matching driver and frequency table, writable bounds and an exact return step. Qualcomm KGSL uses its own controls. MediaTek vendor tables and Mali performance hints are read-only diagnostics.
 
@@ -118,7 +126,7 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 | Review a session | Open a recording to inspect performance, frame pacing, power and thermal evidence. Advisor can suggest changes for supported controls when enough evidence is available. |
 | Compare two runs | Choose **Compare sessions**, then select the baseline and tuned runs. Use the swap button to reverse them. Expand **Verdict details** for thresholds and missing evidence. |
 
-For a fair comparison, record at least two minutes per run. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Run unplugged for power comparisons.
+For a fair comparison, record at least two minutes of active gameplay per run. Avoid menus and loading screens. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Run unplugged for power comparisons.
 
 **Unequal lengths.** Compare still shows valid differences. If the shorter recording covers 50% to under 80% of the longer one, the verdict shows a moderate confidence warning. Below 50% it shows low confidence. Longer runs can include more heat buildup or rare stutters. You can inspect recorded settings with **Analyze**, but Hydra needs at least an 80% duration match to save the pair to trial history or suggest a follow-up change.
 
@@ -229,7 +237,7 @@ To run the signed companion tests, connect a device with a compatible ONYX build
 
 ## Development
 
-- [v1.1.0 release notes](RELEASE_NOTES.md)
+- [v1.2.0 release notes](RELEASE_NOTES.md)
 - [Historical development milestones](docs/development-history.md)
 
 Hydra is developed with AI assistance and real-device testing. Contributions and reproducible bug reports are welcome.

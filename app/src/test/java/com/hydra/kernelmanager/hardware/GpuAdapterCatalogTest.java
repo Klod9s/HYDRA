@@ -213,4 +213,15 @@ public class GpuAdapterCatalogTest {
         assertTrue(com.hydra.kernelmanager.root.StandardGpuTransaction.choices(HardwareSnapshot.parse(raw),
                 com.hydra.kernelmanager.root.StandardGpuTransaction.Field.MAX).isEmpty());
     }
+
+    @Test public void vendorLabelsDoNotBypassIdentityOrDomainChecks(){
+        for(String[] pair:new String[][]{{"mali_kbase","Mali"},{"panthor","Mali"},{"sgpu","Samsung GPU"},
+                {"exynos-amdgpu","Samsung GPU"},{"pvrsrvkm","PowerVR"},{"amdgpu","AMD GPU"}}){
+            String path="/sys/class/devfreq/1234.gpu";
+            String real="/sys/devices/platform/1234.gpu/devfreq/1234.gpu";
+            assertEquals(pair[1],catalog(valid(path,real,pair[0])).preferred.family());
+            assertNull(catalog(valid(path,real.replace("1234.gpu","gpu-bus"),pair[0])).preferred);
+        }
+        assertTrue(catalog(valid(MALI,MALI_REAL,"unknown")).restriction(MALI).contains("unconfirmed"));
+    }
 }

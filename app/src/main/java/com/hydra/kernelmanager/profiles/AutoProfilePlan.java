@@ -35,7 +35,7 @@ public final class AutoProfilePlan {
                 throw new IllegalArgumentException("Default profile must cover every setting used by app profiles.");
             Map<String,String> merged=new LinkedHashMap<>(fallback.values);
             merged.putAll(profile.values);
-            ProfileDraft.validateWalt(merged);
+            ProfileDraft.validatePairs(merged);
             result.put(pkg,new TuningProfile(profile.id,profile.name,device,merged));
         }
         if (result.isEmpty()) throw new IllegalArgumentException("Assign at least one app first.");
@@ -58,6 +58,15 @@ public final class AutoProfilePlan {
             throw new IllegalArgumentException("Assign apps with at most "+TuningProfile.MAX_SETTINGS+" distinct settings.");
         validateAutomaticKeys(keys);
         return keys;
+    }
+
+    /** Check the whole proposed assignment set before saving. Removals must
+     * still work when an old assignment is incompatible or missing. */
+    public static void validateMembership(List<TuningProfile> profiles,TuningProfile profile,
+                                          Map<String,String> current,Set<String> selected){
+        if(selected.stream().allMatch(pkg->profile.id.equals(current.get(pkg))))return;
+        ProfileDraft.validatePairs(profile.values);
+        assignedKeys(profiles,AppAssignments.membership(current,profile.id,selected),profile.device);
     }
 
     /** Static eligibility only. The root process must still review live hardware. */

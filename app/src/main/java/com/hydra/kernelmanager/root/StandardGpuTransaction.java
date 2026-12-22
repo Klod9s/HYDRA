@@ -13,6 +13,18 @@ import java.util.*;
  */
 public final class StandardGpuTransaction {
     private StandardGpuTransaction(){}
+    public static final class Undo {
+        private final HardwareSnapshot snapshot;
+        public final Field field;
+        public final String previous;
+        Undo(HardwareSnapshot snapshot,Field field,String previous){
+            this.snapshot=snapshot;this.field=field;this.previous=previous;
+        }
+        public boolean available(HardwareSnapshot current){
+            return current!=null && current==snapshot && previous!=null
+                    && !previous.equals(current(current,field)) && choices(current,field).contains(previous);
+        }
+    }
     public enum Field {
         MIN("min_freq"), MAX("max_freq"), GOVERNOR("governor");
         public final String node;

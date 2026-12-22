@@ -1,3 +1,26 @@
+# HYDRA v1.2.0 (build 49)
+
+## Profiles
+
+- Check profile compatibility before assigning apps. Save a compatible copy without editing the original. HYDRA checks the combined settings before switching.
+- Open **Profile history** to review matches, unavailable readings and possible overrides. **Check now** reads saved controls without changing them. History is local and includes up to 96 checks across profiles.
+- Supported standard devfreq limits can be used in app and boot profiles when the GPU identity, frequency steps and return values can be verified. Governor changes remain manual.
+
+## Hardware
+
+- The GPU page identifies supported driver families and explains why some interfaces stay read-only. Restore the previous displayed minimum, maximum or governor after a verified manual devfreq change while the snapshot is still current.
+- Supported Qualcomm devices gain a manual KGSL idle timer under **System → Extras**. The driver may round requests. Keep a record of the original value.
+- MediaTek vendor reports and Mali performance hints remain read-only. Support varies by kernel and device.
+
+## Advisor and settings
+
+- Advisor checks whether gameplay recovered after an uneven start. It preserves the original frame statistics and continues to screen for sustained stutters.
+- An isolated change in WALT scheduler boost can leave CPU maximum trials eligible. Related scheduler changes remain withheld.
+- Repeated storage explanations are grouped. Returning from a game refreshes recording history when the list is visible.
+- Review backup details on demand and turn saved ZRAM restoration on or off independently of your boot profile.
+
+## Earlier release
+
 # HYDRA v1.1.0 (build 48)
 
 HYDRA is a free, open-source kernel manager for rooted Android devices, focused on clear controls, verified tuning and efficient background operation.

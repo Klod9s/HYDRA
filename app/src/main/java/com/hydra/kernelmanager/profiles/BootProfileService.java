@@ -124,6 +124,8 @@ public final class BootProfileService extends Service {
             if(success && (!current() || !settings.verified(boot))){
                 finish("Stopped: boot authorization changed or verification could not be recorded");return;
             }
+            if(success && root.state().getValue()!=null)
+                ProfileHistory.record(this,profile,ProfileEvidence.Source.BOOT,root.state().getValue().snapshot);
             finish(success?"Applied and verified: "+profile.name:"Failed: final verification; current values retained");
         })){operation=false;finish("Failed: final verification unavailable");}
     }

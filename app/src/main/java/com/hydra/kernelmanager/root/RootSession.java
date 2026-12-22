@@ -1176,8 +1176,7 @@ public final class RootSession implements AutoCloseable {
         }, limit, expected, requested, dryRun);
         trace.append("\nOriginal=").append(result.original).append(" requested=").append(result.requested)
                 .append(" observed=").append(result.observed).append(" Hz");
-        return new GpuLimitTransaction.Result(result.status, result.detail + trace,
-                result.original, result.requested, result.observed);
+        return result.withTrace(trace.toString());
     }
 
     public synchronized CpuGovernorTransaction.Result gpuGovernor(String expected, String requested) {

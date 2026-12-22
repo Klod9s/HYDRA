@@ -68,9 +68,18 @@ public final class GpuLimitTransaction {
         public final CpuLimitTransaction.Status status;
         public final String detail;
         public final long original, requested, observed;
+        final Capabilities readback;
         Result(CpuLimitTransaction.Status status, String detail, long original, long requested, long observed) {
+            this(status, detail, original, requested, observed, null);
+        }
+        private Result(CpuLimitTransaction.Status status, String detail, long original, long requested,
+                long observed, Capabilities readback) {
+            this.readback = readback;
             this.status = status; this.detail = detail;
             this.original = original; this.requested = requested; this.observed = observed;
+        }
+        Result withTrace(String trace) {
+            return new Result(status, detail + trace, original, requested, observed, readback);
         }
     }
 
@@ -155,14 +164,16 @@ public final class GpuLimitTransaction {
                         "GPU limit read-back incomplete or opposite limit changed. Rescan.", original, requested, actual);
             if (written && actual == requested)
                 return result(CpuLimitTransaction.Status.APPLIED, "GPU frequency write verified.", original, requested, actual);
+            // Capture a coherent pair for comparison with the independent scope refresh.
+            // The requested value could take effect later. Never assume ownership or retry.
+            Capabilities pair = new Capabilities(limit == Limit.MIN ? actual : opposite,
+                    limit == Limit.MAX ? actual : opposite, fresh.steps, false, false);
             if (actual == original)
-                return result(written ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED, written ?
-                        "Shell accepted the request, but the effective limit is unchanged. A kernel/vendor constraint may be active; a stored request could take effect later." : "Shell rejected GPU frequency write.",
-                        original, requested, actual);
-            // GPU thermal/QoS constraints or external services can affect read-back.
-            // Do not guess ownership of an unexpected value or automatically overwrite it.
-            return result(CpuLimitTransaction.Status.UNCERTAIN,
-                    "Unexpected GPU frequency after write. No automatic rollback; rescan.", original, requested, actual);
+                return new Result(written ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED, written ?
+                        "Effective GPU limit unchanged. The request may take effect later." : "Shell rejected GPU frequency write.",
+                        original, requested, actual, pair);
+            return new Result(CpuLimitTransaction.Status.UNCERTAIN,
+                    "Unexpected GPU frequency after write. No automatic rollback.", original, requested, actual, pair);
         } catch (IOException | RuntimeException e) {
             return result(attempted ? CpuLimitTransaction.Status.UNCERTAIN : CpuLimitTransaction.Status.REJECTED,
                     attempted ? "GPU write outcome unknown; rescan." : "Unable to validate GPU limits.",

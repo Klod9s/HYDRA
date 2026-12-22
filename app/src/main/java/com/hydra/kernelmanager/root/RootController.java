@@ -12,13 +12,17 @@ import java.util.concurrent.Executors;
 /** Process-scoped root owner shared by the UI and optional profile service. */
 public final class RootController extends ViewModel {
     public static final class State {
-        public final String title, detail;
+        public final String title, detail, gpuNotice;
         public final boolean busy, connected;
         public final HardwareSnapshot snapshot;
         State(String title, String detail, boolean busy, boolean connected) {
             this(title, detail, busy, connected, null);
         }
         State(String title, String detail, boolean busy, boolean connected, HardwareSnapshot snapshot) {
+            this(title, detail, busy, connected, snapshot, null);
+        }
+        State(String title, String detail, boolean busy, boolean connected, HardwareSnapshot snapshot, String gpuNotice) {
+            this.gpuNotice = gpuNotice;
             this.title = title; this.detail = detail; this.busy = busy; this.connected = connected;
             this.snapshot = snapshot;
         }
@@ -818,7 +822,9 @@ public final class RootController extends ViewModel {
         manualProfileBatch=false;manualCpuConstraintKey=null;manualWaltRetryKey=null;manualWaltVerifiedKey=null;
         manualWaltRetries=0;skippedManualTargets.clear();constrainedCpuTargets.clear();
         diagnosticLog.add(detail);
-        state.setValue(new State(current.title,detail,false,current.connected,current.snapshot));
+        String notice = current.gpuNotice;
+        if (notice != null && count > 1) notice += " Batch stopped. " + batchApplied + "/" + count + " verified.";
+        state.setValue(new State(current.title,detail,false,current.connected,current.snapshot,notice));
         if (completion!=null) completion.accept(success && !partial && current.connected && current.snapshot!=null);
     }
 
@@ -1729,6 +1735,22 @@ public final class RootController extends ViewModel {
         return true;
     }
 
+    static boolean confirmedGpuConstraint(GpuLimitTransaction.Result result, HardwareSnapshot refreshed,
+            boolean connected, boolean automatic) {
+        // Keep the display usable only when two reads agree. Batch failure and
+        // uncertain restore ownership are independent of the visible snapshot.
+        GpuLimitTransaction.Capabilities pair = result.readback;
+        if (automatic || !connected || refreshed == null || pair == null || !pair.supported()
+                || result.observed == result.requested) return false;
+        for (HardwareSnapshot.Device device : refreshed.gpu) {
+            if (!GpuLimitTransaction.PATH.equals(device.path)) continue;
+            GpuLimitTransaction.Capabilities fresh = GpuLimitTransaction.inspect(device);
+            return fresh.supported() && fresh.min == pair.min && fresh.max == pair.max
+                    && fresh.steps.equals(pair.steps);
+        }
+        return false;
+    }
+
     public boolean applyGpuLimit(HardwareSnapshot expectedSnapshot, GpuLimitTransaction.Limit limit,
             long expected, long requested) {
         State current = currentState();
@@ -1745,6 +1767,7 @@ public final class RootController extends ViewModel {
             }
         }
         if (!eligible) return false;
+        final boolean automatic = automaticMode;
         String prefix = "GPU KGSL / " + limit.name() + ": ";
         beginStep(new State("Applying…", prefix + "Validating and writing…", true, true, current.snapshot));
         worker.execute(() -> {
@@ -1775,12 +1798,21 @@ public final class RootController extends ViewModel {
                     }
                     if (!found) detail += "\nGPU interface no longer present in refreshed snapshot.";
                 }
-                if (result.status == CpuLimitTransaction.Status.UNCERTAIN) {
+                boolean constrained = confirmedGpuConstraint(result,snapshot,connected,automatic);
+                if (result.status == CpuLimitTransaction.Status.UNCERTAIN && !constrained) {
                     snapshot = null;
                     detail += "\nScan hardware manually before making another change.";
                 }
+                String notice = null;
+                if (constrained) {
+                    String value = com.hydra.kernelmanager.hardware.HardwarePresentation.frequency(
+                            Long.toString(result.observed), 1000000);
+                    notice = "GPU " + (limit == GpuLimitTransaction.Limit.MAX ? "max" : "min")
+                            + " is " + value + ". " + (result.status == CpuLimitTransaction.Status.REJECTED
+                            ? "Request rejected." : "Requested limit may take effect later.");
+                }
                 publish(new State(connected ? "Connected" : "Root disconnected",
-                        detail, false, connected, snapshot));
+                        detail, false, connected, snapshot, notice));
             } catch (RuntimeException e) {
                 gpuRestoreHistory.invalidate(GpuRestoreHistory.field(limit));
                 session.close();

@@ -39,6 +39,11 @@ public class GpuLimitTransactionTest {
             if (lost) throw new IOException("lost");
             return true;
         }
+        HardwareSnapshot refresh() {
+            return HardwareSnapshot.parse("GPU\t"+PATH+"\tmin_freq\t"+min+"\n"+
+                    "GPU\t"+PATH+"\tmax_freq\t"+max+"\n"+
+                    "GPU\t"+PATH+"\tavailable_frequencies\t"+table+"\n");
+        }
         GpuLimitTransaction.Result max(long expected, long value, boolean dry) {
             return GpuLimitTransaction.run(this, MAX, expected, value, dry);
         }
@@ -106,6 +111,49 @@ public class GpuLimitTransactionTest {
         assertEquals(REJECTED, io.max(644000000, 510000000, false).status);
         assertEquals(0, io.writes);
         assertEquals(644000000L, io.max);
+    }
+
+    @Test public void manualConstraintKeepsConfirmedReadbackWithoutClaimingSuccess() {
+        Fake io = new Fake();
+        io.ineffective = true;
+        GpuLimitTransaction.Result result = io.max(io.max, 1150000000, false).withTrace("test");
+        assertEquals(UNCERTAIN, result.status);
+        assertTrue(RootController.confirmedGpuConstraint(result,io.refresh(),true,false));
+        assertFalse(RootController.confirmedGpuConstraint(result,io.refresh(),true,true));
+        assertFalse(RootController.confirmedGpuConstraint(result,io.refresh(),false,false));
+        assertFalse(RootController.confirmedGpuConstraint(result,null,true,false));
+        io.max = 510000000;
+        assertFalse(RootController.confirmedGpuConstraint(result,io.refresh(),true,false));
+        assertEquals(1, io.writes);
+    }
+
+    @Test public void clampMustBeStableAndWithinUnchangedBoundsAndTable() {
+        Fake io = new Fake();
+        io.clamp = true;
+        GpuLimitTransaction.Result result = io.max(io.max, 510000000, false);
+        assertTrue(RootController.confirmedGpuConstraint(result,io.refresh(),true,false));
+        io.min = 362000000;
+        assertFalse(RootController.confirmedGpuConstraint(result,io.refresh(),true,false));
+        io.min = 264000000;
+        io.table = "264000000 362000000 510000000";
+        assertFalse(RootController.confirmedGpuConstraint(result,io.refresh(),true,false));
+        assertEquals(1, io.writes);
+    }
+
+    @Test public void rejectedMinimumCanBeDisplayedButLostWritesAndCompanionDriftCannot() {
+        Fake io = new Fake();
+        io.rejected = true;
+        GpuLimitTransaction.Result rejected = GpuLimitTransaction.run(io, MIN, io.min, 362000000, false);
+        assertEquals(REJECTED, rejected.status);
+        assertTrue(RootController.confirmedGpuConstraint(rejected,io.refresh(),true,false));
+        Fake lost = new Fake();
+        lost.lost = true;
+        GpuLimitTransaction.Result unknown = lost.max(lost.max, 510000000, false);
+        assertFalse(RootController.confirmedGpuConstraint(unknown,lost.refresh(),true,false));
+        Fake drift = new Fake();
+        drift.otherChanged = drift.clamp = true;
+        GpuLimitTransaction.Result changed = drift.max(drift.max, 510000000, false);
+        assertFalse(RootController.confirmedGpuConstraint(changed,drift.refresh(),true,false));
     }
 
     @Test public void acceptedButIneffectiveWriteIsUncertain() {

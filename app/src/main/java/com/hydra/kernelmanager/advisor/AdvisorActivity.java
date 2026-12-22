@@ -51,8 +51,12 @@ public final class AdvisorActivity extends AppCompatActivity {
     private OnyxSessionSource onyx;
     private ImportedSessionStore imports;
     private SessionNames names;
-    private boolean comparing,resumedOnce,hasTrialHistory,refreshHistoryOnReturn;
-    private SessionChoice baseline,tuned;
+    private boolean resumedOnce,hasTrialHistory,refreshHistoryOnReturn;
+    private final AdvisorPins pins=new AdvisorPins();
+    private LinearLayout historyControls,historyActions;
+    private FrameLayout historyHost;
+    private TextView clearPinsAction;
+    private ImageButton compareAction;
     private LinearLayout content;
     private ScrollView scroll;
     private RecyclerView history;
@@ -97,7 +101,8 @@ public final class AdvisorActivity extends AppCompatActivity {
         onyx=new OnyxSessionSource(this);
         imports=new ImportedSessionStore(this);
         names=new SessionNames(this);
-        if(state!=null)selected=state.getBoolean("imported")?Filter.IMPORTED:Filter.onyx(state.getString("group"));
+        if(state!=null){selected=state.getBoolean("imported")?Filter.IMPORTED:Filter.onyx(state.getString("group"));
+            ArrayList<String> savedPins=state.getStringArrayList("pins");if(savedPins!=null)for(String key:savedPins)pins.toggle(key);}
         List<String> open=state==null?null:state.getStringArrayList("expanded");
         if(open==null)expanded.add("");else expanded.addAll(open);
         // Discard obsolete tracking from the experimental guided-trial build.
@@ -115,11 +120,18 @@ public final class AdvisorActivity extends AppCompatActivity {
         ImageButton back=headerIcon(R.drawable.ic_back,"Back",this::backToHistory);
         header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
-        title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",this::loadHistory);
         header.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        historyActions=new LinearLayout(this);historyActions.setGravity(Gravity.CENTER_VERTICAL);
+        historyActions.addView(headerText("Import",this::pick));
+        TextView more=headerText("More",()->{});more.setOnClickListener(v->{if(!busy)historyMenu(v);});historyActions.addView(more);
+        header.addView(historyActions);
+        clearPinsAction=headerText("Clear (0)",()->{pins.clear();refreshPins();});header.addView(clearPinsAction);
+        historyActions.setVisibility(View.GONE);clearPinsAction.setVisibility(View.GONE);
         root.addView(header);
         line(root);
+        historyControls=column();historyControls.setPadding(dp(16),0,dp(16),0);historyControls.setVisibility(View.GONE);root.addView(historyControls);
         scroll=new ScrollView(this);scroll.setFillViewport(true);
         content=column();content.setPadding(dp(16),dp(12),dp(16),dp(20));
         scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -127,8 +139,32 @@ public final class AdvisorActivity extends AppCompatActivity {
         history.setLayoutManager(new LinearLayoutManager(this));
         history.setPadding(dp(16),dp(12),dp(16),dp(20));
         history.setClipToPadding(false);
-        history.setVisibility(View.GONE);
-        root.addView(history,new LinearLayout.LayoutParams(-1,0,1));
+        history.setItemAnimator(null);
+        historyHost=new FrameLayout(this);historyHost.setVisibility(View.GONE);
+        historyHost.addView(history,new FrameLayout.LayoutParams(-1,-1));
+        compareAction=headerIcon(R.drawable.ic_compare_sessions,"Compare pinned sessions",this::compareSelected);
+        FrameLayout.LayoutParams dock=new FrameLayout.LayoutParams(dp(60),dp(60),Gravity.BOTTOM|Gravity.START);dock.setMargins(dp(16),0,dp(16),dp(12));
+        historyHost.addView(compareAction,dock);compareAction.setVisibility(View.GONE);
+        root.addView(historyHost,new LinearLayout.LayoutParams(-1,0,1));
+        new androidx.recyclerview.widget.ItemTouchHelper(new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(0,androidx.recyclerview.widget.ItemTouchHelper.LEFT){
+            @Override public int getSwipeDirs(RecyclerView rv,RecyclerView.ViewHolder holder){return !busy&&holder instanceof HistoryRow?super.getSwipeDirs(rv,holder):0;}
+            @Override public boolean onMove(RecyclerView rv,RecyclerView.ViewHolder a,RecyclerView.ViewHolder b){return false;}
+            @Override public float getSwipeThreshold(RecyclerView.ViewHolder h){return .4f;}
+            @Override public void onSwiped(RecyclerView.ViewHolder holder,int direction){
+                if(holder instanceof HistoryRow){HistoryRow row=(HistoryRow)holder;togglePin(row.choice);}
+                if(history.getAdapter()!=null)history.getAdapter().notifyDataSetChanged();
+            }
+            @Override public void onChildDraw(android.graphics.Canvas c,RecyclerView rv,RecyclerView.ViewHolder holder,float dx,float dy,int state,boolean active){
+                if(dx<0&&holder instanceof HistoryRow){View card=holder.itemView;HistoryRow row=(HistoryRow)holder;
+                    android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    boolean unpin=row.choice!=null&&pins.contains(row.choice.key);int fill=unpin?color(R.color.hydra_on_surface):pins.size()==0?SignatureStyle.accent(AdvisorActivity.this):compareColor();
+                    p.setColor(fill);c.drawRoundRect(card.getLeft(),card.getTop(),card.getRight(),card.getBottom(),dp(6),dp(6),p);
+                    c.save();c.clipRect(card.getRight()+dx,card.getTop(),card.getRight(),card.getBottom());p.setColor(contrastInk(fill));p.setTextSize(dp(13));p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                    String label=unpin?"Unpin":"Pin";c.drawText(label,card.getRight()-dp(16)-p.measureText(label),(card.getTop()+card.getBottom()-p.ascent()-p.descent())/2f,p);c.restore();
+                }
+                super.onChildDraw(c,rv,holder,dx,dy,state,active);
+            }
+        }).attachToRecyclerView(history);
         setContentView(root);
         ViewCompat.setOnApplyWindowInsetsListener(root,(v,insets)->{
             androidx.core.graphics.Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
@@ -144,6 +180,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         state.putBoolean("imported",selected==Filter.IMPORTED);
         state.putString("group",selected.group);
         state.putStringArrayList("expanded",new ArrayList<>(expanded));
+        state.putStringArrayList("pins",new ArrayList<>(pins.snapshot()));
         super.onSaveInstanceState(state);
     }
     @Override protected void onResume(){
@@ -245,7 +282,8 @@ public final class AdvisorActivity extends AppCompatActivity {
     private void begin(String message){
         busy=true;refreshButton.setEnabled(false);
         history.setAdapter(null);
-        history.setVisibility(View.GONE);
+        historyHost.setVisibility(View.GONE);historyControls.setVisibility(View.GONE);
+        historyActions.setVisibility(View.GONE);clearPinsAction.setVisibility(View.GONE);refreshButton.setVisibility(View.VISIBLE);
         scroll.setVisibility(View.VISIBLE);
         content.removeAllViews();content.addView(text(message,15,R.color.hydra_muted,false));
     }
@@ -278,8 +316,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 sessions=index;
                 selected=index.resolve(selected);
                 expanded.removeIf(name->!index.contains(name));
-                if(baseline!=null)baseline=refreshedChoice(baseline.key);
-                tuned=null;
+                List<String> available=new ArrayList<>();for(String key:pins.snapshot())if(refreshedChoice(key)!=null)available.add(key);pins.retain(available);
                 if(pendingImport!=null){Uri next=pendingImport;pendingImport=null;importSession(next);}
                 else renderHistory();
             });
@@ -296,20 +333,58 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private void backToHistory(){
         if(detail){renderHistory();return;}
+        if(pins.size()>0){pins.clear();refreshPins();return;}
         finish();
     }
 
     private void renderHistory(){
         detail=false;
         if(refreshHistoryOnReturn&&!busy){loadHistory();return;}
-        // Returning from a comparison (or a failed read) retains the baseline and
-        // lets the next distinct session launch a new comparison immediately.
-        if(comparing)tuned=null;
         content.removeAllViews();scroll.scrollTo(0,0);
         scroll.setVisibility(View.GONE);
+        historyControls.removeAllViews();historyControls.addView(historyFilter());historyControls.setVisibility(View.VISIBLE);
         history.setAdapter(new HistoryAdapter());
         history.scrollToPosition(0);
-        history.setVisibility(View.VISIBLE);
+        historyHost.setVisibility(View.VISIBLE);
+        refreshPins();
+    }
+
+    private TextView headerText(String label,Runnable action){
+        TextView t=text(label,12,R.color.hydra_on_surface,true);t.setTextColor(SignatureStyle.accent(this));
+        t.setGravity(Gravity.CENTER);t.setMinHeight(dp(44));t.setPadding(dp(10),0,dp(10),0);t.setFocusable(true);
+        android.util.TypedValue value=new android.util.TypedValue();
+        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,value,true))t.setBackgroundResource(value.resourceId);
+        t.setOnClickListener(v->{if(!busy)action.run();});return t;
+    }
+    private void historyMenu(View anchor){
+        PopupMenu popup=new PopupMenu(this,anchor);
+        popup.getMenu().add("Refresh");
+        if(hasTrialHistory)popup.getMenu().add("Clear trial history");
+        popup.setOnMenuItemClickListener(item->{if("Refresh".contentEquals(item.getTitle()))loadHistory();else clearLearning();return true;});popup.show();
+    }
+    private int contrastInk(int fill){return androidx.core.graphics.ColorUtils.calculateLuminance(fill)>.35?0xff101010:0xffffffff;}
+    private int compareColor(){
+        if(!Appearance.signatureTheme(this))return androidx.core.graphics.ColorUtils.calculateLuminance(color(R.color.hydra_surface))>.5?0xff686868:0xffb0b0b0;
+        float[] hsv=new float[3];android.graphics.Color.colorToHSV(SignatureStyle.accent(this),hsv);
+        hsv[0]=(hsv[0]+240f)%360f;hsv[1]=Math.max(.70f,hsv[1]);hsv[2]=Math.max(.95f,hsv[2]);return android.graphics.Color.HSVToColor(hsv);
+    }
+    private void togglePin(SessionChoice choice){
+        if(busy||choice==null)return;
+        if(!pins.toggle(choice.key)){showNotice("Pin exactly two sessions to compare.",Toast.LENGTH_SHORT);}
+        refreshPins();
+    }
+    private void refreshPins(){
+        if(busy||detail)return;
+        boolean active=pins.size()>0;
+        historyActions.setVisibility(active?View.GONE:View.VISIBLE);
+        clearPinsAction.setVisibility(active?View.VISIBLE:View.GONE);clearPinsAction.setText("Clear ("+pins.size()+")");
+        refreshButton.setVisibility(View.GONE);
+        compareAction.setVisibility(active?View.VISIBLE:View.GONE);compareAction.setEnabled(pins.canCompare());
+        int ink=compareAction.isEnabled()?SignatureStyle.accent(this):color(R.color.hydra_muted);
+        compareAction.setImageTintList(ColorStateList.valueOf(ink));compareAction.setBackground(SignatureStyle.surface(this,SignatureStyle.control(this),color(R.color.hydra_outline),30));
+        compareAction.setElevation(dp(4));history.setPadding(dp(16),dp(8),dp(16),dp(active?84:20));
+        if(history.getAdapter()!=null)history.getAdapter().notifyDataSetChanged();
+        TextView hint=historyControls.findViewWithTag("history_hint");if(hint!=null)hint.setVisibility(active?View.GONE:View.VISIBLE);
     }
 
     // History occupies the viewport directly. The detail ScrollView must never measure
@@ -326,132 +401,93 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         return card;
     }
-    private LinearLayout historyIntro(){
-        LinearLayout intro=historyCard("Performance Advisor");
-        description(intro,comparing?"Select a baseline recording, then a tuned recording.":"Open a recording for recommendations or compare two sessions.");
-        if(comparing){
-            description(intro,"Baseline: "+(baseline==null?"Choose session":baseline.title()));
-            description(intro,"Tuned: "+(tuned==null?"Choose session":tuned.title()));
-            if(hasTrialHistory)intro.addView(textAction("Clear trial history",this::clearLearning));
-            LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);
-            MaterialButton clear=textAction("Clear",()->{baseline=null;tuned=null;renderHistory();});
-            clear.setEnabled(baseline!=null);
-            clear.setTextColor(ColorStateList.valueOf(color(baseline==null?R.color.hydra_muted:R.color.hydra_on_surface)));
-            actions.addView(clear,new LinearLayout.LayoutParams(-2,-2));
-            actions.addView(textAction("Cancel",()->{comparing=false;baseline=null;tuned=null;renderHistory();}),new LinearLayout.LayoutParams(-2,-2));
-            intro.addView(actions);
-        }else{
-            MaterialButton compare=button("Compare sessions",()->{comparing=true;baseline=null;tuned=null;renderHistory();});
-            compare.setIconResource(R.drawable.ic_compare_sessions);
-            compare.setIconTint(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-            compare.setIconSize(dp(20));compare.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-            intro.addView(compare);
-        }
-        return intro;
-    }
     private String groupLabel(Filter filter){
         return filter.title()+"  ·  "+sessions.count(filter,local.size());
     }
-    private void chooseGroup(){
-        List<Filter> options=sessions.filters;
-        String[] labels=new String[options.size()];
-        for(int i=0;i<labels.length;i++)labels[i]=groupLabel(options.get(i));
-        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Session groups")
-                .setSingleChoiceItems(labels,options.indexOf(selected),(dialog,which)->{
-                    dialog.dismiss();
-                    if(busy || options!=sessions.filters)return;
-                    selected=options.get(which);
-                    renderHistory();
-                }).setNegativeButton("Cancel",null).show());
+    private void pickerDivider(LinearLayout parent){
+        View rule=new View(this);rule.setBackgroundColor(color(R.color.hydra_outline));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));
+        lp.setMargins(dp(12),dp(6),dp(12),dp(6));parent.addView(rule,lp);
     }
-    private MaterialButton groupButton(String label,boolean open,Runnable action){
-        MaterialButton control=textAction(label,action);
-        control.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
-        control.setIconTint(ColorStateList.valueOf(SignatureStyle.accent(this)));
-        control.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-        control.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        control.setMaxLines(2);control.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        return control;
+    private void chooseGroup(){
+        List<Filter> options=new ArrayList<>(sessions.filters);
+        Filter ungrouped=null;for(Filter f:options)if(f.group!=null&&f.group.isEmpty())ungrouped=f;
+        if(ungrouped!=null){options.remove(ungrouped);options.add(1,ungrouped);}
+        ScrollView view=new ScrollView(this);LinearLayout body=column();body.setPadding(dp(12),dp(12),dp(12),dp(12));view.addView(body);
+        TextView title=text("Session groups",20,R.color.hydra_on_surface,true);title.setPadding(dp(12),dp(6),dp(12),dp(14));body.addView(title);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setView(view).create();
+        for(int i=0;i<options.size();i++){
+            Filter filter=options.get(i);if(i==1||i==2||filter==Filter.IMPORTED&&i>2)pickerDivider(body);
+            boolean active=filter==selected;
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinimumHeight(dp(52));row.setFocusable(true);
+            int ink=SignatureStyle.accent(this);
+            row.setBackground(SignatureStyle.surface(this,active?SignatureStyle.control(this):android.graphics.Color.TRANSPARENT,active?ink:0,6));
+            TextView label=text(filter.title(),15,R.color.hydra_on_surface,active);
+            if(active)label.setTextColor(ink);
+            TextView mark=text("✓",17,R.color.hydra_on_surface,true);mark.setTextColor(active?ink:android.graphics.Color.TRANSPARENT);mark.setGravity(Gravity.CENTER);
+            row.addView(mark,new LinearLayout.LayoutParams(dp(28),-2));row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            TextView count=text(String.valueOf(sessions.count(filter,local.size())),13,R.color.hydra_muted,active);if(active)count.setTextColor(ink);row.addView(count);
+            row.setOnClickListener(v->{dialog.dismiss();if(busy)return;selected=filter;renderHistory();});body.addView(row);
+        }
+        showDialog(dialog);
     }
     private LinearLayout historyFilter(){
-        LinearLayout card=historyCard(null);
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        String label=groupLabel(selected);
-        MaterialButton picker=groupButton(label,false,this::chooseGroup);
-        picker.setContentDescription("Session groups, "+label);
-        row.addView(picker,new LinearLayout.LayoutParams(0,-2,1f));
-        row.addView(headerIcon(R.drawable.ic_advisor_add,"Import session into HYDRA",this::pick),
-                new LinearLayout.LayoutParams(dp(48),dp(48)));
-        card.addView(row);
-        if(selected==Filter.IMPORTED){
-            description(card,"Stored privately in HYDRA. ONYX history is not changed.");
-            if(!localError.isEmpty())description(card,localError);
-            else if(local.isEmpty())description(card,"No imported sessions. Tap + to import a CSV.");
-        }else{
-            description(card,availability==OnyxSessionSource.Availability.AVAILABLE?
-                    "ONYX · Read-only · Renames stay in HYDRA":status());
-            if(!error.isEmpty())description(card,error);
-            else if(availability==OnyxSessionSource.Availability.AVAILABLE && sessions.count(selected,0)==0)
-                description(card,selected==Filter.ALL?"No saved sessions.":"No ungrouped sessions.");
-        }
-        return card;
+        LinearLayout body=column();
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(44));row.setFocusable(true);
+        TextView picker=text(groupLabel(selected),14,R.color.hydra_on_surface,true);picker.setTextColor(SignatureStyle.accent(this));picker.setSingleLine(true);picker.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        row.addView(picker,new LinearLayout.LayoutParams(0,-2,1));
+        TextView hint=text("Tap to open · Swipe to pin",11,R.color.hydra_muted,false);hint.setTag("history_hint");hint.setPadding(dp(8),0,0,0);row.addView(hint);
+        row.setOnClickListener(v->{if(!busy)chooseGroup();});body.addView(row);
+        String notice=selected==Filter.IMPORTED?localError:error.isEmpty()&&availability!=OnyxSessionSource.Availability.AVAILABLE?status():error;
+        if(!notice.isEmpty())description(body,notice);
+        else if(sessions.count(selected,local.size())==0)description(body,selected==Filter.IMPORTED?"No imported sessions. Tap Import to add a CSV.":"No saved sessions in this group.");
+        return body;
     }
     private final class HistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
-        private static final int INTRO=0,PICKER=1,SECTION=2,ROW=3;
+        private static final int SECTION=0,ROW=1;
         private final boolean imported=selected==Filter.IMPORTED;
         private List<SessionHistory.Row> rows=sessions.rows(selected,expanded);
         private final DateFormat dates=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT);
-        @Override public int getItemCount(){return 2+(imported?local.size():rows.size());}
-        @Override public int getItemViewType(int position){
-            if(position==0)return INTRO;
-            if(position==1)return PICKER;
-            return !imported && rows.get(position-2).section!=null?SECTION:ROW;
-        }
-        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){
-            if(type==ROW)return new HistoryRow(historyCard(null));
-            if(type==SECTION)return new SectionHolder();
-            return new RecyclerView.ViewHolder(type==INTRO?historyIntro():historyFilter()){};
-        }
+        @Override public int getItemCount(){return imported?local.size():rows.size();}
+        @Override public int getItemViewType(int position){return !imported&&rows.get(position).section!=null?SECTION:ROW;}
+        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){return type==ROW?new HistoryRow(historyCard(null)):new SectionHolder();}
         @Override public void onBindViewHolder(RecyclerView.ViewHolder holder,int position){
-            if(holder instanceof SectionHolder){
-                ((SectionHolder)holder).bind(rows.get(position-2).section);
-                return;
-            }
-            if(!(holder instanceof HistoryRow))return;
+            if(holder instanceof SectionHolder){((SectionHolder)holder).bind(rows.get(position).section);return;}
             HistoryRow row=(HistoryRow)holder;
+            RecyclerView.LayoutParams lp=(RecyclerView.LayoutParams)row.itemView.getLayoutParams();
+            boolean nested=!imported&&selected==Filter.ALL&&!rows.isEmpty()&&rows.get(0).section!=null;
+            lp.setMarginStart(nested?dp(16):0);row.itemView.setLayoutParams(lp);
             if(imported){
-                ImportedSessionStore.Entry e=local.get(position-2);
+                ImportedSessionStore.Entry e=local.get(position);
                 row.bind(localChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Imported",()->openLocal(e));
             }else{
-                OnyxSessionSource.Entry e=rows.get(position-2).entry;
+                OnyxSessionSource.Entry e=rows.get(position).entry;
                 row.bind(remoteChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
             }
         }
         private final class SectionHolder extends RecyclerView.ViewHolder {
-            private final MaterialButton control;
+            private final TextView title,count;private final ImageView arrow;
             private Filter section;
             SectionHolder(){
-                super(historyCard(null));
-                control=groupButton("",false,this::toggle);
-                ((LinearLayout)itemView).addView(control,new LinearLayout.LayoutParams(-1,-2));
+                super(historyCard(null));LinearLayout card=(LinearLayout)itemView;card.setPadding(dp(16),dp(10),dp(12),dp(10));
+                LinearLayout row=new LinearLayout(AdvisorActivity.this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(36));
+                title=text("",14,R.color.hydra_on_surface,true);title.setTextColor(SignatureStyle.accent(AdvisorActivity.this));
+                if(Appearance.signatureTheme(AdvisorActivity.this)){title.setCompoundDrawablesRelative(SignatureStyle.icon(AdvisorActivity.this,R.drawable.ic_section_mark,12,SignatureStyle.accent(AdvisorActivity.this)),null,null,null);title.setCompoundDrawablePadding(dp(8));}
+                row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+                count=text("",12,R.color.hydra_muted,false);count.setPadding(dp(8),0,dp(8),0);row.addView(count);
+                arrow=new ImageView(AdvisorActivity.this);arrow.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_muted)));row.addView(arrow,new LinearLayout.LayoutParams(dp(32),dp(20)));
+                card.addView(row);card.setFocusable(true);card.setOnClickListener(v->toggle());
             }
             void bind(Filter filter){
-                section=filter;
-                boolean open=expanded.contains(filter.group);
-                control.setText(groupLabel(filter));
-                control.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
-                control.setContentDescription((open?"Collapse ":"Expand ")+groupLabel(filter));
+                section=filter;boolean open=expanded.contains(filter.group);title.setText(filter.title());count.setText(String.valueOf(sessions.count(filter,0)));
+                arrow.setImageResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+                itemView.setContentDescription((open?"Collapse ":"Expand ")+groupLabel(filter));
             }
             private void toggle(){
                 int position=getBindingAdapterPosition();
-                if(position==RecyclerView.NO_POSITION || history.getAdapter()!=HistoryAdapter.this)return;
-                boolean collapse=expanded.remove(section.group);
-                if(!collapse)expanded.add(section.group);
-                rows=sessions.rows(selected,expanded);
-                int count=sessions.count(section,0);
-                bind(section);
-                if(collapse)notifyItemRangeRemoved(position+1,count);
-                else notifyItemRangeInserted(position+1,count);
+                if(position==RecyclerView.NO_POSITION||history.getAdapter()!=HistoryAdapter.this)return;
+                boolean collapse=expanded.remove(section.group);if(!collapse)expanded.add(section.group);
+                rows=sessions.rows(selected,expanded);int count=sessions.count(section,0);bind(section);
+                if(collapse)notifyItemRangeRemoved(position+1,count);else notifyItemRangeInserted(position+1,count);
             }
         }
     }
@@ -483,29 +519,32 @@ public final class AdvisorActivity extends AppCompatActivity {
             info.setMinimumHeight(dp(48));
             name=text("",14,R.color.hydra_on_surface,true);name.setMaxLines(2);info.addView(name);
             subtitle=text("",12,R.color.hydra_muted,false);info.addView(subtitle);
-            role=text("",12,R.color.hydra_on_surface,true);info.addView(role);
+            role=text("",14,R.color.hydra_on_surface,true);role.setGravity(Gravity.CENTER);
             android.util.TypedValue selectable=new android.util.TypedValue();
             if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,selectable,true))
                 info.setBackgroundResource(selectable.resourceId);
             info.setFocusable(true);
-            info.setOnClickListener(v->{
-                if(busy)return;
-                if(!comparing){open.run();return;}
-                if(baseline==null){baseline=choice;renderHistory();return;}
-                if(baseline.key.equals(choice.key)){baseline=null;tuned=null;renderHistory();return;}
-                tuned=choice;compareSelected();
-            });
+            info.setOnClickListener(v->{if(busy)return;if(pins.size()==0)open.run();else togglePin(choice);});
+            info.setOnLongClickListener(v->{togglePin(choice);return true;});
             row.addView(info,new LinearLayout.LayoutParams(0,-2,1f));
             rename=headerIcon(R.drawable.ic_rename,"Rename session",()->renameSession(choice));
-            row.addView(rename,new LinearLayout.LayoutParams(dp(48),dp(48)));
-            card.addView(row);
+            FrameLayout slot=new FrameLayout(AdvisorActivity.this);slot.addView(rename,new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER));
+            slot.addView(role,new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER));row.addView(slot,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            card.addView(row);card.setOnClickListener(v->{if(!busy){if(pins.size()==0)open.run();else togglePin(choice);}});card.setOnLongClickListener(v->{togglePin(choice);return true;});
         }
         void bind(SessionChoice item,String detail,Runnable action){
             choice=item;open=action;
             String title=item.title();
             name.setText(title);subtitle.setText(detail);
-            boolean selected=comparing&&baseline!=null&&baseline.key.equals(item.key);
-            role.setText(selected?"Baseline":"");role.setVisibility(selected?View.VISIBLE:View.GONE);
+            String badge=pins.badge(item.key);boolean selected=badge!=null;boolean signature=Appearance.signatureTheme(AdvisorActivity.this);
+            int pinColor="A".equals(badge)?SignatureStyle.accent(AdvisorActivity.this):compareColor();
+            int ink=selected&&!signature?contrastInk(pinColor):color(R.color.hydra_on_surface);
+            name.setTextColor(ink);subtitle.setTextColor(selected&&!signature?ink:color(R.color.hydra_muted));
+            itemView.setBackground(selected?SignatureStyle.pinnedSession(AdvisorActivity.this,pinColor):SignatureStyle.card(AdvisorActivity.this));
+            role.setText(badge);role.setVisibility(selected?View.VISIBLE:View.GONE);
+            role.setBackground(SignatureStyle.surface(AdvisorActivity.this,signature?pinColor:ink,0,8));
+            role.setTextColor(signature?contrastInk(pinColor):pinColor);
+            rename.setVisibility(pins.size()==0?View.VISIBLE:View.GONE);
             rename.setContentDescription("Rename "+title);
         }
     }
@@ -528,22 +567,23 @@ public final class AdvisorActivity extends AppCompatActivity {
         });
     }
     private void compareSelected(){
-        final SessionChoice a=baseline,b=tuned;
-        if(busy||a==null||b==null||a.key.equals(b.key))return;
+        if(busy||!pins.canCompare())return;
+        List<String> pair=pins.snapshot();final SessionChoice a=refreshedChoice(pair.get(0)),b=refreshedChoice(pair.get(1));
+        if(a==null||b==null){loadHistory();return;}
         begin("Reading baseline and tuned sessions…");
         worker.execute(()->{
             try{
                 SessionStatistics first,second;
                 try(InputStream in=a.opener.open()){first=SessionStatistics.read(in);}
                 try(InputStream in=b.opener.open()){second=SessionStatistics.read(in);}
-                post(()->renderComparison(a,b,first,second));
+                post(()->{pins.clear();renderComparison(a,b,first,second);});
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
     }
     private void renderComparison(SessionChoice a,SessionChoice b,SessionStatistics first,SessionStatistics second){
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout sessions=comparisonCard("Session comparison",R.drawable.ic_compare_sessions,()->{
-            baseline=b;tuned=a;renderComparison(b,a,second,first);
+            renderComparison(b,a,second,first);
         });
         sessionLabel(sessions,"Baseline",a);
         sessionLabel(sessions,"Tuned",b);

@@ -23,7 +23,9 @@ final class SessionHistory {
     static final class Row {
         final Entry entry;
         final Filter section;
-        Row(Entry entry,Filter section){this.entry=entry;this.section=section;}
+        final int importedIndex;
+        Row(Entry entry,Filter section){this(entry,section,-1);}
+        Row(Entry entry,Filter section,int importedIndex){this.entry=entry;this.section=section;this.importedIndex=importedIndex;}
     }
 
     private final List<Entry> all;
@@ -52,15 +54,18 @@ final class SessionHistory {
     boolean contains(String name){return name.isEmpty() || groups.containsKey(name);}
     int count(Filter filter,int imported){
         if(filter==Filter.IMPORTED)return imported;
-        if(filter==Filter.ALL)return all.size();
+        if(filter==Filter.ALL)return all.size()+imported;
         return groups.getOrDefault(filter.group,Collections.emptyList()).size();
     }
 
     // ONYX shows named sections first and Ungrouped last. A single filter shows flat rows.
     List<Row> rows(Filter filter,Set<String> expanded){
-        if(filter==Filter.IMPORTED)return Collections.emptyList();
+        return rows(filter,expanded,0,false);
+    }
+    List<Row> rows(Filter filter,Set<String> expanded,int imported,boolean importedExpanded){
         List<Row> rows=new ArrayList<>();
-        if(filter==Filter.ALL && hasNamedGroups){
+        if(filter==Filter.IMPORTED){appendImports(rows,imported);return rows;}
+        if(filter==Filter.ALL && (hasNamedGroups||imported>0)){
             for(Filter section:filters){
                 if(section.group==null)continue;
                 List<Entry> members=groups.get(section.group);
@@ -71,7 +76,14 @@ final class SessionHistory {
         }else{
             append(rows,filter==Filter.ALL?all:groups.getOrDefault(filter.group,Collections.emptyList()));
         }
+        if(filter==Filter.ALL&&imported>0){
+            rows.add(new Row(null,Filter.IMPORTED));
+            if(importedExpanded)appendImports(rows,imported);
+        }
         return rows;
+    }
+    private static void appendImports(List<Row> rows,int count){
+        for(int i=0;i<count;i++)rows.add(new Row(null,null,i));
     }
     private static void append(List<Row> rows,List<Entry> entries){
         for(Entry item:entries)rows.add(new Row(item,null));

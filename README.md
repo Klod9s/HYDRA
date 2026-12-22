@@ -79,7 +79,7 @@ Manual applications, verified launches and boot profiles can add entries. Automa
 
 **GPU support.** HYDRA checks kernel interfaces on each device. Qualcomm KGSL has dedicated controls, including an idle timer under **System → Extras** on supported devices. Test it manually first. Driver rounding can cause verification to fail.
 
-Hydra skips an app profile change if a separate KGSL ceiling would prevent restoring the original GPU limit. If the ceiling drops during play, Hydra can restore and verify unrelated settings on exit and report a partial restore. Check the GPU limits before resuming automation.
+Hydra skips an app profile change if a separate KGSL ceiling blocks the original GPU limit or the driver drops that frequency from its list. If either happens during play, Hydra can restore and verify unrelated settings on exit and report a partial restore. Check the GPU limits before resuming automation.
 
 Mali, Samsung GPU, AMD and PowerVR drivers can expose a standard devfreq interface. A recognized driver name alone does not enable writes. After a verified manual adjustment, **Restore** offers the previous displayed value while the same snapshot and valid choices remain available. Refreshing, switching hardware state or making another change can end that opportunity.
 
@@ -139,6 +139,8 @@ For a fair comparison, record at least two minutes of active gameplay per run. A
 ### Review recommendations
 
 CPU and GPU trials share one list. Expand a row for the reasoning behind it. **Evidence and withheld changes** sits above **Findings** and explains why other settings stayed unchanged.
+
+After the first 10 seconds, Advisor checks valid frame data for a single frame lasting at least 100 ms or five frames lasting at least 50 ms each within any 10-second period. Either condition stops Advisor from suggesting lower CPU or GPU limits, even when the overall 1% low looks good. If a long interval coincides with a capture gap, record another run to check whether the game actually stuttered.
 
 - **Save to profile** creates a new profile or updates a compatible one after review. Advisor and **Compare → Analyze** suggest the app’s display name and the first available number, such as `MLBB 1` or `MLBB 2`. You can edit the suggestion. Updating a profile keeps its name. Saving leaves the running kernel unchanged.
 - **Apply to current settings** is available for compatible live selections. Hydra rechecks the hardware and the selected changes before applying them.

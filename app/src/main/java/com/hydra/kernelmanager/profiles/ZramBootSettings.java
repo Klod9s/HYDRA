@@ -53,10 +53,9 @@ public final class ZramBootSettings {
         prefs.edit().putString("status",message).apply();
         android.util.Log.i("HydraBoot","ZRAM · "+message);
     }
-    /** Suspend an older target before a manual change, including a delayed boot claim.
-     * The existing unfinished-write guard also covers process death during the change. */
+    /** Mark even the first change so process death cannot silently arm a later retry.
+     * Updating configured also invalidates a delayed claim for an older target. */
     public boolean beginManual() {
-        if (selected()==null) return true;
         if (changing()) return false;
         int boot=boots.bootCount();
         return boot>=0 && prefs.edit().putInt("configured",boot).putInt("writing",boot)

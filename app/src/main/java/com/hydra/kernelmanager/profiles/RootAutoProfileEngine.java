@@ -364,7 +364,7 @@ final class RootAutoProfileEngine {
                             +" maxWritable="+RootController.batchValue(snapshot,path+"/max_freq_writable"):""));
             }
             pause(target,review.kgslRestriction!=null?
-                    "Normal GPU limit exceeds the current KGSL ceiling: "+review.kgslRestriction:
+                    "Normal GPU limit unavailable in the current KGSL range: "+review.kgslRestriction:
                     "Incompatible setting: "+review.blocked.get(0));return;
         }
         if(review.changes.isEmpty()){verify(target,epoch,review.partialRestore);return;}
@@ -454,7 +454,7 @@ final class RootAutoProfileEngine {
                 fail("Profile verification failed; current values retained");return;
             }
             if(partialRestore!=null){
-                pause(target,"Partial restore: KGSL ceiling blocks Normal GPU settings. Other settings verified.");return;
+                pause(target,"Partial restore: Normal GPU limit unavailable in the current KGSL range. Other settings verified.");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;
             if(checked!=null)observe(target,checked.snapshot,ProfileEvidence.Source.AUTO);

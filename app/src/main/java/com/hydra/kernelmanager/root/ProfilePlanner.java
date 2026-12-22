@@ -12,7 +12,7 @@ public final class ProfilePlanner {
     public static final class Review {
         public final List<RootController.BatchItem> changes=new ArrayList<>();
         public final List<String> unchanged=new ArrayList<>(), blocked=new ArrayList<>();
-        // Only on exit when a new independent KGSL ceiling prevents full restoration.
+        // Only on exit when a changed KGSL ceiling or frequency table blocks Normal.
         public TuningProfile partialRestore;
         public String kgslRestriction;
     }
@@ -475,11 +475,19 @@ public final class ProfilePlanner {
     public static Review reviewAppTransition(HardwareSnapshot snapshot,TuningProfile target,TuningProfile normal){
         Review review=reviewAutomatic(snapshot,target);
         String path=GpuLimitTransaction.PATH;
+        if(snapshot==null || (!normal.values.containsKey(path+"/max_freq")
+                && !normal.values.containsKey(path+"/min_freq")))return review;
+        GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(find(snapshot.gpu,path));
         boolean restoring=target==normal;
         for(String node:new String[]{"/max_freq","/min_freq"}){
             String key=path+node;
             String saved=normal.values.get(key);
-            if(saved==null || !RootController.batchGpuWarningRequired(snapshot,number(saved)))continue;
+            if(saved==null)continue;
+            // A reduced table can make max_gpuclk look like the highest step
+            // or a mirror. Check the saved bound itself before switching apps.
+            long bound=number(saved);
+            boolean missingStep=!caps.steps.isEmpty()&&!caps.steps.contains(bound);
+            if(!missingStep && !RootController.batchGpuWarningRequired(snapshot,bound))continue;
             if(!restoring){
                 if(saved.equals(target.values.get(key)))continue;
                 review.kgslRestriction=key;

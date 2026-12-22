@@ -155,6 +155,8 @@ public final class SessionRecommendations {
         return false;
     }
     private static String pacingMessage(SessionStatistics stats){
+        if(stats.lateGapStall&&!stats.severeLatePacing)
+            return "A long frame interval coincided with a capture gap. Record another run before lowering CPU or GPU limits.";
         long second=(long)stats.longestFrameSampleSeconds;
         String when=Double.isFinite(stats.longestFrameSampleSeconds)&&second>=0?
                 String.format(Locale.US," near %d:%02d",second/60,second%60):"";

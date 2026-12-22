@@ -377,12 +377,56 @@ public class ProfilePlannerTest {
     }
 
     private static HardwareSnapshot restrictedGpu(int max,int ceiling,int swap){
+        return restrictedGpu(max,ceiling,swap,"200000000 400000000 600000000 800000000");
+    }
+    private static HardwareSnapshot restrictedGpu(int max,int ceiling,int swap,String steps){
         String p="GPU\t"+GpuLimitTransaction.PATH+"\t";
         return HardwareSnapshot.parse(p+"min_freq\t200000000\n"+p+"max_freq\t"+max+"000000\n"
-                +p+"available_frequencies\t200000000 400000000 600000000 800000000\n"
+                +p+"available_frequencies\t"+steps+"\n"
                 +p+"min_freq_writable\tyes\n"+p+"max_freq_writable\tyes\n"
                 +"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t"+ceiling+"000000\n"
                 +"MEM\t"+VM+"\tswappiness\t"+swap+"\nMEM\t"+VM+"\tswappiness_writable\tyes\n");
+    }
+
+    @Test public void missingNormalStepBlocksAnotherAppAndOnlyRestoresIndependentValuesOnExit(){
+        String key=GpuLimitTransaction.PATH+"/max_freq";
+        TuningProfile normal=TuningProfile.create("Normal","onyx",Map.of(key,"800000000",SWAP,"60"));
+        TuningProfile next=TuningProfile.create("Game B","onyx",Map.of(key,"200000000",SWAP,"120"));
+        HardwareSnapshot active=restrictedGpu(400,600,100,"200000000 400000000 600000000");
+        assertTrue(ProfilePlanner.reviewAutomatic(active,next).blocked.isEmpty());
+        ProfilePlanner.Review entry=ProfilePlanner.reviewAppTransition(active,next,normal);
+        assertEquals(List.of(key),entry.blocked);
+        assertNull(entry.partialRestore);
+        ProfilePlanner.Review exit=ProfilePlanner.reviewAppTransition(active,normal,normal);
+        assertTrue(exit.blocked.isEmpty());
+        assertEquals(Map.of(SWAP,"60"),exit.partialRestore.values);
+        assertEquals(1,exit.changes.size());
+        assertEquals(SWAP,exit.changes.get(0).key);
+        assertEquals("60",exit.changes.get(0).requested);
+        assertEquals(Map.of(SWAP,"60"),ProfilePlanner.launchExpected(
+                restrictedGpu(400,600,60,"200000000 400000000 600000000"),exit.partialRestore,true));
+        ProfilePlanner.Review recovered=ProfilePlanner.reviewAppTransition(restrictedGpu(400,400,100),normal,normal);
+        assertTrue(recovered.blocked.isEmpty());
+        assertNull(recovered.partialRestore);
+        assertEquals(2,recovered.changes.size());
+    }
+
+    @Test public void missingKgslMinimumNeverPartiallyRestoresGpuOrAnUnrelatedBlockedSetting(){
+        String min=GpuLimitTransaction.PATH+"/min_freq",max=GpuLimitTransaction.PATH+"/max_freq";
+        HardwareSnapshot active=restrictedGpu(400,400,100,"200000000 400000000 800000000");
+        TuningProfile normal=TuningProfile.create("Normal","onyx",Map.of(min,"600000000",max,"800000000",SWAP,"60"));
+        ProfilePlanner.Review exit=ProfilePlanner.reviewAppTransition(active,normal,normal);
+        assertEquals(min,exit.kgslRestriction);
+        assertEquals(Map.of(SWAP,"60"),exit.partialRestore.values);
+        assertEquals(1,exit.changes.size());
+        assertEquals(SWAP,exit.changes.get(0).key);
+        for(Map<String,String> values:List.of(Map.of(min,"600000000",max,"800000000"),
+                Map.of(min,"600000000",max,"800000000",VM+"/dirty_ratio","20"))){
+            TuningProfile unsafe=TuningProfile.create("Normal","onyx",values);
+            ProfilePlanner.Review blocked=ProfilePlanner.reviewAppTransition(active,unsafe,unsafe);
+            assertFalse(blocked.blocked.isEmpty());
+            assertNull(blocked.partialRestore);
+        }
     }
 
     @Test public void appCannotBorrowKgslLimitAboveAnIndependentReturnCeiling(){

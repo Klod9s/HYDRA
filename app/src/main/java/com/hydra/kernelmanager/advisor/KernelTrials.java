@@ -49,7 +49,9 @@ final class KernelTrials {
         if(eligible.contains(Page.CPU)&&(has(s,CPU_PRESSURE)||has(s,CPU_HEADROOM)))pages.add(Page.GOVERNOR);
         if(goal==Objective.BATTERY&&pages.contains(Page.GOVERNOR))pages.add(Page.CPUSET);
         if(eligible.contains(Page.GPU))pages.add(Page.GPU);
-        if(goal!=Objective.BATTERY&&(has(s,FRAME_PACING)||has(s,FPS_VARIATION))){
+        // A capture gap alone cannot justify a memory or storage tuning trial.
+        boolean uneven=has(s,FRAME_PACING)&&(!s.lateGapStall||s.severeLatePacing||s.persistentPacing);
+        if(goal!=Objective.BATTERY&&(uneven||has(s,FPS_VARIATION))){
             if(r.pressure("memory")>=1)pages.add(Page.MEMORY);
             if(r.pressure("io")>=1)pages.add(Page.STORAGE);
         }

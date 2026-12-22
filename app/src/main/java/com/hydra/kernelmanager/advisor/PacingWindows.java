@@ -4,12 +4,13 @@ package com.hydra.kernelmanager.advisor;
 /** Advisor-only evidence. Never trim the recording or change the reported frame lows. */
 final class PacingWindows {
     private static final int MAX_FRAMES=4096;
+    private static final double SEVERE_MS=100;
     private double[] scratch;
     private double start=Double.NaN,slowdownSum;
     private int index,first,valid,weak,poor,run;
     private final double[] recentHitches=new double[5];
     private int lateHitches;
-    private boolean broken,openingBurst,severeLate,repeated;
+    private boolean broken,openingBurst,severeLate,lateGapStall,repeated;
 
     void accept(double seconds,double[] frames,int before,int count,boolean gap){
         if(Double.isNaN(start))start=seconds;
@@ -23,12 +24,18 @@ final class PacingWindows {
         }
         broken|=gap;
         // Catch clusters straddling a window boundary, including a partial final window.
-        if(gap){lateHitches=0;return;}
+        if(gap){
+            // A long interval in the same sample as a capture gap is ambiguous.
+            // Keep it separate from verified stalls and never bridge the gap.
+            lateHitches=0;
+            if(index>0)for(int i=before;i<count;i++)if(frames[i]>=SEVERE_MS)lateGapStall=true;
+            return;
+        }
         if(index>0)for(int i=before;i<count;i++){
             if(frames[i]<50)continue;
             int slot=lateHitches++%recentHitches.length;
             recentHitches[slot]=seconds;
-            if(frames[i]>=100 || (lateHitches>=recentHitches.length
+            if(frames[i]>=SEVERE_MS || (lateHitches>=recentHitches.length
                     && seconds-recentHitches[lateHitches%recentHitches.length]<=10))severeLate=true;
         }
     }
@@ -53,6 +60,7 @@ final class PacingWindows {
     }
 
     boolean severeLate(){return severeLate;}
+    boolean lateGapStall(){return lateGapStall;}
 
     boolean persistent(){
         // Three consecutive poor windows, or degraded pacing across much of the run.

@@ -246,21 +246,33 @@ public final class SessionFindings {
                     "Android reported severe-or-higher thermal status for "+pct(severe/total)
                             +" of analyzed time. Avoid increasing performance limits without further testing."));
             boolean thermalDecline=thermalDecline(usable,out);
-            if(stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
+            // A long smooth recording can dilute even a severe stall in its overall 1% low.
+            boolean validFrames=Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
+                    &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0
+                    &&stats.longIntervals==0&&stats.invalidIntervals==0;
+            boolean poorLow=validFrames&&(stats.gapRows==0||stats.persistentPacing)
+                    &&stats.onePercentLow<.70*(1000/stats.averageFrameMs);
+            boolean recovered=poorLow&&stats.pacingRecovered&&stable/total>=.80;
+            boolean lateConcern=validFrames&&(stats.severeLatePacing||stats.lateGapStall);
+            boolean pacingBlocked=lateConcern||(poorLow&&!recovered);
+            if(!pacingBlocked&&stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
                     &&!thermalPressure&&!thermalDecline&&!gpuPressure&&!cpuPressure){
                 out.add(new Finding(Kind.GPU_HEADROOM,"Potential GPU efficiency opportunity",
                         "GPU usage stayed at or below 60% for "+pct(stableGpuLow/stable)
                                 +" of relatively stable FPS time. A small controlled tuning trial may be worth investigating; "
                                 +"power savings and FPS retention are not yet verified."));
             }
-            if(Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
-                    &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0
-                    &&(stats.gapRows==0||stats.persistentPacing||stats.severeLatePacing)&&stats.longIntervals==0&&stats.invalidIntervals==0
-                    &&stats.onePercentLow<.70*(1000/stats.averageFrameMs)){
-                if(stats.pacingRecovered && stable/total>=.80){
-                    out.add(new Finding(Kind.PACING_RECOVERED,"Frame pacing improved after the start",
-                            "The first 10 seconds had uneven frames. Later gameplay was steadier. The reported 1% low includes the full recording."));
-                }else out.add(new Finding(Kind.FRAME_PACING,"Uneven captured frame delivery",
+            if(lateConcern){
+                if(stats.severeLatePacing)
+                    out.add(new Finding(Kind.FRAME_PACING,"Uneven frames after the first 10 seconds",
+                            "A long frame or cluster of slow frames occurred later in the recording. Lowering CPU or GPU limits could make stutters worse."));
+                else out.add(new Finding(Kind.FRAME_PACING,"Frame timing uncertain",
+                        "A long interval coincided with a capture gap. Record another run before lowering CPU or GPU limits."));
+            }else if(recovered){
+                out.add(new Finding(Kind.PACING_RECOVERED,"Frame pacing improved after the start",
+                        "The first 10 seconds had uneven frames. Later gameplay was steadier. The reported 1% low includes the full recording."));
+            }else if(poorLow){
+                out.add(new Finding(Kind.FRAME_PACING,"Uneven captured frame delivery",
                         "The slowest 1% of captured frames correspond to "+num(stats.onePercentLow)
                                 +" FPS, well below the captured average rate. The recording does not establish the cause."));
             }
@@ -278,7 +290,7 @@ public final class SessionFindings {
             }
             // Surface CPU efficiency evidence even when no CPU slowdown was detected.
             // Per-core headroom is not yet a safe shared-policy adjustment.
-            if(stable/total>=.80 && !cpuPressure && !gpuPressure && !thermalPressure && !thermalDecline){
+            if(!pacingBlocked && stable/total>=.80 && !cpuPressure && !gpuPressure && !thermalPressure && !thermalDecline){
                 List<String> lowCores=new ArrayList<>();
                 int observed=0;
                 for(Map.Entry<Integer,CoreEvidence> item:evidence.entrySet()){

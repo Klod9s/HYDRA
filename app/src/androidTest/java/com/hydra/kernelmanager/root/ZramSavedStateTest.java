@@ -81,6 +81,42 @@ public class ZramSavedStateTest {
         });
     }
 
+    @Test public void interruptedFirstWriteRequiresOptInAfterVerifiedRetry(){
+        withSettings(context->{
+            ZramBootSettings first=new ZramBootSettings(context);
+            assertNull(first.selected());
+            assertTrue(first.beginManual());
+            ZramBootSettings concurrent=new ZramBootSettings(context);
+            assertTrue(concurrent.changing());
+            assertFalse(concurrent.beginManual());
+            assertTrue(context.getSharedPreferences("zram_boot_v1",0).edit()
+                    .putString("writer_process","previous-process").commit());
+            ZramBootSettings reopened=new ZramBootSettings(context);
+            assertFalse(reopened.changing());
+            assertFalse(reopened.restoreOnSave());
+            assertTrue(reopened.beginManual());
+            assertTrue(reopened.finishManual(ON,VERIFIED));
+            assertFalse(reopened.enabled());
+            assertTrue(reopened.setEnabled(true));
+            assertTrue(reopened.enabled());
+        });
+    }
+
+    @Test public void rejectedFirstPreflightClearsMarkerAndKeepsFirstSaveDefault(){
+        withSettings(context->{
+            ZramBootSettings first=new ZramBootSettings(context);
+            assertTrue(first.beginManual());
+            assertTrue(first.changing());
+            assertTrue(first.finishManual(ON,new ZramSwap.Result(false,false,"Rejected")));
+            assertFalse(first.changing());
+            assertTrue(first.restoreOnSave());
+            assertNull(first.selected());
+            assertTrue(first.beginManual());
+            assertTrue(first.finishManual(ON,VERIFIED));
+            assertTrue(first.enabled());
+        });
+    }
+
     @Test public void interruptedWriterIsDisarmedOnRestartButLiveWriterIsProtected(){
         withSettings(context->{
             ZramBootSettings writer=new ZramBootSettings(context);

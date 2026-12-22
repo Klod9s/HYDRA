@@ -10,18 +10,53 @@ import static org.junit.Assert.*;
 
 public class SessionRecommendationsTest {
     private SessionStatistics pacingRun(int every,int late,boolean gap)throws IOException{
+        return pacingRun(180,true,every,late,441,gap?55:-1);
+    }
+    private SessionStatistics pacingRun(int duration,boolean opening,int every,int late,int hitch,int gapAt)throws IOException{
         StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
-        for(int i=0;i<=180;i++){
+        for(int i=0;i<=duration;i++){
             csv.append(i).append(',').append(i*1000).append(',').append(stable(i)).append(',');
-            int stall=i<10?100:0;
-            if(i==late)stall=441;
+            int stall=opening&&i<10?100:0;
+            if(i==late)stall=hitch;
             if(every>0 && i%every==0)stall=75;
             if(late==-2 && i>=176)stall=66;
             if(stall>0)csv.append(stall).append(';');
             for(int j=0;j<120-Math.round(stall/8.33);j++)csv.append("8.33;");
-            csv.append(gap&&i==55?",1\n":",0\n");
+            csv.append(i==gapAt?",1\n":",0\n");
         }
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test public void oneSevereLateHitchBlocksEfficiencyEvenWithStrongFiveMinuteLow()throws Exception{
+        for(int gap:new int[]{-1,55,140}){
+            SessionStatistics s=pacingRun(300,false,0,100,441,gap);
+            assertTrue(s.onePercentLow>.70*(1000/s.averageFrameMs));
+            assertEquals(441,s.longestFrameMs,0);
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+            assertFalse(SessionRecommendations.has(s,SessionFindings.Kind.GPU_HEADROOM));
+            for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
+                    SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+                SessionRecommendations result=SessionRecommendations.assess(s,LOCAL,supported(),goal);
+                assertTrue(result.trials.isEmpty());
+                assertTrue(result.message,result.message.contains("441 ms near 1:40"));
+                assertTrue(SessionRecommendations.pages(s,LOCAL,goal).isEmpty());
+            }
+        }
+    }
+
+    @Test public void gapOnLongIntervalRequestsRetestWithoutTreatingGapAloneAsAStall()throws Exception{
+        SessionStatistics uncertain=pacingRun(300,false,0,100,441,100);
+        SessionRecommendations result=SessionRecommendations.assess(uncertain,LOCAL,supported());
+        assertTrue(result.trials.isEmpty());
+        assertTrue(result.message,result.message.contains("capture gap"));
+        assertFalse(uncertain.severeLatePacing);
+        assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,-1,0,100),LOCAL,supported()).trial);
+    }
+
+    @Test public void lateThresholdExcludesStartupAndIsolatedShorterFrames()throws Exception{
+        assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,9,441,-1),LOCAL,supported()).trial);
+        assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,100,99,-1),LOCAL,supported()).trial);
+        assertTrue(SessionRecommendations.assess(pacingRun(300,false,0,10,100,-1),LOCAL,supported()).trials.isEmpty());
     }
 
     @Test public void startupHitchesCanRecoverWithoutEditingTheOverallLow()throws Exception{

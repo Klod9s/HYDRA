@@ -39,7 +39,7 @@ public final class SessionStatistics {
     /** Single recorded measurement identity; empty means unavailable or mixed. */
     public final String fpsSource,accessMode;
     final double longestFrameMs,longestFrameSampleSeconds;
-    final boolean pacingRecovered,persistentPacing,severeLatePacing;
+    final boolean pacingRecovered,persistentPacing,severeLatePacing,lateGapStall;
     public final double positivePowerSeconds,longestPositivePowerRun;
     public final boolean sustainedPositivePower;
     public final List<String> warnings;
@@ -86,6 +86,7 @@ public final class SessionStatistics {
         }
         persistentPacing=c.pacing.persistent();
         severeLatePacing=c.pacing.severeLate();
+        lateGapStall=c.pacing.lateGapStall();
         pacingRecovered=session.durationSeconds>=120 && session.invalidRows==0 && preciseSamples==session.samples
                 && gapRows==0 && invalidIntervals==0 && longIntervals==0 && c.pacing.recovered(session.durationSeconds);
         List<String> notes=new ArrayList<>();

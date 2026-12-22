@@ -472,10 +472,44 @@ public class CpuRecommendationTest {
         assertFalse(corrected.allows("/proc/sys/vm/swappiness"));
         assertFalse(record.allows(ROOT+"0/walt/boost"));
         KernelRecord changed=new KernelRecord(start,stop.replace(boost+"2",boost+"1"),settings+boost+"1",180);
-        assertEquals(1,base.forRecord(changed).trials.size());
-        assertEquals(GpuLimitTransaction.PATH+"/max_freq",base.forRecord(changed).trial.key);
+        assertEquals(3,base.forRecord(changed).trials.size());
         assertEquals(3,base.forRecord(KernelRecord.EMPTY).trials.size());
     }
+    @Test public void onlyGlobalWaltChangedDuringGameKeepsMeasuredCaps()throws Exception{
+        String cpu=ROOT+"0/scaling_max_freq",gov=ROOT+"0/walt/hispeed_load";
+        String boost="/proc/sys/walt/sched_boost",group="/dev/cpuset/top-app/cpus";
+        String settings=cpu+"\t2000000\n"+gov+"\t90\n"+group+"\t0-7\n"+ROOT+"0/scaling_min_freq\t1000000\n";
+        String first=settings+boost+"\t1\n",last=settings+boost+"\t2\n";
+        KernelRecord r=observations(first,last,last);
+        assertTrue(r.summary().contains("1 → 2 → 2"));
+        assertTrue(r.allows(cpu));
+        assertFalse(r.allows(gov));
+        assertFalse(r.allows(boost));
+        assertFalse(r.allows(group));
+        assertFalse(r.allows(ROOT+"0/scaling_min_freq"));
+        SessionRecommendations eco=SessionRecommendations.assess(allHeadroom("-4"),LOCAL,allHardware(true),BATTERY);
+        assertTrue(eco.forRecord(r).trials.stream().anyMatch(t->cpu.equals(t.key)));
+        assertFalse(observations(first,last,settings).allows(cpu));
+        assertFalse(observations(settings,last,last).allows(cpu));
+        assertFalse(observations(first,settings+boost+"\t?\n",last).allows(cpu));
+        assertFalse(observations(first,last.replace("0-7","0-5"),last).allows(cpu));
+        assertFalse(observations(first,last,last.replace("2000000","1800000")).allows(cpu));
+        KernelRecord drift=observations(first,last,last.replace("1000000","1200000"));
+        assertFalse(drift.forRecordedSettings(java.util.Collections.singletonMap(ROOT+"0/scaling_min_freq","1000000")).allows(cpu));
+    }
+
+    @Test public void sharedIoReasonAppearsOnceAndKeepsExceptions()throws Exception{
+        String raw="/sys/block/sda/queue/scheduler\t[none] mq-deadline\n/sys/block/sda/queue/read_ahead_kb\t512\n";
+        raw+=raw.replace("sda","sdb")+"/sys/block/sdc/queue/read_ahead_kb\t128\n";
+        KernelRecord record=boundaries(raw,"@io\t0","@io\t36000");
+        SessionStatistics stats=allHeadroom("-4");
+        HardwareSnapshot hw=allHardware(true);
+        KernelReview report=new KernelReview(record,BATTERY,SessionRecommendations.assess(stats,LOCAL,hw,BATTERY).forRecord(record),
+                KernelTrials.assess(stats,LOCAL,record,BATTERY,hw),null,hw);
+        assertEquals(1,report.keep.stream().filter(x->x.contains("I/O stalls 0.02%")).count());
+        assertTrue(report.missing.toString().contains("sdc scheduler"));
+    }
+
     @Test public void changedSettingsAffectOnlyRelatedTrials(){
         String cpu=ROOT+"0/scaling_max_freq",other=ROOT+"2/scaling_max_freq",gpu=GpuLimitTransaction.PATH+"/max_freq";
         String vm="/proc/sys/vm/swappiness",disk="/sys/block/sda/queue/scheduler",disk2="/sys/block/sdb/queue/scheduler";
@@ -579,6 +613,11 @@ public class CpuRecommendationTest {
         HardwareSnapshot hw=HardwareSnapshot.parse(nodes);
         SessionStatistics s=allHeadroom("-4");
         AdvisorPlan plan=new AdvisorPlan(s,LOCAL,r,BATTERY,hw);
+        KernelRecord during=observations(raw+boost+"1\n",raw+boost+"2\n",raw+boost+"2\n");
+        AdvisorPlan measured=new AdvisorPlan(s,LOCAL,during,BATTERY,hw);
+        assertEquals(1,measured.items.size());
+        assertEquals(path+"/scaling_max_freq",measured.items.get(0).key);
+        assertTrue(measured.extra.options.isEmpty());
         List<AdvisorPlan.Item> picked=plan.items;
         TuningProfile saved=plan.profile(picked,null,"Mixed","test",hw);
         assertTrue(saved.values.containsKey(path+"/scaling_max_freq"));

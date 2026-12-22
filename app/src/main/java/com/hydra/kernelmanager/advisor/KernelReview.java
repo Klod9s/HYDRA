@@ -106,20 +106,25 @@ final class KernelReview {
         Set<String> drives=new TreeSet<>();
         for(String key:record.keys())if(key.endsWith("/queue/scheduler")||key.endsWith("/queue/read_ahead_kb"))drives.add(key.substring(0,key.lastIndexOf('/')));
         if(drives.isEmpty())missing.add("Storage: No recorded block queue.");
+        String reason=io<1?String.format(Locale.US,"I/O stalls %.2f%%, below the 1%% trial threshold.",io)
+                    :objective==Objective.BATTERY?"Eco mode keeps queue settings unchanged."
+                    :"No supported change met the read traffic and frame stability checks.";
+        Set<String> grouped=new LinkedHashSet<>();
         for(String path:drives){
             String base=path.substring(0,path.lastIndexOf('/'));
             String disk=base.substring(base.lastIndexOf('/')+1);
             if(io>=1&&(record.delta("@"+base+"/reads")<0||record.delta("@"+base+"/sectors")<0)){
                 missing.add(disk+" storage: Read counters are missing or reset.");continue;
             }
-            String reason=io<1?String.format(Locale.US,"I/O stalls %.2f%%, below the 1%% trial threshold.",io)
-                    :objective==Objective.BATTERY?"Eco mode keeps queue settings unchanged."
-                    :"No supported change met the read traffic and frame stability checks.";
-            report(path+"/scheduler",disk+" scheduler",reason);
-            report(path+"/read_ahead_kb",disk+" read-ahead",reason);
+            report(path+"/scheduler",disk+" scheduler",reason,grouped);
+            report(path+"/read_ahead_kb",disk+" read-ahead",reason,grouped);
         }
+        if(!grouped.isEmpty())keep.add("Storage · "+String.join(", ",grouped)+": "+reason);
     }
     private void report(String key,String label,String reason){
+        report(key,label,reason,null);
+    }
+    private void report(String key,String label,String reason,Set<String> grouped){
         if(offered.contains(key))return;
         if(key==null||!record.start.containsKey(key)){
             missing.add(label+": No recorded value.");return;
@@ -134,6 +139,10 @@ final class KernelReview {
         if("no".equals(access.get(key)))reason="Read-only on this device.";
         if(key.endsWith("/scheduler"))value=SystemTuningTransaction.scheduler(value).current;
         if(value==null){missing.add(label+": Active value unavailable.");return;}
+        if(grouped!=null && !"no".equals(access.get(key))){
+            grouped.add(key.endsWith("/scheduler")?"scheduler":"read-ahead");
+            return;
+        }
         if(key.endsWith("_freq")&&value.matches("[0-9]{1,12}"))
             value=String.format(Locale.US,"%.1f MHz",Long.parseLong(value)/(key.startsWith("/sys/class/")?1e6:1000));
         if(key.endsWith("_us"))value+=" µs";

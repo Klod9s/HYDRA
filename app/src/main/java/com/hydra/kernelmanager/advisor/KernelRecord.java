@@ -9,6 +9,7 @@ final class KernelRecord {
     final Map<String,String> start,stop,live;
     final long elapsed;
     final boolean paired;
+    private final boolean isolatedWaltChange;
     final List<String> changes=new ArrayList<>();
 
     // Trial history compares kernel settings only, excluding elapsed time and counters.
@@ -22,9 +23,9 @@ final class KernelRecord {
         return id!=null && id.matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     }
     KernelRecord(String first,String last,String current,double seconds){
-        this(parse(first),parse(last),parse(current),seconds);
+        this(parse(first),parse(last),parse(current),seconds,true);
     }
-    private KernelRecord(Map<String,String> start,Map<String,String> stop,Map<String,String> live,double seconds){
+    private KernelRecord(Map<String,String> start,Map<String,String> stop,Map<String,String> live,double seconds,boolean original){
         this.start=start;this.stop=stop;this.live=live;
         elapsed=delta("@elapsed");
         paired=elapsed>0 && Math.abs(elapsed-seconds*1000)<=Math.max(6000,seconds*30);
@@ -32,6 +33,13 @@ final class KernelRecord {
             if(!Objects.equals(start.get(key),stop.get(key))
                     ||(!live.isEmpty()&&!Objects.equals(stop.get(key),live.get(key))))changes.add(key);
         }
+        // Reconstructing recorded limits must never hide a second changed setting.
+        isolatedWaltChange=original && changes.size()==1 && changes.contains(WALT) && boundaryDiffers(WALT)
+                && validBoost(start.get(WALT)) && validBoost(stop.get(WALT)) && validBoost(live.get(WALT));
+    }
+    private static boolean validBoost(String value){
+        if(value==null)return false;
+        try{return Integer.parseInt(value)>=0;}catch(NumberFormatException invalid){return false;}
     }
     // Offline checks only. Keep every mismatch outside the reviewed profile fields.
     KernelRecord forRecordedSettings(Map<String,String> limits){
@@ -43,7 +51,7 @@ final class KernelRecord {
                 throw new IllegalArgumentException("Recording settings changed. Reopen the session.");
             values.put(key,entry.getValue());
         }
-        return new KernelRecord(start,stop,Collections.unmodifiableMap(values),elapsed/1000.0);
+        return new KernelRecord(start,stop,Collections.unmodifiableMap(values),elapsed/1000.0,isolatedWaltChange);
     }
     private static Map<String,String> parse(String raw){
         Map<String,String> map=new TreeMap<>();
@@ -96,6 +104,9 @@ final class KernelRecord {
         if(!present())return null;
         if(!comparable())return summary();
         if(!matches(target,start.get(target)))return mismatch(target);
+        // Only the measured per-policy maximum can pass. Governor, group and
+        // minimum-frequency experiments still require stable scheduler settings.
+        if(isolatedWaltChange && target.matches(CPU+"cpufreq/policy[0-9]+/scaling_max_freq"))return null;
         String area=scope(target);
         boolean policy=area.startsWith("policy")||area.startsWith("cpu");
         for(String changed:changes){
@@ -147,7 +158,9 @@ final class KernelRecord {
             if(later>0)message+=" "+later+(later==1?" setting differs":" settings differ")+" only in the current reading.";
             if(changes.size()==1&&changes.contains(WALT)&&start.containsKey(WALT)&&stop.containsKey(WALT)&&live.containsKey(WALT))
                 message+="\nWALT sched_boost · "+values(WALT)
-                        +(during==0?"\nCPU and GPU limits can still be evaluated.":"\nCPU trials paused. GPU trials remain eligible.");
+                        +(during==0?"\nCPU and GPU limits can still be evaluated.":
+                                isolatedWaltChange?"\nCPU maximums can still be evaluated. Scheduler changes are withheld.":
+                                "\nCPU trials paused. GPU trials remain eligible.");
             else message+=" Advisor checks each affected setting separately.";
             return message;
         }

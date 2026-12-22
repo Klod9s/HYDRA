@@ -21,7 +21,7 @@ public class SessionHistoryTest {
         assertEquals("Ungrouped",history.filters.get(1).title());
         assertSame(Filter.IMPORTED,history.filters.get(2));
         assertEquals(3,history.count(Filter.IMPORTED,3));
-        assertEquals(0,history.count(Filter.ALL,3));
+        assertEquals(3,history.count(Filter.ALL,3));
         assertTrue(history.rows(Filter.ALL,expanded("")).isEmpty());
     }
     @Test public void olderProvidersHaveFlatHistoryAndUngroupedFilter(){
@@ -58,10 +58,33 @@ public class SessionHistoryTest {
         Filter group=history.resolve(Filter.onyx("imported"));
         assertEquals("Imported (ONYX)",group.title());
         assertEquals(1,history.count(group,4));
-        assertEquals(1,history.count(Filter.ALL,4));
+        assertEquals(5,history.count(Filter.ALL,4));
         assertEquals(4,history.count(Filter.IMPORTED,4));
         assertTrue(history.rows(Filter.IMPORTED,expanded("Imported")).isEmpty());
         assertSame(source,history.rows(group,expanded()).get(0).entry);
+    }
+    @Test public void allIncludesImportedSectionEvenWithNoOnyxSessions(){
+        SessionHistory history=new SessionHistory(Collections.emptyList());
+        List<SessionHistory.Row> rows=history.rows(Filter.ALL,expanded(""),2,true);
+        assertEquals(3,rows.size());assertSame(Filter.IMPORTED,rows.get(0).section);
+        assertEquals(0,rows.get(1).importedIndex);assertEquals(1,rows.get(2).importedIndex);
+        assertEquals(1,history.rows(Filter.ALL,expanded(""),2,false).size());
+        assertEquals(2,history.rows(Filter.IMPORTED,expanded(),2,false).size());
+    }
+    @Test public void localImportsAndOnyxGroupsRemainIndependentInAll(){
+        Entry remote=entry("remote","Imported"),plain=entry("plain","");
+        SessionHistory history=new SessionHistory(Arrays.asList(remote,plain));
+        List<SessionHistory.Row> rows=history.rows(Filter.ALL,expanded("Imported",""),1,true);
+        assertEquals(6,rows.size());
+        assertEquals("Imported (ONYX)",rows.get(0).section.title());
+        assertSame(remote,rows.get(1).entry);
+        assertEquals("Ungrouped",rows.get(2).section.title());
+        assertSame(plain,rows.get(3).entry);
+        assertSame(Filter.IMPORTED,rows.get(4).section);
+        assertEquals(0,rows.get(5).importedIndex);
+        assertEquals(5,history.rows(Filter.ALL,expanded("Imported",""),1,false).size());
+        assertEquals(3,history.count(Filter.ALL,1));
+        assertEquals(1,history.rows(Filter.onyx("Imported"),expanded(),1,true).size());
     }
     @Test public void refreshPreservesSelectionOrFallsBackWhenGroupDisappears(){
         Filter selected=Filter.onyx("test");
@@ -76,7 +99,7 @@ public class SessionHistoryTest {
         List<Entry> entries=new ArrayList<>();
         for(int i=0;i<201;i++)entries.add(entry("s"+i,i==200?"Last":"First"));
         SessionHistory history=new SessionHistory(entries);
-        assertEquals(201,history.count(Filter.ALL,7));
+        assertEquals(208,history.count(Filter.ALL,7));
         assertEquals(200,history.count(Filter.onyx("first"),7));
         assertEquals("Last",history.filters.get(2).group);
         assertSame(entries.get(200),history.rows(history.filters.get(2),expanded()).get(0).entry);

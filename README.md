@@ -22,7 +22,7 @@ Pair Hydra with [ONYX Performance Monitor](https://github.com/Klod9s/ONYX) to se
 
 ## What's new in 1.2.0
 
-- **Profile history** shows which saved settings still matched before automatic profile switches. Use **Check now** to read live settings without applying anything.
+- **Hardware log → Profiles** shows possible overrides and saved-setting checks. Use **Check now** to compare a profile with live settings.
 - **Compatibility** checks assignments before saving and explains which controls a profile can use. You can create a separate compatible copy.
 - **GPU controls** identify supported driver families, explain read-only interfaces and offer one-step restore for verified manual devfreq changes.
 - **Advisor** distinguishes early frame drops followed by recovery from sustained stuttering. It can still evaluate CPU maximums when only WALT scheduler boost changed.
@@ -69,9 +69,11 @@ When you open an assigned app, Hydra captures the original values of the setting
 - Keep a CPU policy on WALT across assigned profiles if you use its WALT settings. Switching governors on that policy can remove controls needed to restore Normal.
 - Kernel settings affect the whole device. An interrupted process, a failed write or another tuning tool can leave values changed. Restore uses tracked originals, which can differ from factory defaults.
 
-**Review compatibility.** Open a saved profile with excluded settings and tap **Review compatibility**. Review which settings prevent app switching or boot use, then save a separate copy with the remaining controls. The original and its assignments stay unchanged. Assign the copy yourself. Hardware checks still run before applying it.
+**Review compatibility.** Open **Home → Manage profiles**, tap the profile name and select **Review compatibility**. Every saved profile shows its eligibility for apps and boot. If only some settings qualify, **Review copy** lets you save a separate profile. The original and its assignments stay unchanged. Hardware checks still run before applying settings.
 
-**Profile history.** Open **Home → Profiles**, tap a profile name, then **Profile history**. HYDRA keeps the last 96 checks across all profiles on this device. Renaming preserves history. Editing values shows checks matching the new settings. **Clear** removes checks for the displayed revision. Checks are excluded from profile exports and backups.
+**Profile checks and overrides.** Open **Home → Hardware diagnostics → View log → Profiles**. With root connected and automatic profiles off, tap **Check now** and choose a profile to compare it with current settings without applying it. **Operations** keeps the session log and **Verify CPU**.
+
+HYDRA keeps the last 96 checks across profiles on this device. The log groups checks by the current saved settings, with the most recently checked profile first. Renaming preserves checks. **Clear** on the Profiles tab removes checks for all profiles after confirmation. Profile checks stay out of TXT diagnostics, profile exports and backups.
 
 Manual applications, verified launches and boot profiles can add entries. Automatic profiles reuse verification and the next preflight before a different set of values takes effect. Identical effective settings can skip a transition. Missing readings are marked unavailable. A possible override means an observed value differed from the profile. The history cannot identify who changed it or detect a temporary change between checks. It never triggers a write. Use ONYX session comparisons to measure actual FPS and power changes.
 

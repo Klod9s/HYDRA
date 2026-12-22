@@ -28,6 +28,23 @@ public class ProfileEvidenceTest {
         assertFalse(ProfileEvidence.describe(log,new TuningProfile(p.id,p.name,"other",p.values)).contains("1/1"));
         assertFalse(ProfileEvidence.describe(log,new TuningProfile(p.id,p.name,p.device,Map.of(key,"90"))).contains("1/1"));
     }
+    @Test public void profileLogGroupsRecentChecksAndOmitsStaleRevisions(){
+        TuningProfile other=TuningProfile.create("Game","device",Map.of(key,"50"));
+        TuningProfile edited=new TuningProfile(p.id,p.name,p.device,Map.of(key,"95"));
+        String log=ProfileEvidence.append("",1,ProfileEvidence.event(p,EXIT,k->"90"));
+        log=ProfileEvidence.append(log,2,ProfileEvidence.event(other,CHECK,k->null));
+        log=ProfileEvidence.append(log,3,ProfileEvidence.event(other,MANUAL,k->"50"));
+        String report=ProfileEvidence.report(log,List.of(p,other));
+        assertTrue(report.startsWith("Game\n"));
+        assertTrue(report.indexOf("Manual")<report.indexOf("Live check"));
+        assertTrue(report.contains("1 unavailable"));
+        assertTrue(report.contains("Test\n"));
+        assertTrue(report.contains("1 possible override"));
+        assertTrue(report.contains("80 → 90"));
+        assertFalse(ProfileEvidence.report(log,List.of(edited,other)).contains("80 → 90"));
+        assertTrue(ProfileEvidence.report(log,List.of(edited)).startsWith("No checks"));
+    }
+
     @Test public void boundedLogRejectsMalformedEvents(){
         String log="",event=ProfileEvidence.event(p,MANUAL,k->"80");
         for(int i=0;i<110;i++)log=ProfileEvidence.append(log,i,event);

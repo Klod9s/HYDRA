@@ -24,15 +24,10 @@ public final class ProfileHistory {
                     com.hydra.kernelmanager.root.RootController.batchValue(snapshot,key)));
         }catch(RuntimeException ignored){}
     }
-    public static String describe(Context context,TuningProfile profile){
-        return ProfileEvidence.describe(prefs(context).getString("checks",""),profile);
+    public static String report(Context context,java.util.List<TuningProfile> profiles){
+        return ProfileEvidence.report(prefs(context).getString("checks",""),profiles);
     }
-    public static synchronized void clear(Context context,TuningProfile profile){
-        String prefix=" "+ProfileEvidence.revision(profile)+" ";
-        SharedPreferences store=prefs(context);
-        java.util.List<String> kept=new java.util.ArrayList<>();
-        for(String line:store.getString("checks","").split("\n"))
-            if(!line.isEmpty()&&!line.contains(prefix))kept.add(line);
-        store.edit().putString("checks",String.join("\n",kept)).apply();
+    public static synchronized void clear(Context context){
+        prefs(context).edit().putString("checks","").apply();
     }
 }

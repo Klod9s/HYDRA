@@ -56,6 +56,28 @@ public final class ProfileEvidence {
         return out.toString();
     }
 
+    /** Group newest checks first, matching names only to current saved revisions. */
+    static String report(String log, List<TuningProfile> profiles) {
+        Map<String,StringBuilder> groups=new LinkedHashMap<>();
+        for(String line:log.split("\n")){
+            String[] fields=line.split(" ",3);
+            if(fields.length==3)groups.computeIfAbsent(fields[1],k->new StringBuilder()).append(line).append('\n');
+        }
+        Map<String,TuningProfile> current=new HashMap<>();
+        for(TuningProfile profile:profiles){
+            String id=revision(profile);
+            if(groups.containsKey(id))current.put(id,profile);
+        }
+        StringBuilder out=new StringBuilder();
+        for(Map.Entry<String,StringBuilder> group:groups.entrySet()){
+            TuningProfile profile=current.get(group.getKey());
+            if(profile==null)continue;
+            if(out.length()>0)out.append("\n\n");
+            out.append(profile.name).append('\n').append(describe(group.getValue().toString(),profile));
+        }
+        return out.length()==0?"No checks for saved profiles yet.":out.toString();
+    }
+
     static String describe(String log,TuningProfile profile){
         String revision=revision(profile);
         StringBuilder rows=new StringBuilder();

@@ -4003,26 +4003,95 @@ public final class MainActivity extends AppCompatActivity {
         holder[0].show();styleDialog(holder[0]);
     }
 
-    private void showDiagnosticLog(){
+    private void showDiagnosticLog(){showDiagnosticLog(false);}
+
+    private void showDiagnosticLog(boolean startProfiles){
+        LinearLayout body=vertical();
+        LinearLayout tabs=new LinearLayout(this);
+        tabs.setPadding(dp(16),0,dp(16),dp(6));
+        body.addView(tabs);
         ScrollView scroll=new ScrollView(this);
-        TextView text=label(rootController.diagnosticLog(),12,R.color.hydra_on_surface,false);
+        TextView text=label("",12,R.color.hydra_on_surface,false);
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextIsSelectable(true);
         text.setPadding(dp(20),dp(8),dp(20),dp(12));
         scroll.addView(text);
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle("Hardware log").setView(scroll)
-                .setNeutralButton("Clear",(d,w)->rootController.clearDiagnosticLog())
+                .setTitle("Hardware log").setView(body)
+                .setNeutralButton("Clear",null)
                 .setNegativeButton("Close",null)
-                .setPositiveButton("Verify CPU",(d,w)->{
+                .setPositiveButton("Verify CPU",null).create();
+        class LogPage {
+            final MaterialButton operations=choice(tabs,"Operations",false,()->select(false));
+            final MaterialButton checks=choice(tabs,"Profiles",false,()->select(true));
+            void select(boolean profileTab){
+                for(MaterialButton tab:new MaterialButton[]{operations,checks}){
+                    boolean active=(tab==checks)==profileTab;
+                    tab.setSelected(active);
+                    outlineButton(tab,active);
+                }
+                try{
+                    text.setText(profileTab?ProfileHistory.report(MainActivity.this,profiles().list()):rootController.diagnosticLog());
+                }catch(RuntimeException e){text.setText("Could not load log.");}
+                scroll.scrollTo(0,0);
+                android.widget.Button action=dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                action.setText(profileTab?"Check now":"Verify CPU");
+                action.setOnClickListener(v->{
+                    if(profileTab){chooseProfileCheck(dialog);return;}
+                    dialog.dismiss();
                     HardwareSnapshot live=currentSnapshot();
                     if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
                         showNotice("Connect root, stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);
-                }).create();
+                });
+                dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
+                    if(profileTab){
+                        trackAlert(new MaterialAlertDialogBuilder(MainActivity.this)
+                                .setTitle("Clear checks for all profiles?")
+                                .setNegativeButton("Cancel",null)
+                                .setPositiveButton("Clear",(d,w)->{ProfileHistory.clear(MainActivity.this);select(true);}).show());
+                    }else{
+                        rootController.clearDiagnosticLog();
+                        select(false);
+                    }
+                });
+            }
+        }
+        LogPage page=new LogPage();
+        for(MaterialButton tab:new MaterialButton[]{page.operations,page.checks}){
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1f);
+            params.setMargins(dp(3),dp(4),dp(3),0);
+            tab.setLayoutParams(params);
+            tab.setGravity(Gravity.CENTER);
+        }
         dialog.show();styleDialog(dialog);
-        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
-                .setEnabled(coreUiReady(currentSnapshot()));
-        scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+        page.select(startProfiles);
+    }
+
+    private void chooseProfileCheck(androidx.appcompat.app.AlertDialog log){
+        if(rootController.automaticMode()){
+            showNotice("Stop automatic profiles before checking saved settings.",Toast.LENGTH_LONG);return;
+        }
+        List<TuningProfile> saved=new ArrayList<>();
+        try{
+            for(TuningProfile profile:profiles().list())if(profile.device.equals(profileDevice()))saved.add(profile);
+        }catch(RuntimeException e){profileError(e);return;}
+        if(saved.isEmpty()){showNotice("No saved profiles for this device and kernel.",Toast.LENGTH_SHORT);return;}
+        String[] names=new String[saved.size()];
+        for(int i=0;i<names.length;i++)names[i]=saved.get(i).name;
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Check profile against live settings")
+                .setItems(names,(dialog,which)->{
+                    TuningProfile profile=saved.get(which);
+                    if(rootController.automaticMode() || !rootController.prepareProfile(profile,snapshot->{
+                        if(isFinishing()||isDestroyed())return;
+                        if(snapshot==null || currentSnapshot()!=snapshot){
+                            showNotice("Could not verify live settings.",Toast.LENGTH_LONG);return;
+                        }
+                        ProfileHistory.record(this,profile,ProfileEvidence.Source.CHECK,snapshot);
+                        showDiagnosticLog(true);
+                    }))showNotice("Connect root and finish pending edits first.",Toast.LENGTH_LONG);
+                    else log.dismiss();
+                }).setNegativeButton("Cancel",null).show());
     }
 
     private String diagnostic(RootController.State state) {
@@ -4950,19 +5019,29 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void reviewProfileCompatibility(TuningProfile profile,boolean boot){
+        if(!profile.device.equals(profileDevice())){
+            trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Review compatibility")
+                    .setMessage("Saved for a different device or kernel. App and boot assignments are unavailable here.")
+                    .setPositiveButton("Close",null).show());
+            return;
+        }
         Map<String,String> excluded=AutoProfilePlan.exclusions(profile,boot);
+        Map<String,String> alternative=AutoProfilePlan.exclusions(profile,!boot);
+        boolean same=excluded.equals(alternative);
         StringBuilder summary=new StringBuilder();
         int remaining=profile.values.size()-excluded.size();
-        summary.append(remaining).append(" of ").append(profile.values.size())
-                .append(" settings can be kept. Hydra checks the hardware before applying them.");
+        if(excluded.isEmpty())summary.append("All settings qualify for ")
+                .append(same?"app profiles and boot":boot?"boot":"app profiles").append(".");
+        else summary.append(remaining).append(" of ").append(profile.values.size()).append(" settings qualify.");
+        summary.append(" HYDRA checks hardware before applying settings.");
         if(!excluded.isEmpty()){
-            summary.append("\n\nExcluded from the copy");
+            summary.append("\n\nExcluded settings");
             for(Map.Entry<String,String> entry:excluded.entrySet())
                 summary.append("\n• ").append(batchTitle(entry.getKey())).append(" — ").append(entry.getValue());
             summary.append("\n\nYour original profile and assignments stay unchanged.");
         }
         MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this);
-        builder.setTitle(boot?"Apply on boot":"App profiles").setMessage(summary.toString())
+        builder.setTitle(same?"Apps and boot":boot?"Apply on boot":"App profiles").setMessage(summary.toString())
                 .setNegativeButton("Close",null);
         if(remaining>0 && !excluded.isEmpty())builder.setPositiveButton("Review copy",(dialog,which)->{
             try{
@@ -4970,34 +5049,10 @@ public final class MainActivity extends AppCompatActivity {
                 showImportReview(AutoProfilePlan.compatibleCopy(profile,boot,name),"Save compatible copy");
             }catch(RuntimeException e){profileError(e);}
         });
-        Map<String,String> alternative=AutoProfilePlan.exclusions(profile,!boot);
-        if(!alternative.isEmpty() && !excluded.equals(alternative))
+        if(!same)
             builder.setNeutralButton(boot?"App profiles":"Boot settings",(d,w)->reviewProfileCompatibility(profile,!boot));
         androidx.appcompat.app.AlertDialog dialog=builder.create();
         dialog.show();styleDialog(dialog);
-    }
-
-    private void showProfileHistory(TuningProfile profile){
-        MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this)
-                .setTitle("Profile history")
-                .setMessage(ProfileHistory.describe(this,profile)+"\n\nChecks compare saved settings with observed values. A change may come from Android, thermal limits or another app.")
-                .setNegativeButton("Close",null)
-                .setNeutralButton("Clear",(dialog,which)->trackAlert(new MaterialAlertDialogBuilder(this)
-                        .setTitle("Clear checks for "+profile.name+"?")
-                        .setNegativeButton("Cancel",null)
-                        .setPositiveButton("Clear",(d,w)->ProfileHistory.clear(this,profile)).show()));
-        if(!rootController.automaticMode() && profile.device.equals(profileDevice()))
-            builder.setPositiveButton("Check now",(dialog,which)->{
-                if(rootController.automaticMode() || !rootController.prepareProfile(profile,snapshot->{
-                    if(isFinishing()||isDestroyed())return;
-                    if(snapshot==null || currentSnapshot()!=snapshot){
-                        showNotice("Could not verify live settings.",Toast.LENGTH_LONG);return;
-                    }
-                    ProfileHistory.record(this,profile,ProfileEvidence.Source.CHECK,snapshot);
-                    showProfileHistory(profile);
-                }))showNotice("Connect root and finish pending edits first.",Toast.LENGTH_LONG);
-            });
-        trackAlert(builder.show());
     }
 
     private void showProfileActions(TuningProfile profile) {
@@ -5011,17 +5066,14 @@ public final class MainActivity extends AppCompatActivity {
         if(compatible && availability.isEmpty())availability=" · Manual only";
         body.addView(label(profile.values.size()+" saved settings"+availability,14,R.color.hydra_muted,false));
         final androidx.appcompat.app.AlertDialog[] holder=new androidx.appcompat.app.AlertDialog[1];
-        choice(body,"Profile history",false,()->{holder[0].dismiss();showProfileHistory(active[0]);});
         MaterialButton edit=choice(body,"Edit",false,()->{
             holder[0].dismiss();beginProfileEditor(active[0]);
         });
         edit.setEnabled(compatible && currentSnapshot()!=null && !rootController.automaticMode());
-        if(compatible && (!AutoProfilePlan.exclusions(profile,true).isEmpty() || !AutoProfilePlan.exclusions(profile,false).isEmpty())){
-            choice(body,"Review compatibility",false,()->{
-                holder[0].dismiss();
-                reviewProfileCompatibility(active[0],AutoProfilePlan.exclusions(active[0],false).isEmpty());
-            });
-        }
+        choice(body,"Review compatibility",false,()->{
+            holder[0].dismiss();
+            reviewProfileCompatibility(active[0],false);
+        });
         choice(body,"Review",false,()->{
             holder[0].dismiss();
             showSavedProfileReview(active[0]);

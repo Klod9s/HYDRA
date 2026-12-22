@@ -30,6 +30,30 @@ public class OnyxSessionSourceInstrumentedTest {
             assertTrue("Original session stream should contain data",in.read()!=-1);
         }
     }
+    @Test public void groupProjectionPreservesBothLegacyShapesAndSessionIdentity()throws Exception{
+        OnyxSessionSource source=new OnyxSessionSource(context());
+        List<OnyxSessionSource.Entry> entries=source.page(0,10);
+        assertFalse("Save a session in ONYX before running this test",entries.isEmpty());
+        String[] grouped={"session_id","modified_ms","size_bytes","display_name","group_name"};
+        Uri uri=index().buildUpon().appendQueryParameter("limit","10").build();
+        for(int width:new int[]{3,4,5}){
+            String[] columns=java.util.Arrays.copyOf(grouped,width);
+            try(android.database.Cursor c=context().getContentResolver().query(uri,columns,null,null,null)){
+                assertNotNull(c);
+                assertArrayEquals(columns,c.getColumnNames());
+                assertEquals(entries.size(),c.getCount());
+                int i=0;
+                while(c.moveToNext()){
+                    OnyxSessionSource.Entry e=entries.get(i++);
+                    assertEquals(e.id,c.getString(0));
+                    assertEquals(e.modifiedMs,c.getLong(1));
+                    assertEquals(e.sizeBytes,c.getLong(2));
+                    if(width>=4)assertEquals(e.displayName,c.getString(3));
+                    if(width==5)assertEquals(e.groupName,c.getString(4));
+                }
+            }
+        }
+    }
     @Test public void acceptsEmptyProviderRuleArraysButRejectsActualRules(){
         android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();
         info.packageName=OnyxSessionSource.PACKAGE;

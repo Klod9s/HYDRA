@@ -3,6 +3,7 @@ package com.hydra.kernelmanager.advisor;
 
 import com.hydra.kernelmanager.advisor.ComparisonDisplay.Metric;
 import com.hydra.kernelmanager.advisor.ComparisonDisplay.Tone;
+import com.hydra.kernelmanager.advisor.SessionHistory.Filter;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
@@ -42,7 +43,6 @@ import java.util.concurrent.Executors;
 /** Offline analysis, on-demand capability checks and explicitly reviewed profile creation. */
 public final class AdvisorActivity extends AppCompatActivity {
     private static final int IMPORT=941;
-    private static final int PAGE=25;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     // Interrupting a root-shell command would desynchronize and close the
     // shared transport. Cancel ordinary CSV work, but let a bounded root read finish.
@@ -60,12 +60,12 @@ public final class AdvisorActivity extends AppCompatActivity {
     private ImageButton refreshButton;
     private boolean busy;
     private boolean detail;
-    private int offset;
-    private final List<OnyxSessionSource.Entry> remote=new ArrayList<>();
+    private SessionHistory sessions=new SessionHistory(Collections.emptyList());
+    private Filter selected=Filter.ALL;
+    private final Set<String> expanded=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private List<ImportedSessionStore.Entry> local=Collections.emptyList();
     private OnyxSessionSource.Availability availability;
     private String error="",localError="";
-    private boolean more;
     private Uri pendingImport;
     private final Set<androidx.appcompat.app.AlertDialog> activeDialogs=Collections.newSetFromMap(new WeakHashMap<>());
     private void trackAlert(androidx.appcompat.app.AlertDialog dialog){
@@ -97,6 +97,9 @@ public final class AdvisorActivity extends AppCompatActivity {
         onyx=new OnyxSessionSource(this);
         imports=new ImportedSessionStore(this);
         names=new SessionNames(this);
+        if(state!=null)selected=state.getBoolean("imported")?Filter.IMPORTED:Filter.onyx(state.getString("group"));
+        List<String> open=state==null?null:state.getStringArrayList("expanded");
+        if(open==null)expanded.add("");else expanded.addAll(open);
         // Discard obsolete tracking from the experimental guided-trial build.
         getSharedPreferences("advisor_guided_trial",MODE_PRIVATE).edit().remove("active").apply();
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
@@ -113,7 +116,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
         title.setGravity(Gravity.CENTER);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",()->load(true));
+        refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",this::loadHistory);
         header.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         root.addView(header);
         line(root);
@@ -135,15 +138,21 @@ public final class AdvisorActivity extends AppCompatActivity {
             @Override public void handleOnBackPressed(){if(!busy)backToHistory();}
         });
         ViewCompat.requestApplyInsets(root);
-        load(true);
+        loadHistory();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        state.putBoolean("imported",selected==Filter.IMPORTED);
+        state.putString("group",selected.group);
+        state.putStringArrayList("expanded",new ArrayList<>(expanded));
+        super.onSaveInstanceState(state);
     }
     @Override protected void onResume(){
         super.onResume();
         // Preserve the open recording and any review in progress. ONYX may
         // have saved another recording while the game was in front.
-        if(resumedOnce && !comparing){
+        if(resumedOnce){
             refreshHistoryOnReturn=true;
-            if(!busy&&!detail)load(true);
+            if(!busy&&!detail)loadHistory();
         }
         resumedOnce=true;
     }
@@ -244,36 +253,46 @@ public final class AdvisorActivity extends AppCompatActivity {
         runOnUiThread(()->{if(isFinishing()||isDestroyed())return;busy=false;refreshButton.setEnabled(true);action.run();});
     }
     private static String message(Exception e){return e.getMessage()==null?"Session operation failed":e.getMessage();}
-    private void load(boolean reset){
+    private void loadHistory(){
         if(busy)return;
         begin("Loading session history…");
-        if(reset){refreshHistoryOnReturn=false;offset=0;remote.clear();more=false;baseline=null;tuned=null;}
-        final int start=offset;
+        refreshHistoryOnReturn=false;
         worker.execute(()->{
             OnyxSessionSource.Availability state=null;
-            List<OnyxSessionSource.Entry> page=Collections.emptyList();
+            List<OnyxSessionSource.Entry> entries=Collections.emptyList();
             List<ImportedSessionStore.Entry> saved=Collections.emptyList();
             String failure="",importFailure="";
-            try{state=onyx.availability();if(state==OnyxSessionSource.Availability.AVAILABLE)page=onyx.page(start,PAGE);}
-            catch(Exception e){failure=message(e);}
+            try{
+                state=onyx.availability();
+                if(state==OnyxSessionSource.Availability.AVAILABLE)entries=onyx.history();
+            }catch(Exception e){failure=message(e);}
+            if(Thread.currentThread().isInterrupted())return;
             try{saved=imports.list();}catch(Exception e){importFailure=message(e);}
             final OnyxSessionSource.Availability a=state;
-            final List<OnyxSessionSource.Entry> entries=page;
+            final SessionHistory index=new SessionHistory(entries);
             final List<ImportedSessionStore.Entry> imported=saved;
             final String problem=failure,localProblem=importFailure;
             boolean stored=TrialHistory.exists(getNoBackupFilesDir());
             post(()->{
                 hasTrialHistory=stored;availability=a;error=problem;localError=localProblem;local=imported;
-                if(a!=OnyxSessionSource.Availability.AVAILABLE){remote.clear();offset=0;more=false;}
-                else if(problem.isEmpty()){
-                    Set<String> ids=new HashSet<>();for(OnyxSessionSource.Entry e:remote)ids.add(e.id);
-                    for(OnyxSessionSource.Entry e:entries)if(ids.add(e.id))remote.add(e);
-                    offset=start+entries.size();more=entries.size()==PAGE;
-                }
+                sessions=index;
+                selected=index.resolve(selected);
+                expanded.removeIf(name->!index.contains(name));
+                if(baseline!=null)baseline=refreshedChoice(baseline.key);
+                tuned=null;
                 if(pendingImport!=null){Uri next=pendingImport;pendingImport=null;importSession(next);}
                 else renderHistory();
             });
         });
+    }
+    // Group membership and aliases are independent of the recording identity.
+    private SessionChoice refreshedChoice(String key){
+        if(key.startsWith("onyx:")){
+            for(OnyxSessionSource.Entry e:sessions.entries())if(remoteKey(e).equals(key))return remoteChoice(e);
+        }else{
+            for(ImportedSessionStore.Entry e:local)if(("import:"+e.file.getName()).equals(key))return localChoice(e);
+        }
+        return null;
     }
     private void backToHistory(){
         if(detail){renderHistory();return;}
@@ -282,7 +301,7 @@ public final class AdvisorActivity extends AppCompatActivity {
 
     private void renderHistory(){
         detail=false;
-        if(refreshHistoryOnReturn&&!comparing&&!busy){load(true);return;}
+        if(refreshHistoryOnReturn&&!busy){loadHistory();return;}
         // Returning from a comparison (or a failed read) retains the baseline and
         // lets the next distinct session launch a new comparison immediately.
         if(comparing)tuned=null;
@@ -330,69 +349,109 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         return intro;
     }
-    private LinearLayout remoteHeader(){
-        LinearLayout shared=historyCard("ONYX history");description(shared,status());
-        if(!error.isEmpty())description(shared,error);
-        if(remote.isEmpty() && availability==OnyxSessionSource.Availability.AVAILABLE && error.isEmpty())description(shared,"No saved sessions.");
-        return shared;
+    private String groupLabel(Filter filter){
+        return filter.title()+"  ·  "+sessions.count(filter,local.size());
     }
-    private LinearLayout importHeader(){
-        LinearLayout imported=historyCard("Imported sessions");
-        TextView importedTitle=(TextView)imported.getChildAt(0);
-        imported.removeView(importedTitle);
-        LinearLayout importedHeader=new LinearLayout(this);
-        importedHeader.setGravity(Gravity.CENTER_VERTICAL);
-        importedHeader.addView(importedTitle,new LinearLayout.LayoutParams(0,-2,1f));
-        ImageButton importButton=new ImageButton(this);
-        importButton.setImageResource(R.drawable.ic_advisor_add);
-        importButton.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
-        importButton.setScaleType(ImageView.ScaleType.CENTER);
-        importButton.setPadding(0,0,0,0);
-        importButton.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        importButton.setContentDescription("Import session");
-        importButton.setTooltipText("Import session");
-        importButton.setFocusable(true);
-        android.util.TypedValue actionBackground=new android.util.TypedValue();
-        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,actionBackground,true))
-            importButton.setBackgroundResource(actionBackground.resourceId);
-        importButton.setOnClickListener(v->{if(!busy)pick();});
-        importedHeader.addView(importButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        imported.addView(importedHeader,0);
-        description(imported,"Stored privately in HYDRA. ONYX history is not changed.");
-        if(!localError.isEmpty())description(imported,localError);
-        if(local.isEmpty())description(imported,"No imported sessions.");
-        return imported;
+    private void chooseGroup(){
+        List<Filter> options=sessions.filters;
+        String[] labels=new String[options.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=groupLabel(options.get(i));
+        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Session groups")
+                .setSingleChoiceItems(labels,options.indexOf(selected),(dialog,which)->{
+                    dialog.dismiss();
+                    if(busy || options!=sessions.filters)return;
+                    selected=options.get(which);
+                    renderHistory();
+                }).setNegativeButton("Cancel",null).show());
+    }
+    private MaterialButton groupButton(String label,boolean open,Runnable action){
+        MaterialButton control=textAction(label,action);
+        control.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+        control.setIconTint(ColorStateList.valueOf(SignatureStyle.accent(this)));
+        control.setIconGravity(MaterialButton.ICON_GRAVITY_END);
+        control.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        control.setMaxLines(2);control.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return control;
+    }
+    private LinearLayout historyFilter(){
+        LinearLayout card=historyCard(null);
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        String label=groupLabel(selected);
+        MaterialButton picker=groupButton(label,false,this::chooseGroup);
+        picker.setContentDescription("Session groups, "+label);
+        row.addView(picker,new LinearLayout.LayoutParams(0,-2,1f));
+        row.addView(headerIcon(R.drawable.ic_advisor_add,"Import session into HYDRA",this::pick),
+                new LinearLayout.LayoutParams(dp(48),dp(48)));
+        card.addView(row);
+        if(selected==Filter.IMPORTED){
+            description(card,"Stored privately in HYDRA. ONYX history is not changed.");
+            if(!localError.isEmpty())description(card,localError);
+            else if(local.isEmpty())description(card,"No imported sessions. Tap + to import a CSV.");
+        }else{
+            description(card,availability==OnyxSessionSource.Availability.AVAILABLE?
+                    "ONYX · Read-only · Renames stay in HYDRA":status());
+            if(!error.isEmpty())description(card,error);
+            else if(availability==OnyxSessionSource.Availability.AVAILABLE && sessions.count(selected,0)==0)
+                description(card,selected==Filter.ALL?"No saved sessions.":"No ungrouped sessions.");
+        }
+        return card;
     }
     private final class HistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
-        private static final int INTRO=0,REMOTE=1,MORE=2,IMPORTED=3,ROW=4;
-        private final int importStart=2+remote.size()+(more?1:0);
+        private static final int INTRO=0,PICKER=1,SECTION=2,ROW=3;
+        private final boolean imported=selected==Filter.IMPORTED;
+        private List<SessionHistory.Row> rows=sessions.rows(selected,expanded);
         private final DateFormat dates=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT);
-        @Override public int getItemCount(){return importStart+1+local.size();}
+        @Override public int getItemCount(){return 2+(imported?local.size():rows.size());}
         @Override public int getItemViewType(int position){
             if(position==0)return INTRO;
-            if(position==1)return REMOTE;
-            if(position==importStart)return IMPORTED;
-            if(more&&position==importStart-1)return MORE;
-            return ROW;
+            if(position==1)return PICKER;
+            return !imported && rows.get(position-2).section!=null?SECTION:ROW;
         }
         @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){
             if(type==ROW)return new HistoryRow(historyCard(null));
-            View header;
-            if(type==INTRO)header=historyIntro();
-            else if(type==REMOTE)header=remoteHeader();
-            else if(type==IMPORTED)header=importHeader();
-            else header=button("Load more",()->load(false));
-            return new RecyclerView.ViewHolder(header){};
+            if(type==SECTION)return new SectionHolder();
+            return new RecyclerView.ViewHolder(type==INTRO?historyIntro():historyFilter()){};
         }
         @Override public void onBindViewHolder(RecyclerView.ViewHolder holder,int position){
+            if(holder instanceof SectionHolder){
+                ((SectionHolder)holder).bind(rows.get(position-2).section);
+                return;
+            }
             if(!(holder instanceof HistoryRow))return;
             HistoryRow row=(HistoryRow)holder;
-            if(position<importStart){
-                OnyxSessionSource.Entry e=remote.get(position-2);
-                row.bind(remoteChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
-            }else{
-                ImportedSessionStore.Entry e=local.get(position-importStart-1);
+            if(imported){
+                ImportedSessionStore.Entry e=local.get(position-2);
                 row.bind(localChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Imported",()->openLocal(e));
+            }else{
+                OnyxSessionSource.Entry e=rows.get(position-2).entry;
+                row.bind(remoteChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
+            }
+        }
+        private final class SectionHolder extends RecyclerView.ViewHolder {
+            private final MaterialButton control;
+            private Filter section;
+            SectionHolder(){
+                super(historyCard(null));
+                control=groupButton("",false,this::toggle);
+                ((LinearLayout)itemView).addView(control,new LinearLayout.LayoutParams(-1,-2));
+            }
+            void bind(Filter filter){
+                section=filter;
+                boolean open=expanded.contains(filter.group);
+                control.setText(groupLabel(filter));
+                control.setIconResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
+                control.setContentDescription((open?"Collapse ":"Expand ")+groupLabel(filter));
+            }
+            private void toggle(){
+                int position=getBindingAdapterPosition();
+                if(position==RecyclerView.NO_POSITION || history.getAdapter()!=HistoryAdapter.this)return;
+                boolean collapse=expanded.remove(section.group);
+                if(!collapse)expanded.add(section.group);
+                rows=sessions.rows(selected,expanded);
+                int count=sessions.count(section,0);
+                bind(section);
+                if(collapse)notifyItemRangeRemoved(position+1,count);
+                else notifyItemRangeInserted(position+1,count);
             }
         }
     }
@@ -405,8 +464,9 @@ public final class AdvisorActivity extends AppCompatActivity {
         String title(){return names.title(key,sourceName,fallback);}
         boolean original(){return key.startsWith("onyx:")&&!key.startsWith("onyx:session_imported_");}
     }
+    private String remoteKey(OnyxSessionSource.Entry e){return "onyx:"+e.id+":"+e.modifiedMs+":"+e.sizeBytes;}
     private SessionChoice remoteChoice(OnyxSessionSource.Entry e){
-        return new SessionChoice("onyx:"+e.id+":"+e.modifiedMs+":"+e.sizeBytes,e.displayName,e.id,()->onyx.open(e));
+        return new SessionChoice(remoteKey(e),e.displayName,e.id,()->onyx.open(e));
     }
     private SessionChoice localChoice(ImportedSessionStore.Entry e){
         return new SessionChoice("import:"+e.file.getName(),e.label,e.label,()->imports.open(e));
@@ -864,8 +924,9 @@ public final class AdvisorActivity extends AppCompatActivity {
                 if(cancelled||activity.importJob!=this)return;
                 activity.importJob=null;
                 if(error==null){
+                    activity.selected=Filter.IMPORTED;
                     activity.showNotice("Session imported",Toast.LENGTH_SHORT);
-                    activity.load(true);
+                    activity.loadHistory();
                 }else{
                     activity.renderHistory();activity.showError(error);
                 }
@@ -1616,7 +1677,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 .setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{
                     begin("Deleting imported session…");
                     worker.execute(()->{
-                        try{imports.delete(entry);names.clear("import:"+entry.file.getName());post(()->load(true));}
+                        try{imports.delete(entry);names.clear("import:"+entry.file.getName());post(()->loadHistory());}
                         catch(Exception e){post(()->{renderHistory();showError(message(e));});}
                     });
                 }).show());

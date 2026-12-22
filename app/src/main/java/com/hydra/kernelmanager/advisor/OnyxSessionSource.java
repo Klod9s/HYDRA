@@ -27,16 +27,21 @@ public final class OnyxSessionSource {
     private static final Uri INDEX=Uri.parse("content://"+AUTHORITY+"/v1/sessions");
     private static final String[] COLUMNS={"session_id","modified_ms","size_bytes"};
     private static final String[] LABELED_COLUMNS={"session_id","modified_ms","size_bytes","display_name"};
+    private static final String[] GROUPED_COLUMNS={"session_id","modified_ms","size_bytes","display_name","group_name"};
     public static final int MAX_PAGE=100;
     public enum Availability { AVAILABLE, ONYX_NOT_INSTALLED, UPDATE_ONYX, SIGNATURE_MISMATCH, PERMISSION_DENIED }
     public static final class Entry {
-        public final String id,displayName;
+        public final String id,displayName,groupName;
         public final long modifiedMs,sizeBytes;
         Entry(String id,long modifiedMs,long sizeBytes){
             this(id,modifiedMs,sizeBytes,"");
         }
         Entry(String id,long modifiedMs,long sizeBytes,String displayName){
+            this(id,modifiedMs,sizeBytes,displayName,"");
+        }
+        Entry(String id,long modifiedMs,long sizeBytes,String displayName,String groupName){
             this.id=id;this.modifiedMs=modifiedMs;this.sizeBytes=sizeBytes;this.displayName=SessionNames.clean(displayName);
+            this.groupName=SessionNames.clean(groupName);
         }
     }
 
@@ -88,15 +93,46 @@ public final class OnyxSessionSource {
         return id!=null && id.length()<=96 &&
                 id.matches("session_(?:imported_)?[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-[0-9]{1,6})?\\.csv");
     }
-    /** Call from a worker thread. An empty page represents the end of the history. */
+    /** On demand only. Read the index on a worker so groups on later pages are discoverable.
+     * CSV files stay in ONYX until a recording is opened. */
+    List<Entry> history()throws IOException{
+        Pages pages=new Pages();
+        List<Entry> result=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for(int start=0;;start+=MAX_PAGE){
+            if(Thread.currentThread().isInterrupted())throw new java.io.InterruptedIOException("History cancelled");
+            List<Entry> rows=pages.read(start,MAX_PAGE);
+            int before=result.size();
+            for(Entry row:rows)if(seen.add(row.id))result.add(row);
+            if(rows.size()<MAX_PAGE)return Collections.unmodifiableList(result);
+            if(before==result.size())throw new IOException("Session index did not advance. Refresh history.");
+        }
+    }
     public List<Entry> page(int offset,int limit)throws IOException{
-        if(offset<0 || offset>1000000 || limit<1 || limit>MAX_PAGE)
-            throw new IllegalArgumentException("Invalid session page");
-        requireAvailable();
-        Uri uri=INDEX.buildUpon().appendQueryParameter("offset",Integer.toString(offset))
-                .appendQueryParameter("limit",Integer.toString(limit)).build();
-        try{return queryPage(uri,limit,LABELED_COLUMNS);}
-        catch(IllegalArgumentException oldProvider){return queryPage(uri,limit,COLUMNS);}
+        return new Pages().read(offset,limit);
+    }
+
+    // Negotiate once per refresh. Never retry malformed responses or permission failures.
+    private final class Pages {
+        private String[] columns;
+        List<Entry> read(int offset,int limit)throws IOException{
+            if(offset<0 || offset>1000000 || limit<1 || limit>MAX_PAGE)
+                throw new IllegalArgumentException("Invalid session page");
+            requireAvailable();
+            Uri uri=INDEX.buildUpon().appendQueryParameter("offset",Integer.toString(offset))
+                    .appendQueryParameter("limit",Integer.toString(limit)).build();
+            if(columns!=null)return queryPage(uri,limit,columns);
+            for(String[] candidate:new String[][]{GROUPED_COLUMNS,LABELED_COLUMNS,COLUMNS}){
+                try{
+                    List<Entry> rows=queryPage(uri,limit,candidate);
+                    columns=candidate;
+                    return rows;
+                }catch(IllegalArgumentException unsupported){
+                    if(candidate==COLUMNS)throw unsupported;
+                }
+            }
+            throw new IOException("Session index unavailable");
+        }
     }
     private List<Entry> queryPage(Uri uri,int limit,String[] columns)throws IOException{
         List<Entry> rows=new ArrayList<>();
@@ -112,18 +148,21 @@ public final class OnyxSessionSource {
                 throw new IOException("Unexpected session index response");
             int id=cursor.getColumnIndexOrThrow(COLUMNS[0]),modified=cursor.getColumnIndexOrThrow(COLUMNS[1]),
                     size=cursor.getColumnIndexOrThrow(COLUMNS[2]);
-            int label=cursor.getColumnIndex("display_name");
+            int label=cursor.getColumnIndex("display_name"),group=cursor.getColumnIndex("group_name");
             while(cursor.moveToNext()){
                 if(cursor.getType(id)!=Cursor.FIELD_TYPE_STRING ||
                         cursor.getType(size)!=Cursor.FIELD_TYPE_INTEGER ||
                         cursor.getType(modified)!=Cursor.FIELD_TYPE_INTEGER ||
-                        (label>=0&&!cursor.isNull(label)&&cursor.getType(label)!=Cursor.FIELD_TYPE_STRING))
+                        (label>=0&&!cursor.isNull(label)&&cursor.getType(label)!=Cursor.FIELD_TYPE_STRING) ||
+                        (group>=0&&!cursor.isNull(group)&&cursor.getType(group)!=Cursor.FIELD_TYPE_STRING))
                     throw new IOException("Invalid session index field type");
                 String name=cursor.getString(id);
                 long bytes=cursor.getLong(size),stamp=cursor.getLong(modified);
                 if(!validId(name) || !seen.add(name) || bytes<=0 || stamp<0 || rows.size()>=limit)
                     throw new IOException("Invalid or duplicate session index row");
-                rows.add(new Entry(name,stamp,bytes,label<0?"":cursor.getString(label)));
+                String groupName=group<0||cursor.isNull(group)?"":cursor.getString(group);
+                if(groupName.length()>48)throw new IOException("Invalid session group");
+                rows.add(new Entry(name,stamp,bytes,label<0?"":cursor.getString(label),groupName));
             }
         }catch(RuntimeException e){throw new IOException("Unable to read ONYX session index",e);}
         return Collections.unmodifiableList(rows);

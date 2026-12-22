@@ -55,7 +55,6 @@ public final class AdvisorActivity extends AppCompatActivity {
     private final AdvisorPins pins=new AdvisorPins();
     private LinearLayout historyControls,historyActions;
     private FrameLayout historyHost;
-    private TextView clearPinsAction;
     private LinearLayout content;
     private ScrollView scroll;
     private RecyclerView history;
@@ -132,8 +131,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             historyActions.addView(refreshButton);
         }
         header.addView(historyActions);
-        clearPinsAction=headerText("Clear (0)",()->{pins.clear();refreshPins();});header.addView(clearPinsAction);
-        historyActions.setVisibility(View.GONE);clearPinsAction.setVisibility(View.GONE);
+        historyActions.setVisibility(View.GONE);
         root.addView(header);
         line(root);
         historyControls=column();historyControls.setPadding(dp(16),0,dp(16),0);historyControls.setVisibility(View.GONE);root.addView(historyControls);
@@ -170,9 +168,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                     boolean unpin=row.choice!=null&&pins.contains(row.choice.key);
                     boolean grayUnpin=unpin&&Appearance.signatureTheme(AdvisorActivity.this);
                     int fill=grayUnpin?0xff555555:unpin?color(R.color.hydra_on_surface):pins.size()==0?SignatureStyle.accent(AdvisorActivity.this):compareColor();
-                    p.setColor(fill);c.drawRoundRect(card.getLeft(),card.getTop(),card.getRight(),card.getBottom(),dp(6),dp(6),p);
+                    int radius=dp(SignatureStyle.corner(AdvisorActivity.this,6,14));
+                    p.setColor(fill);c.drawRoundRect(card.getLeft(),card.getTop(),card.getRight(),card.getBottom(),radius,radius,p);
                     c.save();c.clipRect(card.getRight()+dx,card.getTop(),card.getRight(),card.getBottom());p.setColor(grayUnpin?color(R.color.hydra_muted):contrastInk(fill));p.setTextSize(dp(13));p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-                    String label=unpin?"Unpin":"Pin";c.drawText(label,card.getRight()-dp(16)-p.measureText(label),(card.getTop()+card.getBottom()-p.ascent()-p.descent())/2f,p);c.restore();
+                    String label=unpin?"Unpin":pins.size()==0?"Pin baseline":"Pin tuned";c.drawText(label,card.getRight()-dp(16)-p.measureText(label),(card.getTop()+card.getBottom()-p.ascent()-p.descent())/2f,p);c.restore();
                 }
                 super.onChildDraw(c,rv,holder,dx,dy,state,active);
             }
@@ -295,7 +294,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         busy=true;refreshButton.setEnabled(false);
         history.setAdapter(null);
         historyHost.setVisibility(View.GONE);historyControls.setVisibility(View.GONE);
-        historyActions.setVisibility(View.GONE);clearPinsAction.setVisibility(View.GONE);
+        historyActions.setVisibility(View.GONE);
         scroll.setVisibility(View.VISIBLE);
         content.removeAllViews();content.addView(text(message,15,R.color.hydra_muted,false));
     }
@@ -384,10 +383,9 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(busy||detail)return;
         boolean active=pins.size()>0;
         historyActions.setVisibility(active?View.GONE:View.VISIBLE);
-        clearPinsAction.setVisibility(active?View.VISIBLE:View.GONE);clearPinsAction.setText("Clear ("+pins.size()+")");
         history.setPadding(dp(16),dp(8),dp(16),dp(20));
         if(history.getAdapter()!=null)history.getAdapter().notifyDataSetChanged();
-        TextView hint=historyControls.findViewWithTag("history_hint");if(hint!=null)hint.setVisibility(active?View.GONE:View.VISIBLE);
+        TextView hint=historyControls.findViewWithTag("history_hint");if(hint!=null)hint.setText(active?"Pin another session to compare":"Tap to open · Swipe to pin baseline");
     }
 
     // History occupies the viewport directly. The detail ScrollView must never measure
@@ -438,7 +436,10 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(44));row.setFocusable(true);
         TextView picker=text(groupLabel(selected),14,R.color.hydra_on_surface,true);picker.setTextColor(SignatureStyle.accent(this));picker.setSingleLine(true);picker.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         row.addView(picker,new LinearLayout.LayoutParams(0,-2,1));
-        TextView hint=text("Tap to open · Swipe to pin",11,R.color.hydra_muted,false);hint.setTag("history_hint");hint.setPadding(dp(8),0,0,0);row.addView(hint);
+        TextView hint=text("Tap to open · Swipe to pin baseline",11,R.color.hydra_muted,false);hint.setTag("history_hint");hint.setPadding(dp(8),0,0,0);
+        hint.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);hint.setMaxLines(2);
+        hint.setMaxWidth(Math.min(dp(260),getResources().getDisplayMetrics().widthPixels*3/5));
+        row.addView(hint,new LinearLayout.LayoutParams(-2,-2));
         row.setOnClickListener(v->{if(!busy)chooseGroup();});body.addView(row);
         String notice=selected==Filter.IMPORTED?localError:error.isEmpty()&&availability!=OnyxSessionSource.Availability.AVAILABLE?status():error;
         if(!notice.isEmpty())description(body,notice);
@@ -526,7 +527,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             info.setMinimumHeight(dp(48));
             name=text("",14,R.color.hydra_on_surface,true);name.setMaxLines(2);info.addView(name);
             subtitle=text("",12,R.color.hydra_muted,false);info.addView(subtitle);
-            role=text("",14,R.color.hydra_on_surface,true);role.setGravity(Gravity.CENTER);
+            role=text("",12,R.color.hydra_on_surface,true);role.setGravity(Gravity.CENTER);role.setSingleLine(true);role.setPadding(dp(8),0,dp(8),0);
             android.util.TypedValue selectable=new android.util.TypedValue();
             if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,selectable,true))
                 info.setBackgroundResource(selectable.resourceId);
@@ -536,7 +537,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             row.addView(info,new LinearLayout.LayoutParams(0,-2,1f));
             rename=headerIcon(R.drawable.ic_rename,"Rename session",()->renameSession(choice));
             FrameLayout slot=new FrameLayout(AdvisorActivity.this);slot.addView(rename,new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER));
-            slot.addView(role,new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER));row.addView(slot,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            slot.setMinimumWidth(dp(48));
+            slot.addView(role,new FrameLayout.LayoutParams(-2,dp(28),Gravity.CENTER));row.addView(slot,new LinearLayout.LayoutParams(-2,dp(48)));
             card.addView(row);card.setOnClickListener(v->{if(!busy){if(pins.size()==0)open.run();else togglePin(choice);}});card.setOnLongClickListener(v->{togglePin(choice);return true;});
         }
         void bind(SessionChoice item,String detail,Runnable action){
@@ -548,7 +550,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             int ink=selected&&!signature?contrastInk(pinColor):color(R.color.hydra_on_surface);
             name.setTextColor(ink);subtitle.setTextColor(selected&&!signature?ink:color(R.color.hydra_muted));
             itemView.setBackground(selected?SignatureStyle.pinnedSession(AdvisorActivity.this,pinColor):SignatureStyle.card(AdvisorActivity.this));
-            role.setText(badge);role.setVisibility(selected?View.VISIBLE:View.GONE);
+            role.setText(!selected?"":"A".equals(badge)?"Baseline":"Tuned");role.setVisibility(selected?View.VISIBLE:View.GONE);
             role.setBackground(SignatureStyle.surface(AdvisorActivity.this,signature?pinColor:ink,0,8));
             role.setTextColor(signature?contrastInk(pinColor):pinColor);
             rename.setVisibility(pins.size()==0?View.VISIBLE:View.GONE);

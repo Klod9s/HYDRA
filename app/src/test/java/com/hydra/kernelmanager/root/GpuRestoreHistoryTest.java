@@ -24,6 +24,18 @@ public class GpuRestoreHistoryTest {
                 "GPU\t" + path + "\tgovernor_writable\tyes\n");
     }
 
+    @Test public void pickerOnlyRestoresProvenRangeWhenKgslMirrorsOurCap() {
+        GpuLimitTransaction.Capabilities caps = GpuLimitTransaction.inspect(
+                snapshot(PATH, 264000000, 510000000, "performance").gpu.get(0));
+        GpuRestoreHistory history = new GpuRestoreHistory();
+        assertEquals(510000000L, GpuLimitTransaction.pickerCeiling(caps, caps.max, null));
+        history.record(GpuLimitTransaction.Limit.MAX, applied(644000000, 510000000));
+        assertEquals(644000000L, GpuLimitTransaction.pickerCeiling(caps, caps.max, history.get(MAX)));
+        assertEquals(362000000L, GpuLimitTransaction.pickerCeiling(caps, 362000000, history.get(MAX)));
+        history.invalidate(MAX);
+        assertEquals(510000000L, GpuLimitTransaction.pickerCeiling(caps, caps.max, history.get(MAX)));
+    }
+
     @Test public void firstOriginalPersistsAndVerifiedRestoreClearsEntry() {
         GpuRestoreHistory h = new GpuRestoreHistory();
         h.record(GpuLimitTransaction.Limit.MAX, applied(873000000, 644000000));

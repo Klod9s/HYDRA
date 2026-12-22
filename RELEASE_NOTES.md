@@ -8,6 +8,8 @@
 
 ## Hardware
 
+- The KGSL picker hides steps above the reported maximum. If the maximum follows a lower cap set in HYDRA, you can return to the verified original while its edit history is available.
+
 - The GPU page identifies supported driver families and explains why some interfaces stay read-only. Restore the previous displayed minimum, maximum or governor after a verified manual devfreq change while the snapshot is still current.
 - Supported Qualcomm devices gain a manual KGSL idle timer under **System → Extras**. The driver may round requests. Keep a record of the original value.
 - MediaTek vendor reports and Mali performance hints remain read-only. Support varies by kernel and device.

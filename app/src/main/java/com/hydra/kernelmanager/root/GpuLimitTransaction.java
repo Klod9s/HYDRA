@@ -11,6 +11,7 @@ import java.util.TreeSet;
 /** K3.1: only the known Qualcomm GPU core devfreq interface is eligible. */
 public final class GpuLimitTransaction {
     public static final String PATH = "/sys/class/kgsl/kgsl-3d0/devfreq";
+    static final String MAX_CLOCK = "/sys/class/kgsl/kgsl-3d0/max_gpuclk";
     public enum Limit {
         MIN("min_freq"), MAX("max_freq");
         final String node;
@@ -81,7 +82,7 @@ public final class GpuLimitTransaction {
                 "yes".equals(device.value("max_freq_writable")));
     }
 
-    /** Advisory only: vendor KGSL maximum can reflect a separate constraint or the user limit. */
+    /** The vendor KGSL maximum can reflect a separate constraint or the user limit. */
     public static long reportedCeiling(HardwareSnapshot.Device kgsl, Capabilities caps) {
         if (kgsl == null || caps == null || !"/sys/class/kgsl/kgsl-3d0".equals(kgsl.path)
                 || caps.steps.isEmpty()) return -1;
@@ -90,9 +91,18 @@ public final class GpuLimitTransaction {
                 ? reported : -1;
     }
 
-    /** UI advisory only. A matching configured maximum is ambiguous, not an independent ceiling. */
+    /** A matching configured maximum is ambiguous, not an independent ceiling. */
     public static long warningCeiling(Capabilities caps,long reported){
         return caps!=null && caps.supported() && reported>0 && reported!=caps.max?reported:-1;
+    }
+
+    /** A mirrored maximum alone does not establish that a higher table step works.
+     * Keep the verified pre-edit range available while we own the lower cap. */
+    public static long pickerCeiling(Capabilities caps, long reported, CpuRestoreHistory.Entry previous) {
+        if (reported <= 0 || reported != caps.max || previous == null
+                || !previous.canRestore(Long.toString(caps.max))) return reported;
+        long original = number(previous.original);
+        return caps.steps.contains(original) ? Math.max(reported, original) : reported;
     }
 
     private static Capabilities capabilities(String min, String max, String table, boolean minWritable, boolean maxWritable) {
@@ -132,6 +142,10 @@ public final class GpuLimitTransaction {
                 return result(CpuLimitTransaction.Status.REJECTED,
                         "GPU limits or frequency table changed during validation. Rescan.",
                         original, requested, freshTarget);
+            long reported = number(io.read(MAX_CLOCK));
+            if (fresh.steps.contains(reported) && warningCeiling(fresh, reported) > 0 && requested > reported)
+                return result(CpuLimitTransaction.Status.REJECTED,
+                        "Frequency exceeds the KGSL maximum. No change made.", original, requested, original);
             if (dryRun)
                 return result(CpuLimitTransaction.Status.READY, "Validated; no write performed.", original, requested, original);
             attempted = true;

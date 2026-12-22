@@ -15,8 +15,10 @@ public class GpuLimitTransactionTest {
         long min = 264000000, max = 644000000;
         String table = "1150000000 644000000 510000000 362000000 264000000";
         int writes, tableReads;
+        String ceiling = "";
         boolean denied, rejected, lost, clamp, otherChanged, ineffective, tableChanged;
         @Override public String read(String path) throws IOException {
+            if (path.equals("/sys/class/kgsl/kgsl-3d0/max_gpuclk")) return ceiling;
             if (path.equals(PATH + "/min_freq")) return Long.toString(min);
             if (path.equals(PATH + "/max_freq")) return Long.toString(max);
             if (path.equals(PATH + "/available_frequencies")) {
@@ -40,6 +42,16 @@ public class GpuLimitTransactionTest {
         GpuLimitTransaction.Result max(long expected, long value, boolean dry) {
             return GpuLimitTransaction.run(this, MAX, expected, value, dry);
         }
+    }
+
+    @Test public void independentCeilingBlocksBothBoundsBeforeWriting() {
+        Fake io = new Fake();
+        io.ceiling = "510000000";
+        assertEquals(REJECTED, io.max(io.max, 1150000000, false).status);
+        assertEquals(REJECTED, GpuLimitTransaction.run(io, MIN, io.min, 644000000, false).status);
+        assertEquals(0, io.writes);
+        assertEquals(APPLIED, io.max(io.max, 510000000, false).status);
+        assertEquals(APPLIED, io.max(io.max, 644000000, false).status);
     }
 
     @Test public void supportedLimitsAndDryRun() {
@@ -105,7 +117,7 @@ public class GpuLimitTransactionTest {
         assertEquals(1, other.writes);
     }
 
-    @Test public void kgslCeilingIsAdvisoryAndDoesNotPreventRestoringHigherCap() {
+    @Test public void kgslTableRetainsRawStepsForValidation() {
         String base = "/sys/class/kgsl/kgsl-3d0";
         HardwareSnapshot snapshot = HardwareSnapshot.parse(
                 "GPU\t" + base + "\tmax_gpuclk\t873000000\n" +

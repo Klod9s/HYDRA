@@ -104,6 +104,8 @@ public class BatchVerificationTest {
         assertFalse(RootController.batchGpuWarningRequired(matching,763000000));
         assertFalse(RootController.batchGpuWarningRequired(separate,763000000));
         assertTrue(RootController.batchGpuWarningRequired(separate,1150000000));
+        assertFalse(RootController.batchGpuFrequencyReviewed(separate,1150000000,873000000));
+        assertTrue(RootController.batchGpuFrequencyReviewed(separate,873000000,873000000));
         // Suppressing presentation warnings does not relax existing write validation.
         assertFalse(RootController.batchGpuFrequencyAllowed(matching,763000000));
         assertFalse(RootController.batchGpuFrequencyReviewed(matching,763000000,0));

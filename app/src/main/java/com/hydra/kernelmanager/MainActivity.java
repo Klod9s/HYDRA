@@ -246,11 +246,18 @@ public final class MainActivity extends AppCompatActivity {
         SignatureStyle.notice(this, activeDialogs, message, duration);
     }
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        // AppCompat creates the activity's configuration context during attachment.
+        // Apply the same palette to the initial chrome and later asynchronous renders.
+        getDelegate().setLocalNightMode(Appearance.effectiveNightMode(base));
+        super.attachBaseContext(base);
+    }
+
     @Override protected void onCreate(Bundle state) {
         classic = true; // Preserve existing control layout and behavior in both appearances.
         setTheme(Appearance.activityTheme(this));
-        getDelegate().setLocalNightMode(Appearance.effectiveNightMode(this));
         super.onCreate(state);
+        if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().getDecorView().setForceDarkAllowed(false);
         if (state != null) {
             selected = state.getInt("section", HOME);
             int savedCpuPage=state.getInt("cpuPage",0);
@@ -2424,12 +2431,13 @@ public final class MainActivity extends AppCompatActivity {
                     if (GpuLimitTransaction.PATH.equals(devfreq.path)) {
                         GpuLimitTransaction.Capabilities capability = GpuLimitTransaction.inspect(devfreq);
                         long ceiling = GpuLimitTransaction.reportedCeiling(kgsl, capability);
-                        long warningCeiling=GpuLimitTransaction.warningCeiling(capability,ceiling);
-                        if (warningCeiling > 0)
-                            body.addView(label("Higher frequencies may be limited by the reported KGSL ceiling.",13,R.color.hydra_muted,false));
-                        else if(ceiling>0 && ceiling==capability.max)
-                            body.addView(label("KGSL maximum matches the configured limit. Listed frequencies remain subject to vendor and thermal restrictions.",13,R.color.hydra_muted,false));
-                        addGpuFrequencyControls(body, capability, warningCeiling);
+                        long pickerCeiling=GpuLimitTransaction.pickerCeiling(capability,ceiling,
+                                rootController.originalGpuValue(CpuRestoreHistory.Field.MAX));
+                        if (pickerCeiling > 0)
+                            body.addView(label("Selectable up to " + HardwarePresentation.frequency(
+                                    Long.toString(pickerCeiling),1000000) + (pickerCeiling > ceiling
+                                    ? " • Previous verified maximum" : " • KGSL maximum"),13,R.color.hydra_muted,false));
+                        addGpuFrequencyControls(body, capability, pickerCeiling);
                         addGpuGovernorControl(body, devfreq);
                         addGpuRestoreControls(body, devfreq, ceiling);
                     } else {
@@ -2683,15 +2691,18 @@ public final class MainActivity extends AppCompatActivity {
     }
     private void selectGpuFrequency(HardwareSnapshot snapshot, GpuLimitTransaction.Capabilities caps,
             GpuLimitTransaction.Limit limit, String name, long ceiling) {
-        List<Long> choices = draftGpuChoices(caps,limit);
+        List<Long> choices = new java.util.ArrayList<>(draftGpuChoices(caps,limit));
         long current = limit == GpuLimitTransaction.Limit.MIN ? caps.min : caps.max;
+        if (editingProfile==null && (!choices.contains(current) || !caps.canEdit(limit))) return;
+        if (ceiling > 0) choices.removeIf(step -> step > ceiling);
         int currentIndex = choices.indexOf(current);
-        if (editingProfile==null && (currentIndex < 0 || !caps.canEdit(limit))) return;
-        if(choices.isEmpty())return;
+        if(choices.isEmpty() || (editingProfile==null && choices.size()==1 && currentIndex==0)){
+            showNotice("No other frequency within the KGSL limit.", Toast.LENGTH_SHORT);
+            return;
+        }
         String[] options = new String[choices.size()];
         for (int i = 0; i < options.length; i++)
-            options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000)
-                    + (ceiling > 0 && choices.get(i) > ceiling ? " • Above reported KGSL limit" : "");
+            options[i] = HardwarePresentation.frequency(Long.toString(choices.get(i)), 1000000);
         final int initial=pendingIndex(GpuLimitTransaction.PATH+(limit==GpuLimitTransaction.Limit.MIN?"/min_freq":"/max_freq"),choices,currentIndex);
         final int[] selectedIndex = {initial};
         androidx.appcompat.app.AlertDialog dialog = new MaterialAlertDialogBuilder(this)
@@ -2704,19 +2715,7 @@ public final class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(applyLabel(), (d, which) -> {
-                    long requested = choices.get(selectedIndex[0]);
-                    
-                    if (requested != current && ceiling > 0 && requested > ceiling) {
-                        trackAlert(new MaterialAlertDialogBuilder(this)
-                                .setTitle("Above reported KGSL limit")
-                                .setMessage("This frequency is listed but may be limited by kernel or vendor policy. "
-                                        + "An accepted request might remain ineffective now and take effect later if the constraint changes. "
-                                        + "HYDRA will not modify thermal or power-level controls.")
-                                .setNegativeButton("Cancel", null)
-                                .setPositiveButton(applyLabel(), (confirm, button) ->
-                                        submitGpuFrequency(snapshot, limit, current, requested))
-                                .show());
-                    } else submitGpuFrequency(snapshot, limit, current, requested);
+                    submitGpuFrequency(snapshot, limit, current, choices.get(selectedIndex[0]));
                 })
                 .create();
         dialog.show();
@@ -3265,20 +3264,21 @@ public final class MainActivity extends AppCompatActivity {
         pill.setTextSize(10);
         pill.setLetterSpacing(.08f);
         pill.setGravity(Gravity.CENTER);
-        pill.setMinWidth(dp(80));
+        pill.setMinimumWidth(dp(60));
+        pill.setMinWidth(dp(60));
         pill.setMinHeight(dp(48));
-        pill.setInsetTop(dp(10));
-        pill.setInsetBottom(dp(10));
-        pill.setPaddingRelative(dp(14),dp(10),dp(14),dp(10));
+        pill.setInsetTop(dp(12));
+        pill.setInsetBottom(dp(12));
+        pill.setPaddingRelative(dp(8),dp(12),dp(8),dp(12));
         pill.setCornerRadius(dp(50));
         outlineButton(pill,active);
         android.graphics.drawable.GradientDrawable dot=new android.graphics.drawable.GradientDrawable();
         dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         dot.setColor(android.graphics.Color.WHITE);
-        pill.setIconSize(dp(7));
+        pill.setIconSize(dp(6));
         pill.setIcon(dot);
         pill.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
-        pill.setIconPadding(dp(8));
+        pill.setIconPadding(dp(5));
         pill.setIconTint(ColorStateList.valueOf(active?SignatureStyle.accent(this):color(R.color.hydra_muted)));
         pill.setEnabled(enabled);
         pill.setOnClickListener(v->request.run());

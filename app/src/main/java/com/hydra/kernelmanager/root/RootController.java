@@ -675,11 +675,11 @@ public final class RootController extends ViewModel {
         return false;
     }
 
-    /** An above-ceiling choice is permitted only if that advisory was reviewed and has not changed. */
+    /** Only a reviewed, mirrored devfreq maximum may be raised. */
     public static boolean batchGpuFrequencyReviewed(HardwareSnapshot snapshot,long requested,long reviewedCeiling) {
         long ceiling=batchGpuCeiling(snapshot);
         return ceiling>=0 && (ceiling==0 || requested<=ceiling
-                || (reviewedCeiling>0 && reviewedCeiling==ceiling && requested>reviewedCeiling));
+                || (reviewedCeiling>0 && reviewedCeiling==ceiling && !batchGpuWarningRequired(snapshot,requested)));
     }
     private void verifyCompletedBatch(State current) {
         java.util.Map<String,String> expected=new java.util.LinkedHashMap<>();
@@ -1734,6 +1734,7 @@ public final class RootController extends ViewModel {
         State current = currentState();
         if (limit == null || current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
+        if (batchGpuWarningRequired(expectedSnapshot,requested)) return false;
         boolean eligible = false;
         for (HardwareSnapshot.Device device : current.snapshot.gpu) {
             GpuLimitTransaction.Capabilities caps = GpuLimitTransaction.inspect(device);

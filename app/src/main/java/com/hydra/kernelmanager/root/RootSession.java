@@ -1148,7 +1148,10 @@ public final class RootSession implements AutoCloseable {
                 return readTransactionNodes(paths);
             }
             @Override public String read(String path) throws IOException {
-                Reply reply = transactionCommand("cat '" + path + "'");
+                // Some KGSL versions expose only devfreq. A missing optional node is fine.
+                Reply reply = transactionCommand(GpuLimitTransaction.MAX_CLOCK.equals(path)
+                        ? "if [ -e '" + path + "' ]; then cat '" + path + "'; fi"
+                        : "cat '" + path + "'");
                 if (reply.code != 0) {
                     trace.append("\nRead exit=").append(reply.code).append(" ").append(shortOutput(reply.output));
                     throw new IOException("GPU read rejected.");

@@ -79,10 +79,17 @@ public final class AdvisorActivity extends AppCompatActivity {
         SignatureStyle.notice(this, activeDialogs, message, duration);
     }
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        // AppCompat creates the activity's configuration context during attachment.
+        // Apply the same palette to the initial chrome and later asynchronous renders.
+        getDelegate().setLocalNightMode(Appearance.effectiveNightMode(base));
+        super.attachBaseContext(base);
+    }
+
     @Override protected void onCreate(Bundle state){
         setTheme(Appearance.activityTheme(this));
-        getDelegate().setLocalNightMode(Appearance.effectiveNightMode(this));
         super.onCreate(state);
+        if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().getDecorView().setForceDarkAllowed(false);
         onyx=new OnyxSessionSource(this);
         imports=new ImportedSessionStore(this);
         names=new SessionNames(this);

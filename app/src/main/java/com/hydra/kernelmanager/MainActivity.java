@@ -3391,7 +3391,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean remember=active || target.mib>0;
         ZramBootSettings boot=new ZramBootSettings(getApplicationContext());
         ZramSwap.Target previous=boot.selected();
-        String startup=remember?(previous!=null && !boot.enabled()?
+        String startup=remember?(!boot.restoreOnSave()?
                 "This saves the setting. ZRAM restoration stays off in Apply on boot.":
                 "Hydra will try to restore this setting after unlock on future boots.") :
                 "This reset leaves the saved startup setting unchanged.";
@@ -4050,16 +4050,11 @@ public final class MainActivity extends AppCompatActivity {
         // Check once per dialog. Switching tabs or clearing the log must not start another scan.
         HardwareSnapshot live=currentSnapshot();
         if(coreUiReady(live)&&rootController.checkCpuOverrides(live)){
-            androidx.lifecycle.Observer<RootController.State> observer=new androidx.lifecycle.Observer<RootController.State>(){
-                @Override public void onChanged(RootController.State state){
-                    if(state==null||state.busy)return;
-                    rootController.state().removeObserver(this);
-                    if(dialog.isShowing()&&page.operations.isSelected())
-                        text.setText(rootController.diagnosticLog());
-                }
-            };
-            dialog.setOnDismissListener(d->rootController.state().removeObserver(observer));
-            rootController.state().observe(this,observer);
+            Runnable detach=RootController.observeCpuCheck(this,rootController.state(),()->{
+                if(dialog.isShowing()&&page.operations.isSelected())
+                    text.setText(rootController.diagnosticLog());
+            });
+            dialog.setOnDismissListener(d->detach.run());
         }
     }
 
@@ -5744,7 +5739,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void confirmBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot,TuningProfile profile){
         HardwareSnapshot reviewed=currentSnapshot();
-        String mask=com.hydra.kernelmanager.profiles.BootProfileSettings.availableMask(profile,reviewed);
+        String mask=com.hydra.kernelmanager.profiles.BootProfileSettings.availableMask(profile,reviewed,rootController.coreEdits());
         com.google.android.material.checkbox.MaterialCheckBox cores=new com.google.android.material.checkbox.MaterialCheckBox(this);
         cores.setChecked(false);
         if(!mask.isEmpty()){
@@ -5761,7 +5756,7 @@ public final class MainActivity extends AppCompatActivity {
                     if(cores.isChecked() && (reviewed!=currentSnapshot()||rootController.hasPendingCoreEdits())){
                         showNotice("CPU settings changed. Review the current cores first.",Toast.LENGTH_LONG);return;
                     }
-                    if(!boot.enable(profile,cores.isChecked()?reviewed:null))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);
+                    if(!boot.enable(profile,cores.isChecked()?reviewed:null,rootController.coreEdits()))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);
                     renderPreservingPosition();
                 });
         if(!mask.isEmpty())builder.setView(cores);

@@ -20,6 +20,7 @@ public class AutoProfileResumeTest {
         AutoProfileConfig config=new AutoProfileConfig(Collections.singletonList(browser),Map.of("com.browser.app",browser.id),DEVICE);
         TuningProfile decoded=TuningProfile.decodeStored(baseline.encodeStored());
         assertTrue(AutoProfileResume.compatible(decoded,config));
+        AutoProfileResume.requireRecoverable(decoded,config);
         AutoProfilePlan resumed=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,DEVICE,"com.hydra.kernelmanager",decoded.values);
         assertEquals(baseline.values,resumed.fallback.values);
         assertEquals(browser.values,resumed.forPackage("com.browser.app").values);
@@ -39,5 +40,17 @@ public class AutoProfileResumeTest {
         assertFalse(AutoProfileResume.recoverOnTaskRemoved(true,false,false));
         assertFalse(AutoProfileResume.recoverOnTaskRemoved(false,true,false));
         assertFalse(AutoProfileResume.recoverOnTaskRemoved(false,false,true));
+    }
+
+    @Test public void helperRestartCannotReuseScopedIdentityEvenWithIdenticalPaths(){
+        for(String key:List.of("/sys/class/devfreq/13000000.mali/max_freq",
+                "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq")){
+            String value=key.endsWith("scaling_max_freq")?"1800000":"600000000";
+            TuningProfile game=TuningProfile.create("Game",DEVICE,Map.of(key,value,SWAP,"60"));
+            AutoProfileConfig config=new AutoProfileConfig(List.of(game),Map.of("com.game.app",game.id),DEVICE);
+            TuningProfile saved=TuningProfile.create("Normal",DEVICE,Map.of(key,value,SWAP,"100"));
+            assertTrue(AutoProfileResume.compatible(saved,config));
+            assertThrows(IllegalArgumentException.class,()->AutoProfileResume.requireRecoverable(saved,config));
+        }
     }
 }

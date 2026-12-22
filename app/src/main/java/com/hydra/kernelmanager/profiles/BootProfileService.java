@@ -134,7 +134,7 @@ public final class BootProfileService extends Service {
     private void verify(){
         if(!current()){finish("Stopped: authorization changed");return;}
         operation=true;
-        if(!root.verifyProfileForLaunch(profile,this::current,success->{
+        if(!root.verifyBootProfile(profile,settings.coreMask(),this::current,success->{
             operation=false;
             if(success && (!current() || !settings.verified(boot))){
                 finish("Stopped: boot authorization changed or verification could not be recorded");return;

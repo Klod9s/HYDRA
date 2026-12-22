@@ -1149,6 +1149,14 @@ public final class RootController extends ViewModel {
     }
     public boolean verifyProfileForLaunch(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completed) {
+        return verifyProfile(profile,"",stillCurrent,completed);
+    }
+    public boolean verifyBootProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,String mask,
+            java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completed){
+        return bootMode && mask!=null && verifyProfile(profile,mask,stillCurrent,completed);
+    }
+    private boolean verifyProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,String bootMask,
+            java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completed){
         State before=state.getValue();
         if (profile==null || completed==null || before==null || before.busy || !before.connected ||
                 before.snapshot==null || worker.isShutdown() || !stagedItems().isEmpty() || hasPendingCoreEdits()) return false;
@@ -1159,7 +1167,13 @@ public final class RootController extends ViewModel {
         state.setValue(new State("Checking profile…","Verifying all app profile settings…",true,true,before.snapshot));
         worker.execute(()->{
             RootSession.Result result;
-            try { result=session.verifyBatchValues(before.snapshot,expected,automatic); }
+            try {
+                result=session.verifyBatchValues(before.snapshot,expected,automatic);
+                if(!bootMask.isEmpty() && result.status==RootSession.Status.CONNECTED && result.snapshot!=null){
+                    // One fresh, read-only probe. Never reapply a mask overridden by the vendor.
+                    result=RootSession.checkedBootMask(session.probeCoreControl(result.snapshot),bootMask);
+                }
+            }
             catch(RuntimeException e) {
                 session.close();
                 result=new RootSession.Result(RootSession.Status.ERROR,"Profile verification failed.");
@@ -1279,6 +1293,19 @@ public final class RootController extends ViewModel {
             return new RootSession.Result(fresh.status,report+"\n"+fresh.detail,fresh.snapshot);
         });
         return true;
+    }
+
+    /** Only the current log dialog should see this check finish. */
+    public static Runnable observeCpuCheck(androidx.lifecycle.LifecycleOwner owner,LiveData<State> states,Runnable refresh){
+        androidx.lifecycle.Observer<State> observer=new androidx.lifecycle.Observer<State>(){
+            @Override public void onChanged(State value){
+                if(value==null||value.busy)return;
+                states.removeObserver(this);
+                refresh.run();
+            }
+        };
+        states.observe(owner,observer);
+        return ()->states.removeObserver(observer);
     }
 
     private boolean coreOperationReady(HardwareSnapshot snapshot){

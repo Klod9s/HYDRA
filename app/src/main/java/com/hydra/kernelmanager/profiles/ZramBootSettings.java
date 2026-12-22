@@ -8,6 +8,9 @@ import com.hydra.kernelmanager.root.ZramSwap;
 
 /** Separate local consent. No ZRAM commands or targets in transferable tuning profiles. */
 public final class ZramBootSettings {
+    // BootProfileService and manual controls share the app process. A marker
+    // from another process lifetime can never refer to an active operation.
+    private static final String PROCESS=java.util.UUID.randomUUID().toString();
     private final SharedPreferences prefs;
     private final BootProfileSettings boots;
     private String claimed;
@@ -16,6 +19,8 @@ public final class ZramBootSettings {
     public ZramBootSettings(Context context) {
         prefs=context.getSharedPreferences("zram_boot_v1",Context.MODE_PRIVATE);
         boots=new BootProfileSettings(context);
+        if(changing() && !PROCESS.equals(prefs.getString("writer_process","")))
+            disarm("Off · Previous ZRAM change was not verified");
     }
     public ZramSwap.Target selected() {
         String raw=prefs.getString("target","");
@@ -25,7 +30,8 @@ public final class ZramBootSettings {
         catch (IllegalArgumentException e) { return null; }
     }
     // Older installations armed a target by saving it, without a separate flag.
-    public boolean enabled(){return selected()!=null && prefs.getBoolean("enabled",true);}
+    public boolean restoreOnSave(){return prefs.getBoolean("enabled",true);}
+    public boolean enabled(){return selected()!=null && restoreOnSave();}
     public boolean changing(){return prefs.contains("writing");}
 
     public boolean setEnabled(boolean enabled){
@@ -53,7 +59,8 @@ public final class ZramBootSettings {
         if (selected()==null) return true;
         if (changing()) return false;
         int boot=boots.bootCount();
-        return boot>=0 && prefs.edit().putInt("configured",boot).putInt("writing",boot).commit();
+        return boot>=0 && prefs.edit().putInt("configured",boot).putInt("writing",boot)
+                .putString("writer_process",PROCESS).commit();
     }
 
     /** A rejected preflight leaves the last verified choice intact. */
@@ -63,7 +70,7 @@ public final class ZramBootSettings {
             return disarm("Off · Could not save ZRAM for startup");
         }
         if (result!=null && result.attempted) return disarm("Off · "+result.detail);
-        if (prefs.contains("writing") && !prefs.edit().remove("writing").commit())
+        if (prefs.contains("writing") && !prefs.edit().remove("writing").remove("writer_process").commit())
             return disarm("Off · Could not restore the previous ZRAM setting");
         return true;
     }
@@ -71,13 +78,13 @@ public final class ZramBootSettings {
     private boolean save(ZramSwap.Target target) {
         int boot=boots.bootCount();
         if (boot<0 || target==null) return false;
-        boolean restore=prefs.getBoolean("enabled",true);
+        boolean restore=restoreOnSave();
         return prefs.edit().clear().putBoolean("enabled",restore).putString("target",target.path+":"+target.mib+":"+target.algorithm)
                 .putString("rom",Build.FINGERPRINT).putString("device",boots.device())
                 .putInt("configured",boot).putString("status",restore?"Saved for next boot":"Off").commit();
     }
     private boolean disarm(String reason) {
-        prefs.edit().clear().putString("status",reason).commit();
+        prefs.edit().clear().putBoolean("enabled",false).putString("status",reason).commit();
         android.util.Log.i("HydraBoot","ZRAM · "+reason);
         return false;
     }
@@ -103,7 +110,8 @@ public final class ZramBootSettings {
                 prefs.getInt("attempt",-1)==attempt && prefs.getInt("configured",-1)<attempt;
     }
     boolean begin() {
-        return authorized() && prefs.edit().putInt("writing",attempt).commit();
+        return authorized() && prefs.edit().putInt("writing",attempt)
+                .putString("writer_process",PROCESS).commit();
     }
     void complete(ZramSwap.Result result) {
         if (!authorized()) return;
@@ -111,7 +119,7 @@ public final class ZramBootSettings {
             disarm("Off · "+result.detail);
             return;
         }
-        if (!prefs.edit().remove("writing").commit()) {
+        if (!prefs.edit().remove("writing").remove("writer_process").commit()) {
             disarm("Off · Could not save verification");
             return;
         }
@@ -119,7 +127,7 @@ public final class ZramBootSettings {
     }
     void skipped(String reason) {
         if (authorized()) {
-            prefs.edit().remove("writing").commit();
+            prefs.edit().remove("writing").remove("writer_process").commit();
             status(reason);
         }
     }

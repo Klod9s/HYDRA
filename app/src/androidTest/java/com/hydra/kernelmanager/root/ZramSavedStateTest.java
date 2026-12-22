@@ -80,4 +80,42 @@ public class ZramSavedStateTest {
             assertEquals(0,settings.selected().mib);
         });
     }
+
+    @Test public void interruptedWriterIsDisarmedOnRestartButLiveWriterIsProtected(){
+        withSettings(context->{
+            ZramBootSettings writer=new ZramBootSettings(context);
+            assertTrue(writer.finishManual(ON,VERIFIED));
+            assertTrue(writer.beginManual());
+            ZramBootSettings sameProcess=new ZramBootSettings(context);
+            assertTrue(sameProcess.changing());
+            assertFalse(sameProcess.beginManual());
+            assertFalse(sameProcess.setEnabled(false));
+            // Simulate an interrupted operation from a previous app process.
+            assertTrue(context.getSharedPreferences("zram_boot_v1",0).edit()
+                    .putString("writer_process","previous-process").commit());
+            ZramBootSettings reopened=new ZramBootSettings(context);
+            assertFalse(reopened.changing());
+            assertFalse(reopened.enabled());
+            assertNull(reopened.selected());
+            assertTrue(reopened.beginManual());
+            assertTrue(reopened.finishManual(ON,VERIFIED));
+            assertFalse(reopened.enabled());
+            assertTrue(reopened.setEnabled(true));
+        });
+    }
+
+    @Test public void failedChangeDoesNotEraseOffConsentOnVerifiedRetry(){
+        withSettings(context->{
+            ZramBootSettings settings=new ZramBootSettings(context);
+            assertTrue(settings.finishManual(ON,VERIFIED));
+            assertTrue(settings.setEnabled(false));
+            assertTrue(settings.beginManual());
+            assertFalse(settings.finishManual(OFF,new ZramSwap.Result(false,true,"Unverified")));
+            ZramBootSettings reopened=new ZramBootSettings(context);
+            assertTrue(reopened.beginManual());
+            assertTrue(reopened.finishManual(ON,VERIFIED));
+            assertFalse(reopened.enabled());
+            assertTrue(reopened.setEnabled(true));
+        });
+    }
 }

@@ -10,6 +10,11 @@ public final class CoreEditState {
     private CpuHotplugTransaction.Topology base,restoreExpected;
     private Set<Integer> draft,restoreMask,submitted,submittedBefore;
 
+    /** A reduced snapshot alone may reflect vendor hotplug, not a manual choice. */
+    public String verifiedBootMask(HardwareSnapshot snapshot){
+        if(hasDraft()||submitted!=null||restoreTarget(snapshot).isEmpty())return "";
+        return CpuHotplugTransaction.bootMask(CpuHotplugTransaction.inspect(snapshot));
+    }
     public boolean hasDraft(){return draft!=null;}
     public Set<Integer> desired(HardwareSnapshot snapshot){
         CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(snapshot);

@@ -12,6 +12,9 @@ public final class ProfilePlanner {
     public static final class Review {
         public final List<RootController.BatchItem> changes=new ArrayList<>();
         public final List<String> unchanged=new ArrayList<>(), blocked=new ArrayList<>();
+        // Only on exit when a new independent KGSL ceiling prevents full restoration.
+        public TuningProfile partialRestore;
+        public String kgslRestriction;
     }
     private static HardwareSnapshot.Device find(List<HardwareSnapshot.Device> devices,String path) {
         for (HardwareSnapshot.Device d:devices) if (path.equals(d.path)) return d;
@@ -466,6 +469,41 @@ public final class ProfilePlanner {
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
     public static Review review(HardwareSnapshot snapshot,TuningProfile profile) {
         return review(snapshot,profile,false);
+    }
+    /** Per-app only. Never take ownership of a bound we already know cannot
+     * be written back. A matching max_gpuclk may simply mirror max_freq. */
+    public static Review reviewAppTransition(HardwareSnapshot snapshot,TuningProfile target,TuningProfile normal){
+        Review review=reviewAutomatic(snapshot,target);
+        String path=GpuLimitTransaction.PATH;
+        boolean restoring=target==normal;
+        for(String node:new String[]{"/max_freq","/min_freq"}){
+            String key=path+node;
+            String saved=normal.values.get(key);
+            if(saved==null || !RootController.batchGpuWarningRequired(snapshot,number(saved)))continue;
+            if(!restoring){
+                if(saved.equals(target.values.get(key)))continue;
+                review.kgslRestriction=key;
+                if(!review.blocked.contains(key))review.blocked.add(key);
+                return review;
+            }
+            if(!review.blocked.contains(key))continue;
+            // A restriction appeared after entry. Keep the entire GPU group
+            // untouched and independently replan only unrelated Normal values.
+            for(String blocked:review.blocked)
+                if(!blocked.equals(path+"/min_freq")&&!blocked.equals(path+"/max_freq"))return review;
+            Map<String,String> other=new LinkedHashMap<>(normal.values);
+            other.keySet().removeIf(k->TuningProfile.page(k)==HardwareSnapshot.Page.GPU
+                    || k.equals(ExtraControls.BASE+"/kgsl_idle"));
+            review.kgslRestriction=key;
+            if(other.isEmpty())return review;
+            TuningProfile subset=new TuningProfile(normal.id,normal.name,normal.device,other);
+            Review safe=reviewAutomatic(snapshot,subset);
+            if(!safe.blocked.isEmpty())return review;
+            safe.partialRestore=subset;
+            safe.kgslRestriction=key;
+            return safe;
+        }
+        return review;
     }
     public static Review reviewAutomatic(HardwareSnapshot snapshot,TuningProfile profile) {
         return review(snapshot,profile,true);

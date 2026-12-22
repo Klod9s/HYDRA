@@ -343,4 +343,15 @@ public class SessionRecommendationsTest {
         // A second recording of the same game is evaluated independently.
         assertNotNull(SessionRecommendations.assess(read(META,this::stable),LOCAL,supported()).trial);
     }
+
+    @Test public void unrelatedCaptureGapCannotHideALateStallOrCluster() throws Exception {
+        for(int late:new int[]{179,-2}){
+            SessionStatistics s=pacingRun(0,late,true);
+            assertFalse(s.pacingRecovered);
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+            assertTrue(SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
+        }
+        // A gap by itself isn't evidence of a late hitch.
+        assertFalse(SessionRecommendations.has(pacingRun(0,-1,true),SessionFindings.Kind.FRAME_PACING));
+    }
 }

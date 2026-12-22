@@ -23,6 +23,7 @@ final class PacingWindows {
         }
         broken|=gap;
         // Catch clusters straddling a window boundary, including a partial final window.
+        if(gap){lateHitches=0;return;}
         if(index>0)for(int i=before;i<count;i++){
             if(frames[i]<50)continue;
             int slot=lateHitches++%recentHitches.length;
@@ -50,6 +51,8 @@ final class PacingWindows {
             if(++run>=3)repeated=true;
         }else run=0;
     }
+
+    boolean severeLate(){return severeLate;}
 
     boolean persistent(){
         // Three consecutive poor windows, or degraded pacing across much of the run.

@@ -253,6 +253,13 @@ public final class RootSession implements AutoCloseable {
         if(CpuHotplugTransaction.inspect(result)==null)throw new IOException("Inconsistent CPU topology");
         return result;
     }
+    static Result checkedBootMask(Result fresh,String expected){
+        if(fresh.status!=Status.CONNECTED || fresh.snapshot==null)return fresh;
+        CpuHotplugTransaction.Topology live=CpuHotplugTransaction.inspect(fresh.snapshot);
+        if(live==null || !live.online.equals(CpuHotplugTransaction.bootTarget(live,expected)))
+            return new Result(Status.CONNECTED,"Final boot CPU mask verification failed.");
+        return fresh;
+    }
     /** One optional UI discovery, independent of automatic profile discovery. */
     synchronized Result probeCoreControl(HardwareSnapshot previous){
         if(previous==null)return new Result(Status.CONNECTED,"Core discovery requires a snapshot.");

@@ -7,6 +7,7 @@ import android.os.Build;
 import android.provider.Settings;
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import com.hydra.kernelmanager.model.DeviceInfo;
+import com.hydra.kernelmanager.root.CoreEditState;
 
 /** Local-only explicit consent, bound to a reviewed immutable profile and ROM. */
 public final class BootProfileSettings {
@@ -23,10 +24,9 @@ public final class BootProfileSettings {
         }
         return true;
     }
-    public static String availableMask(TuningProfile profile,HardwareSnapshot snapshot){
-        if(snapshot==null || !supportsMask(profile))return "";
-        return com.hydra.kernelmanager.root.CpuHotplugTransaction.bootMask(
-                com.hydra.kernelmanager.root.CpuHotplugTransaction.inspect(snapshot));
+    public static String availableMask(TuningProfile profile,HardwareSnapshot snapshot,CoreEditState edits){
+        if(snapshot==null || edits==null || !supportsMask(profile))return "";
+        return edits.verifiedBootMask(snapshot);
     }
     private final SharedPreferences prefs;
     public BootProfileSettings(Context context){
@@ -79,9 +79,9 @@ public final class BootProfileSettings {
         return eligible(profile)&&device().equals(profile.device)
                 &&Build.FINGERPRINT.equals(prefs.getString("fingerprint",""));
     }
-    public boolean enable(TuningProfile profile){return enable(profile,null);}
-    public boolean enable(TuningProfile profile,HardwareSnapshot reviewed){
-        String mask=reviewed==null?"":availableMask(profile,reviewed);
+    public boolean enable(TuningProfile profile){return enable(profile,null,null);}
+    public boolean enable(TuningProfile profile,HardwareSnapshot reviewed,CoreEditState edits){
+        String mask=reviewed==null?"":availableMask(profile,reviewed,edits);
         if(reviewed!=null && mask.isEmpty())return false;
         int boot=bootCount();
         if(boot<0||!eligible(profile)||!device().equals(profile.device))return false;

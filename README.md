@@ -57,7 +57,7 @@ Available controls depend on the kernel, ROM, hardware and root permissions.
 4. Use **Restore** to return eligible settings to their tracked original values. If a write is uncertain, refresh and verify the live value before trying again.
 5. Open **Home → Manage profiles** to save a configuration. Test it manually before assigning it under **Home → App profiles**.
 
-**CPU core switches** stay separate from app profiles. To repeat a reduced core configuration at boot, test it manually under **CPU**. Then open **Settings → Apply on boot**, choose a profile without CPU, governor, Cpuset or Uclamp settings and opt in to the displayed core list. CPU 0 and at least one other core must stay online. HYDRA checks the topology and Cpuset dependencies again at boot.
+**CPU core switches** stay separate from app profiles. To repeat a reduced core configuration at boot, apply and verify the core selection manually under **CPU**. While that selection is still current in the same Hydra session, open **Settings → Apply on boot**, choose a profile without CPU, governor, Cpuset or Uclamp settings and opt in to the displayed core list. CPU 0 and at least one other core must stay online. HYDRA checks the topology and Cpuset dependencies again at boot and verifies the online cores after applying the profile.
 
 When editing a profile, choose **Save edited settings** to keep its existing settings and your edits. **Include current settings** also brings in supported live CPU, GPU, scheduling, memory and storage values. Only saved or edited Extras are included. Saving a profile leaves the running kernel unchanged.
 
@@ -78,6 +78,8 @@ HYDRA keeps the last 96 checks across profiles on this device. The log groups ch
 Manual applications, verified launches and boot profiles can add entries. Automatic profiles reuse verification and the next preflight before a different set of values takes effect. Identical effective settings can skip a transition. Missing readings are marked unavailable. A possible override means an observed value differed from the profile. The history cannot identify who changed it or detect a temporary change between checks. It never triggers a write. Use ONYX session comparisons to measure actual FPS and power changes.
 
 **GPU support.** HYDRA checks kernel interfaces on each device. Qualcomm KGSL has dedicated controls, including an idle timer under **System → Extras** on supported devices. Test it manually first. Driver rounding can cause verification to fail.
+
+Hydra skips an app profile change if a separate KGSL ceiling would prevent restoring the original GPU limit. If the ceiling drops during play, Hydra can restore and verify unrelated settings on exit and report a partial restore. Check the GPU limits before resuming automation.
 
 Mali, Samsung GPU, AMD and PowerVR drivers can expose a standard devfreq interface. A recognized driver name alone does not enable writes. After a verified manual adjustment, **Restore** offers the previous displayed value while the same snapshot and valid choices remain available. Refreshing, switching hardware state or making another change can end that opportunity.
 
@@ -103,7 +105,7 @@ Open **System → ZRAM** with root access. The **ON/OFF** pill beside each devic
 - Changing an active device stops swap, resets the disk and creates a new swap area. Hydra checks each step and stops on error. A partial change can leave swap off. Check the current state before trying again.
 - Hydra targets one ZRAM device at a time. It skips ambiguous swap entries, mounted devices, devices with holders or backing storage, and unsupported tools or kernel controls.
 
-**Apply and save** remembers the last verified choice for one device, including **Off**. After each reboot, Hydra tries to restore it once after unlock, before any regular boot profile. Root access and the same safety checks are required. A rejected preflight keeps the previous choice. An interrupted or unverified write disables automatic restoration. Use the **ZRAM** toggle under **Settings → Apply on boot** to pause or resume restoration independently of your profile. Turning it off keeps the saved choice and leaves live swap unchanged. Avoid running a boot script that changes the same device.
+**Apply and save** remembers the last verified choice for one device, including **Off**. After each reboot, Hydra tries to restore it once after unlock, before any regular boot profile. Root access and the same safety checks are required. A rejected preflight keeps the previous choice. An interrupted or unverified write disables automatic restoration. After reopening Hydra, apply and verify the setting again, then turn restoration on if wanted. Use the **ZRAM** toggle under **Settings → Apply on boot** to pause or resume restoration independently of your profile. Turning it off keeps the saved choice and leaves live swap unchanged. Avoid running a boot script that changes the same device.
 
 ## ONYX integration
 

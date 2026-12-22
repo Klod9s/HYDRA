@@ -94,4 +94,29 @@ public class CoreEditStateTest {
         state.reconcile(changed,true,false,false,"CPU hotplug / cores: UNCERTAIN");
         assertEquals(0,state.restoreCount(changed));
     }
+
+    @Test public void bootRequiresAnAppliedManualMaskWithCurrentOwnership(){
+        CoreEditState edits=new CoreEditState();
+        HardwareSnapshot original=snapshot(true),reduced=snapshot(false);
+        assertEquals("",edits.verifiedBootMask(reduced));
+        assertTrue(edits.stage(original,REDUCED));
+        assertTrue(edits.submit(original,REDUCED,false));
+        assertEquals("",edits.verifiedBootMask(reduced));
+        edits.reconcile(reduced,true,false,false,"CPU hotplug / cores: APPLIED");
+        assertEquals("0-3|0-2",edits.verifiedBootMask(reduced));
+        assertEquals("",edits.verifiedBootMask(original));
+        edits.reconcile(original,true,false,false,"Vendor override");
+        assertEquals("",edits.verifiedBootMask(reduced));
+    }
+
+    @Test public void finalBootCheckRejectsVendorReactivationOrMissingProbe(){
+        String mask="0-3|0-2";
+        RootSession.Result verified=new RootSession.Result(RootSession.Status.CONNECTED,"ok",snapshot(false));
+        assertSame(verified,RootSession.checkedBootMask(verified,mask));
+        for(HardwareSnapshot s:Arrays.asList(snapshot(true),HardwareSnapshot.empty())){
+            RootSession.Result changed=new RootSession.Result(RootSession.Status.CONNECTED,"ok",s);
+            assertNull(RootSession.checkedBootMask(changed,mask).snapshot);
+        }
+        assertNull(RootSession.checkedBootMask(verified,"0-7|0-2").snapshot);
+    }
 }

@@ -266,10 +266,8 @@ final class RootAutoProfileEngine {
                     Map<String,String> baseline=new LinkedHashMap<>();
                     boolean recovered=recoveryBaseline!=null;
                     boolean scoped=keys.stream().anyMatch(TuningProfile::scopedKey);
-                    if(scoped && recovered)throw new IllegalArgumentException("Hardware identity cannot be recovered. Review current settings manually.");
                     if(recovered){
-                        if(!AutoProfileResume.compatible(recoveryBaseline,config))
-                            throw new IllegalArgumentException("Recovery baseline does not match current settings");
+                        AutoProfileResume.requireRecoverable(recoveryBaseline,config);
                         baseline.putAll(recoveryBaseline.values);
                     }else for(String key:keys)baseline.put(key,RootController.batchValue(snapshot,key));
                     awaitingPlan=AutoProfilePlan.fromBaseline(config.profiles,config.assignments,config.device,"com.hydra.kernelmanager",baseline);
@@ -348,7 +346,7 @@ final class RootAutoProfileEngine {
         }
         String unrestorableExtra=ProfilePlanner.unrestorableExtraBaseline(snapshot,plan.fallback);
         if(unrestorableExtra!=null){pause(target,"Normal Extras value not restorable: "+unrestorableExtra);return;}
-        ProfilePlanner.Review review=ProfilePlanner.reviewAutomatic(snapshot,target);
+        ProfilePlanner.Review review=ProfilePlanner.reviewAppTransition(snapshot,target,plan.fallback);
         if(!review.blocked.isEmpty()){
             for(String key:review.blocked) {
                 String path=key.substring(0,key.lastIndexOf('/'));
@@ -365,9 +363,11 @@ final class RootAutoProfileEngine {
                             +" minWritable="+RootController.batchValue(snapshot,path+"/min_freq_writable")
                             +" maxWritable="+RootController.batchValue(snapshot,path+"/max_freq_writable"):""));
             }
-            pause(target,"Incompatible setting: "+review.blocked.get(0));return;
+            pause(target,review.kgslRestriction!=null?
+                    "Normal GPU limit exceeds the current KGSL ceiling: "+review.kgslRestriction:
+                    "Incompatible setting: "+review.blocked.get(0));return;
         }
-        if(review.changes.isEmpty()){verify(target,epoch);return;}
+        if(review.changes.isEmpty()){verify(target,epoch,review.partialRestore);return;}
         // A partial batch can invalidate the last verified profile.
         applied=null;
         if(!root.runAutomaticBatch(snapshot,review.changes,()->transition.current(epoch),success->{
@@ -430,12 +430,12 @@ final class RootAutoProfileEngine {
                 inFlight=false;fail("Profile write failed; current values retained");return;
             }
             if(!transition.current(epoch)){reconcileObsolete();return;}
-            verify(target,epoch);
+            verify(target,epoch,review.partialRestore);
         })){inFlight=false;fail("Profile batch rejected");}
     }
-    private void verify(TuningProfile target,long epoch){
+    private void verify(TuningProfile target,long epoch,TuningProfile partialRestore){
         if(!transition.current(epoch)){reconcileObsolete();return;}
-        if(!root.verifyProfileForLaunch(target,()->transition.current(epoch),success->{
+        if(!root.verifyProfileForLaunch(partialRestore==null?target:partialRestore,()->transition.current(epoch),success->{
             inFlight=false;
             RootController.State checked=root.state().getValue();
             if(!transition.current(epoch) && checked!=null && checked.connected){
@@ -452,6 +452,9 @@ final class RootAutoProfileEngine {
                     retryCpuDrift(target,"WALT changed during final verification");return;
                 }
                 fail("Profile verification failed; current values retained");return;
+            }
+            if(partialRestore!=null){
+                pause(target,"Partial restore: KGSL ceiling blocks Normal GPU settings. Other settings verified.");return;
             }
             staleRetries=0;clearPendingCpu();applied=target;
             if(checked!=null)observe(target,checked.snapshot,ProfileEvidence.Source.AUTO);

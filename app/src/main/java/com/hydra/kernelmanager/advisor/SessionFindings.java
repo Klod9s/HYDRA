@@ -255,7 +255,7 @@ public final class SessionFindings {
             }
             if(Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
                     &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0
-                    &&(stats.gapRows==0||stats.persistentPacing)&&stats.longIntervals==0&&stats.invalidIntervals==0
+                    &&(stats.gapRows==0||stats.persistentPacing||stats.severeLatePacing)&&stats.longIntervals==0&&stats.invalidIntervals==0
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs)){
                 if(stats.pacingRecovered && stable/total>=.80){
                     out.add(new Finding(Kind.PACING_RECOVERED,"Frame pacing improved after the start",

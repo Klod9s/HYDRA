@@ -38,6 +38,13 @@ final class AutoProfileResume {
     static boolean authorized(boolean enabled,int savedBoot,int currentBoot){
         return enabled && currentBoot>=0 && currentBoot==savedBoot;
     }
+    /** Saved paths and values cannot prove the identity of a scoped adapter across helpers. */
+    static void requireRecoverable(TuningProfile baseline,AutoProfileConfig config){
+        if(!compatible(baseline,config))
+            throw new IllegalArgumentException("Recovery baseline does not match current settings");
+        if(baseline.values.keySet().stream().anyMatch(TuningProfile::scopedKey))
+            throw new IllegalArgumentException("Hardware identity cannot be recovered. Review current settings manually.");
+    }
     static boolean compatible(TuningProfile baseline,AutoProfileConfig config){
         return baseline!=null && config!=null && !config.assignments.isEmpty() &&
                 "Normal".equals(baseline.name) && baseline.device.equals(config.device) &&

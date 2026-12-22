@@ -375,4 +375,51 @@ public class ProfilePlannerTest {
         assertEquals(1,ProfilePlanner.reviewAutomatic(reduced,restore).changes.size());
         assertEquals("264000000",ProfilePlanner.launchExpected(reduced,cap,true).get(GpuLimitTransaction.PATH+"/min_freq"));
     }
+
+    private static HardwareSnapshot restrictedGpu(int max,int ceiling,int swap){
+        String p="GPU\t"+GpuLimitTransaction.PATH+"\t";
+        return HardwareSnapshot.parse(p+"min_freq\t200000000\n"+p+"max_freq\t"+max+"000000\n"
+                +p+"available_frequencies\t200000000 400000000 600000000 800000000\n"
+                +p+"min_freq_writable\tyes\n"+p+"max_freq_writable\tyes\n"
+                +"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t"+ceiling+"000000\n"
+                +"MEM\t"+VM+"\tswappiness\t"+swap+"\nMEM\t"+VM+"\tswappiness_writable\tyes\n");
+    }
+
+    @Test public void appCannotBorrowKgslLimitAboveAnIndependentReturnCeiling(){
+        String key=GpuLimitTransaction.PATH+"/max_freq";
+        TuningProfile normal=TuningProfile.create("Normal","onyx",Map.of(key,"800000000",SWAP,"60"));
+        TuningProfile game=TuningProfile.create("Game","onyx",Map.of(key,"400000000",SWAP,"100"));
+        HardwareSnapshot capped=restrictedGpu(800,600,60);
+        ProfilePlanner.Review blocked=ProfilePlanner.reviewAppTransition(capped,game,normal);
+        assertEquals(List.of(key),blocked.blocked);
+        assertNull(blocked.partialRestore);
+        // A one-shot boot profile never promises to restore a game baseline.
+        assertTrue(ProfilePlanner.reviewAutomatic(capped,game).blocked.isEmpty());
+        assertTrue(ProfilePlanner.reviewAppTransition(capped,normal,normal).blocked.isEmpty());
+        assertEquals(2,ProfilePlanner.reviewAppTransition(restrictedGpu(800,800,60),game,normal).changes.size());
+        ProfilePlanner.Review mirrored=ProfilePlanner.reviewAppTransition(restrictedGpu(400,400,100),normal,normal);
+        assertTrue(mirrored.blocked.isEmpty());
+        assertNull(mirrored.partialRestore);
+        assertEquals(2,mirrored.changes.size());
+    }
+
+    @Test public void vendorCapDuringGameOnlyRestoresUnrelatedNormalSettings(){
+        String key=GpuLimitTransaction.PATH+"/max_freq",min=GpuLimitTransaction.PATH+"/min_freq";
+        TuningProfile normal=TuningProfile.create("Normal","onyx",Map.of(key,"800000000",min,"400000000",SWAP,"60"));
+        HardwareSnapshot active=restrictedGpu(400,600,100);
+        ProfilePlanner.Review restore=ProfilePlanner.reviewAppTransition(active,normal,normal);
+        assertEquals(key,restore.kgslRestriction);
+        assertTrue(restore.blocked.isEmpty());
+        assertEquals(Map.of(SWAP,"60"),restore.partialRestore.values);
+        assertEquals(1,restore.changes.size());
+        assertEquals(SWAP,restore.changes.get(0).key);
+        assertEquals("60",restore.changes.get(0).requested);
+        assertEquals(3,normal.values.size());
+        // Never partially apply a different app or claim a GPU-only restore succeeded.
+        TuningProfile other=TuningProfile.create("Other","onyx",normal.values);
+        assertNull(ProfilePlanner.reviewAppTransition(active,other,normal).partialRestore);
+        TuningProfile gpuOnly=TuningProfile.create("Normal","onyx",Map.of(key,"800000000"));
+        assertFalse(ProfilePlanner.reviewAppTransition(active,gpuOnly,gpuOnly).blocked.isEmpty());
+        assertNull(ProfilePlanner.reviewAppTransition(active,gpuOnly,gpuOnly).partialRestore);
+    }
 }

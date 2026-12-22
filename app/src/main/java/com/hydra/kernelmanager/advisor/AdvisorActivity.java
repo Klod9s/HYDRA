@@ -147,12 +147,20 @@ public final class AdvisorActivity extends AppCompatActivity {
         historyHost.addView(compareAction,dock);compareAction.setVisibility(View.GONE);
         root.addView(historyHost,new LinearLayout.LayoutParams(-1,0,1));
         new androidx.recyclerview.widget.ItemTouchHelper(new androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(0,androidx.recyclerview.widget.ItemTouchHelper.LEFT){
-            @Override public int getSwipeDirs(RecyclerView rv,RecyclerView.ViewHolder holder){return !busy&&holder instanceof HistoryRow?super.getSwipeDirs(rv,holder):0;}
+            @Override public int getSwipeDirs(RecyclerView rv,RecyclerView.ViewHolder holder){
+                if(busy||!(holder instanceof HistoryRow))return 0;
+                SessionChoice item=((HistoryRow)holder).choice;
+                return item!=null&&(pins.size()<2||pins.contains(item.key))?super.getSwipeDirs(rv,holder):0;
+            }
             @Override public boolean onMove(RecyclerView rv,RecyclerView.ViewHolder a,RecyclerView.ViewHolder b){return false;}
             @Override public float getSwipeThreshold(RecyclerView.ViewHolder h){return .4f;}
+            @Override public long getAnimationDuration(RecyclerView rv,int type,float dx,float dy){
+                return type==androidx.recyclerview.widget.ItemTouchHelper.ANIMATION_TYPE_SWIPE_SUCCESS?0:super.getAnimationDuration(rv,type,dx,dy);
+            }
             @Override public void onSwiped(RecyclerView.ViewHolder holder,int direction){
-                if(holder instanceof HistoryRow){HistoryRow row=(HistoryRow)holder;togglePin(row.choice);}
-                if(history.getAdapter()!=null)history.getAdapter().notifyDataSetChanged();
+                if(holder instanceof HistoryRow&&holder.getBindingAdapterPosition()!=RecyclerView.NO_POSITION){
+                    HistoryRow row=(HistoryRow)holder;togglePin(row.choice);
+                }
             }
             @Override public void onChildDraw(android.graphics.Canvas c,RecyclerView rv,RecyclerView.ViewHolder holder,float dx,float dy,int state,boolean active){
                 if(dx<0&&holder instanceof HistoryRow){View card=holder.itemView;HistoryRow row=(HistoryRow)holder;
@@ -443,13 +451,17 @@ public final class AdvisorActivity extends AppCompatActivity {
         return body;
     }
     private final class HistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
-        private static final int SECTION=0,ROW=1;
+        private static final int SECTION=0,ROW=1,PINNED_ROW=2;
         private final boolean imported=selected==Filter.IMPORTED;
         private List<SessionHistory.Row> rows=sessions.rows(selected,expanded);
         private final DateFormat dates=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT);
         @Override public int getItemCount(){return imported?local.size():rows.size();}
-        @Override public int getItemViewType(int position){return !imported&&rows.get(position).section!=null?SECTION:ROW;}
-        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){return type==ROW?new HistoryRow(historyCard(null)):new SectionHolder();}
+        @Override public int getItemViewType(int position){
+            if(!imported&&rows.get(position).section!=null)return SECTION;
+            String key=imported?"import:"+local.get(position).file.getName():remoteKey(rows.get(position).entry);
+            return pins.contains(key)?PINNED_ROW:ROW;
+        }
+        @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){return type==SECTION?new SectionHolder():new HistoryRow(historyCard(null));}
         @Override public void onBindViewHolder(RecyclerView.ViewHolder holder,int position){
             if(holder instanceof SectionHolder){((SectionHolder)holder).bind(rows.get(position).section);return;}
             HistoryRow row=(HistoryRow)holder;

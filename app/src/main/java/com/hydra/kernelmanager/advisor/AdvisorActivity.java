@@ -385,7 +385,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         historyActions.setVisibility(active?View.GONE:View.VISIBLE);
         history.setPadding(dp(16),dp(8),dp(16),dp(20));
         if(history.getAdapter()!=null)history.getAdapter().notifyDataSetChanged();
-        TextView hint=historyControls.findViewWithTag("history_hint");if(hint!=null)hint.setText(active?"Pin another session to compare":"Tap to open · Swipe to pin baseline");
+        TextView hint=historyControls.findViewWithTag("history_hint");if(hint!=null)hint.setText(active?"Pin another session to compare":"Tap to open · Swipe left/hold to pin baseline");
     }
 
     // History occupies the viewport directly. The detail ScrollView must never measure
@@ -436,7 +436,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setMinimumHeight(dp(44));row.setFocusable(true);
         TextView picker=text(groupLabel(selected),14,R.color.hydra_on_surface,true);picker.setTextColor(SignatureStyle.accent(this));picker.setSingleLine(true);picker.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         row.addView(picker,new LinearLayout.LayoutParams(0,-2,1));
-        TextView hint=text("Tap to open · Swipe to pin baseline",11,R.color.hydra_muted,false);hint.setTag("history_hint");hint.setPadding(dp(8),0,0,0);
+        TextView hint=text("Tap to open · Swipe left/hold to pin baseline",11,R.color.hydra_muted,false);hint.setTag("history_hint");hint.setPadding(dp(8),0,0,0);
         hint.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);hint.setMaxLines(2);
         hint.setMaxWidth(Math.min(dp(260),getResources().getDisplayMetrics().widthPixels*3/5));
         row.addView(hint,new LinearLayout.LayoutParams(-2,-2));

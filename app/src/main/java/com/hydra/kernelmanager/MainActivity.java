@@ -3421,8 +3421,7 @@ public final class MainActivity extends AppCompatActivity {
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
         row.setClipToOutline(true);
-        String saved=target==null?"Save a setting in System first":basename(target.path)+" · "+target.label();
-        TextView title=label("ZRAM\\n"+saved,14,R.color.hydra_on_surface,false);
+        TextView title=label("ZRAM",14,R.color.hydra_on_surface,false);
         title.setPadding(dp(12),dp(8),dp(8),dp(8));
         row.addView(title,new LinearLayout.LayoutParams(0,-2,1f));
         View separator=new View(this);separator.setBackgroundColor(color(R.color.hydra_outline));
@@ -5749,27 +5748,46 @@ public final class MainActivity extends AppCompatActivity {
         },"HydraBackupDocument").start();
     }
 
+    private static String backupCounts(BackupArchive data){
+        int profiles=data.profiles.size(),apps=data.assignments.size();
+        return profiles+(profiles==1?" profile":" profiles")+" · "+apps+(apps==1?" app assignment":" app assignments");
+    }
+
     private void showBackupReview(BackupArchive incoming){
         if(!backupRestoreReady())return;
         final BackupArchive local;
         try{local=new BackupStore(this).capture();}
         catch(RuntimeException ex){profileError(ex);return;}
         LinearLayout body=vertical();body.setPadding(dp(20),dp(8),dp(20),dp(8));
-        body.addView(label(incoming.profiles.size()+" profiles • "+incoming.assignments.size()+" app assignments",15,R.color.hydra_on_surface,true));
-        body.addView(label("Restores saved data only. Automatic profiles stay off. Live kernel settings are not changed.",13,R.color.hydra_muted,false));
-        android.widget.RadioGroup modes=new android.widget.RadioGroup(this);modes.setOrientation(LinearLayout.VERTICAL);
+        body.addView(label(backupCounts(incoming),15,R.color.hydra_on_surface,true));
+        android.widget.RadioGroup modes=new android.widget.RadioGroup(this);
+        modes.setOrientation(LinearLayout.HORIZONTAL);
+        modes.setPadding(0,dp(8),0,0);
         android.widget.RadioButton merge=new android.widget.RadioButton(this),replace=new android.widget.RadioButton(this);
         merge.setId(View.generateViewId());replace.setId(View.generateViewId());
-        merge.setText("Merge with existing data");replace.setText("Replace existing data");
+        merge.setText("Merge");replace.setText("Replace");
         ColorStateList radioTint=SignatureStyle.choiceTint(this);
         for(android.widget.RadioButton radio:new android.widget.RadioButton[]{merge,replace}){
-            radio.setTextColor(color(R.color.hydra_on_surface));radio.setButtonTintList(radioTint);modes.addView(radio);
+            radio.setTextColor(color(R.color.hydra_on_surface));radio.setButtonTintList(radioTint);
+            radio.setMinHeight(dp(48));
+            modes.addView(radio,new android.widget.RadioGroup.LayoutParams(0,-2,1f));
         }
         body.addView(modes);modes.check(merge.getId());
         TextView summary=label("",13,R.color.hydra_on_surface,false);
-        summary.setPadding(0,dp(8),0,dp(8));body.addView(summary);
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Review backup")
-                .setView(body).setNegativeButton("Cancel",null).setPositiveButton("Restore",null).create();
+        summary.setPadding(0,0,0,dp(8));body.addView(summary);
+        body.addView(label("Replaces theme and automation preferences. Automatic profiles stay off. Live settings stay unchanged.",13,R.color.hydra_muted,false));
+        TextView more=label("Show details",14,R.color.hydra_on_surface,true);
+        more.setMinHeight(dp(48));more.setGravity(Gravity.CENTER_VERTICAL);body.addView(more);
+        TextView details=label("",13,R.color.hydra_muted,false);
+        details.setVisibility(View.GONE);body.addView(details);
+        more.setOnClickListener(v->{
+            boolean expand=details.getVisibility()!=View.VISIBLE;
+            details.setVisibility(expand?View.VISIBLE:View.GONE);
+            more.setText(expand?"Hide details":"Show details");
+        });
+        ScrollView scroll=new ScrollView(this);scroll.addView(body);
+        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setTitle("Import backup")
+                .setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Restore",null).create();
         dialog.show();styleDialog(dialog);
         final BackupArchive.Review[] reviewed={null};
         Runnable update=()->{
@@ -5777,15 +5795,18 @@ public final class MainActivity extends AppCompatActivity {
             try{
                 BackupArchive.Review review=BackupArchive.plan(local,incoming,replacing,profileDevice(),getPackageName());
                 reviewed[0]=review;
-                String details=(replacing?"Existing profiles and assignments will be replaced.":"Existing profiles and assignments take precedence; name conflicts get a suffix.")
-                        +"\n\n"+review.result.profiles.size()+" profiles after restore ("+review.added+" added, "+review.reused+" reused, "+review.renamed+" renamed)"
-                        +"\n"+review.result.assignments.size()+" app assignments ("+review.skippedAssignments+" skipped)"
-                        +"\n"+review.incompatibleProfiles+" imported profiles from a different device or kernel; saved only"
-                        +"\nRestoration: "+(incoming.delayEnabled?incoming.delaySeconds+" s":"Immediate")
-                         +"\nPriority: "+(incoming.priority.enabled?"On":"Off")
-                        +"\nImported appearance and automatic preferences will replace local preferences.";
-                summary.setText(details);dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);
+                String notice=replacing?"Replaces all saved profiles and app assignments.":"Keeps existing profiles and app assignments.";
+                if(review.skippedAssignments>0)notice+="\nAssignments skipped · "+review.skippedAssignments;
+                if(review.incompatibleProfiles>0)notice+="\nSaved only (different device or kernel) · "+review.incompatibleProfiles;
+                summary.setText(notice);
+                details.setText("After restore · "+backupCounts(review.result)
+                        +"\n"+review.added+" added · "+review.reused+" reused · "+review.renamed+" renamed"
+                        +"\nRestore delay · "+(incoming.delayEnabled?incoming.delaySeconds+" s":"Immediate")
+                        +"\nPriority · "+(incoming.priority.enabled?"On":"Off"));
+                more.setVisibility(View.VISIBLE);
+                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(true);
             }catch(RuntimeException ex){
+                details.setVisibility(View.GONE);more.setVisibility(View.GONE);more.setText("Show details");
                 reviewed[0]=null;summary.setText(ex.getMessage());dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setEnabled(false);
             }
         };

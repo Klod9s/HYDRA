@@ -145,6 +145,12 @@ public final class SignatureStyle {
                 ? new SignatureSurface(context, dp(context, 14), true) : panel(context);
     }
 
+    /** Signature retains its glass fill; Minimal uses a solid selection. */
+    public static Drawable pinnedSession(Context context,int accent) {
+        return Appearance.signatureTheme(context)?new SignatureSurface(context,dp(context,14),true,accent)
+                :surface(context,accent,accent,6);
+    }
+
     public static Drawable panel(Context context) {
         if (Appearance.signatureTheme(context)) return new SignatureSurface(context, dp(context, 14));
         return surface(context, Appearance.color(context, R.color.hydra_card),

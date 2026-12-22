@@ -64,6 +64,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private boolean detail;
     private SessionHistory sessions=new SessionHistory(Collections.emptyList());
     private Filter selected=Filter.ALL;
+    private boolean importedExpanded=true;
     private final Set<String> expanded=new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private List<ImportedSessionStore.Entry> local=Collections.emptyList();
     private OnyxSessionSource.Availability availability;
@@ -101,6 +102,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         names=new SessionNames(this);
         if(state!=null){selected=state.getBoolean("imported")?Filter.IMPORTED:Filter.onyx(state.getString("group"));
             ArrayList<String> savedPins=state.getStringArrayList("pins");if(savedPins!=null)for(String key:savedPins)pins.toggle(key);}
+        importedExpanded=state==null||state.getBoolean("importedExpanded",true);
         List<String> open=state==null?null:state.getStringArrayList("expanded");
         if(open==null)expanded.add("");else expanded.addAll(open);
         // Discard obsolete tracking from the experimental guided-trial build.
@@ -191,6 +193,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         state.putBoolean("imported",selected==Filter.IMPORTED);
         state.putString("group",selected.group);
         state.putStringArrayList("expanded",new ArrayList<>(expanded));
+        state.putBoolean("importedExpanded",importedExpanded);
         state.putStringArrayList("pins",new ArrayList<>(pins.snapshot()));
         super.onSaveInstanceState(state);
     }
@@ -448,13 +451,13 @@ public final class AdvisorActivity extends AppCompatActivity {
     }
     private final class HistoryAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>{
         private static final int SECTION=0,ROW=1,PINNED_ROW=2;
-        private final boolean imported=selected==Filter.IMPORTED;
-        private List<SessionHistory.Row> rows=sessions.rows(selected,expanded);
+        private List<SessionHistory.Row> rows=sessions.rows(selected,expanded,local.size(),importedExpanded);
         private final DateFormat dates=DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT);
-        @Override public int getItemCount(){return imported?local.size():rows.size();}
+        @Override public int getItemCount(){return rows.size();}
         @Override public int getItemViewType(int position){
-            if(!imported&&rows.get(position).section!=null)return SECTION;
-            String key=imported?"import:"+local.get(position).file.getName():remoteKey(rows.get(position).entry);
+            SessionHistory.Row item=rows.get(position);
+            if(item.section!=null)return SECTION;
+            String key=item.importedIndex>=0?"import:"+local.get(item.importedIndex).file.getName():remoteKey(item.entry);
             return pins.contains(key)?PINNED_ROW:ROW;
         }
         @Override public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent,int type){return type==SECTION?new SectionHolder():new HistoryRow(historyCard(null));}
@@ -462,13 +465,14 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(holder instanceof SectionHolder){((SectionHolder)holder).bind(rows.get(position).section);return;}
             HistoryRow row=(HistoryRow)holder;
             RecyclerView.LayoutParams lp=(RecyclerView.LayoutParams)row.itemView.getLayoutParams();
-            boolean nested=!imported&&selected==Filter.ALL&&!rows.isEmpty()&&rows.get(0).section!=null;
+            boolean nested=selected==Filter.ALL&&!rows.isEmpty()&&rows.get(0).section!=null;
             lp.setMarginStart(nested?dp(16):0);row.itemView.setLayoutParams(lp);
-            if(imported){
-                ImportedSessionStore.Entry e=local.get(position);
+            SessionHistory.Row item=rows.get(position);
+            if(item.importedIndex>=0){
+                ImportedSessionStore.Entry e=local.get(item.importedIndex);
                 row.bind(localChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Imported",()->openLocal(e));
             }else{
-                OnyxSessionSource.Entry e=rows.get(position).entry;
+                OnyxSessionSource.Entry e=item.entry;
                 row.bind(remoteChoice(e),dates.format(new Date(e.modifiedMs))+" · "+size(e.sizeBytes)+" · Read-only",()->openRemote(e));
             }
         }
@@ -486,15 +490,17 @@ public final class AdvisorActivity extends AppCompatActivity {
                 card.addView(row);card.setFocusable(true);card.setOnClickListener(v->toggle());
             }
             void bind(Filter filter){
-                section=filter;boolean open=expanded.contains(filter.group);title.setText(filter.title());count.setText(String.valueOf(sessions.count(filter,0)));
+                section=filter;boolean open=filter==Filter.IMPORTED?importedExpanded:expanded.contains(filter.group);title.setText(filter.title());count.setText(String.valueOf(sessions.count(filter,local.size())));
                 arrow.setImageResource(open?R.drawable.ic_dropdown_up:R.drawable.ic_dropdown);
                 itemView.setContentDescription((open?"Collapse ":"Expand ")+groupLabel(filter));
             }
             private void toggle(){
                 int position=getBindingAdapterPosition();
                 if(position==RecyclerView.NO_POSITION||history.getAdapter()!=HistoryAdapter.this)return;
-                boolean collapse=expanded.remove(section.group);if(!collapse)expanded.add(section.group);
-                rows=sessions.rows(selected,expanded);int count=sessions.count(section,0);bind(section);
+                boolean collapse;
+                if(section==Filter.IMPORTED){collapse=importedExpanded;importedExpanded=!importedExpanded;}
+                else{collapse=expanded.remove(section.group);if(!collapse)expanded.add(section.group);}
+                rows=sessions.rows(selected,expanded,local.size(),importedExpanded);int count=sessions.count(section,local.size());bind(section);
                 if(collapse)notifyItemRangeRemoved(position+1,count);else notifyItemRangeInserted(position+1,count);
             }
         }

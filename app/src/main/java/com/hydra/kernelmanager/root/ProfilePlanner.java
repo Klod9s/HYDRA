@@ -102,7 +102,8 @@ public final class ProfilePlanner {
                 if(TuningProfile.standardGpuKey(key)){
                     StandardGpuTransaction.Field field=StandardGpuTransaction.fromNode(node);
                     Long oppositeNum=plannedOpposite==null?null:number(plannedOpposite);
-                    if(!StandardGpuTransaction.sameProfileScope(s,s,path)
+                    if((automatic && !StandardGpuTransaction.automaticLimit(s,path,field))
+                            || !StandardGpuTransaction.sameProfileScope(s,s,path)
                             || !StandardGpuTransaction.choices(s,field,oppositeNum).contains(desired))return null;
                     action=(c,f)->c.applyProfileStandardGpu(f,s,path,field,current,desired);
                     break;
@@ -417,13 +418,22 @@ public final class ProfilePlanner {
         return null;
     }
 
-    /** Session-only schedutil identity. No cached topology is trusted across transitions. */
+    /** Session-only schedutil and GPU identity. No cached topology is trusted across transitions. */
     public static boolean sameAutomaticScope(HardwareSnapshot baseline,HardwareSnapshot current,TuningProfile profile){
         if(profile==null)return false;
-        for(String key:profile.values.keySet())if(SchedutilCatalog.profileKey(key)){
-            String path=key.substring(0,key.lastIndexOf('/'));
-            if(!SchedutilTransaction.sameProfileScope(baseline,current,path))return false;
+        Set<String> keys=profile.values.keySet();
+        String gpu=null;
+        for(String key:keys){
+            if(TuningProfile.standardGpuKey(key)){
+                String path=key.substring(0,key.lastIndexOf('/'));
+                if(key.endsWith("/governor") || (gpu!=null&&!gpu.equals(path)))return false;
+                gpu=path;
+            }else if(SchedutilCatalog.profileKey(key)){
+                String path=key.substring(0,key.lastIndexOf('/'));
+                if(!SchedutilTransaction.sameProfileScope(baseline,current,path))return false;
+            }
         }
+        if(gpu!=null&&!StandardGpuTransaction.automaticScope(baseline,current,gpu,keys))return false;
         return true;
     }
     /** Preflight every requested entry; incompatible entries are explicitly reported. */
@@ -446,7 +456,7 @@ public final class ProfilePlanner {
             if(com.hydra.kernelmanager.profiles.ProfileDraft.conflictsWithWalt(key,profile.values)){
                 result.blocked.add(key);continue;
             }
-            if(badPairs && TuningProfile.manualOnlyKey(key)){result.blocked.add(key);continue;}
+            if(badPairs && (TuningProfile.manualOnlyKey(key)||TuningProfile.standardGpuKey(key))){result.blocked.add(key);continue;}
             if(switchesGovernor && (SchedutilCatalog.profileKey(key) || key.endsWith("/scaling_governor"))){
                 result.blocked.add(key);continue;
             }

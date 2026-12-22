@@ -1090,7 +1090,7 @@ public final class RootSession implements AutoCloseable {
         },expected,path,requested,restore);
     }
 
-    /** Experimental generic GPU manual transaction. No automatic or profile caller. */
+    /** Standard GPU transaction. Manual and profile callers share the same guarded transport. */
     synchronized StandardGpuTransaction.Result standardGpu(HardwareSnapshot expected,
             StandardGpuTransaction.Field field,String requested,boolean dryRun){
         if(process==null||!process.isAlive()){

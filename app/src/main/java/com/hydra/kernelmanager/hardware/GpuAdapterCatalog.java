@@ -98,7 +98,9 @@ public final class GpuAdapterCatalog {
         Unit unit=Unit.UNKNOWN;
         String reason="";
         if(!kgsl){
-            if(vendorReport(d.path)){
+            if("mali_hints".equals(d.value("interface")) && d.path.startsWith("/sys/devices/platform/")){
+                adapter=Adapter.UNKNOWN;reason="Mali performance hints are diagnostic only";
+            }else if(vendorReport(d.path)){
                 adapter=Adapter.UNKNOWN;reason="MediaTek vendor report; diagnostic-only, units and write contract unverified";
             }else if(!classPath||!"devfreq".equals(d.value("interface"))) {
                 adapter=Adapter.UNKNOWN;reason="Not a recognized devfreq endpoint";

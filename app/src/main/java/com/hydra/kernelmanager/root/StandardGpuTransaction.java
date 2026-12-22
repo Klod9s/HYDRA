@@ -7,8 +7,8 @@ import java.io.IOException;
 import java.util.*;
 
 /**
- * Standard devfreq manual transaction foundation. No KGSL or vendor fallback.
- * Experimental manual writes only; no profile or automatic restoration contract.
+ * Standard devfreq transactions. No KGSL or vendor fallback.
+ * Automatic profiles manage frequency limits only.
  * Upstream min/max show effective QoS bounds, not necessarily original requests.
  */
 public final class StandardGpuTransaction {
@@ -96,6 +96,8 @@ public final class StandardGpuTransaction {
         if(catalog.state!=GpuAdapterCatalog.State.CANDIDATE||c==null
                 ||c.adapter!=GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ||c.unit!=GpuAdapterCatalog.Unit.HZ
                 ||c.canonicalPath.isEmpty()||c.driver.isEmpty())return null;
+        for(HardwareSnapshot.Device d:snapshot.gpu)
+            if(d.path.startsWith("/sys/class/kgsl/"))return null;
         for(HardwareSnapshot.Device d:snapshot.gpu)if(c.path.equals(d.path))return new Live(c,d);
         return null;
     }
@@ -105,6 +107,29 @@ public final class StandardGpuTransaction {
                 && a.candidate.steps.equals(b.candidate.steps)
                 && new HashSet<>(a.governors).equals(new HashSet<>(b.governors));
     }
+    /** Unattended changes require an exact, writable return step. Never treat KGSL
+     * as a standard device, even if only its parent was visible during discovery. */
+    public static boolean automaticLimit(HardwareSnapshot snapshot,String path,Field field){
+        if(field!=Field.MIN && field!=Field.MAX)return false;
+        Live live=inspect(snapshot);
+        if(live==null || !live.candidate.path.equals(path))return false;
+        return live.choices(field).contains(live.value(field));
+    }
+
+    /** Keep the original effective bounds restorable across foreground changes.
+     * An unowned bound or governor may have been changed by another manager. */
+    static boolean automaticScope(HardwareSnapshot baseline,HardwareSnapshot now,String path,Set<String> managed){
+        if(!sameProfileScope(baseline,now,path))return false;
+        Live first=inspect(baseline),current=inspect(now);
+        if(!first.governor.equals(current.governor))return false;
+        for(Field field:new Field[]{Field.MIN,Field.MAX}){
+            if(managed.contains(path+"/"+field.node)){
+                if(!automaticLimit(baseline,path,field)||!automaticLimit(now,path,field))return false;
+            }else if(!first.value(field).equals(current.value(field)))return false;
+        }
+        return true;
+    }
+
     public static Field fromNode(String node){
         for(Field field:Field.values())if(field.node.equals(node))return field;
         return null;

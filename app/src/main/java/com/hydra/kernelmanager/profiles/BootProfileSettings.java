@@ -20,7 +20,7 @@ public final class BootProfileSettings {
         prefs=app.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
     }
     public static boolean eligible(TuningProfile profile){
-        if(profile==null)return false;
+        if(profile==null || AutoProfilePlan.mixedGpuEndpoints(profile.values.keySet()))return false;
         for(String key:profile.values.keySet()){
             HardwareSnapshot.Page page=TuningProfile.page(key);
             // Keep manual-only adapters and Extras out of boot profiles.

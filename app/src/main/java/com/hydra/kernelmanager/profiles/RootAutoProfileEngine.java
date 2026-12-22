@@ -263,7 +263,8 @@ final class RootAutoProfileEngine {
                     Map<String,String> baseline=new LinkedHashMap<>();
                     boolean recovered=recoveryBaseline!=null;
                     boolean schedutil=keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey);
-                    if(schedutil && recovered)throw new IllegalArgumentException("Schedutil scope identity cannot be recovered; review current hardware manually.");
+                    boolean scoped=schedutil || keys.stream().anyMatch(TuningProfile::standardGpuKey);
+                    if(scoped && recovered)throw new IllegalArgumentException("Hardware identity cannot be recovered. Review current settings manually.");
                     if(recovered){
                         if(!AutoProfileResume.compatible(recoveryBaseline,config))
                             throw new IllegalArgumentException("Recovery baseline does not match current settings");
@@ -276,9 +277,9 @@ final class RootAutoProfileEngine {
                                 ". Choose a supported limit manually before starting automatic profiles.");
                     String unrestorableExtra=ProfilePlanner.unrestorableExtraBaseline(snapshot,awaitingPlan.fallback);
                     if(unrestorableExtra!=null)throw new IllegalArgumentException("Normal Extras value not restorable: "+unrestorableExtra);
-                    if(schedutil && !ProfilePlanner.sameAutomaticScope(snapshot,snapshot,awaitingPlan.fallback))
-                        throw new IllegalArgumentException("Schedutil scope unavailable at baseline.");
-                    adapterScopeBaseline=schedutil?snapshot:null;
+                    if(scoped && !ProfilePlanner.sameAutomaticScope(snapshot,snapshot,awaitingPlan.fallback))
+                        throw new IllegalArgumentException("Cannot verify a restorable GPU or schedutil baseline.");
+                    adapterScopeBaseline=scoped?snapshot:null;
                     awaitingConfig=config;awaitingRecovered=recovered;
                     inFlight=true;
                     baselineSends=0;
@@ -302,7 +303,7 @@ final class RootAutoProfileEngine {
         if(failure!=null || !transition.current(epoch)){inFlight=false;pump();return;}
         if(snapshot==null){inFlight=false;fail("Profile discovery failed");return;}
         if(!ProfilePlanner.sameAutomaticScope(adapterScopeBaseline,snapshot,target)){
-            pause(target,"Schedutil scope identity changed; manual review required");return;
+            pause(target,"GPU or schedutil configuration changed. Review current settings.");return;
         }
         boolean inheritedPending=!AutoProfilePlan.sameValues(pendingProfile,target);
         if(inheritedPending && !pendingCpu.waiting())clearPendingCpu();
@@ -336,13 +337,14 @@ final class RootAutoProfileEngine {
         if(!review.blocked.isEmpty()){
             for(String key:review.blocked) {
                 String path=key.substring(0,key.lastIndexOf('/'));
-                boolean gpu=GpuLimitTransaction.PATH.equals(path);
+                boolean kgsl=GpuLimitTransaction.PATH.equals(path);
+                boolean gpu=kgsl || TuningProfile.standardGpuKey(key);
                 String min=path+(gpu?"/min_freq":"/scaling_min_freq");
                 String max=path+(gpu?"/max_freq":"/scaling_max_freq");
                 Log.w("HydraRootProfiles","Blocked "+key+" current="+RootController.batchValue(snapshot,key)+" requested="+target.values.get(key)
                         +" min="+RootController.batchValue(snapshot,min)+" max="+RootController.batchValue(snapshot,max)
                         +" targetMin="+target.values.get(min)+" targetMax="+target.values.get(max)
-                        +(gpu?" reportedCeiling="+RootController.batchGpuCeiling(snapshot)
+                        +(kgsl?" reportedCeiling="+RootController.batchGpuCeiling(snapshot)
                             +" kgslMax="+RootController.batchValue(snapshot,"/sys/class/kgsl/kgsl-3d0/max_gpuclk")
                             +" steps="+RootController.batchValue(snapshot,path+"/available_frequencies")
                             +" minWritable="+RootController.batchValue(snapshot,path+"/min_freq_writable")

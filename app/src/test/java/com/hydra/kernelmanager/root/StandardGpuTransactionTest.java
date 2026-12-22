@@ -3,6 +3,7 @@ package com.hydra.kernelmanager.root;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
 import org.junit.Test;
+import com.hydra.kernelmanager.profiles.*;
 import java.io.IOException;
 import java.util.*;
 import static org.junit.Assert.*;
@@ -47,7 +48,8 @@ public class StandardGpuTransactionTest {
                 "Manual GPU","device",Collections.singletonMap(key,"600000000"));
         assertEquals("800000000",ProfilePlanner.capture(a).get(key));
         assertEquals(1,ProfilePlanner.review(a,profile).changes.size());
-        assertEquals(Collections.singletonList(key),ProfilePlanner.reviewAutomatic(a,profile).blocked);
+        assertEquals(1,ProfilePlanner.reviewAutomatic(a,profile).changes.size());
+        assertNull(ProfileLiveNodes.forProfile(a,profile));
         assertFalse(StandardGpuTransaction.sameProfileScope(a,
                 snapshot("200000000","800000000","simple_ondemand","mali_kbase",REAL,TABLE,true),PATH));
         assertFalse(StandardGpuTransaction.sameProfileScope(a,a,"/sys/class/devfreq/other"));
@@ -180,5 +182,62 @@ public class StandardGpuTransactionTest {
         assertFalse(StandardGpuTransaction.draftChoices(low,MAX,600000000L).contains("400000000"));
         assertTrue(StandardGpuTransaction.choices(low,MAX,600000000L).isEmpty());
         assertTrue(StandardGpuTransaction.draftChoices(low,MAX,123456L).isEmpty());
+    }
+
+    private static TuningProfile limits(String max){
+        return TuningProfile.create("Gaming","device",Map.of(PATH+"/max_freq",max));
+    }
+    @Test public void automaticLimitsRestoreActualNormalAndRequireFreshIdentity(){
+        TuningProfile game=limits("600000000");
+        AutoProfilePlan plan=AutoProfilePlan.fromBaseline(List.of(game),Map.of("com.game",game.id),
+                "device","com.hydra.kernelmanager",ProfilePlanner.capture(normal()));
+        HardwareSnapshot reduced=snapshot("200000000","600000000","simple_ondemand","mali",REAL,TABLE,true);
+        assertEquals(game.values,plan.forPackage("com.game").values);
+        assertEquals(limits("800000000").values,plan.forPackage(null).values);
+        assertTrue(ProfilePlanner.sameAutomaticScope(normal(),reduced,game));
+        assertTrue(BootProfileSettings.eligible(game));
+        assertEquals(1,ProfilePlanner.reviewAutomatic(reduced,plan.fallback).changes.size());
+        Fake io=new Fake(reduced,reduced,normal());
+        assertEquals(APPLIED,StandardGpuTransaction.run(io,reduced,MAX,"800000000",false).status);
+        assertEquals(REAL+"/max_freq",io.path);
+        assertEquals(1,io.writes);
+    }
+    @Test public void restoreCannotFollowNewDriverTableGovernorAliasOrUnmanagedMinimum(){
+        for(HardwareSnapshot other:List.of(
+                snapshot("200000000","600000000","simple_ondemand","mali",REAL,TABLE,false),
+                snapshot("200000000","600000000","simple_ondemand","mali_kbase",REAL,TABLE,true),
+                snapshot("200000000","600000000","simple_ondemand","mali",REAL.replace("1300","1400"),TABLE,true),
+                snapshot("200000000","600000000","simple_ondemand","mali",REAL,TABLE.replace(" 800000000",""),true),
+                snapshot("200000000","600000000","performance","mali",REAL,TABLE,true),
+                snapshot("400000000","600000000","simple_ondemand","mali",REAL,TABLE,true)))
+            assertFalse(ProfilePlanner.sameAutomaticScope(normal(),other,limits("600000000")));
+    }
+    @Test public void genericPairsExpandFirstAndRestoreInReverse(){
+        HardwareSnapshot low=snapshot("200000000","400000000","simple_ondemand","mali",REAL,TABLE,true);
+        HardwareSnapshot high=snapshot("600000000","800000000","simple_ondemand","mali",REAL,TABLE,true);
+        TuningProfile up=TuningProfile.create("Up","device",Map.of(PATH+"/min_freq","600000000",PATH+"/max_freq","800000000"));
+        TuningProfile down=TuningProfile.create("Down","device",Map.of(PATH+"/min_freq","200000000",PATH+"/max_freq","400000000"));
+        assertTrue(ProfilePlanner.sameAutomaticScope(low,high,up));
+        ProfilePlanner.Review raise=ProfilePlanner.reviewAutomatic(low,up),lower=ProfilePlanner.reviewAutomatic(high,down);
+        assertEquals(2,raise.changes.size());assertEquals(PATH+"/max_freq",raise.changes.get(0).key);
+        assertEquals(2,lower.changes.size());assertEquals(PATH+"/min_freq",lower.changes.get(0).key);
+    }
+    @Test public void rejectUnrestorableBoundsAndManualGovernor(){
+        HardwareSnapshot odd=snapshot("200000000","800000001","simple_ondemand","mali",REAL,TABLE.replace("800000000","800000001"),true);
+        assertFalse(ProfilePlanner.reviewAutomatic(odd,limits("600000000")).blocked.isEmpty());
+        TuningProfile gov=TuningProfile.create("Manual","device",Map.of(PATH+"/governor","performance"));
+        assertEquals(1,ProfilePlanner.review(normal(),gov).changes.size());
+        assertEquals(1,ProfilePlanner.reviewAutomatic(normal(),gov).blocked.size());
+        assertFalse(BootProfileSettings.eligible(gov));
+    }
+    @Test public void automaticLimitsNeedPositiveIdentityEvenWhenAliasMatches(){
+        for(String driver:List.of("sgpu","exynos-amdgpu","mali_kbase","panthor","panfrost")){
+            HardwareSnapshot s=snapshot("200000000","800000000","simple_ondemand",driver,REAL,TABLE,true);
+            assertEquals(1,ProfilePlanner.reviewAutomatic(s,limits("400000000")).changes.size());
+        }
+        for(String driver:List.of("unknown","kgsl","adreno","kgsl-3d0")){
+            HardwareSnapshot s=snapshot("200000000","800000000","simple_ondemand",driver,REAL,TABLE,true);
+            assertEquals(1,ProfilePlanner.reviewAutomatic(s,limits("400000000")).blocked.size());
+        }
     }
 }

@@ -69,6 +69,12 @@ When you open an assigned app, Hydra captures the original values of the setting
 - Keep a CPU policy on WALT across assigned profiles if you use its WALT settings. Switching governors on that policy can remove controls needed to restore Normal.
 - Kernel settings affect the whole device. An interrupted process, a failed write or another tuning tool can leave values changed. Restore uses tracked originals, which can differ from factory defaults.
 
+**Review compatibility.** Open a saved profile with excluded settings and tap **Review compatibility**. Review which settings prevent app switching or boot use, then save a separate copy with the remaining controls. The original and its assignments stay unchanged. Assign the copy yourself. Hardware checks still run before applying it.
+
+**Experimental GPU profiles.** On supported standard devfreq drivers, app and boot profiles can set minimum and maximum frequencies. The governor stays manual. Hydra requires one identifiable GPU, a matching driver and frequency table, writable bounds and an exact return step. Qualcomm KGSL uses its own controls. MediaTek vendor tables and Mali performance hints are read-only diagnostics.
+
+Test limits manually first. App switching restores the effective limits seen when automation started. A thermal or vendor constraint can hide the underlying request. If the root helper dies, Hydra cannot confirm the same GPU identity across processes and refuses automatic recovery for these profiles. Check the current settings before restarting.
+
 **Apply on boot** is opt-in and runs once after unlock and a short delay. It uses the copy saved when you enable it. Select the profile again to include later edits.
 
 You can include supported CPU, GPU, memory and storage settings, cgroup v1 cpusets and uclamp, and per-policy WALT or schedutil settings. A single manual-only control (including cgroup v2 controls or legacy per-core CPU frequency paths) or Extras setting excludes the whole profile. Hydra checks the live configuration before applying settings and verifies the result. Android or another service can change those values later.

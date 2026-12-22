@@ -51,7 +51,12 @@ public final class TuningProfile {
         int i=key.lastIndexOf('/');
         return CpusetTransaction.unified(key.substring(0,i))&&"cpuset.cpus".equals(key.substring(i+1));
     }
-    public static boolean manualOnlyKey(String key){return legacyCpuKey(key)||standardGpuKey(key)||unifiedClampKey(key)||unifiedCpusetKey(key)||(com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null&&!com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(key));}
+    public static boolean manualOnlyKey(String key){
+        return legacyCpuKey(key) || (standardGpuKey(key) && key.endsWith("/governor"))
+                || unifiedClampKey(key) || unifiedCpusetKey(key)
+                || (com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null
+                    && !com.hydra.kernelmanager.hardware.ExtraControls.automaticKey(key));
+    }
     public static HardwareSnapshot.Page page(String key) {
         if (key==null || key.length()>256) return null;
         int i=key.lastIndexOf('/');

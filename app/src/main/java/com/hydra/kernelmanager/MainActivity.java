@@ -2358,6 +2358,16 @@ public final class MainActivity extends AppCompatActivity {
         for (Map.Entry<String, List<HardwareSnapshot.Device>> group :
                 HardwarePresentation.group(visible, "/devfreq").entrySet()) {
             List<HardwareSnapshot.Device> list = group.getValue();
+            if(list.size()==1&&"mali_hints".equals(list.get(0).value("interface"))){
+                String title="GPU / Mali hints";
+                List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
+                if(reuseCard(title,signature))continue;
+                LinearLayout body=boundPanel(title,signature);
+                metric(body,"Access","Read-only");
+                body.addView(label("These vendor hints are separate from frequency limits. Open Details to see raw driver values.",12,R.color.hydra_muted,false));
+                details(body,list);
+                continue;
+            }
             if(list.size()==1&&GpuAdapterCatalog.vendorReport(list.get(0).path)){
                 HardwareSnapshot.Device vendor=list.get(0);
                 String title="GPU / MediaTek "+(vendor.path.endsWith("v2")?"DVFS v2":"DVFS");
@@ -2444,11 +2454,11 @@ public final class MainActivity extends AppCompatActivity {
         GpuAdapterCatalog.Candidate candidate=catalog.preferred;
         if(candidate==null||candidate.adapter!=GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ
                 ||!candidate.path.equals(device.path))return false;
-        metric(body,"Access","Experimental · manual only");
+        metric(body,"Access","Experimental · standard devfreq");
         metric(body,"Driver",candidate.driver);
         metric(body,"Current (snapshot)",freq(device,"cur_freq",1000000));
         if(editingProfile!=null){
-            body.addView(label("Experimental manual profiles only. Effective GPU limits may not represent the original kernel request; automatic restoration is not supported.",13,R.color.hydra_muted,false));
+            body.addView(label("App and boot profiles can use verified frequency limits. The governor is manual only. Restore uses the observed limits, which can differ from the original driver request.",13,R.color.hydra_muted,false));
             for(StandardGpuTransaction.Field field:StandardGpuTransaction.Field.values()){
                 String key=candidate.path+"/"+field.node;
                 String current=StandardGpuTransaction.current(snapshot,field);
@@ -4245,6 +4255,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showImportReview(TuningProfile imported) {
+        showImportReview(imported,"Import profile");
+    }
+
+    private void showImportReview(TuningProfile imported,String heading) {
         LinearLayout body=vertical();
         body.setPadding(dp(20),dp(8),dp(20),0);
         body.addView(label(imported.values.size()+(imported.values.size()==1?" setting • ":" settings • ")+imported.device,14,R.color.hydra_muted,false));
@@ -4271,7 +4285,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         body.addView(sc,new LinearLayout.LayoutParams(-1,Math.min(dp(300),dp(imported.values.size()*64))));
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
-                .setTitle("Import profile").setView(body).setNegativeButton("Cancel",null)
+                .setTitle(heading).setView(body).setNegativeButton("Cancel",null)
                 .setPositiveButton("Save copy",null).create();
         dialog.show();
         styleDialog(dialog);
@@ -4596,7 +4610,9 @@ public final class MainActivity extends AppCompatActivity {
                 for (String id:assigned.values()) if (profile.id.equals(id)) count++;
                 boolean compatible=profile.device.equals(profileDevice());
                 MaterialButton button=choice(list,profile.name+"\n"+count+(count==1?" app":" apps")+
-                        (compatible?"":" • Different kernel"),false,()->{
+                        (!compatible?" • Different kernel":!AutoProfilePlan.exclusions(profile,false).isEmpty()?
+                            " • Manual only":profile.values.keySet().stream().anyMatch(TuningProfile::standardGpuKey)?
+                            " • Experimental GPU":""),false,()->{
                     holder[0].dismiss(); chooseAssignedApp(profile);
                 });
                 button.setEnabled(compatible);
@@ -4802,13 +4818,21 @@ public final class MainActivity extends AppCompatActivity {
             showNotice("Connect root and clear pending edits first.", Toast.LENGTH_LONG);
             return;
         }
-        try { AutoProfilePlan.assignedKeys(profiles().list(),assignments().list(),profileDevice()); }
+        java.util.Set<String> assignedKeys;
+        try { assignedKeys=AutoProfilePlan.assignedKeys(profiles().list(),assignments().list(),profileDevice()); }
         catch(RuntimeException e) { profileError(e);return; }
         if (promptForNotifications && android.os.Build.VERSION.SDK_INT>=33 &&
                 checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
             pendingAutomaticStart=true;
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFICATION_PERMISSION);
             return;
+        }
+        if(assignedKeys.stream().anyMatch(TuningProfile::standardGpuKey)){
+            androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
+                    .setTitle("Use experimental GPU limits?")
+                    .setMessage("Hydra restores the limits reported at startup. Thermal constraints can hide the original request. If the helper stops unexpectedly, check the GPU manually before restarting.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Enable",(d,w)->launchAutomaticProfiles()).create();
+            dialog.show();styleDialog(dialog);return;
         }
         launchAutomaticProfiles();
     }
@@ -4882,6 +4906,34 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void reviewProfileCompatibility(TuningProfile profile,boolean boot){
+        Map<String,String> excluded=AutoProfilePlan.exclusions(profile,boot);
+        StringBuilder summary=new StringBuilder();
+        int remaining=profile.values.size()-excluded.size();
+        summary.append(remaining).append(" of ").append(profile.values.size())
+                .append(" settings can be kept. Hydra checks the hardware before applying them.");
+        if(!excluded.isEmpty()){
+            summary.append("\n\nExcluded from the copy");
+            for(Map.Entry<String,String> entry:excluded.entrySet())
+                summary.append("\n• ").append(batchTitle(entry.getKey())).append(" — ").append(entry.getValue());
+            summary.append("\n\nYour original profile and assignments stay unchanged.");
+        }
+        MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this);
+        builder.setTitle(boot?"Apply on boot":"App profiles").setMessage(summary.toString())
+                .setNegativeButton("Close",null);
+        if(remaining>0 && !excluded.isEmpty())builder.setPositiveButton("Review copy",(dialog,which)->{
+            try{
+                String name=profile.name.substring(0,Math.min(38,profile.name.length())).trim()+(boot?" (boot)":" (apps)");
+                showImportReview(AutoProfilePlan.compatibleCopy(profile,boot,name),"Save compatible copy");
+            }catch(RuntimeException e){profileError(e);}
+        });
+        Map<String,String> alternative=AutoProfilePlan.exclusions(profile,!boot);
+        if(!alternative.isEmpty() && !excluded.equals(alternative))
+            builder.setNeutralButton(boot?"App profiles":"Boot settings",(d,w)->reviewProfileCompatibility(profile,!boot));
+        androidx.appcompat.app.AlertDialog dialog=builder.create();
+        dialog.show();styleDialog(dialog);
+    }
+
     private void showProfileActions(TuningProfile profile) {
         final TuningProfile[] active={profile};
         boolean compatible=profile.device.equals(profileDevice());
@@ -4894,6 +4946,12 @@ public final class MainActivity extends AppCompatActivity {
             holder[0].dismiss();beginProfileEditor(active[0]);
         });
         edit.setEnabled(compatible && currentSnapshot()!=null && !rootController.automaticMode());
+        if(compatible && (!AutoProfilePlan.exclusions(profile,true).isEmpty() || !AutoProfilePlan.exclusions(profile,false).isEmpty())){
+            choice(body,"Review compatibility",false,()->{
+                holder[0].dismiss();
+                reviewProfileCompatibility(active[0],AutoProfilePlan.exclusions(active[0],false).isEmpty());
+            });
+        }
         choice(body,"Review",false,()->{
             holder[0].dismiss();
             showSavedProfileReview(active[0]);
@@ -5551,7 +5609,7 @@ public final class MainActivity extends AppCompatActivity {
         }catch(RuntimeException ex){profileError(ex);return;}
         if(eligible.isEmpty()){
             androidx.appcompat.app.AlertDialog unavailable=new MaterialAlertDialogBuilder(this).setTitle("Apply on boot")
-                    .setMessage("No compatible profile for this device. Save a profile with supported CPU, GPU, scheduling, memory or storage settings. Profiles with manual-only controls or Extras can't run at boot.")
+                    .setMessage("No compatible profile for this device. Save a profile with supported CPU, GPU, scheduling, memory or storage settings. Profiles with manual-only controls or Extras can't run at boot. Open Profiles and choose Review compatibility to see exclusions.")
                     .setPositiveButton("OK",null).create();
             unavailable.show();styleDialog(unavailable);return;
         }
@@ -5583,7 +5641,9 @@ public final class MainActivity extends AppCompatActivity {
 
     private void confirmBootProfile(com.hydra.kernelmanager.profiles.BootProfileSettings boot,TuningProfile profile){
         androidx.appcompat.app.AlertDialog confirm=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
-                .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings.")
+                .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings."+
+                        (profile.values.keySet().stream().anyMatch(TuningProfile::standardGpuKey)?
+                        "\n\nExperimental GPU limits depend on live driver support. Test them manually first.":""))
                 .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
                     if(rootController.automaticMode()||AutoProfileService.isActive()||pendingAutomaticStart)return;
                     if(!boot.enable(profile))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);

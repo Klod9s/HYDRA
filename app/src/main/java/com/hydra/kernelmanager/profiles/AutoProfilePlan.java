@@ -60,11 +60,61 @@ public final class AutoProfilePlan {
         return keys;
     }
 
+    /** Static eligibility only. The root process must still review live hardware. */
+    public static Map<String,String> exclusions(TuningProfile profile,boolean boot){
+        Map<String,String> reasons=new LinkedHashMap<>();
+        boolean mixedGpu=mixedGpuEndpoints(profile.values.keySet());
+        boolean mixedSchedutil=!boot && mixesSchedutilAndGovernor(profile.values.keySet());
+        for(String key:profile.values.keySet()){
+            String reason=null;
+            if(mixedGpu && TuningProfile.standardGpuKey(key))reason="Conflicting GPU endpoints";
+            else if(mixedSchedutil && com.hydra.kernelmanager.hardware.SchedutilCatalog.profileKey(key))
+                reason="Cannot combine schedutil rates with CPU governor switching";
+            else if(TuningProfile.legacyCpuKey(key))reason="Legacy CPU control";
+            else if(TuningProfile.unifiedClampKey(key)||TuningProfile.unifiedCpusetKey(key))reason="Unified cgroup";
+            else if(TuningProfile.standardGpuKey(key)&&key.endsWith("/governor"))reason="Experimental GPU governor";
+            else if(TuningProfile.manualOnlyKey(key))reason="Manual control";
+            else if(boot && TuningProfile.page(key)==com.hydra.kernelmanager.hardware.HardwareSnapshot.Page.EXTRAS)
+                reason="Extras cannot run at boot";
+            if(reason!=null)reasons.put(key,reason);
+        }
+        return reasons;
+    }
+
+    public static TuningProfile compatibleCopy(TuningProfile profile,boolean boot,String name){
+        Map<String,String> values=new LinkedHashMap<>(profile.values);
+        values.keySet().removeAll(exclusions(profile,boot).keySet());
+        if(values.isEmpty())throw new IllegalArgumentException("No compatible settings remain.");
+        ProfileDraft.validatePairs(values);
+        TuningProfile copy=TuningProfile.create(name,profile.device,values);
+        if(boot){
+            if(!BootProfileSettings.eligible(copy))throw new IllegalArgumentException("Review settings before using Apply on boot.");
+        }else validateAutomaticKeys(values.keySet());
+        return copy;
+    }
+
+    static boolean mixedGpuEndpoints(Set<String> keys){
+        String endpoint=null;
+        for(String key:keys){
+            if(!key.startsWith("/sys/class/devfreq/") && !key.startsWith("/sys/class/kgsl/"))continue;
+            String path=key.substring(0,key.lastIndexOf('/'));
+            if(endpoint!=null&&!endpoint.equals(path))return true;
+            endpoint=path;
+        }
+        return false;
+    }
+
+    private static boolean mixesSchedutilAndGovernor(Set<String> keys){
+        return keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)
+                && keys.stream().anyMatch(k->k.endsWith("/scaling_governor")&&!TuningProfile.legacyCpuKey(k));
+    }
+
     private static void validateAutomaticKeys(Set<String> keys){
+        if(mixedGpuEndpoints(keys))
+            throw new IllegalArgumentException("Assigned profiles must use the same GPU endpoint.");
         if(keys.stream().anyMatch(TuningProfile::manualOnlyKey))
-            throw new IllegalArgumentException("Legacy CPU, generic GPU, unified cgroup and unsupported Extras settings require manual profiles.");
-        if(keys.stream().anyMatch(com.hydra.kernelmanager.hardware.SchedutilCatalog::profileKey)
-                && keys.stream().anyMatch(k->k.endsWith("/scaling_governor")))
+            throw new IllegalArgumentException("Manual-only settings found. Open Profiles and review compatibility before assigning apps.");
+        if(mixesSchedutilAndGovernor(keys))
             throw new IllegalArgumentException("Schedutil automatic profiles cannot change CPU governors in the same session.");
     }
 

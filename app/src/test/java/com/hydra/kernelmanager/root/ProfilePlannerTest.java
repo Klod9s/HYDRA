@@ -362,4 +362,17 @@ public class ProfilePlannerTest {
             assertEquals(Collections.singletonList(key),ProfilePlanner.review(s,changed).blocked);
         }
     }
+
+    @Test public void snapdragonStillUsesKgslFastPathAndRestoresWithoutGenericScope(){
+        String key=GpuLimitTransaction.PATH+"/max_freq",table="264000000 400000000 600000000";
+        HardwareSnapshot normal=gpu("264000000","600000000",table,true);
+        HardwareSnapshot reduced=gpu("264000000","400000000",table,true);
+        TuningProfile cap=TuningProfile.create("Game","onyx",Map.of(key,"400000000"));
+        TuningProfile restore=TuningProfile.create("Normal","onyx",Map.of(key,"600000000"));
+        assertTrue(ProfilePlanner.sameAutomaticScope(null,normal,cap));
+        assertTrue(ProfileLiveNodes.forProfile(normal,cap).contains("/sys/class/kgsl/kgsl-3d0/max_gpuclk"));
+        assertEquals(1,ProfilePlanner.reviewAutomatic(normal,cap).changes.size());
+        assertEquals(1,ProfilePlanner.reviewAutomatic(reduced,restore).changes.size());
+        assertEquals("264000000",ProfilePlanner.launchExpected(reduced,cap,true).get(GpuLimitTransaction.PATH+"/min_freq"));
+    }
 }

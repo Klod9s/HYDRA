@@ -79,4 +79,41 @@ public class AutoProfilePlanTest {
         assertEquals("performance",plan.forPackage("com.game.app").values.get(GOVERNOR));
         assertEquals("80",plan.forPackage("com.game.app").values.get(other));
     }
+
+    @Test public void compatibleCopiesExplainExclusionsAndPreserveOriginal(){
+        String gpu="/sys/class/devfreq/13000000.mali/",extra="/hydra/extras/ksm";
+        Map<String,String> original=Map.of(SWAP,"80",gpu+"max_freq","600000000",
+                gpu+"governor","performance",extra,"1","/sys/fs/cgroup/top-app/cpuset.cpus","0-3");
+        TuningProfile p=TuningProfile.create("Gaming",DEVICE,original);
+        assertEquals(2,AutoProfilePlan.exclusions(p,false).size());
+        assertEquals(3,AutoProfilePlan.exclusions(p,true).size());
+        TuningProfile apps=AutoProfilePlan.compatibleCopy(p,false,"Apps");
+        TuningProfile boot=AutoProfilePlan.compatibleCopy(p,true,"Boot");
+        assertEquals(Map.of(SWAP,"80",gpu+"max_freq","600000000",extra,"1"),apps.values);
+        assertEquals(Map.of(SWAP,"80",gpu+"max_freq","600000000"),boot.values);
+        assertEquals(original,p.values);assertNotEquals(p.id,apps.id);assertNotEquals(apps.id,boot.id);
+        assertTrue(BootProfileSettings.eligible(boot));assertFalse(BootProfileSettings.eligible(apps));
+        assertEquals(apps.values.keySet(),AutoProfilePlan.assignedKeys(List.of(apps),Map.of("com.game",apps.id),DEVICE));
+    }
+    @Test(expected=IllegalArgumentException.class) public void cannotCreateEmptyCompatibleCopy(){
+        AutoProfilePlan.compatibleCopy(TuningProfile.create("Manual",DEVICE,
+                Map.of("/sys/class/devfreq/gpu/governor","performance")),false,"Empty");
+    }
+    @Test public void conflictingGpuProfilesNeverMixWithKgsl(){
+        String q="/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",g="/sys/class/devfreq/gpu/max_freq";
+        TuningProfile kgsl=TuningProfile.create("Q",DEVICE,Map.of(q,"600000000"));
+        TuningProfile generic=TuningProfile.create("G",DEVICE,Map.of(g,"400000000"));
+        assertTrue(BootProfileSettings.eligible(kgsl));
+        assertFalse(BootProfileSettings.eligible(TuningProfile.create("Mixed",DEVICE,Map.of(q,"600000000",g,"400000000"))));
+        try{AutoProfilePlan.assignedKeys(List.of(kgsl,generic),Map.of("com.a",kgsl.id,"com.b",generic.id),DEVICE);fail();}
+        catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("GPU"));}
+    }
+
+    @Test public void appCopyExplainsConflictingSchedutilRateWithoutChangingGovernor(){
+        String rate="/sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us";
+        TuningProfile profile=TuningProfile.create("Mixed",DEVICE,Map.of(rate,"1000",GOVERNOR,"performance"));
+        assertEquals(Set.of(rate),AutoProfilePlan.exclusions(profile,false).keySet());
+        assertEquals(Map.of(GOVERNOR,"performance"),AutoProfilePlan.compatibleCopy(profile,false,"Copy").values);
+        assertEquals(2,profile.values.size());
+    }
 }

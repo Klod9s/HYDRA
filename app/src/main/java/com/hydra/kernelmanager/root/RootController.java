@@ -1674,10 +1674,11 @@ public final class RootController extends ViewModel {
                 ?entry.previous:null;
     }
 
-    /** Manual profile writes use the same typed transaction and fresh identity guard. */
+    /** Profile writes use the same typed transaction and fresh identity guard. */
     boolean applyProfileStandardGpu(HardwareSnapshot current,HardwareSnapshot reviewed,String path,
             StandardGpuTransaction.Field field,String expected,String requested){
-        if(!batchRunning||!dispatching||automaticMode
+        if(!batchRunning||!dispatching
+                || (automaticMode && !StandardGpuTransaction.automaticLimit(current,path,field))
                 || !StandardGpuTransaction.sameProfileScope(reviewed,current,path)
                 || !expected.equals(StandardGpuTransaction.current(current,field)))return false;
         return applyStandardGpu(current,field,requested,true);
@@ -1687,8 +1688,8 @@ public final class RootController extends ViewModel {
     }
     private boolean applyStandardGpu(HardwareSnapshot expectedSnapshot,StandardGpuTransaction.Field field,String requested,boolean profile){
         State current=currentState();
-        if(automaticMode||(profile?(!batchRunning||!dispatching):(batchRunning||dispatching))
-                ||current==null||!current.connected||current.busy
+        if(profile?(!batchRunning||!dispatching):(automaticMode||batchRunning||dispatching))return false;
+        if(current==null||!current.connected||current.busy
                 ||expectedSnapshot==null||current.snapshot!=expectedSnapshot||worker.isShutdown()
                 ||(!profile&&!stagedItems().isEmpty())||field==null||requested==null
                 ||!StandardGpuTransaction.choices(expectedSnapshot,field).contains(requested)

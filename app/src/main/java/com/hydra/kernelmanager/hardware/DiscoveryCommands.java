@@ -69,13 +69,22 @@ public final class DiscoveryCommands {
     private static final String GPU_VENDOR_REPORTS =
             "for vp in /proc/gpufreq /proc/gpufreqv2; do [ -d \"$vp\" ] || continue; " +
             "case \"$vp\" in /proc/gpufreq) nodes='gpufreq_var_dump gpufreq_opp_dump';; " +
-            "*) nodes='gpufreq_status gpu_working_opp_table';; esac; " +
+            "*) nodes='gpufreq_status gpu_working_opp_table gpu_signed_opp_table';; esac; " +
             "for vn in $nodes; do [ -r \"$vp/$vn\" ] || continue; " +
             "emit GPU \"$vp\" interface mediatek_proc; emit GPU \"$vp\" \"${vn}_present\" yes; " +
             "/system/bin/head -c 4096 \"$vp/$vn\" 2>/dev/null | (i=0; while IFS= read -r line; do " +
             "i=$((i+1)); [ \"$i\" -le 16 ] || break; " +
             "v=$(printf '%.240s' \"$line\"); [ -n \"$v\" ] && emit GPU \"$vp\" \"${vn}_line_$i\" \"$v\"; done); " +
             "done; done; :";
+    // Vendor hints may use different units from devfreq. Report their presence
+    // even on kernels with no GPU class entry. Never submit them as limits.
+    private static final String MALI_HINTS =
+            "if [ ! -d /sys/class/kgsl/kgsl-3d0 ]; then mh_count=0; " +
+            "for mh in /sys/devices/platform/*.mali /sys/devices/platform/*/*.mali; do " +
+            "[ -r \"$mh/hint_min_freq\" ] || [ -r \"$mh/hint_max_freq\" ] || continue; " +
+            "mh_count=$((mh_count+1)); [ \"$mh_count\" -le 4 ] || break; " +
+            "emit GPU \"$mh\" interface mali_hints; fields GPU \"$mh\" hint_min_freq hint_max_freq; " +
+            "done; fi; :";
     // Candidate discovery is intentionally broad; GpuAdapterCatalog validates driver,
     // canonical endpoint, units and writable fields before any recommendation.
     public static final String GPU_SCAN_PATTERN = "*[gG][pP][uU]*|*[mM][aA][lL][iI]*|*[kK][gG][sS][lL]*|*[aA][dD][rR][eE][nN][oO]*|*3[dD]0*|*[gG]3[dD]*|*[xX][cC][lL][iI][pP][sS][eE]*|*[pP][vV][rR]*|*[pP][oO][wW][eE][rR][vV][rR]*|*[pP][aA][nN][fF][rR][oO][sS][tT]*|*[pP][aA][nN][tT][hH][oO][rR]*|*[sS][gG][pP][uU]*|*[kK][bB][aA][sS][eE]*|*[pP][vV][rR][sS][rR][vV][kK][mM]*|*[aA][mM][dD][gG][pP][uU]*";
@@ -89,7 +98,7 @@ public final class DiscoveryCommands {
             GPU_SCAN_PATTERN + ") " +
             "if [ -n \"$kgsl_real\" ] && [ \"$gi_real\" = \"$kgsl_real\" ]; then continue; fi; " +
             "emit GPU \"$p\" interface devfreq; gpu_meta \"$p\"; fields GPU \"$p\" name governor available_governors " +
-            "available_frequencies min_freq max_freq cur_freq; gpu_access \"$p\";; esac; done; " + GPU_VENDOR_REPORTS;
+            "available_frequencies min_freq max_freq cur_freq; gpu_access \"$p\";; esac; done; " + GPU_VENDOR_REPORTS + "; " + MALI_HINTS;
     private static final String MEMINFO = HELPERS +
             "if meminfo=$(/system/bin/cat /proc/meminfo 2>/dev/null); then printf '%s\\n' \"$meminfo\" | " +
             "while read -r k v unit rest; do case \"$k\" in " +

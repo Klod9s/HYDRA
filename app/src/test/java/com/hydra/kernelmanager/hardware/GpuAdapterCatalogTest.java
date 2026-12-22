@@ -194,4 +194,23 @@ public class GpuAdapterCatalogTest {
         assertEquals(KGSL,inspect(merged).preferred.path);
         assertEquals(State.CANDIDATE,inspect(before).state);
     }
+
+    @Test public void tensorHintsAndMediaTekReportsCannotAuthorizeWrites(){
+        String hint="/sys/devices/platform/1f000000.mali";
+        String raw=row(hint,"interface","mali_hints")+row(hint,"hint_min_freq","649000")
+                +row("/proc/gpufreqv2","interface","mediatek_proc")
+                +row("/proc/gpufreqv2","gpu_signed_opp_table_present","yes");
+        assertNull(catalog(raw).preferred);
+        assertEquals(MALI,catalog(raw+valid(MALI,MALI_REAL,"mali")).preferred.path);
+        assertTrue(DiscoveryCommands.GPU.contains("hint_min_freq"));
+        assertFalse(standardProfileNode(hint+"/hint_min_freq"));
+        assertFalse(standardProfileNode("/proc/gpufreqv2/gpu_signed_opp_table"));
+    }
+    @Test public void partialKgslDiscoveryNeverFallsThroughToGenericWrites(){
+        String raw=valid(MALI,MALI_REAL,"mali")+row(MALI,"governor","performance")
+                +row(MALI,"available_governors","performance powersave")
+                +row("/sys/class/kgsl/kgsl-3d0","interface","kgsl");
+        assertTrue(com.hydra.kernelmanager.root.StandardGpuTransaction.choices(HardwareSnapshot.parse(raw),
+                com.hydra.kernelmanager.root.StandardGpuTransaction.Field.MAX).isEmpty());
+    }
 }

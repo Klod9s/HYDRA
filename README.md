@@ -22,7 +22,7 @@ Pair Hydra with [ONYX Performance Monitor](https://github.com/Klod9s/ONYX) to se
 
 ## What's new in 1.2.0
 
-- **Hardware log → Profiles** shows possible overrides and saved-setting checks. Use **Check now** to compare a profile with live settings.
+- **Hardware log → Profiles** shows possible overrides and saved-setting checks.
 - **Compatibility** checks assignments before saving and explains which controls a profile can use. You can create a separate compatible copy.
 - **GPU controls** identify supported driver families, explain read-only interfaces and offer one-step restore for verified manual devfreq changes.
 - **Advisor** distinguishes early frame drops followed by recovery from sustained stuttering. It can still evaluate CPU maximums when only WALT scheduler boost changed.
@@ -71,7 +71,7 @@ When you open an assigned app, Hydra captures the original values of the setting
 
 **Review compatibility.** Open **Home → Manage profiles**, tap the profile name and select **Review compatibility**. Every saved profile shows its eligibility for apps and boot. If only some settings qualify, **Review copy** lets you save a separate profile. The original and its assignments stay unchanged. Hardware checks still run before applying settings.
 
-**Profile checks and overrides.** Open **Home → Hardware diagnostics → View log → Profiles**. With root connected and automatic profiles off, tap **Check now** and choose a profile to compare it with current settings without applying it. **Operations** keeps the session log and **Verify CPU**.
+**Profile checks and overrides.** Open **Home → Hardware diagnostics → View log → Profiles**. HYDRA automatically logs possible overrides when it checks an active app profile before switching to different settings. The first mismatch shows the saved and observed values when available. **Operations** keeps the session log and **Verify CPU**.
 
 HYDRA keeps the last 96 checks across profiles on this device. The log groups checks by the current saved settings, with the most recently checked profile first. Renaming preserves checks. **Clear** on the Profiles tab removes checks for all profiles after confirmation. Profile checks stay out of TXT diagnostics, profile exports and backups.
 

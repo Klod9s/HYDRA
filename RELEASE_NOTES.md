@@ -3,7 +3,7 @@
 ## Profiles
 
 - Every saved profile now shows **Review compatibility**. Save a compatible copy without editing the original. HYDRA checks the combined settings before switching.
-- Open **Hardware diagnostics → View log → Profiles** to review matches, unavailable readings and possible overrides. **Check now** reads saved controls without changing them. History is local and includes up to 96 checks across profiles.
+- Open **Hardware diagnostics → View log → Profiles** to review matches, unavailable readings and possible overrides. HYDRA checks automatically before switching to different settings. History is local and includes up to 96 checks across profiles.
 - Supported standard devfreq limits can be used in app and boot profiles when the GPU identity, frequency steps and return values can be verified. Governor changes remain manual.
 
 ## Hardware

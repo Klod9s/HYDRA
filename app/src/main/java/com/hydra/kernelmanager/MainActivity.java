@@ -4003,9 +4003,7 @@ public final class MainActivity extends AppCompatActivity {
         holder[0].show();styleDialog(holder[0]);
     }
 
-    private void showDiagnosticLog(){showDiagnosticLog(false);}
-
-    private void showDiagnosticLog(boolean startProfiles){
+    private void showDiagnosticLog(){
         LinearLayout body=vertical();
         LinearLayout tabs=new LinearLayout(this);
         tabs.setPadding(dp(16),0,dp(16),dp(6));
@@ -4036,9 +4034,8 @@ public final class MainActivity extends AppCompatActivity {
                 }catch(RuntimeException e){text.setText("Could not load log.");}
                 scroll.scrollTo(0,0);
                 android.widget.Button action=dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
-                action.setText(profileTab?"Check now":"Verify CPU");
+                action.setVisibility(profileTab?View.GONE:View.VISIBLE);
                 action.setOnClickListener(v->{
-                    if(profileTab){chooseProfileCheck(dialog);return;}
                     dialog.dismiss();
                     HardwareSnapshot live=currentSnapshot();
                     if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
@@ -4065,33 +4062,7 @@ public final class MainActivity extends AppCompatActivity {
             tab.setGravity(Gravity.CENTER);
         }
         dialog.show();styleDialog(dialog);
-        page.select(startProfiles);
-    }
-
-    private void chooseProfileCheck(androidx.appcompat.app.AlertDialog log){
-        if(rootController.automaticMode()){
-            showNotice("Stop automatic profiles before checking saved settings.",Toast.LENGTH_LONG);return;
-        }
-        List<TuningProfile> saved=new ArrayList<>();
-        try{
-            for(TuningProfile profile:profiles().list())if(profile.device.equals(profileDevice()))saved.add(profile);
-        }catch(RuntimeException e){profileError(e);return;}
-        if(saved.isEmpty()){showNotice("No saved profiles for this device and kernel.",Toast.LENGTH_SHORT);return;}
-        String[] names=new String[saved.size()];
-        for(int i=0;i<names.length;i++)names[i]=saved.get(i).name;
-        trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Check profile against live settings")
-                .setItems(names,(dialog,which)->{
-                    TuningProfile profile=saved.get(which);
-                    if(rootController.automaticMode() || !rootController.prepareProfile(profile,snapshot->{
-                        if(isFinishing()||isDestroyed())return;
-                        if(snapshot==null || currentSnapshot()!=snapshot){
-                            showNotice("Could not verify live settings.",Toast.LENGTH_LONG);return;
-                        }
-                        ProfileHistory.record(this,profile,ProfileEvidence.Source.CHECK,snapshot);
-                        showDiagnosticLog(true);
-                    }))showNotice("Connect root and finish pending edits first.",Toast.LENGTH_LONG);
-                    else log.dismiss();
-                }).setNegativeButton("Cancel",null).show());
+        page.select(false);
     }
 
     private String diagnostic(RootController.State state) {

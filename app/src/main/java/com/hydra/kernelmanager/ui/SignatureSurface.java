@@ -26,12 +26,18 @@ final class SignatureSurface extends Drawable {
     private final int top, bottom, accent, outline, light, haze;
     private final float radius;
     private final boolean page;
+    private final Integer borderColor;
 
     SignatureSurface(Context context, int radiusPx) {
         this(context, radiusPx, false);
     }
 
     SignatureSurface(Context context, int radiusPx, boolean translucent) {
+        this(context,radiusPx,translucent,null);
+    }
+
+    SignatureSurface(Context context,int radiusPx,boolean translucent,Integer borderColor) {
+        this.borderColor=borderColor;
         page = radiusPx == 0;
         radius = radiusPx;
         int alpha = translucent ? 235 : 255;
@@ -45,7 +51,7 @@ final class SignatureSurface extends Drawable {
         outline = context.getColor(R.color.hydra_signature_outline);
         if (!page) {
             rim.setStyle(Paint.Style.STROKE);
-            rim.setStrokeWidth(context.getResources().getDisplayMetrics().density);
+            rim.setStrokeWidth(context.getResources().getDisplayMetrics().density*(borderColor==null?1f:1.5f));
         }
     }
 
@@ -69,6 +75,7 @@ final class SignatureSurface extends Drawable {
             edge.set(area);
             float inset = rim.getStrokeWidth() / 2;
             edge.inset(inset, inset);
+            if(borderColor!=null){rim.setShader(null);rim.setColor(borderColor);return;}
             rim.setShader(new LinearGradient(b.left, b.top, b.right, b.bottom,
                     new int[]{ColorUtils.setAlphaComponent(light, 98),
                             ColorUtils.setAlphaComponent(outline, 165), tint(64)},

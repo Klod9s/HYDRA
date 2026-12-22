@@ -71,7 +71,7 @@ When you open an assigned app, Hydra captures the original values of the setting
 
 **Unavailable settings** appears when restrictions apply. Use **Review copy** to save eligible settings separately. The original profile and its assignments stay unchanged. Check **Hardware diagnostics → View log → Profiles** for the last blocked change.
 
-**Profile checks and overrides.** Open **Home → Hardware diagnostics → View log → Profiles**. HYDRA automatically logs possible overrides when it checks an active app profile before switching to different settings. The first mismatch shows the saved and observed values when available. **Operations** keeps the session log and **Verify CPU**.
+**Profile checks and overrides.** Open **Home → Hardware diagnostics → View log → Profiles**. HYDRA automatically logs possible overrides when it checks an active app profile before switching to different settings. The first mismatch shows the saved and observed values when available. Opening **Operations** checks tracked manual CPU limits and governors once when root is ready, automatic profiles are off and no edits are pending. The check only reads values.
 
 HYDRA keeps the last 96 checks across profiles on this device. The log groups checks by the current saved settings, with the most recently checked profile first. Renaming preserves checks. **Clear** on the Profiles tab removes checks for all profiles after confirmation. Profile checks stay out of TXT diagnostics, profile exports and backups.
 

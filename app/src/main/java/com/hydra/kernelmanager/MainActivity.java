@@ -869,10 +869,6 @@ public final class MainActivity extends AppCompatActivity {
         boolean hadCoreDraft=rootController.hasPendingCoreEdits();
         rootController.reconcileCoreEdits(state);
         if(hadCoreDraft&&!rootController.hasPendingCoreEdits())cachedTabs.remove(20);
-        if(!state.busy&&previous!=null&&previous.busy&&state.detail.startsWith("CPU verification")
-                &&!isFinishing()&&!isDestroyed()){
-            showDiagnosticLog();
-        }
         if(!state.busy&&previous!=null&&previous.busy&&state.detail.startsWith("Thermal profiles:")
                 &&!isFinishing()&&!isDestroyed())showThermalProfiles(state.detail);
         // Disconnect or uncertain outcomes invalidate every detached control.
@@ -4015,8 +4011,7 @@ public final class MainActivity extends AppCompatActivity {
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle("Hardware log").setView(body)
                 .setNeutralButton("Clear",null)
-                .setNegativeButton("Close",null)
-                .setPositiveButton("Verify CPU",null).create();
+                .setNegativeButton("Close",null).create();
         class LogPage {
             final MaterialButton operations=choice(tabs,"Operations",false,()->select(false));
             final MaterialButton checks=choice(tabs,"Profiles",false,()->select(true));
@@ -4030,14 +4025,6 @@ public final class MainActivity extends AppCompatActivity {
                     text.setText(profileTab?ProfileHistory.report(MainActivity.this,profiles().list()):rootController.diagnosticLog());
                 }catch(RuntimeException e){text.setText("Could not load log.");}
                 scroll.scrollTo(0,0);
-                android.widget.Button action=dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
-                action.setVisibility(profileTab?View.GONE:View.VISIBLE);
-                action.setOnClickListener(v->{
-                    dialog.dismiss();
-                    HardwareSnapshot live=currentSnapshot();
-                    if(!coreUiReady(live)||!rootController.checkCpuOverrides(live))
-                        showNotice("Connect root, stop automatic profiles and finish pending edits first.", Toast.LENGTH_LONG);
-                });
                 dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v->{
                     if(profileTab){
                         trackAlert(new MaterialAlertDialogBuilder(MainActivity.this)
@@ -4060,6 +4047,20 @@ public final class MainActivity extends AppCompatActivity {
         }
         dialog.show();styleDialog(dialog);
         page.select(false);
+        // Check once per dialog. Switching tabs or clearing the log must not start another scan.
+        HardwareSnapshot live=currentSnapshot();
+        if(coreUiReady(live)&&rootController.checkCpuOverrides(live)){
+            androidx.lifecycle.Observer<RootController.State> observer=new androidx.lifecycle.Observer<RootController.State>(){
+                @Override public void onChanged(RootController.State state){
+                    if(state==null||state.busy)return;
+                    rootController.state().removeObserver(this);
+                    if(dialog.isShowing()&&page.operations.isSelected())
+                        text.setText(rootController.diagnosticLog());
+                }
+            };
+            dialog.setOnDismissListener(d->rootController.state().removeObserver(observer));
+            rootController.state().observe(this,observer);
+        }
     }
 
     private String diagnostic(RootController.State state) {

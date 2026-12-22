@@ -1271,7 +1271,7 @@ public final class RootController extends ViewModel {
     /** Explicit, read-only verification. Reuse the normal governor discovery
      * and reconciliation paths; never start background monitoring or reapply. */
     public boolean checkCpuOverrides(HardwareSnapshot snapshot){
-        if(!coreControlReady(snapshot))return false;
+        if(!coreControlReady(snapshot)||!restoreHistory.hasTrackedSettings())return false;
         submit("Checking CPU settings…",()->{
             RootSession.Result fresh=session.discoverPage(snapshot,HardwareSnapshot.Page.GOVERNOR);
             String report=restoreHistory.verificationReport(fresh.snapshot);

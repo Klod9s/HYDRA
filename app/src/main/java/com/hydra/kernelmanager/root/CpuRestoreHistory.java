@@ -28,6 +28,8 @@ public final class CpuRestoreHistory {
 
     private final Map<String, Entry> entries = new HashMap<>();
 
+    public synchronized boolean hasTrackedSettings(){return !entries.isEmpty();}
+
     public synchronized void invalidateTopology(){
         entries.replaceAll((key,entry)->new Entry(entry.original,entry.lastApplied,true,entry.observedDrift));
     }

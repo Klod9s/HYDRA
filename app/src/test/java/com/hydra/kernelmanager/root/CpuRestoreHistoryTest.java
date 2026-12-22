@@ -82,8 +82,10 @@ public class CpuRestoreHistoryTest {
     }
     @Test public void verificationDistinguishesDriftFromMissingAndUncertain(){
         CpuRestoreHistory h=new CpuRestoreHistory();
+        assertFalse(h.hasTrackedSettings());
         assertTrue(h.verificationReport(snapshot("100")).contains("no tracked settings"));
         h.record(0,MAX,APPLIED,"100","200","200");
+        assertTrue(h.hasTrackedSettings());
         assertTrue(h.verificationReport(snapshot("200")).contains("1 matched, 0 changed, 0 unavailable"));
         assertTrue(h.verificationReport(snapshot("150")).contains("0 matched, 1 changed, 0 unavailable"));
         h.observe(0,MAX,"150");

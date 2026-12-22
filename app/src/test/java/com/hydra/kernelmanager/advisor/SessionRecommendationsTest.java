@@ -9,6 +9,37 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 
 public class SessionRecommendationsTest {
+    private SessionStatistics pacingRun(int every,int late,boolean gap)throws IOException{
+        StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
+        for(int i=0;i<=180;i++){
+            csv.append(i).append(',').append(i*1000).append(',').append(stable(i)).append(',');
+            int stall=i<10?100:0;
+            if(i==late)stall=441;
+            if(every>0 && i%every==0)stall=75;
+            if(late==-2 && i>=176)stall=66;
+            if(stall>0)csv.append(stall).append(';');
+            for(int j=0;j<120-Math.round(stall/8.33);j++)csv.append("8.33;");
+            csv.append(gap&&i==55?",1\n":",0\n");
+        }
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test public void startupHitchesCanRecoverWithoutEditingTheOverallLow()throws Exception{
+        SessionStatistics s=pacingRun(0,-1,false);
+        assertTrue(s.onePercentLow<84);
+        assertEquals(100,s.longestFrameMs,0);
+        assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.PACING_RECOVERED));
+        assertFalse(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+        assertNotNull(SessionRecommendations.assess(s,LOCAL,supported()).trial);
+    }
+
+    @Test public void repeatedOrLateHitchesStillBlockEfficiencyTrials()throws Exception{
+        for(SessionStatistics s:new SessionStatistics[]{pacingRun(4,-1,false),pacingRun(10,-1,true),
+                pacingRun(0,179,false),pacingRun(0,-2,false)}){
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+            assertTrue(SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
+        }
+    }
     @Test public void advisorLabelsKeepTheOriginalObjectiveOrder(){
         SessionRecommendations.Objective[] options=SessionRecommendations.Objective.values();
         assertEquals("Eco",options[0].label);

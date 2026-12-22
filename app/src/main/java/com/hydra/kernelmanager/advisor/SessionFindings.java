@@ -7,7 +7,7 @@ import java.util.*;
 public final class SessionFindings {
     public enum Kind {
         INSUFFICIENT_DATA, STABLE_RELATIVE_FPS, FPS_VARIATION, GPU_PRESSURE, CPU_PRESSURE,
-        GPU_HEADROOM, CPU_HEADROOM, CPU_EVIDENCE_LIMITED, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, LIMITATION_UNCLEAR
+        GPU_HEADROOM, CPU_HEADROOM, CPU_EVIDENCE_LIMITED, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, PACING_RECOVERED, LIMITATION_UNCLEAR
     }
     public static final class Finding {
         public final Kind kind;
@@ -255,9 +255,12 @@ public final class SessionFindings {
             }
             if(Double.isFinite(stats.onePercentLow)&&stats.frameCount>=1000
                     &&Double.isFinite(stats.averageFrameMs)&&stats.averageFrameMs>0
-                    &&stats.gapRows==0&&stats.longIntervals==0&&stats.invalidIntervals==0
+                    &&(stats.gapRows==0||stats.persistentPacing)&&stats.longIntervals==0&&stats.invalidIntervals==0
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs)){
-                out.add(new Finding(Kind.FRAME_PACING,"Uneven captured frame delivery",
+                if(stats.pacingRecovered && stable/total>=.80){
+                    out.add(new Finding(Kind.PACING_RECOVERED,"Frame pacing improved after the start",
+                            "The first 10 seconds had uneven frames. Later gameplay was steadier. The reported 1% low includes the full recording."));
+                }else out.add(new Finding(Kind.FRAME_PACING,"Uneven captured frame delivery",
                         "The slowest 1% of captured frames correspond to "+num(stats.onePercentLow)
                                 +" FPS, well below the captured average rate. The recording does not establish the cause."));
             }

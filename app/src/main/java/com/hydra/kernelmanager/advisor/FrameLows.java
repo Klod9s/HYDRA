@@ -13,6 +13,11 @@ final class FrameLows {
     /** Reorders valid intervals in place. Call only after computing all time-ordered metrics. */
     static double overall(double[] intervals, int count) {
         if (count < WINDOW) return Double.NaN;
+        return lowForWindow(intervals, count);
+    }
+
+    // Short Advisor windows use the same calculation on a private scratch buffer.
+    static double lowForWindow(double[] intervals, int count) {
         int k = (int) Math.ceil(count * 0.01);
         selectSlowest(intervals, count, count - k);
         // Keep the original descending addition order, including ties at the cutoff.

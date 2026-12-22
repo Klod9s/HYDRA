@@ -39,6 +39,7 @@ public final class SessionStatistics {
     /** Single recorded measurement identity; empty means unavailable or mixed. */
     public final String fpsSource,accessMode;
     final double longestFrameMs,longestFrameSampleSeconds;
+    final boolean pacingRecovered,persistentPacing;
     public final double positivePowerSeconds,longestPositivePowerRun;
     public final boolean sustainedPositivePower;
     public final List<String> warnings;
@@ -77,11 +78,15 @@ public final class SessionStatistics {
         if(!frameLimitReached && !c.frameIdentityUnknown && c.frameApps.size()==1 && c.frameSources.size()==1
                 && frameCount>=FrameLows.WINDOW){
             // Window analysis needs the original recording order before in-place selection.
+            c.pacing.finish(c.frameValues,frameCount);
             worstOnePercentLow=FrameLows.worst(c.frameValues,frameCount,c.frameBreaks);
             onePercentLow=FrameLows.overall(c.frameValues,frameCount);
         }else{
             onePercentLow=worstOnePercentLow=Double.NaN;
         }
+        persistentPacing=c.pacing.persistent();
+        pacingRecovered=session.durationSeconds>=120 && session.invalidRows==0 && preciseSamples==session.samples
+                && gapRows==0 && invalidIntervals==0 && longIntervals==0 && c.pacing.recovered(session.durationSeconds);
         List<String> notes=new ArrayList<>();
         if(session.samples<30 || session.durationSeconds<30)notes.add("Short recording: use a longer representative workload before tuning.");
         if(session.invalidRows>0)notes.add(session.invalidRows+" invalid or out-of-order rows skipped.");
@@ -143,6 +148,7 @@ public final class SessionStatistics {
         double longestFrameSampleSeconds=Double.NaN;
         final SessionFindings.Collector evidence=new SessionFindings.Collector();
         final BitSet frameBreaks=new BitSet();
+        final PacingWindows pacing=new PacingWindows();
         double[] frameValues=new double[1024];
         boolean frameIdentityUnknown,initialized;
         int precise,charging,frameRows,invalidFrames,gapRows,longFrames,skippedSteps,knownApps,appFps;
@@ -263,6 +269,7 @@ public final class SessionStatistics {
                     }
                 }
             }
+            if(frames.count<=MAX_FRAME_VALUES)pacing.accept(r.seconds,frameValues,before,frames.count,gap);
             evidence.accept(r);
             previous=r;
         }

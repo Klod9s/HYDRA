@@ -1,0 +1,42 @@
+name: Android preflight
+on:
+  push:
+    branches: ['ci/android-preflight-*']
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '485a57ca3f7f4c153053514018ed2647092dd3f4'
+          persist-credentials: false
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@7731365548f3f81c15d4c49c8f1d29101e02cdcf
+      - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3
+      - name: Build debug, instrumentation and unsigned release APKs, run tests and lint
+        run: .\gradlew.bat --no-configuration-cache --continue :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug
+      - name: Summarize checks
+        if: always()
+        run: |
+          $tests = $errors = $failures = $skips = 0
+          Get-ChildItem app/build/test-results/testDebugUnitTest -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | ForEach-Object {
+            $s = ([xml](Get-Content -Raw $_.FullName)).testsuite
+            $tests += [int]$s.tests
+            $errors += [int]$s.errors
+            $failures += [int]$s.failures
+            $skips += [int]$s.skipped
+          }
+          Write-Host "Tests $tests, errors $errors, failures $failures, skipped $skips"
+          if (Test-Path app/build/reports/lint-results-debug.xml) {
+            $report = [xml](Get-Content -Raw app/build/reports/lint-results-debug.xml)
+            $report.issues.issue | Group-Object severity | Select-Object Name,Count | Format-Table
+          }
+          Get-ChildItem app/build/outputs/apk -Recurse -Filter '*.apk' -ErrorAction SilentlyContinue | Select-Object Name,Length

@@ -104,4 +104,25 @@ public class SessionHistoryTest {
         assertEquals("Last",history.filters.get(2).group);
         assertSame(entries.get(200),history.rows(history.filters.get(2),expanded()).get(0).entry);
     }
+
+    @Test public void sectionOffsetsHandleLargeMixedHistoryAndIndependentToggles(){
+        List<Entry> data=new ArrayList<>();
+        for(int i=0;i<10000;i++)data.add(entry("s"+i,i%2==0?"A":"B"));
+        data.add(entry("last",""));
+        SessionHistory history=new SessionHistory(data);
+        Set<String> open=expanded("A","");
+        List<SessionHistory.Row> first=history.rows(Filter.ALL,open);
+        assertEquals(5004,first.size());
+        assertEquals("A",first.get(0).section.group);
+        assertEquals("s9998",first.get(5000).entry.id);
+        assertEquals("B",first.get(5001).section.group);
+        assertEquals("last",first.get(5003).entry.id);
+        open.add("B");
+        List<SessionHistory.Row> both=history.rows(Filter.ALL,open);
+        assertEquals("s1",both.get(5002).entry.id);
+        assertEquals("s9999",both.get(10001).entry.id);
+        assertEquals("last",both.get(10003).entry.id);
+        assertEquals("last",first.get(5003).entry.id);
+        assertThrows(IndexOutOfBoundsException.class,()->first.get(first.size()));
+    }
 }

@@ -58,34 +58,64 @@ final class SessionHistory {
         return groups.getOrDefault(filter.group,Collections.emptyList()).size();
     }
 
-    // ONYX shows named sections first and Ungrouped last. A single filter shows flat rows.
     List<Row> rows(Filter filter,Set<String> expanded){
         return rows(filter,expanded,0,false);
     }
+    // Store only section offsets. Filtering a large index never copies all its recordings.
     List<Row> rows(Filter filter,Set<String> expanded,int imported,boolean importedExpanded){
-        List<Row> rows=new ArrayList<>();
-        if(filter==Filter.IMPORTED){appendImports(rows,imported);return rows;}
-        if(filter==Filter.ALL && (hasNamedGroups||imported>0)){
+        if(filter==Filter.IMPORTED)return imports(imported);
+        if(filter==Filter.ALL && (hasNamedGroups || imported>0)){
+            List<Row> remote=new Sections(filters,groups,expanded);
+            if(imported==0)return remote;
+            return new AbstractList<Row>(){
+                @Override public int size(){return remote.size()+1+(importedExpanded?imported:0);}
+                @Override public Row get(int position){
+                    if(position<remote.size())return remote.get(position);
+                    if(position==remote.size())return new Row(null,Filter.IMPORTED);
+                    if(position>=size())throw new IndexOutOfBoundsException();
+                    return new Row(null,null,position-remote.size()-1);
+                }
+            };
+        }
+        List<Entry> flat=filter==Filter.ALL?all:groups.getOrDefault(filter.group,Collections.emptyList());
+        return new AbstractList<Row>(){
+            @Override public int size(){return flat.size();}
+            @Override public Row get(int position){return new Row(flat.get(position),null);}
+        };
+    }
+    private static List<Row> imports(int count){
+        return new AbstractList<Row>(){
+            @Override public int size(){return count;}
+            @Override public Row get(int position){
+                if(position<0 || position>=count)throw new IndexOutOfBoundsException();
+                return new Row(null,null,position);
+            }
+        };
+    }
+    private static final class Sections extends AbstractList<Row> {
+        private final int[] offsets;
+        private final List<Filter> headers=new ArrayList<>();
+        private final List<List<Entry>> members=new ArrayList<>();
+        private int count;
+        Sections(List<Filter> filters,Map<String,List<Entry>> groups,Set<String> expanded){
+            offsets=new int[groups.size()];
             for(Filter section:filters){
                 if(section.group==null)continue;
-                List<Entry> members=groups.get(section.group);
-                if(members==null)continue;
-                rows.add(new Row(null,section));
-                if(expanded.contains(section.group))append(rows,members);
+                List<Entry> entries=groups.get(section.group);
+                if(entries==null)continue;
+                offsets[headers.size()]=count++;
+                headers.add(section);
+                members.add(entries);
+                if(expanded.contains(section.group))count+=entries.size();
             }
-        }else{
-            append(rows,filter==Filter.ALL?all:groups.getOrDefault(filter.group,Collections.emptyList()));
         }
-        if(filter==Filter.ALL&&imported>0){
-            rows.add(new Row(null,Filter.IMPORTED));
-            if(importedExpanded)appendImports(rows,imported);
+        @Override public int size(){return count;}
+        @Override public Row get(int position){
+            if(position<0 || position>=count)throw new IndexOutOfBoundsException();
+            int index=Arrays.binarySearch(offsets,position);
+            if(index>=0)return new Row(null,headers.get(index));
+            int section=-index-2;
+            return new Row(members.get(section).get(position-offsets[section]-1),null);
         }
-        return rows;
-    }
-    private static void appendImports(List<Row> rows,int count){
-        for(int i=0;i<count;i++)rows.add(new Row(null,null,i));
-    }
-    private static void append(List<Row> rows,List<Entry> entries){
-        for(Entry item:entries)rows.add(new Row(item,null));
     }
 }

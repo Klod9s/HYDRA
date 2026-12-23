@@ -59,6 +59,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private ScrollView scroll;
     private RecyclerView history;
     private ImportJob importJob;
+    private HistoryJob historyJob;
     private View refreshButton;
     private boolean busy;
     private boolean detail;
@@ -164,9 +165,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                     HistoryRow row=(HistoryRow)holder;togglePin(row.choice);
                 }
             }
+            private final android.graphics.Paint swipePaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             @Override public void onChildDraw(android.graphics.Canvas c,RecyclerView rv,RecyclerView.ViewHolder holder,float dx,float dy,int state,boolean active){
                 if(dx<0&&holder instanceof HistoryRow){View card=holder.itemView;HistoryRow row=(HistoryRow)holder;
-                    android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                    android.graphics.Paint p=swipePaint;
                     boolean unpin=row.choice!=null&&pins.contains(row.choice.key);
                     boolean grayUnpin=unpin&&Appearance.signatureTheme(AdvisorActivity.this);
                     int fill=grayUnpin?0xff555555:unpin?color(R.color.hydra_on_surface):pins.size()==0?SignatureStyle.accent(AdvisorActivity.this):compareColor();
@@ -192,7 +194,13 @@ public final class AdvisorActivity extends AppCompatActivity {
     @Override protected void onSaveInstanceState(Bundle state){
         state.putBoolean("imported",selected==Filter.IMPORTED);
         state.putString("group",selected.group);
-        state.putStringArrayList("expanded",new ArrayList<>(expanded));
+        // Keep saved state bounded even when many sections have been opened.
+        ArrayList<String> open=new ArrayList<>(Math.min(128,expanded.size()));
+        for(String group:expanded){
+            if(open.size()==128)break;
+            open.add(group);
+        }
+        state.putStringArrayList("expanded",open);
         state.putBoolean("importedExpanded",importedExpanded);
         state.putStringArrayList("pins",new ArrayList<>(pins.snapshot()));
         super.onSaveInstanceState(state);
@@ -214,6 +222,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         activeDialogs.clear();
         if(history!=null)history.setAdapter(null);
         if(importJob!=null)importJob.cancel();
+        if(historyJob!=null)historyJob.cancel();
         synchronized(rootReadLifecycle){
             destroying=true;
             if(rootReadInProgress)worker.shutdown();else worker.shutdownNow();
@@ -309,37 +318,74 @@ public final class AdvisorActivity extends AppCompatActivity {
         if(busy)return;
         begin("Loading session history…");
         refreshHistoryOnReturn=false;
-        worker.execute(()->{
+        historyJob=new HistoryJob(this);
+        worker.execute(historyJob);
+    }
+    // A blocked remote query must not keep a destroyed activity or its old index alive.
+    private static final class HistoryJob implements Runnable {
+        private final java.lang.ref.WeakReference<AdvisorActivity> owner;
+        private final OnyxSessionSource onyx;
+        private final ImportedSessionStore imports;
+        private final android.content.Context application;
+        private final android.os.CancellationSignal signal=new android.os.CancellationSignal();
+        HistoryJob(AdvisorActivity activity){
+            owner=new java.lang.ref.WeakReference<>(activity);
+            onyx=activity.onyx;imports=activity.imports;application=activity.getApplicationContext();
+        }
+        void cancel(){
+            owner.clear();
+            // Cancellation may cross a binder boundary.
+            new Thread(()->{try{signal.cancel();}catch(RuntimeException ignored){}},"HydraHistoryCancel").start();
+        }
+        private boolean cancelled(){
+            return owner.get()==null || Thread.currentThread().isInterrupted() || signal.isCanceled();
+        }
+        @Override public void run(){
+            if(cancelled())return;
             OnyxSessionSource.Availability state=null;
             List<OnyxSessionSource.Entry> entries=Collections.emptyList();
             List<ImportedSessionStore.Entry> saved=Collections.emptyList();
             String failure="",importFailure="";
             try{
                 state=onyx.availability();
-                if(state==OnyxSessionSource.Availability.AVAILABLE)entries=onyx.history();
+                if(state==OnyxSessionSource.Availability.AVAILABLE)entries=onyx.history(signal);
             }catch(Exception e){failure=message(e);}
-            if(Thread.currentThread().isInterrupted())return;
+            if(cancelled())return;
             try{saved=imports.list();}catch(Exception e){importFailure=message(e);}
+            if(cancelled())return;
             final OnyxSessionSource.Availability a=state;
             final SessionHistory index=new SessionHistory(entries);
             final List<ImportedSessionStore.Entry> imported=saved;
             final String problem=failure,localProblem=importFailure;
-            boolean stored=TrialHistory.exists(getNoBackupFilesDir());
-            post(()->{
-                hasTrialHistory=stored;availability=a;error=problem;localError=localProblem;local=imported;
-                sessions=index;
-                selected=index.resolve(selected);
-                expanded.removeIf(name->!index.contains(name));
-                List<String> available=new ArrayList<>();for(String key:pins.snapshot())if(refreshedChoice(key)!=null)available.add(key);pins.retain(available);
-                if(pendingImport!=null){Uri next=pendingImport;pendingImport=null;importSession(next);}
-                else renderHistory();
+            boolean stored=TrialHistory.exists(application.getNoBackupFilesDir());
+            if(cancelled())return;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
+                AdvisorActivity activity=owner.get();
+                if(activity==null || activity.historyJob!=this)return;
+                activity.historyJob=null;
+                activity.post(()->activity.showHistory(index,imported,a,problem,localProblem,stored));
             });
-        });
+        }
+    }
+    private void showHistory(SessionHistory index,List<ImportedSessionStore.Entry> imported,
+                             OnyxSessionSource.Availability state,String problem,String localProblem,boolean stored){
+        hasTrialHistory=stored;availability=state;error=problem;localError=localProblem;local=imported;
+        sessions=index;
+        selected=index.resolve(selected);
+        expanded.removeIf(name->!index.contains(name));
+        List<String> available=pins.snapshot();
+        available.removeIf(key->refreshedChoice(key)==null);
+        pins.retain(available);
+        if(pendingImport!=null){Uri next=pendingImport;pendingImport=null;importSession(next);}
+        else renderHistory();
     }
     // Group membership and aliases are independent of the recording identity.
     private SessionChoice refreshedChoice(String key){
         if(key.startsWith("onyx:")){
-            for(OnyxSessionSource.Entry e:sessions.entries())if(remoteKey(e).equals(key))return remoteChoice(e);
+            int end=key.indexOf(':',5);
+            if(end<0)return null;
+            String id=key.substring(5,end);
+            for(OnyxSessionSource.Entry e:sessions.entries())if(e.id.equals(id)&&remoteKey(e).equals(key))return remoteChoice(e);
         }else{
             for(ImportedSessionStore.Entry e:local)if(("import:"+e.file.getName()).equals(key))return localChoice(e);
         }
@@ -416,23 +462,54 @@ public final class AdvisorActivity extends AppCompatActivity {
         List<Filter> options=new ArrayList<>(sessions.filters);
         Filter ungrouped=null;for(Filter f:options)if(f.group!=null&&f.group.isEmpty())ungrouped=f;
         if(ungrouped!=null){options.remove(ungrouped);options.add(1,ungrouped);}
-        ScrollView view=new ScrollView(this);LinearLayout body=column();body.setPadding(dp(12),dp(12),dp(12),dp(12));view.addView(body);
-        TextView title=text("Session groups",20,R.color.hydra_on_surface,true);title.setPadding(dp(12),dp(6),dp(12),dp(14));body.addView(title);
-        androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this).setView(view).create();
-        for(int i=0;i<options.size();i++){
-            Filter filter=options.get(i);if(i==1||i==2||filter==Filter.IMPORTED&&i>2)pickerDivider(body);
-            boolean active=filter==selected;
-            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinimumHeight(dp(52));row.setFocusable(true);
-            int ink=SignatureStyle.accent(this);
-            row.setBackground(SignatureStyle.surface(this,active?SignatureStyle.control(this):android.graphics.Color.TRANSPARENT,active?ink:0,6));
-            TextView label=text(filter.title(),15,R.color.hydra_on_surface,active);
-            if(active)label.setTextColor(ink);
-            TextView mark=text("✓",17,R.color.hydra_on_surface,true);mark.setTextColor(active?ink:android.graphics.Color.TRANSPARENT);mark.setGravity(Gravity.CENTER);
-            row.addView(mark,new LinearLayout.LayoutParams(dp(28),-2));row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-            TextView count=text(String.valueOf(sessions.count(filter,local.size())),13,R.color.hydra_muted,active);if(active)count.setTextColor(ink);row.addView(count);
-            row.setOnClickListener(v->{dialog.dismiss();if(busy)return;selected=filter;renderHistory();});body.addView(row);
-        }
-        showDialog(dialog);
+        SessionHistory snapshot=sessions;
+        Filter current=selected;
+        int importedCount=local.size();
+        TextView title=text("Session groups",20,R.color.hydra_on_surface,true);
+        title.setPadding(dp(24),dp(18),dp(24),dp(14));
+        BaseAdapter choices=new BaseAdapter(){
+            @Override public int getCount(){return options.size();}
+            @Override public Filter getItem(int position){return options.get(position);}
+            @Override public long getItemId(int position){return position;}
+            @Override public int getViewTypeCount(){return 4;}
+            @Override public int getItemViewType(int position){
+                Filter f=getItem(position);
+                boolean divider=position==1||position==2||f==Filter.IMPORTED;
+                return (divider?2:0)+(f==current?1:0);
+            }
+            @Override public View getView(int position,View recycled,ViewGroup parent){
+                Filter filter=getItem(position);
+                String count=String.valueOf(snapshot.count(filter,importedCount));
+                if(recycled!=null){
+                    TextView[] fields=(TextView[])recycled.getTag();
+                    fields[0].setText(filter.title());fields[1].setText(count);
+                    return recycled;
+                }
+                LinearLayout body=column();body.setPadding(dp(12),0,dp(12),0);
+                if(getItemViewType(position)>=2)pickerDivider(body);
+                boolean active=filter==current;
+                LinearLayout row=new LinearLayout(AdvisorActivity.this);
+                row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinimumHeight(dp(52));
+                int ink=SignatureStyle.accent(AdvisorActivity.this);
+                row.setBackground(SignatureStyle.surface(AdvisorActivity.this,active?SignatureStyle.control(AdvisorActivity.this):android.graphics.Color.TRANSPARENT,active?ink:0,6));
+                TextView label=text(filter.title(),15,R.color.hydra_on_surface,active);
+                if(active)label.setTextColor(ink);
+                TextView mark=text("✓",17,R.color.hydra_on_surface,true);
+                mark.setTextColor(active?ink:android.graphics.Color.TRANSPARENT);mark.setGravity(Gravity.CENTER);
+                row.addView(mark,new LinearLayout.LayoutParams(dp(28),-2));
+                row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+                TextView total=text(count,13,R.color.hydra_muted,active);
+                if(active)total.setTextColor(ink);
+                row.addView(total);body.addView(row);
+                body.setTag(new TextView[]{label,total});
+                return body;
+            }
+        };
+        showDialog(new MaterialAlertDialogBuilder(this).setCustomTitle(title)
+                .setAdapter(choices,(dialog,which)->{
+                    if(busy || sessions!=snapshot)return;
+                    selected=options.get(which);renderHistory();
+                }).create());
     }
     private LinearLayout historyFilter(){
         LinearLayout body=column();
@@ -457,6 +534,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         @Override public int getItemViewType(int position){
             SessionHistory.Row item=rows.get(position);
             if(item.section!=null)return SECTION;
+            if(pins.size()==0)return ROW;
             String key=item.importedIndex>=0?"import:"+local.get(item.importedIndex).file.getName():remoteKey(item.entry);
             return pins.contains(key)?PINNED_ROW:ROW;
         }
@@ -466,7 +544,8 @@ public final class AdvisorActivity extends AppCompatActivity {
             HistoryRow row=(HistoryRow)holder;
             RecyclerView.LayoutParams lp=(RecyclerView.LayoutParams)row.itemView.getLayoutParams();
             boolean nested=selected==Filter.ALL&&!rows.isEmpty()&&rows.get(0).section!=null;
-            lp.setMarginStart(nested?dp(16):0);row.itemView.setLayoutParams(lp);
+            int inset=nested?dp(16):0;
+            if(lp.getMarginStart()!=inset){lp.setMarginStart(inset);row.itemView.setLayoutParams(lp);}
             SessionHistory.Row item=rows.get(position);
             if(item.importedIndex>=0){
                 ImportedSessionStore.Entry e=local.get(item.importedIndex);
@@ -551,14 +630,18 @@ public final class AdvisorActivity extends AppCompatActivity {
             choice=item;open=action;
             String title=item.title();
             name.setText(title);subtitle.setText(detail);
-            String badge=pins.badge(item.key);boolean selected=badge!=null;boolean signature=Appearance.signatureTheme(AdvisorActivity.this);
-            int pinColor="A".equals(badge)?SignatureStyle.accent(AdvisorActivity.this):compareColor();
+            String badge=pins.badge(item.key);
+            boolean selected=badge!=null;
+            boolean signature=selected&&Appearance.signatureTheme(AdvisorActivity.this);
+            int pinColor=!selected?0:"A".equals(badge)?SignatureStyle.accent(AdvisorActivity.this):compareColor();
             int ink=selected&&!signature?contrastInk(pinColor):color(R.color.hydra_on_surface);
             name.setTextColor(ink);subtitle.setTextColor(selected&&!signature?ink:color(R.color.hydra_muted));
             itemView.setBackground(selected?SignatureStyle.pinnedSession(AdvisorActivity.this,pinColor):SignatureStyle.card(AdvisorActivity.this));
             role.setText(!selected?"":"A".equals(badge)?"Baseline":"Tuned");role.setVisibility(selected?View.VISIBLE:View.GONE);
-            role.setBackground(SignatureStyle.surface(AdvisorActivity.this,signature?pinColor:ink,0,8));
-            role.setTextColor(signature?contrastInk(pinColor):pinColor);
+            if(selected){
+                role.setBackground(SignatureStyle.surface(AdvisorActivity.this,signature?pinColor:ink,0,8));
+                role.setTextColor(signature?contrastInk(pinColor):pinColor);
+            }
             rename.setVisibility(pins.size()==0?View.VISIBLE:View.GONE);
             rename.setContentDescription("Rename "+title);
         }

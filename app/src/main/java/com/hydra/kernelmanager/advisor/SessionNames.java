@@ -7,9 +7,10 @@ import android.content.SharedPreferences;
 final class SessionNames {
     private final SharedPreferences prefs;
     SessionNames(Context context){prefs=context.getSharedPreferences("advisor_names_v1",Context.MODE_PRIVATE);}
+    private static final java.util.regex.Pattern BREAKS=java.util.regex.Pattern.compile("[\\p{Cntrl}\\p{Zl}\\p{Zp}]");
     static String clean(String value){
-        if(value==null)return "";
-        String s=value.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]"," ").trim();
+        if(value==null || value.isEmpty())return "";
+        String s=BREAKS.matcher(value).replaceAll(" ").trim();
         return s.length()>80?s.substring(0,80):s;
     }
     String title(String key,String source,String fallback){

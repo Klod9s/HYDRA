@@ -54,6 +54,32 @@ public class OnyxSessionSourceInstrumentedTest {
             }
         }
     }
+    @Test public void historySnapshotMatchesFirstPageAndRejectsNonIndexRequests()throws Exception{
+        OnyxSessionSource source=new OnyxSessionSource(context());
+        List<OnyxSessionSource.Entry> recent=source.page(0,10);
+        List<OnyxSessionSource.Entry> all=source.history(null);
+        assertTrue(all.size()>=recent.size());
+        for(int i=0;i<recent.size();i++){
+            assertEquals(recent.get(i).id,all.get(i).id);
+            assertEquals(recent.get(i).groupName,all.get(i).groupName);
+        }
+        android.os.CancellationSignal signal=new android.os.CancellationSignal();
+        signal.cancel();
+        assertThrows(java.io.InterruptedIOException.class,()->source.history(signal));
+        Uri history=Uri.parse("content://"+OnyxSessionSource.AUTHORITY+"/v1/history");
+        String[] grouped={"session_id","modified_ms","size_bytes","display_name","group_name"};
+        try(android.database.Cursor cursor=context().getContentResolver().query(history,grouped,null,null,null)){
+            assertNotNull(cursor);
+            assertEquals(all.size(),cursor.getCount());
+        }
+        assertThrows(IllegalArgumentException.class,()->{
+            try(android.database.Cursor ignored=context().getContentResolver().query(history,null,null,null,null)){}
+        });
+        assertThrows(IllegalArgumentException.class,()->{
+            Uri invalid=history.buildUpon().appendQueryParameter("limit","10").build();
+            try(android.database.Cursor ignored=context().getContentResolver().query(invalid,grouped,null,null,null)){}
+        });
+    }
     @Test public void acceptsEmptyProviderRuleArraysButRejectsActualRules(){
         android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();
         info.packageName=OnyxSessionSource.PACKAGE;

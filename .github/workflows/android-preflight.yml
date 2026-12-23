@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   android:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -22,9 +22,10 @@ jobs:
       - uses: android-actions/setup-android@7731365548f3f81c15d4c49c8f1d29101e02cdcf
       - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3
       - name: Build debug, instrumentation and unsigned release APKs, run tests and lint
-        run: .\gradlew.bat --no-configuration-cache --continue :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug
+        run: bash ./gradlew --no-configuration-cache --continue :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug
       - name: Summarize checks
         if: always()
+        shell: pwsh
         run: |
           $tests = $errors = $failures = $skips = 0
           Get-ChildItem app/build/test-results/testDebugUnitTest -Filter 'TEST-*.xml' -ErrorAction SilentlyContinue | ForEach-Object {
@@ -33,10 +34,16 @@ jobs:
             $errors += [int]$s.errors
             $failures += [int]$s.failures
             $skips += [int]$s.skipped
+            if ([int]$s.skipped) { $s.SelectNodes('testcase[skipped]') | ForEach-Object { Write-Host "Skipped $($s.name) $($_.name)" } }
           }
           Write-Host "Tests $tests, errors $errors, failures $failures, skipped $skips"
           if (Test-Path app/build/reports/lint-results-debug.xml) {
             $report = [xml](Get-Content -Raw app/build/reports/lint-results-debug.xml)
             $report.issues.issue | Group-Object severity | Select-Object Name,Count | Format-Table
+            $report.issues.issue | Group-Object id | Sort-Object Count -Descending | Select-Object Name,Count | Format-Table
+            foreach ($issue in $report.issues.issue) {
+              $loc = @($issue.location)[0]
+              Write-Host "Lint $($issue.id) $($loc.file):$($loc.line) $($issue.message)"
+            }
           }
           Get-ChildItem app/build/outputs/apk -Recurse -Filter '*.apk' -ErrorAction SilentlyContinue | Select-Object Name,Length

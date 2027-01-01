@@ -56,12 +56,59 @@ public class SessionRecommendationsTest {
                 SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED})
             assertNotNull(SessionRecommendations.assess(s,LOCAL,supported(),o).trial);
         for(SessionStatistics blocked:new SessionStatistics[]{
-                pacingRun(1008,false,0,1006,266,55),pacingRun(1008,false,0,1006,266,-1,"160;"),
+                pacingRun(1008,false,0,1006,266,55),pacingRun(1008,false,0,180,266,-1,"160;"),
                 pacingRun(1008,false,0,1006,550,-1),pacingRun(1008,false,0,1006,266,-1,"51;51;51;51;51;")})
             assertTrue(SessionRecommendations.has(blocked,SessionFindings.Kind.FRAME_PACING));
     }
 
-    @Test public void oneSevereLateHitchBlocksEfficiencyEvenWithStrongFiveMinuteLow()throws Exception{
+    @Test public void rareHitchesScaleWithGameplayTimeAndSpacing()throws Exception{
+        for(SessionStatistics s:new SessionStatistics[]{pacingRun(127,false,0,75,105,-1),
+                pacingRun(300,false,0,100,266,-1),pacingRun(600,false,0,450,266,-1,"180;")}){
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
+            for(SessionRecommendations.Objective o:new SessionRecommendations.Objective[]{
+                    SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED})
+                assertNotNull(SessionRecommendations.assess(s,LOCAL,supported(),o).trial);
+        }
+        for(SessionStatistics s:new SessionStatistics[]{pacingRun(300,false,0,280,120,-1,"120;"),
+                pacingRun(600,false,0,170,120,-1,"120;"),pacingRun(600,false,0,450,350,-1,"330;")})
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+    }
+
+    @Test public void fiveMinuteHitchUsesTheGamesOwnCadence()throws Exception{
+        for(int fps:new int[]{30,60,90,120,144}){
+            StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
+            for(int i=0;i<=300;i++){
+                csv.append(i).append(',').append(1000*i).append(',').append(stable(i).replace("120,",fps+",")).append(',');
+                int stall=i==155?266:0;
+                if(stall>0)csv.append(stall).append(';');
+                for(int j=0;j<fps-Math.round(stall*fps/1000.);j++)csv.append(1000./fps).append(';');
+                csv.append(",0\n");
+            }
+            SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+            assertTrue("fps="+fps,SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
+            assertNotNull(SessionRecommendations.assess(s,LOCAL,supported()).trial);
+        }
+    }
+
+    @Test public void alignedHitchesDoNotCountAsUnrelatedDips()throws Exception{
+        for(boolean extraDips:new boolean[]{false,true}){
+            StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
+            for(int i=0;i<=900;i++){
+                boolean stall=i%300==50;
+                boolean dip=stall||extraDips&&i%300==150;
+                csv.append(i).append(',').append(i*1000).append(',').append(dip?stable(i).replace("120,","70,"):stable(i)).append(',');
+                if(stall)csv.append("200;");
+                for(int j=0;j<(stall?96:120);j++)csv.append("8.33;");
+                csv.append(",0\n");
+            }
+            SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+            assertEquals(3,s.stallCount);
+            assertEquals(extraDips,SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+            assertEquals(extraDips,SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
+        }
+    }
+
+    @Test public void excessiveStallTimeBlocksEfficiencyEvenWithStrongFiveMinuteLow()throws Exception{
         for(int gap:new int[]{-1,55,140}){
             SessionStatistics s=pacingRun(300,false,0,100,441,gap);
             assertTrue(s.onePercentLow>.70*(1000/s.averageFrameMs));
@@ -90,7 +137,7 @@ public class SessionRecommendationsTest {
     @Test public void lateThresholdExcludesStartupAndIsolatedShorterFrames()throws Exception{
         assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,9,441,-1),LOCAL,supported()).trial);
         assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,100,99,-1),LOCAL,supported()).trial);
-        assertTrue(SessionRecommendations.assess(pacingRun(300,false,0,10,100,-1),LOCAL,supported()).trials.isEmpty());
+        assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,10,100,-1),LOCAL,supported()).trial);
     }
 
     @Test public void startupHitchesCanRecoverWithoutEditingTheOverallLow()throws Exception{

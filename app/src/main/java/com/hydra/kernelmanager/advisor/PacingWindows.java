@@ -4,13 +4,14 @@ package com.hydra.kernelmanager.advisor;
 /** Advisor-only evidence. Never trim the recording or change the reported frame lows. */
 final class PacingWindows {
     private static final int MAX_FRAMES=4096;
-    private static final double SEVERE_MS=100;
+    static final double SEVERE_MS=100;
     private double[] scratch;
     private double start=Double.NaN,slowdownSum;
     private int index,first,valid,weak,poor,run;
     private final double[] recentHitches=new double[5];
     private int lateHitches,severeCount;
-    private boolean clustered;
+    private boolean clustered,windowStall,otherWeakWindow;
+    private double stallMs,lastStall=Double.NEGATIVE_INFINITY;
     private boolean broken,openingBurst,severeLate,lateGapStall,repeated;
 
     void accept(double seconds,double[] frames,int before,int count,boolean gap){
@@ -22,6 +23,7 @@ final class PacingWindows {
             first=before;
             index=window;
             broken=false;
+            windowStall=false;
         }
         broken|=gap;
         // Catch clusters straddling a window boundary, including a partial final window.
@@ -36,7 +38,13 @@ final class PacingWindows {
             if(frames[i]<50)continue;
             int slot=lateHitches++%recentHitches.length;
             recentHitches[slot]=seconds;
-            if(frames[i]>=SEVERE_MS){severeCount++;severeLate=true;}
+            if(frames[i]>=SEVERE_MS){
+                if(seconds-lastStall<120)clustered=true;
+                lastStall=seconds;
+                stallMs+=frames[i];
+                severeCount++;
+                windowStall=severeLate=true;
+            }
             if(lateHitches>=recentHitches.length
                     && seconds-recentHitches[lateHitches%recentHitches.length]<=10)clustered=severeLate=true;
         }
@@ -54,7 +62,10 @@ final class PacingWindows {
         if(index==0){openingBurst=ratio<.50;return;}
         valid++;
         slowdownSum+=1/ratio;
-        if(ratio<.70)weak++;
+        if(ratio<.70){
+            weak++;
+            if(!windowStall)otherWeakWindow=true;
+        }
         if(ratio<.60){
             poor++;
             if(++run>=3)repeated=true;
@@ -64,10 +75,17 @@ final class PacingWindows {
     boolean severeLate(){return severeLate;}
     boolean lateGapStall(){return lateGapStall;}
 
-    // Only a single stall in a long, well-covered run can be advisory.
+    int stallCount(){return severeCount;}
+
     boolean isolated(double duration){
-        return duration>=600 && severeCount==1 && !clustered && !persistent()
-                && !openingBurst && valid*10>=.95*(duration-10) && weak<=1;
+        // Use complete post-start windows for coverage. A partial tail still
+        // contributes all stalls, including any cluster crossing its boundary.
+        double complete=Math.floor(duration/10)-1;
+        // At most one stall per four minutes (one allowed in shorter trials).
+        // One millisecond per recorded second is 0.1% of elapsed gameplay.
+        return duration>=120 && severeCount>0 && severeCount<=Math.max(1,Math.floor(duration/240))
+                && stallMs<=duration && !clustered && !persistent() && !otherWeakWindow
+                && !openingBurst && valid>=.95*complete;
     }
 
     boolean persistent(){

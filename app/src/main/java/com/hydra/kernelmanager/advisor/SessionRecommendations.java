@@ -364,7 +364,9 @@ public final class SessionRecommendations {
                 rejected.add(policyName+": limit is read-only");continue;
             }
             boolean eligible=true,matchedPeak=false,busyCore=false;
-            double missingJoint=0,peakKhz=0,requiredKhz=0;
+            // Every core uses the same aligned FPS intervals. Count the common
+            // gap once, then bound the union of core-specific gaps conservatively.
+            double missingJoint=1-stats.findings.alignedCoverage,peakKhz=0,requiredKhz=0;
             String rejection="";
             for(int core:cores){
                 SessionStatistics.Metric frequency=stats.cpuFrequency.get(core);
@@ -391,7 +393,7 @@ public final class SessionRecommendations {
                         }
                         required=Math.max(required,cpuRequired(early,objective,cores.size()));
                     }
-                    missingJoint+=1-coverage;
+                    missingJoint+=Math.max(0,stats.findings.alignedCoverage-coverage);
                     if(coverage<.90||!Double.isFinite(required)){
                         eligible=false;rejection=String.format(Locale.US,"core %d has paired workload data for %.0f%% of recording (90%% required)",core,coverage*100);break;
                     }
@@ -402,7 +404,7 @@ public final class SessionRecommendations {
             if(raise&&(!matchedPeak||!busyCore)){
                 rejected.add(policyName+": no sustained busy core near the current cap. Check scaling and device restrictions before raising it.");continue;
             }
-            if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient simultaneous clock and usage coverage across the shared cores");continue;}
+            if(!raise&&missingJoint>.20+1e-9){rejected.add(policyName+": insufficient simultaneous clock and usage coverage across the shared cores");continue;}
             if(!raise)next=lowerTarget(caps.values,current,next,requiredKhz,objective,optimize,incremental);
             if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)
                     ||!TuningProfile.valid(d.path+"/scaling_max_freq",Long.toString(next))){

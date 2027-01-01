@@ -191,6 +191,45 @@ public class CpuRecommendationTest {
             fail("Target below current minimum must reject profile");
         }catch(IllegalArgumentException expected){}
     }
+    private SessionStatistics steadyWithFrames(boolean hitch)throws Exception{
+        StringBuilder csv=new StringBuilder(HEADER.trim()).append(",GPU Frequency (MHz),Frame Intervals (ms)\n");
+        for(int i=0;i<=300;i++){
+            csv.append(i).append(',').append(i*1000).append(',')
+                    .append("game,120,SF Counter,ROOT,45,30,1700,25,1700,25,1400,0,-4,1,600,");
+            boolean slow=hitch&&i==145;
+            if(slow)csv.append("266;");
+            for(int j=0;j<(slow?88:120);j++)csv.append("8.33;");
+            csv.append('\n');
+        }
+        return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test public void pacingNoticeDoesNotChangeVisibleCpuOrGpuTrials()throws Exception{
+        SessionStatistics clean=steadyWithFrames(false),warned=steadyWithFrames(true);
+        assertFalse(SessionRecommendations.has(clean,SessionFindings.Kind.ISOLATED_HITCH));
+        assertTrue(SessionRecommendations.has(warned,SessionFindings.Kind.ISOLATED_HITCH));
+        // The adjacent CPU step is above the recorded peak. Forcing it would
+        // hide the CPU trial even though a useful lower step is supported.
+        String path=GpuLimitTransaction.PATH;
+        HardwareSnapshot hw=HardwareSnapshot.parse(policy(0,"0 1","1000000","2000000","1000000 1400000 1800000 2000000")
+                +"GPU\t"+path+"\tmin_freq\t400000000\n"
+                +"GPU\t"+path+"\tmax_freq\t600000000\n"
+                +"GPU\t"+path+"\tavailable_frequencies\t400000000 450000000 550000000 600000000 650000000\n"
+                +"GPU\t"+path+"\tmax_freq_writable\tyes\n"
+                +"GPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n");
+        for(SessionRecommendations.Objective goal:Arrays.asList(BATTERY,BALANCED)){
+            AdvisorPlan baseline=new AdvisorPlan(clean,LOCAL,KernelRecord.EMPTY,goal,hw);
+            AdvisorPlan actual=new AdvisorPlan(warned,LOCAL,KernelRecord.EMPTY,goal,hw);
+            assertEquals(2,baseline.items.size());
+            assertEquals(2,actual.items.size());
+            for(AdvisorPlan.Item original:baseline.items)
+                assertTrue(original.key,actual.items.stream().anyMatch(original::sameTrial));
+            SessionRecommendations followUp=SessionRecommendations.assess(warned,LOCAL,hw,goal,false,true);
+            assertTrue(followUp.trials.stream().anyMatch(t->t.key.equals(ROOT+"0/scaling_max_freq")&&t.requested==1800000));
+            assertTrue(followUp.trials.stream().anyMatch(t->t.key.equals(path+"/max_freq")&&t.requested==550000000));
+        }
+    }
+
     @Test public void cpuLightLoadCanSkipSeveralSupportedSteps()throws Exception{
         SessionStatistics stats=read(i->stable(i).replace(",2000,",",1000,").replace(",1400,",",1000,"));
         HardwareSnapshot hardware=HardwareSnapshot.parse(policy(0,"0 1","1000000","2200000",

@@ -21,7 +21,7 @@ public final class SessionRecommendations {
         public final String label;
         Objective(String label){this.label=label;}
     }
-    public enum Confidence { MODERATE, STRONG_EVIDENCE }
+    public enum Confidence { LIMITED, MODERATE, STRONG_EVIDENCE }
     public static final class Identity {
         public final String device,deviceWithSoc,fingerprint,kernel;
         public Identity(String device,String deviceWithSoc,String fingerprint,String kernel){
@@ -393,7 +393,7 @@ public final class SessionRecommendations {
             }
             if(!eligible){rejected.add(policyName+": "+rejection);continue;}
             if(raise&&(!matchedPeak||!busyCore)){
-                rejected.add(policyName+": no sustained busy core near the current cap");continue;
+                rejected.add(policyName+": no sustained busy core near the current cap. Check scaling and device restrictions before raising it.");continue;
             }
             if(!raise&&missingJoint>.20){rejected.add(policyName+": insufficient simultaneous clock and usage coverage across the shared cores");continue;}
             if(!raise)next=lowerTarget(caps.values,current,next,requiredKhz,objective,optimize,incremental);
@@ -503,11 +503,12 @@ public final class SessionRecommendations {
         long next=steps.get(nextIndex);
         boolean relaxed=demand!=evidence.gpuDemand&&evidence.gpuDemand.busyClockMhz()>0;
         double busyHz=evidence.gpuDemand.busyClockMhz()*1e6;
+        boolean fpsOnly=relaxed&&stats.frameCount==0;
         if(relaxed){
             // Keep the trial within one supported step and 15% of the busy clock.
             long below=0;
             for(long step:steps)if(step<busyHz)below=Math.max(below,step);
-            requiredGpu=Math.max(requiredGpu,Math.max(below,busyHz*.85)/1e6);
+            requiredGpu=Math.max(requiredGpu,Math.max(below,busyHz*(fpsOnly?.90:.85))/1e6);
         }
         if(lower)next=lowerTarget(steps,current,next,requiredGpu*1e6,objective,optimize,incremental);
         if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)||(vendorCeiling>0&&next>vendorCeiling)
@@ -515,15 +516,17 @@ public final class SessionRecommendations {
             return result(Status.NO_SUPPORTED_TRIAL,"No supported GPU target meets the clock reserve or safe trial bounds.");
         if(raise&&evidence.slowBusyGpuMeanMhz*1000000.0<current*.95)
             return result(Status.NO_SUPPORTED_TRIAL,"The GPU was not consistently close to the current cap during slower gameplay. Raising it is not supported by the evidence.");
+        boolean limited=fpsOnly&&next<busyHz;
         Trial trial=new Trial(lower?Direction.LOWER:Direction.RAISE,gpuKey,gpuLabel,current,next,
                 lower?(peakHz<=next?String.format(Locale.US,
                         "The recorded peak was %.1f MHz. The first trial keeps at least %.1f MHz, rounded up for GPU demand and supported steps. Limiting future boosts may leave power use unchanged.",
                         frequency.max,minimumTrialCap(current,objective)/1e6)
+                        :limited?"FPS stayed steady around rare GPU peaks. Individual frames were unavailable, so short stutters may have gone undetected. Retest the same scene with frame capture."
                         :relaxed&&next<busyHz?"Brief GPU peaks had steady FPS and frame times. Test one step below the busy clock and check for stutters."
                         :"Paired GPU utilization and clocks suggest the recorded workload fits a lower maximum. Retest the same scene.")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
                 lower?"Restore the original limit if FPS or frame pacing worsens."
-                     :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",Confidence.MODERATE,lower&&peakHz<=next);
+                     :"May increase FPS but can increase heat and battery drain. Stop if thermal pressure rises; never bypass thermal protections.",limited?Confidence.LIMITED:Confidence.MODERATE,lower&&peakHz<=next);
         return new SessionRecommendations(Status.TRIAL_AVAILABLE,
                 "Experimental frequency trial. Hardware values are from this check; recorded configuration is not known. Metadata matching is not proof that the recording came from this physical device.",Collections.singletonList(trial));
     }

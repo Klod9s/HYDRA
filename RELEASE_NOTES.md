@@ -18,6 +18,7 @@
 
 ## Advisor and settings
 
+- Eco and Balanced can now suggest a small GPU cap reduction after rare, brief spikes when FPS and frame times stay steady. Sustained load, frequent bursts and nearby stutters still protect the busy clock.
 - Governor suggestions now check CPU policy overlap, locked clocks and recorded peaks. GPU efficiency suggestions require measured headroom.
 - Compare keeps the measured differences visible and reports an inconclusive verdict when upper FPS ranges differ by more than 10%.
 - Advisor now learns only from runs with comparable durations and upper FPS. Swapping the two sessions keeps the same pool of matching history. Reanalyze matching recordings to rebuild trial history from older builds. Your recordings and profiles stay intact.

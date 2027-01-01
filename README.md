@@ -147,7 +147,9 @@ After the first 10 seconds, Advisor checks valid frame data for a single frame l
 
 When CPU limits match at the start and end of a game but differ afterward, Advisor uses the recorded limits for affected trials. Save those trials to a matching profile or create one. The confirmation lists any recorded settings needed to reproduce the starting configuration. To apply those trials directly, restore the original configuration and reopen the recording. Independent settings such as an unchanged GPU limit can still be selected separately.
 
-In Eco and Balanced, an **Optional** GPU maximum starts unchecked if it would have covered the entire recorded clock range. This cap can limit future boosts, though the same scene may use just as much power. The first reduction is limited to 50% in Eco and 30% in Balanced. Hydra rounds up to a supported step and protects high-load GPU readings.
+In Eco and Balanced, an **Optional** GPU maximum starts unchecked if it would have covered the entire recorded clock range. This cap can limit future boosts, though the same scene may use just as much power. The first reduction is limited to 50% in Eco and 30% in Balanced. Hydra rounds up to a supported step.
+
+A few short GPU spikes can still qualify for a lower maximum if FPS and individual frame times stay steady around them. Record individual frame intervals in ONYX to check this. Load of 90% or more must cover less than 3% of measured time in Eco or 1% in Balanced, with no continuous stretch of three seconds. Advisor protects the busy clock if nearby FPS falls below 90% of the session’s upper reference or a frame takes more than 1.5 times the reference interval. Any trial below that busy clock is limited to one supported step and a 15% reduction. Thermal trials keep the stricter peak check.
 
 ### Analyze a comparison
 

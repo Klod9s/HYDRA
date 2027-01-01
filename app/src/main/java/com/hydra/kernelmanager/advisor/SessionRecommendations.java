@@ -445,7 +445,8 @@ public final class SessionRecommendations {
         if(!acceptableStatus(stats,raise,objective,optimize))
             return result(Status.NOT_ELIGIBLE,"Reliable low thermal-status readings are needed for a frequency trial. No change suggested.");
         SessionFindings evidence=stats.findings;
-        double requiredGpu=lower?evidence.gpuDemand.required(percentile(objective),utilization(objective)):Double.NaN;
+        WorkloadDemand demand=lower&&!optimize?evidence.gpuDemand.gpuCapDemand(stats,objective==Objective.BATTERY):evidence.gpuDemand;
+        double requiredGpu=lower?demand.required(percentile(objective),utilization(objective)):Double.NaN;
         if(optimize&&stats.thermal.earlyDuration>0){
             WorkloadDemand early=stats.thermal.earlyGpu;
             if(early.coverage(stats.thermal.earlyDuration)<.90)
@@ -500,6 +501,14 @@ public final class SessionRecommendations {
         if(index<0||nextIndex<0||nextIndex>=steps.size())
             return result(Status.NO_SUPPORTED_TRIAL,"No adjacent supported GPU frequency step is available in the suggested direction.");
         long next=steps.get(nextIndex);
+        boolean relaxed=demand!=evidence.gpuDemand;
+        double busyHz=evidence.gpuDemand.busyClockMhz()*1e6;
+        if(relaxed){
+            // Keep the trial within one supported step and 15% of the busy clock.
+            long below=0;
+            for(long step:steps)if(step<busyHz)below=Math.max(below,step);
+            requiredGpu=Math.max(requiredGpu,Math.max(below,busyHz*.85)/1e6);
+        }
         if(lower)next=lowerTarget(steps,current,next,requiredGpu*1e6,objective,optimize,incremental);
         if(next<=0||(raise&&Math.abs(next-current)/(double)current>.15)||(vendorCeiling>0&&next>vendorCeiling)
                 ||!TuningProfile.valid(gpuKey,Long.toString(next)))
@@ -510,6 +519,7 @@ public final class SessionRecommendations {
                 lower?(peakHz<=next?String.format(Locale.US,
                         "The recorded peak was %.1f MHz. The first trial keeps at least %.1f MHz, rounded up for GPU demand and supported steps. Limiting future boosts may leave power use unchanged.",
                         frequency.max,minimumTrialCap(current,objective)/1e6)
+                        :relaxed&&next<busyHz?"Brief GPU peaks had steady FPS and frame times. Test one step below the busy clock and check for stutters."
                         :"Paired GPU utilization and clocks suggest the recorded workload fits a lower maximum. Retest the same scene.")
                      :"GPU saturation during slower gameplay, with recorded clocks near the current maximum. Test one higher supported maximum.",
                 lower?"Restore the original limit if FPS or frame pacing worsens."

@@ -29,7 +29,44 @@ final class WorkloadDemand {
         return copy;
     }
 
+    // Only the regular GPU maximum may use this alternate histogram. Keep
+    // the original upper-bound histogram for thermal trials and GPU floors.
+    private WorkloadDemand burstDemand;
+    private double busyTime,slowestFps=Double.POSITIVE_INFINITY,longestFrame;
+    void addGpu(double u0,double f0,double u1,double f1,double start,double end,double fps,double peakMs){
+        double dt=end-start;
+        if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)))return;
+        boolean busy=u0>=90||u1>=90;
+        if(busy){
+            if(burstDemand==null&&busyTime==0&&Double.isFinite(peakMs))burstDemand=snapshot();
+            busyTime+=dt*((u0>=90?.5:0)+(u1>=90?.5:0));
+            slowestFps=Math.min(slowestFps,fps);
+            longestFrame=Math.max(longestFrame,peakMs);
+        }
+        if(burstDemand!=null){
+            // Split only transitions into/out of saturation. A single high
+            // sample contributes one sample period instead of two.
+            if((u0>=90)!=(u1>=90)){
+                burstDemand.bin(u0*f0,dt*.5);
+                burstDemand.bin(u1*f1,dt*.5);
+            }else burstDemand.bin(Math.max(u0*f0,u1*f1),dt);
+        }
+        addTimed(u0,f0,u1,f1,start,end);
+    }
+    WorkloadDemand gpuCapDemand(SessionStatistics stats,boolean battery){
+        double reference=stats.findings.referenceFps;
+        if(burstDemand==null||sustainedClock>0||busyTime>=observed*(battery?.03:.01)-1e-9
+                ||stats.gapRows>0||stats.unpairedSteps>0||stats.invalidIntervals>0||stats.longIntervals>0
+                ||stats.frameLimitReached||!Double.isFinite(stats.onePercentLow)
+                ||!(slowestFps>=reference*.90&&longestFrame>0&&longestFrame*reference<=1500))return this;
+        return burstDemand;
+    }
+    double busyClockMhz(){return busyClock;}
+
     void addCpu(double u0,double f0,double u1,double f1,double start,double end){
+        addTimed(u0,f0,u1,f1,start,end);
+    }
+    private void addTimed(double u0,double f0,double u1,double f1,double start,double end){
         double dt=end-start;
         add(u0,f0,u1,f1,dt);
         if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)&&u0>=90&&u1>=90)){
@@ -55,7 +92,12 @@ final class WorkloadDemand {
     void add(double u0,double f0,double u1,double f1,double dt){
         if(!(dt>0&&dt<=2&&valid(u0,f0)&&valid(u1,f1)))return;
         // Use the more demanding endpoint, rather than averaging away a burst.
-        int bin=(int)Math.ceil(Math.max(u0*f0,u1*f1)/100);
+        bin(Math.max(u0*f0,u1*f1),dt);
+        if(u0>=90)recordBusy(f0,dt*.5);
+        if(u1>=90)recordBusy(f1,dt*.5);
+    }
+    private void bin(double percentMhz,double dt){
+        int bin=(int)Math.ceil(percentMhz/100);
         if(bin>=seconds.length){
             int size=Math.max(bin+1,Math.max(64,seconds.length*2));
             seconds=java.util.Arrays.copyOf(seconds,Math.min(size,MAX_MHZ+1));
@@ -63,10 +105,6 @@ final class WorkloadDemand {
         seconds[bin]+=dt;observed+=dt;
         if(bin<minBin)minBin=bin;
         if(bin>maxBin)maxBin=bin;
-        // Only the CPU cap guard splits time between endpoints. The demand
-        // percentile and joint exposure still count the full higher endpoint.
-        if(u0>=90)recordBusy(f0,dt*.5);
-        if(u1>=90)recordBusy(f1,dt*.5);
     }
     private void recordBusy(double mhz,double duration){
         busyClock=Math.max(busyClock,mhz);

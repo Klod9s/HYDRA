@@ -171,7 +171,7 @@ final class KernelTrials {
         long min=number(cpu.value("scaling_min_freq")),max=number(cpu.value("scaling_max_freq"));
         if(min<=0||max<=min||!r.matches(cpu.path+"/scaling_min_freq",Long.toString(min))
                 ||!r.matches(cpu.path+"/scaling_max_freq",Long.toString(max)))return;
-        double required=0,missing=0;
+        double required=0,missing=1-s.findings.alignedCoverage;
         boolean battery=goal==Objective.BATTERY;
         for(int core:cores){
             WorkloadDemand demand=s.findings.cpuDemand.get(core);
@@ -179,10 +179,10 @@ final class KernelTrials {
             if(demand==null||clock==null||clock.max*1000>max*1.02)return;
             double coverage=demand.coverage(s.session.durationSeconds);
             if(!(coverage>=.9))return;
-            missing+=1-coverage;
+            missing+=Math.max(0,s.findings.alignedCoverage-coverage);
             required=Math.max(required,1000*demand.required(WorkloadDemand.corePercentile(battery?.95:.99,cores.size()),battery?.80:.65));
         }
-        if(missing>.20||!(required<=max*.85))return;
+        if(missing>.20+1e-9||!(required<=max*.85))return;
         String rate=walt?"up_rate_limit_us":"rate_limit_us";
         long current=number(d.value(rate));
         if(battery&&current>=0&&current<2000){

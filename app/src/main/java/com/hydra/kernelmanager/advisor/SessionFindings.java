@@ -48,7 +48,7 @@ public final class SessionFindings {
     private static final String[] SENSORS={"SoC Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)"};
 
     private static final class Window {
-        double lowestFps=Double.POSITIVE_INFINITY,gpuBusyFps,cpuBusyFps;
+        double gpuBusyFps,cpuBusyFps;
         double seconds,fps,gpuTime,gpuBusy,gpuLow,cpuTime,cpuBusyWithGpuHeadroom;
         double thermalTime,thermalSevere,thermalElevated,lowFreqTime,lowFreqSum,busyFreqTime,busyFreqSum;
         final double[] tempTime=new double[SENSORS.length],tempSum=new double[SENSORS.length];
@@ -73,6 +73,14 @@ public final class SessionFindings {
         CpuWorkload.Collector workload;
         double start=Double.NaN,aligned;
         boolean overflow;
+        // Weight by actual sample duration. Each interval contributes at most
+        // once, even across a ten-second boundary. Missing time earns no credit.
+        private double[] steadyTime=new double[0],fpsTimeByBin=new double[0];
+        private double steadyShare(double reference,double duration){
+            double seconds=0;
+            for(int i=(int)Math.ceil(reference*9-1e-8);i<steadyTime.length;i++)seconds+=steadyTime[i];
+            return SessionStatistics.coverage(seconds,duration);
+        }
         double previousPeakMs;
         void accept(OnyxCsv.Row r,double rowPeakMs,int frameCount){
             double priorPeakMs=previousPeakMs;
@@ -125,6 +133,16 @@ public final class SessionFindings {
             // An isolated reading spans two adjacent intervals. Check both for slow
             // frames and require enough captured frames for the elapsed time.
             if(frameCount<.8*f1*dt)previousPeakMs=0;
+            // Count only well-covered samples free of long frames. FPS-only
+            // recordings keep the existing conservative checks.
+            int bin=(int)Math.floor(f1*10+1e-8);
+            if(bin>=fpsTimeByBin.length){
+                int size=Math.max(bin+1,fpsTimeByBin.length*2);
+                fpsTimeByBin=Arrays.copyOf(fpsTimeByBin,size);
+                steadyTime=Arrays.copyOf(steadyTime,size);
+            }
+            fpsTimeByBin[bin]+=dt;
+            if(rowPeakMs>0 && rowPeakMs<50)steadyTime[bin]+=dt;
             double peak=previousPeakMs>0&&priorPeakMs>0?Math.max(priorPeakMs,rowPeakMs):Double.NaN;
             gpuDemand.addGpu(g0,q0,g1,q1,p.seconds,r.seconds,Math.min(f0,f1),peak);
             workload.accept(lastUsage,usage,lastFrequency,frequency,dt);
@@ -161,7 +179,6 @@ public final class SessionFindings {
                 double to=f0+(f1-f0)*(next-(p.seconds-start))/dt;
                 double fpsTime=(from+to)*.5*part;
                 w.seconds+=part;w.fps+=fpsTime;
-                w.lowestFps=Math.min(w.lowestFps,fpsTime/part);
                 if(gpuBusy)w.gpuBusyFps+=fpsTime;
                 if(cpuBusy&&gpu&&g0<=70&&g1<=70)w.cpuBusyFps+=fpsTime;
                 if(w.coreEvidence==null)w.coreEvidence=new double[cores.length*4];
@@ -222,9 +239,9 @@ public final class SessionFindings {
                     stableGpuTime=0,stableGpuLow=0,severe=0,thermalTime=0,
                     stableFreqTime=0,stableFreqSum=0,slowFreqTime=0,slowFreqSum=0;
             double[] coreTotals=new double[cores.length*4];
-            int dips=0;
+            double dipSeconds=0;
+            for(int i=0;i<fpsTimeByBin.length && i<=reference*8.5;i++)dipSeconds+=fpsTimeByBin[i];
             for(Window w:usable){
-                if(w.lowestFps<=reference*.85)dips++;
                 total+=w.seconds;severe+=w.thermalSevere;thermalTime+=w.thermalTime;
                 if(w.average()>=reference*.90){
                     stable+=w.seconds;stableGpuTime+=w.gpuTime;stableGpuLow+=w.gpuLow;
@@ -275,11 +292,19 @@ public final class SessionFindings {
                     &&(stats.gapRows==0||stats.persistentPacing)
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs);
             boolean recovered=poorLow&&stats.pacingRecovered&&stable/total>=.80;
-            boolean isolated=measuredFrames&&stats.isolatedHitch&&slow==0&&dips<3&&stable/total>=.95;
-        boolean lateConcern=measuredFrames&&!isolated&&(stats.severeLatePacing||stats.lateGapStall);
-            // Three separate windows avoid treating a single dip across a boundary
-            // as a recurring problem. A full slow window also deserves a retest.
-            boolean unexplained=(slow>0||dips>=3)&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline;
+            double steady=steadyShare(reference,stats.session.durationSeconds);
+            // Batches can vary in size. Assess total captured time here, but
+            // keep per-interval evidence requirements for GPU burst trials.
+            double captured=stats.frameCount*stats.averageFrameMs/1000;
+            boolean mostlySmooth=measuredFrames&&captured>=.90*stats.session.durationSeconds&&steady>=.95-1e-9&&stats.session.durationSeconds>=120
+                    && !stats.persistentPacing&&!stats.lateGapStall&&!poorLow
+                    && stats.invalidIntervals==0&&stats.longIntervals==0
+                    && !gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline;
+            boolean caution=mostlySmooth&&(stats.severeLatePacing||dipSeconds>0||slow>0);
+            boolean lateConcern=measuredFrames&&!mostlySmooth&&(stats.severeLatePacing||stats.lateGapStall);
+            // Without corroborating frame intervals, allow brief dips up to
+            // one percent of measured time. A whole slow window still matters.
+            boolean unexplained=!mostlySmooth&&(slow>0||dipSeconds>aligned*.01+1e-9)&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline;
             if(unexplained&&stable/total>=.80)
                 out.add(new Finding(Kind.FPS_VARIATION,"FPS dips despite mostly stable gameplay",
                         "The recording does not show sustained CPU or GPU pressure during the dips. Keep current limits and replay the same scene."));
@@ -291,10 +316,10 @@ public final class SessionFindings {
                                 +" of relatively stable FPS time. A small controlled tuning trial may be worth investigating; "
                                 +"power savings and FPS retention are not yet verified."));
             }
-            if(isolated){
-            out.add(new Finding(Kind.ISOLATED_HITCH,"One isolated long frame",
-                    "One frame took "+Math.round(stats.longestFrameMs)+" ms. Overall pacing was steady. Retest the same scene before keeping lower limits."));
-        }else if(lateConcern){
+            if(caution){
+                out.add(new Finding(Kind.ISOLATED_HITCH,"Mostly steady gameplay",
+                        String.format(Locale.US,"%.1f%% of the recording had steady FPS and no long frames. The longest frame took %.0f ms. Its cause is unknown. Retest the same scene after any change.",100*steady,stats.longestFrameMs)));
+            }else if(lateConcern){
                 if(stats.severeLatePacing)
                     out.add(new Finding(Kind.FRAME_PACING,"Uneven frames after the first 10 seconds",
                             "A long frame or cluster of slow frames occurred later in the recording. Lowering CPU or GPU limits could make stutters worse."));

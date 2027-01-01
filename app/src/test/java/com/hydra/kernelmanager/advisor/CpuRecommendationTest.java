@@ -738,4 +738,21 @@ public class CpuRecommendationTest {
         assertEquals(1,review.missing.stream().filter(x->x.contains("top-app/cpus")&&x.contains("0-7 → 0-5 → 0-7")).count());
         assertFalse(review.missing.toString().contains("related setting changed"));
     }
+
+    @Test public void auditGovernor()throws Exception{
+        String p=ROOT+"0", c="CPU\t"+p+"\t";
+        for(String test:new String[]{"ordinary","locked","overlap","peakMismatch"}){
+            String max=test.equals("peakMismatch")?"1600000":"2000000";
+            String min=test.equals("locked")?max:"1000000";
+            String fields=policy(0,"0 1 2",min,max,"1000000 1600000 1800000 2000000 2200000")
+                +c+"scaling_governor\tpowersave\n"+c+"scaling_available_governors\tpowersave schedutil walt\n"
+                +c+"scaling_driver\tqcom\n";
+            if(test.equals("overlap"))fields+=policy(1,"0 1","1000000","2000000","1000000 2000000");
+            String raw="@"+p+"/governor_writable\tyes\n"+p+"/related_cpus\t0 1 2\n"+p+"/scaling_governor\tpowersave\n"
+                +p+"/scaling_min_freq\t"+min+"\n"+p+"/scaling_max_freq\t"+max+"\n";
+            AdvisorPlan plan=new AdvisorPlan(read(this::pressure),LOCAL,boundaries(raw,"",""),PERFORMANCE,HardwareSnapshot.parse(fields));
+            System.out.println("AUDIT CPU "+test+" count="+plan.items.size());
+            for(AdvisorPlan.Item i:plan.items)System.out.println("AUDIT CPU "+test+" "+i.key+" -> "+i.after);
+        }
+    }
 }

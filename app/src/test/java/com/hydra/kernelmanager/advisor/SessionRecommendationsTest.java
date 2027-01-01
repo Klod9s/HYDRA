@@ -332,6 +332,12 @@ public class SessionRecommendationsTest {
         KernelTrials result=KernelTrials.assess(stats,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(fields));
         assertEquals(1,result.options.size());
         assertEquals("msm-adreno-tz",result.options.get(0).after);
+        for(int load:new int[]{45,98})for(int mhz:new int[]{600,900}){
+            SessionStatistics run=read(META,i->"game,120,SF Counter,ROOT,"+load+","+mhz+",30,0,-4,1");
+            AdvisorPlan plan=new AdvisorPlan(run,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(fields));
+            System.out.println("AUDIT GPU "+load+"% "+mhz+" MHz headroom="+SessionRecommendations.has(run,SessionFindings.Kind.GPU_HEADROOM)+" count="+plan.items.size());
+            for(AdvisorPlan.Item i:plan.items)System.out.println("AUDIT GPU "+i.key+" -> "+i.after);
+        }
         for(String bad:new String[]{fields.replace("yes","no"),fields.replace("msm-adreno-tz","custom"),fields.replace("400000000","600000000")})
             assertTrue(KernelTrials.assess(stats,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(bad)).options.isEmpty());
     }

@@ -71,6 +71,9 @@ final class RootAutoProfileEngine {
     private int staleRetries;
     private TuningProfile pausedTarget,retryTarget,pendingProfile;
     private final PendingCpuVerification pendingCpu=new PendingCpuVerification();
+    private final SwitchBurst burst=new SwitchBurst();
+    private final Runnable settled=this::pump;
+    private void resetBurst(){main.removeCallbacks(settled);burst.reset();}
     private final Runnable pumpLater=()->pump();
     private final Runnable retryLater=()->{retryTarget=null;inFlight=false;pump();};
     RootAutoProfileEngine(Consumer<String> status,Consumer<TuningProfile> baselineSink){
@@ -95,6 +98,7 @@ final class RootAutoProfileEngine {
     void start(){root.connect();}
     void configure(AutoProfileConfig config){
         if(finished || (stopping && recoveryBaseline==null))return;
+        resetBurst();
         requested=config;
         waltRecovery.reset();
         cancelRestoration();
@@ -145,6 +149,11 @@ final class RootAutoProfileEngine {
         if(wasPending)Log.i("HydraRootProfiles","Profile downgrade delay ended or cancelled; next="+next.name);
         boolean targetChanged=!AutoProfilePlan.sameValues(desired,next);
         if((targetChanged || (assigned && changed)) && !inFlight){pausedTarget=null;staleRetries=0;}
+        if(targetChanged){
+            main.removeCallbacks(settled);
+            if(changed)burst.changed(android.os.SystemClock.uptimeMillis(),AutoProfilePlan.sameValues(next,plan.fallback));
+            else burst.reset();
+        }
         setDesired(next);
         if(changed || targetChanged)Log.i("HydraRootProfiles","Resolved "+foreground+" → "+desired.name);
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
@@ -153,12 +162,14 @@ final class RootAutoProfileEngine {
         if(finished || stopping)return;
         cancelRestoration();
         if(foreground!=null && !inFlight){pausedTarget=null;staleRetries=0;}
+        resetBurst();
         foreground=null;waltRecovery.reset();
         if(plan!=null)setDesired(plan.fallback);
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
     }
     void stop(){
+        resetBurst();
         stopping=true;cancelRestoration();pausedTarget=null;staleRetries=0;
         // A fresh session waiting for its first ACK has not applied anything.
         // Cancel immediately instead of holding Stop until the extended deadline.
@@ -222,6 +233,7 @@ final class RootAutoProfileEngine {
         if(!AutoProfilePlan.sameValues(target,desired))pump();
     }
     private void finish(String message){
+        resetBurst();
         if(finished)return;finished=true;cancelRestoration();main.removeCallbacks(pumpLater);main.removeCallbacks(retryLater);main.removeCallbacks(baselineTimeout);main.removeCallbacks(baselineRetry);
         report(message);
         // Terminal status is emitted by a separate writer; allow it to drain.
@@ -252,6 +264,13 @@ final class RootAutoProfileEngine {
             // switch to the most recent logical owner without another write.
             applied=desired;
             report("ACTIVE "+desired.name+(restorationGrace.pending()?" · Lower-priority switch pending":""));
+            return;
+        }
+        long remaining=burst.remaining(android.os.SystemClock.uptimeMillis());
+        if(remaining>0){
+            main.removeCallbacks(settled);
+            main.postDelayed(settled,remaining);
+            Log.i("HydraRootProfiles","Rapid switch; settling for "+remaining+" ms");
             return;
         }
         TuningProfile target=desired;

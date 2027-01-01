@@ -822,6 +822,21 @@ public final class RootSession implements AutoCloseable {
         }
         return refresh(previous,"WALT_TUNABLE",null);
     }
+    synchronized Result refreshVerifiedAutomaticStorage(HardwareSnapshot previous,String queue,
+            SystemTuningTransaction.Setting setting,String target){
+        if(directRoot() && !directReadDisabled && process!=null && process.isAlive()){
+            long start=System.nanoTime();
+            try{
+                HardwareSnapshot next=DirectQueueRefresh.read(DirectGovernorDiscovery.FILES,previous,queue,setting,target);
+                if(next!=null && process.isAlive())return new Result(Status.CONNECTED,
+                        "Direct queue verification: "+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)+" ms",next);
+            }catch(IOException | RuntimeException unavailable){
+                // Fall through to the existing shell discovery on restricted kernels.
+            }
+            android.util.Log.i("HydraPerf","Queue verification requires shell refresh: "+queue);
+        }
+        return refresh(previous,"IO",queue);
+    }
     synchronized Result refreshVerifiedAutomaticUclamp(HardwareSnapshot previous,String path,
             UclampTransaction.Setting setting,String requested,String companion){
         if(directRoot() && previous!=null){

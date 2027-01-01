@@ -2113,7 +2113,9 @@ public final class RootController extends ViewModel {
                 systemRestoreHistory.record(queue, setting, result);
                 String detail = prefix + result.status + " — " + result.detail;
                 android.util.Log.i("HydraStorageWrite", detail);
-                RootSession.Result refreshed = session.refresh(current.snapshot,"IO",queue);
+                RootSession.Result refreshed = automaticMode && !bootMode && result.status==CpuLimitTransaction.Status.APPLIED
+                        ?session.refreshVerifiedAutomaticStorage(current.snapshot,queue,setting,requested)
+                        :session.refresh(current.snapshot,"IO",queue);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)
                         +" ms; "+(session.commandCount()-commandStart)+" shell requests.";
                 android.util.Log.i("HydraPerf",prefix+" "+detail.substring(detail.lastIndexOf("Total operation:")));
@@ -2431,6 +2433,8 @@ public final class RootController extends ViewModel {
                 automaticWaltConflict=decision==WaltDispatch.REPLAN;
                 automaticWaltBlocked=decision==WaltDispatch.BLOCKED;
                 automaticPendingVerification=!pendingCpuTargets.isEmpty();
+                android.util.Log.i("HydraWaltWrite","Preflight "+decision+" "+path+"/"+setting.node
+                        +" expected="+expected+" observed="+batchValue(snapshot,path+"/"+setting.node)+" target="+requested);
                 batchLog.append("WALT preflight ").append(decision).append(" ").append(path)
                         .append('/').append(setting.node).append(" expected=").append(expected)
                         .append(" observed=").append(batchValue(snapshot,path+"/"+setting.node))
@@ -2487,6 +2491,9 @@ public final class RootController extends ViewModel {
                     if(automatic)automaticWaltConflict=true;
                     else manualWaltRetryKey=path+"/"+setting.node;
                     schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
+                    android.util.Log.i("HydraWaltWrite","Pre-write conflict "+path+"/"+setting.node+
+                            " expected="+expected+" observed="+result.observed+" target="+requested+
+                            " refreshed="+batchValue(next,path+"/"+setting.node));
                     detail+="\nCoherent WALT pre-write conflict: expected="+expected+
                             " live="+result.observed+" requested="+requested+
                             "; fresh profile replan required.";
@@ -2521,6 +2528,9 @@ public final class RootController extends ViewModel {
                             changedPeer=true;
                             coherentPeers &= after!=null && coherentWaltValue(next,previous.path,setting,after.value(setting.node));
                             schedulingRestoreHistory.invalidateWaltField(SchedulingRestoreHistory.Field.of(setting));
+                            android.util.Log.i("HydraWaltWrite","Peer drift after "+path+"/"+setting.node+
+                                    " target="+requested+" peer="+previous.path+" before="+previous.value(setting.node)+
+                                    " after="+(after==null?"unavailable":after.value(setting.node)));
                             detail+="\nAnother policy changed or became unavailable: "+previous.path
                                     +" (restoration blocked for this field)";
                         }

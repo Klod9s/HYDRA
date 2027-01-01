@@ -432,7 +432,7 @@ public final class RootController extends ViewModel {
         android.util.Log.i("HydraPerf","Manual WALT peer replan "+manualWaltRetries+"/"+MAX_MANUAL_WALT_REPLANS);
         return true;
     }
-    private volatile String manualCpuConstraintKey;
+    private volatile String manualCpuConstraintKey,verifiedManualCpuKey;
     private final java.util.Set<String> skippedManualTargets=new java.util.LinkedHashSet<>();
     private final java.util.Set<String> constrainedCpuTargets=new java.util.LinkedHashSet<>();
     private volatile java.util.function.BooleanSupplier automaticBatchCurrent=()->true;
@@ -530,7 +530,7 @@ public final class RootController extends ViewModel {
             return;
         }
         BatchItem item=batchItems.get(batchIndex);
-        manualCpuConstraintKey=null;
+        manualCpuConstraintKey=null;verifiedManualCpuKey=null;
         manualWaltRetryKey=null;manualWaltVerifiedKey=null;verifiedWaltUnchangedKey=null;
         automaticCpuUnchanged=false;automaticCpuPendingStep=false;
         automaticCpuUnchangedConflict=false;automaticCpuStale=false;
@@ -552,7 +552,7 @@ public final class RootController extends ViewModel {
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
         String detail=completed.detail;
         // Each item verifies its live target and refreshes only the affected scope.
-        boolean success=completed.connected && completed.snapshot!=null && (isVerifiedBatchDetail(detail) || ((automaticMode && automaticCpuUnchanged || item.key.equals(verifiedWaltUnchangedKey)) && detail.split("\\n",2)[0].contains(": UNCHANGED — ")))
+        boolean success=completed.connected && completed.snapshot!=null && (isVerifiedBatchDetail(detail) || ((automaticMode && automaticCpuUnchanged || item.key.equals(verifiedManualCpuKey) || item.key.equals(verifiedWaltUnchangedKey)) && detail.split("\\n",2)[0].contains(": UNCHANGED — ")))
                 && item.requested.equals(batchValue(completed.snapshot,item.key))
                 && !detail.contains("Refresh failed") && !detail.contains("after verification")
                 && !detail.contains("Another policy changed") && !detail.contains("no longer present")
@@ -1056,7 +1056,7 @@ public final class RootController extends ViewModel {
                         ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX;
                 long original=Long.parseLong(entry.original);
                 if(!com.hydra.kernelmanager.hardware.CpuFrequencyChoices.from(d,limit).values.contains(original))return false;
-                return applyCpuLimit(snapshot,policy,limit,Long.parseLong(entry.lastApplied),original);
+                return applyCpuLimit(snapshot,policy,limit,Long.parseLong(entry.lastApplied),original,false);
             } catch (NumberFormatException e) { return false; }
         }
         return false;
@@ -1504,6 +1504,11 @@ public final class RootController extends ViewModel {
     /** Manual, single-policy write. A stale dialog cannot submit against a newer snapshot. */
     public boolean applyCpuLimit(HardwareSnapshot expectedSnapshot, int policy,
             CpuLimitTransaction.Limit limit, long expected, long requested) {
+        return applyCpuLimit(expectedSnapshot,policy,limit,expected,requested,true);
+    }
+
+    private boolean applyCpuLimit(HardwareSnapshot expectedSnapshot,int policy,
+            CpuLimitTransaction.Limit limit,long expected,long requested,boolean manualRetry) {
         State current = currentState();
         if (current == null || !current.connected || current.busy || worker.isShutdown()
                 || current.snapshot == null || current.snapshot != expectedSnapshot) return false;
@@ -1516,7 +1521,10 @@ public final class RootController extends ViewModel {
         worker.execute(() -> {
             try {
                 long operationStart=System.nanoTime(), commandStart=session.commandCount();
-                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false,automatic,stillCurrent);
+                CpuLimitTransaction.Result result = session.cpuLimit(policy, limit, expected, requested, false,automatic,stillCurrent,
+                        manualRetry && !automatic ? expectedSnapshot : null);
+                if(!automatic && manualRetry && result.status==CpuLimitTransaction.Status.UNCHANGED)
+                    verifiedManualCpuKey=GovernorTunableTransaction.ROOT+"policy"+policy+"/"+limit.node;
                 if(automatic && result.status==CpuLimitTransaction.Status.UNCHANGED) automaticCpuUnchanged=true;
                 if(automatic && result.retryableBeforeWrite) automaticCpuStale=true;
                 if(automatic && result.knownUnchangedAfterWrite && !result.acceptedPending) automaticCpuUnchangedConflict=true;
@@ -1629,7 +1637,7 @@ public final class RootController extends ViewModel {
         HardwareSnapshot.Device live=com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.writableRepresentative(snapshot,path);
         if(!com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(reviewed,live)
                 || !com.hydra.kernelmanager.hardware.LegacyCpuDiscovery.sameIdentity(batchLegacyIdentities.get(path),live)
-                || !expected.equals(live.value(node)))return false;
+                || ("scaling_governor".equals(node) && !expected.equals(live.value(node))))return false;
         boolean governor="scaling_governor".equals(node);
         if(!governor && !"scaling_min_freq".equals(node) && !"scaling_max_freq".equals(node))return false;
         final long from,to;
@@ -1648,6 +1656,7 @@ public final class RootController extends ViewModel {
                     CpuLimitTransaction.Result r=session.legacyCpuLimit(snapshot,path,"scaling_min_freq".equals(node)
                             ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX,from,to);
                     status=r.status;message=r.detail;
+                    if(status==CpuLimitTransaction.Status.UNCHANGED)verifiedManualCpuKey=path+"/"+node;
                 }
                 String detail=prefix+status+" — "+message;
                 RootSession.Result refreshed=session.discoverPage(snapshot,HardwareSnapshot.Page.CPU);

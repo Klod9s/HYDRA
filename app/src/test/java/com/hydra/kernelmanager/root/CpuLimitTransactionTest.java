@@ -47,6 +47,85 @@ public class CpuLimitTransactionTest {
         }
     }
 
+    private static class Manual extends Fake {
+        int reviews;
+        @Override public boolean reviewDrift(String path,long min,long max) {
+            reviews++;
+            return (path+"/").equals(BASE) && min==480000 && max==3206400;
+        }
+    }
+
+    @Test public void manualRechecksOnceAndUsesActualBaseline(){
+        Manual io=new Manual();
+        io.nodes.put("scaling_available_frequencies","480000 633600 2611200 2707200 2803200");
+        io.nodes.put("scaling_max_freq","2707200");
+        CpuLimitTransaction.Result r=io.max(2611200,2803200,false);
+        assertEquals(APPLIED,r.status);
+        assertEquals(2707200,r.original);
+        assertEquals(2803200,r.observed);
+        assertEquals(1,io.writes);
+        assertEquals(1,io.reviews);
+    }
+
+    @Test public void manualAlreadyReachedAndMinimumDrift(){
+        Manual io=new Manual();
+        assertEquals(UNCHANGED,io.max(1920000,2054400,false).status);
+        assertEquals(0,io.writes);
+        assertEquals(APPLIED,CpuLimitTransaction.run(io,7,MIN,787200,480000,false).status);
+        assertEquals(1,io.writes);
+        assertEquals(2,io.reviews);
+    }
+
+    @Test public void manualCanRecheckLateDriftButNeverChasesAnotherChange(){
+        Manual late=new Manual(){
+            int reads;
+            @Override public String read(String path)throws IOException{
+                if(++reads==6)nodes.put("scaling_max_freq","1920000");
+                return super.read(path);
+            }
+        };
+        CpuLimitTransaction.Result result=late.max(2054400,2169600,false);
+        assertEquals(APPLIED,result.status);
+        assertEquals(1920000,result.original);
+        assertEquals(1,late.reviews);
+        Manual moving=new Manual(){
+            @Override public boolean reviewDrift(String path,long min,long max){
+                nodes.put("scaling_min_freq","787200");
+                return super.reviewDrift(path,min,max);
+            }
+        };
+        assertEquals(REJECTED,moving.max(1920000,2169600,false).status);
+        assertEquals(1,moving.reviews);
+        assertEquals(0,moving.writes);
+    }
+
+    @Test public void noRecoveryForUnrelatedOrUnsafeRequests(){
+        Manual io=new Manual();
+        assertEquals(REJECTED,io.max(1920000,1234567,false).status);
+        assertEquals(REJECTED,io.max(1920000,480000,false).status);
+        assertEquals(REJECTED,io.max(1920000,2169600,true).status);
+        assertEquals(APPLIED,CpuLimitTransaction.run(io,7,MAX,1920000,2169600,false,true).status);
+        assertEquals(0,io.reviews);
+        io.reject=true;
+        assertEquals(REJECTED,io.max(2169600,2054400,false).status);
+        assertEquals(0,io.reviews);
+        assertEquals(2,io.writes);
+    }
+
+    @Test public void retryRequiresSamePolicyDriverAndHardwareRange(){
+        String path=BASE.substring(0,BASE.length()-1);
+        String prefix="CPU\t"+path+"\t";
+        com.hydra.kernelmanager.hardware.HardwareSnapshot snapshot=
+                com.hydra.kernelmanager.hardware.HardwareSnapshot.parse(
+                        prefix+"related_cpus\t4 5 6\n"+prefix+"scaling_driver\tvendor\n"+
+                        prefix+"cpuinfo_min_freq\t300000\n"+prefix+"cpuinfo_max_freq\t2000000\n");
+        assertTrue(RootSession.sameCpuPolicy(snapshot,path,300000,2000000,"4 5 6","vendor"));
+        assertFalse(RootSession.sameCpuPolicy(snapshot,path,300000,2000000,"4 5","vendor"));
+        assertFalse(RootSession.sameCpuPolicy(snapshot,path,300000,2000000,"4 5 6","other"));
+        assertFalse(RootSession.sameCpuPolicy(snapshot,path,300000,1900000,"4 5 6","vendor"));
+        assertFalse(RootSession.sameCpuPolicy(null,path,300000,2000000,"4 5 6","vendor"));
+    }
+
     @Test public void dryRunDoesNotWriteAndValidWriteIsVerified() {
         Fake io = new Fake();
         assertEquals(READY, io.max(2054400, 2169600, true).status);

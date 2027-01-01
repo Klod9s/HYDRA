@@ -45,6 +45,21 @@ public class LegacyCpuTransactionTest {
         }
         public boolean write(String path,String value){writes++;fields.put(path.substring(P.length()+1),value);return true;}
     }
+    @Test public void manualLegacyDriftRequiresStableIdentity(){
+        Fake f=new Fake();
+        HardwareSnapshot before=f.snapshot();
+        f.fields.put("scaling_min_freq","600000");
+        CpuLimitTransaction.Result result=LegacyCpuTransaction.limit(f,before,P,CpuLimitTransaction.Limit.MIN,300000,900000);
+        assertEquals(CpuLimitTransaction.Status.APPLIED,result.status);
+        assertEquals(600000,result.original);
+        assertEquals(1,f.writes);
+        Fake changed=new Fake();
+        changed.changeIdentity=true;
+        assertEquals(CpuLimitTransaction.Status.REJECTED,LegacyCpuTransaction.limit(changed,changed.snapshot(),P,
+                CpuLimitTransaction.Limit.MIN,600000,900000).status);
+        assertEquals(0,changed.writes);
+    }
+
     @Test public void verifiedLegacyFrequencyAndGovernor(){
         Fake f=new Fake();
         assertEquals(CpuLimitTransaction.Status.APPLIED,LegacyCpuTransaction.limit(f,f.snapshot(),P,CpuLimitTransaction.Limit.MIN,300000,900000).status);

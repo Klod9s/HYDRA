@@ -98,7 +98,7 @@ public final class ProfilePlanner {
                         if(automatic && c.automaticMode() && live!=null)
                             return c.applyCpuLimit(f,policy,limit,before,after);
                         CpuFrequencyChoices fresh=CpuFrequencyChoices.from(live,limit);
-                        return fresh.current==before && fresh.values.contains(after) && c.applyCpuLimit(f,policy,limit,before,after);
+                        return (!automatic || fresh.current==before) && fresh.values.contains(after) && c.applyCpuLimit(f,policy,limit,before,after);
                     };
                 }
                 break;

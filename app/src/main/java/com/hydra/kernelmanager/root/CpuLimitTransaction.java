@@ -33,6 +33,8 @@ public final class CpuLimitTransaction {
         }
     }
     interface Io extends KernelReadIo {
+        // Only explicit manual frequency edits opt in. Restore and dry runs remain strict.
+        default boolean reviewDrift(String path,long hardwareMin,long hardwareMax) throws IOException {return false;}
         boolean write(String path, long value) throws IOException;
     }
     private CpuLimitTransaction() {}
@@ -91,24 +93,45 @@ public final class CpuLimitTransaction {
                             original, requested, original);
                 return result(Status.REJECTED, "Unsupported frequency step or invalid live bounds. Rescan.", original, requested, original);
             }
-            if (original != expected && !automatic)
-                return stale("Snapshot value changed before write: expected="+expected+", live="+original+" kHz.",original,requested,original);
-            if (original == requested)
+            boolean recovering=false;
+            if (original != expected && !automatic) {
+                if (dryRun || !io.reviewDrift(path,hardwareMin,hardwareMax))
+                    return stale("Snapshot value changed before write: expected="+expected+", live="+original+" kHz.",original,requested,original);
+                recovering=true;
+            }
+            if (original == requested && !recovering)
                 return result(Status.UNCHANGED, "Already at requested value.", original, requested, original);
             if (dryRun)
                 return result(Status.READY, "Validated; no write performed.", original, requested, original);
 
-            // Check both limits again immediately before attempting a write.
-            String[] checked=io.readCpuFrequencyPhase(path,base+Limit.MIN.node,base+Limit.MAX.node,
-                    base+"scaling_available_frequencies",base+"cpuinfo_min_freq",base+"cpuinfo_max_freq");
-            long checkedMin=positive(checked[0]), checkedMax=positive(checked[1]);
-            if (checkedMin != min || checkedMax != max
-                    || positive(checked[3])!=hardwareMin || positive(checked[4])!=hardwareMax
-                    || !steps(CpuBoost.mergedPhase(checked,2,5,3,4)).contains(requested))
+            // One revalidation before any write. Pin the new pair so a second
+            // movement cannot chase a kernel or vendor service changing limits.
+            while (true) {
+                String[] checked=io.readCpuFrequencyPhase(path,base+Limit.MIN.node,base+Limit.MAX.node,
+                        base+"scaling_available_frequencies",base+"cpuinfo_min_freq",base+"cpuinfo_max_freq");
+                long checkedMin=positive(checked[0]), checkedMax=positive(checked[1]);
+                boolean supported=positive(checked[3])==hardwareMin && positive(checked[4])==hardwareMax
+                        && steps(CpuBoost.mergedPhase(checked,2,5,3,4)).contains(requested);
+                if (supported && checkedMin==min && checkedMax==max) break;
+                long observed=limit==Limit.MIN?checkedMin:checkedMax;
+                if (!automatic && !recovering && supported && checkedMin>=hardwareMin && checkedMax<=hardwareMax
+                        && checkedMin<=checkedMax && (limit==Limit.MIN?requested<=checkedMax:requested>=checkedMin)
+                        && (steps.contains(observed) || path.startsWith("/sys/devices/system/cpu/cpufreq/policy"))
+                        && io.reviewDrift(path,hardwareMin,hardwareMax)) {
+                    recovering=true;
+                    min=checkedMin;
+                    max=checkedMax;
+                    original=observed;
+                    originalListed=steps.contains(original);
+                    continue;
+                }
                 return stale("Limits or eligible frequency steps changed during validation. Rescan. "
                         + "Initial min/max=" + min + "/" + max
                         + ", rechecked min/max=" + checkedMin + "/" + checkedMax + " kHz.",
-                        original, requested, limit == Limit.MIN ? checkedMin : checkedMax);
+                        original, requested, observed);
+            }
+            if (original==requested)
+                return result(Status.UNCHANGED,"Live limit rechecked. Already at requested value.",original,requested,original);
 
             if(automatic && !stillCurrent.getAsBoolean())
                 return stale("Foreground changed before write; obsolete target cancelled.",original,requested,original);
@@ -131,7 +154,8 @@ public final class CpuLimitTransaction {
                 return result(Status.UNCERTAIN, "Other limit changed; no blind rollback. Rescan.", original, requested, actual);
             }
             if (written && actual == requested)
-                return result(Status.APPLIED, automatic && original!=expected?
+                return result(Status.APPLIED, recovering?
+                        "Write verified after one manual recheck. Reviewed="+expected+", live="+original+" kHz.":automatic && original!=expected?
                         "Write verified; live snapshot refreshed from "+expected+" to "+original+" kHz.":"Write verified.", original, requested, actual);
             if (actual == original)
                 return new Result(Status.REJECTED, written

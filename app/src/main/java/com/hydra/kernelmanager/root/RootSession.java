@@ -948,6 +948,24 @@ public final class RootSession implements AutoCloseable {
 
     synchronized CpuLimitTransaction.Result cpuLimit(int policy, CpuLimitTransaction.Limit limit,
             long expected, long requested, boolean dryRun,boolean automatic,java.util.function.BooleanSupplier stillCurrent) {
+        return cpuLimit(policy,limit,expected,requested,dryRun,automatic,stillCurrent,null);
+    }
+
+    static boolean sameCpuPolicy(HardwareSnapshot reviewed,String path,long min,long max,String cpus,String driver){
+        if(reviewed==null || !cpus.trim().matches("[0-9]+([ ,\\-]+[0-9]+)*")
+                || driver.trim().isEmpty() || "Unavailable".equals(driver.trim()))return false;
+        for(HardwareSnapshot.Device d:reviewed.cpu)if(path.equals(d.path)){
+            return d.value("related_cpus").trim().equals(cpus.trim())
+                    && d.value("scaling_driver").trim().equals(driver.trim())
+                    && Long.toString(min).equals(d.value("cpuinfo_min_freq"))
+                    && Long.toString(max).equals(d.value("cpuinfo_max_freq"));
+        }
+        return false;
+    }
+
+    synchronized CpuLimitTransaction.Result cpuLimit(int policy,CpuLimitTransaction.Limit limit,
+            long expected,long requested,boolean dryRun,boolean automatic,java.util.function.BooleanSupplier stillCurrent,
+            HardwareSnapshot manualReview) {
         if (process == null || !process.isAlive()) {
             close();
             return new CpuLimitTransaction.Result(CpuLimitTransaction.Status.REJECTED,
@@ -959,6 +977,13 @@ public final class RootSession implements AutoCloseable {
                     verified.detail, -1, requested, -1);
         StringBuilder trace = new StringBuilder();
         CpuLimitTransaction.Result result = CpuLimitTransaction.run(new CpuLimitTransaction.Io() {
+            @Override public boolean reviewDrift(String path,long min,long max)throws IOException{
+                if(manualReview==null || automatic || dryRun)return false;
+                String[] identity=readTransactionNodes(path+"/related_cpus",path+"/scaling_driver");
+                boolean matches=sameCpuPolicy(manualReview,path,min,max,identity[0],identity[1]);
+                trace.append(matches?"\nManual CPU conflict. Rechecking live limits once.":"\nCPU identity changed or unavailable. Rescan.");
+                return matches;
+            }
             @Override public String[] readCpuFrequencyPhase(String policy,String... required)throws IOException{
                 return readTransactionNodes(com.hydra.kernelmanager.hardware.CpuBoost.appendPaths(policy,required));
             }

@@ -36,6 +36,13 @@ final class LegacyCpuTransaction {
                     throw new IOException("Legacy CPUFreq companion changed after read-back.");
             }
         }
+        @Override public boolean reviewDrift(String path,long min,long max)throws IOException{
+            HardwareSnapshot.Device fresh=check();
+            return path.equals(identity.path) && Long.toString(min).equals(identity.value("cpuinfo_min_freq"))
+                    && Long.toString(max).equals(identity.value("cpuinfo_max_freq"))
+                    && identity.value("cpuinfo_min_freq").equals(fresh.value("cpuinfo_min_freq"))
+                    && identity.value("cpuinfo_max_freq").equals(fresh.value("cpuinfo_max_freq"));
+        }
         @Override public String read(String path)throws IOException{return readMany(path)[0];}
         @Override public String[] readMany(String... paths)throws IOException{
             String[] values=access.readMany(paths);

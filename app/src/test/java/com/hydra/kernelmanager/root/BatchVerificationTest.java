@@ -6,6 +6,25 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class BatchVerificationTest {
+    @Test public void preflightUsesBothOriginalLimitsForEverySelectedPolicy(){
+        String root="/sys/devices/system/cpu/cpufreq/policy";
+        HardwareSnapshot snapshot=HardwareSnapshot.parse(
+                "CPU\t"+root+"7\tscaling_max_freq\t3014400\n"+
+                "CPU\t"+root+"7\tscaling_min_freq\t633600\n"+
+                "CPU\t"+root+"5\tscaling_max_freq\t2611200\n"+
+                "CPU\t"+root+"5\tscaling_min_freq\t480000\n");
+        java.util.Map<String,String> limits=RootController.reviewedCpuLimits(snapshot,java.util.Arrays.asList(
+                new RootController.BatchItem(root+"7/scaling_max_freq","Max","3168000",null),
+                new RootController.BatchItem(root+"7/scaling_min_freq","Min","480000",null),
+                new RootController.BatchItem(root+"5/scaling_max_freq","Max","2803200",null),
+                new RootController.BatchItem("/proc/sys/vm/swappiness","Swap","70",null)));
+        assertEquals(4,limits.size());
+        assertEquals("3014400",limits.get(root+"7/scaling_max_freq"));
+        assertEquals("633600",limits.get(root+"7/scaling_min_freq"));
+        assertEquals("2611200",limits.get(root+"5/scaling_max_freq"));
+        assertEquals("480000",limits.get(root+"5/scaling_min_freq"));
+    }
+
     @Test public void onlyAppliedAndCleanOutcomesCanContinue() {
         assertTrue(RootController.isVerifiedBatchDetail("CPU policy0 / MAX: APPLIED — Verified."));
         assertFalse(RootController.isVerifiedBatchDetail("CPU policy0 / MAX: REJECTED — No write."));

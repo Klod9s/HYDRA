@@ -3996,6 +3996,23 @@ public final class MainActivity extends AppCompatActivity {
         holder[0].show();styleDialog(holder[0]);
     }
 
+    private void copyHardwareLog(CharSequence displayed){
+        try{
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if(clipboard==null)throw new IllegalStateException("Clipboard unavailable");
+            android.content.ClipData clip=android.content.ClipData.newPlainText("HYDRA hardware log",displayed.toString());
+            // Logs may contain package and profile names. Hide the clipboard preview.
+            android.os.PersistableBundle extras=new android.os.PersistableBundle();
+            extras.putBoolean("android.content.extra.IS_SENSITIVE",true);
+            clip.getDescription().setExtras(extras);
+            clipboard.setPrimaryClip(clip);
+            if(android.os.Build.VERSION.SDK_INT<33)showNotice("Log copied",Toast.LENGTH_SHORT);
+        }catch(RuntimeException unavailable){
+            showNotice("Could not copy log",Toast.LENGTH_SHORT);
+        }
+    }
+
     private void showDiagnosticLog(){
         LinearLayout body=vertical();
         LinearLayout tabs=new LinearLayout(this);
@@ -4010,6 +4027,7 @@ public final class MainActivity extends AppCompatActivity {
         body.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
         androidx.appcompat.app.AlertDialog dialog=new MaterialAlertDialogBuilder(this)
                 .setTitle("Hardware log").setView(body)
+                .setPositiveButton("Copy log",null)
                 .setNeutralButton("Clear",null)
                 .setNegativeButton("Close",null).create();
         class LogPage {
@@ -4046,6 +4064,8 @@ public final class MainActivity extends AppCompatActivity {
             tab.setGravity(Gravity.CENTER);
         }
         dialog.show();styleDialog(dialog);
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(v->copyHardwareLog(text.getText()));
         page.select(false);
         // Check once per dialog. Switching tabs or clearing the log must not start another scan.
         HardwareSnapshot live=currentSnapshot();

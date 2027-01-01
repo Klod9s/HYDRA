@@ -409,4 +409,40 @@ public class SessionRecommendationsTest {
         // A gap by itself isn't evidence of a late hitch.
         assertFalse(SessionRecommendations.has(pacingRun(0,-1,true),SessionFindings.Kind.FRAME_PACING));
     }
+
+    @Test public void standardGpuFamiliesUseReportedHzStepsAndRejectUnknownDrivers()throws Exception{
+        SessionStatistics s=read(META,this::stable);
+        for(String[] gpu:new String[][]{{"13000000.mali","mali_kbase"},{"1c500000.gpu","sgpu"},
+                {"gpu","exynos-amdgpu"},{"gpu","panfrost"},{"gpu","panthor"},{"powervr","pvrsrvkm"}}){
+            HardwareSnapshot hw=genericGpu(gpu[0],gpu[1]);
+            SessionRecommendations.Trial t=SessionRecommendations.assess(s,LOCAL,hw).trial;
+            assertNotNull(gpu[1],t);
+            assertEquals("/sys/class/devfreq/"+gpu[0]+"/max_freq",t.key);
+            assertEquals(550000000L,t.requested);
+            assertEquals("550000000",AdvisorTrialProfile.createSelected("Trial","local",
+                    java.util.Collections.singletonList(t),hw).values.get(t.key));
+        }
+        assertNull(SessionRecommendations.assess(s,LOCAL,genericGpu("gpu-bus","mali")).trial);
+        assertNull(SessionRecommendations.assess(s,LOCAL,genericGpu("gpu","unknown")).trial);
+    }
+
+    @Test public void ambiguousOrPartialGpuDiscoveryBlocksKgslAdviceAndSave()throws Exception{
+        SessionStatistics s=read(META,this::stable);
+        SessionRecommendations.Trial original=SessionRecommendations.assess(s,LOCAL,supported()).trial;
+        String k="GPU\t"+GpuLimitTransaction.PATH+"\t";
+        String base=k+"min_freq\t400000000\n"+k+"max_freq\t600000000\n"+k+"max_freq_writable\tyes\n"
+                +k+"available_frequencies\t400000000 550000000 600000000\n";
+        String g="GPU\t/sys/class/devfreq/1c500000.gpu\t";
+        for(String data:new String[]{base+"GPU\t/sys/class/devfreq\tscan_status\ttruncated\n",
+                base.replace("550000000","invalid 550000000"),
+                base+g+"interface\tdevfreq\n"+g+"driver\tsgpu\n"
+                    +g+"canonical_path\t/sys/devices/platform/1c500000.gpu/devfreq/1c500000.gpu\n"
+                    +g+"min_freq\t400000000\n"+g+"max_freq\t600000000\n"
+                    +g+"available_frequencies\t400000000 600000000\n"}){
+            HardwareSnapshot hw=HardwareSnapshot.parse(data);
+            assertNull(SessionRecommendations.assess(s,LOCAL,hw).trial);
+            assertThrows(IllegalArgumentException.class,()->AdvisorTrialProfile.createSelected(
+                    "Trial","local",java.util.Collections.singletonList(original),hw));
+        }
+    }
 }

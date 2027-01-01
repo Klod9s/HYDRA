@@ -157,6 +157,8 @@ Use original local ONYX recordings with stable HYDRA start and stop snapshots, c
 
 Expand **Trial history** to see measured settings and earlier candidates. Hydra groups runs by device, build, kernel, app, measurement source, power conditions, similar duration and similar upper FPS. It takes the median for repeated settings and compares like-for-like temperature sensors when available. A drop in FPS or frame lows, new Severe status or at least 10 percentage points more time at Moderate or above can stop further changes. Two runs per configuration with no meaningful gain can suggest a stopping point. A previous winner is a candidate to retest, never an automatic rollback. If the same settings were compared in another game, Hydra reports conflicting results separately.
 
+To enter history, the shorter run must last at least 80% as long as the longer run, and the two upper FPS estimates must be within 10% of the higher estimate. Power comparisons require matching FPS and discharge readings for at least 80% of each run. Earlier observations must match both runs. Older preview builds saved observations without tracking which pairs qualified. Reanalyze matching sessions to rebuild history. **Clear trial history** removes both versions and leaves recordings and profiles intact.
+
 History keeps up to 96 unique analyzed recordings in private local storage outside Android backup. Summaries include app and device identifiers, measured settings and metrics. No raw traces are copied. Entries expire from analysis after 90 days and are pruned on the next save. Swapping or reopening a pair adds no extra votes. Use **Clear trial history** in Compare to remove all learned summaries without deleting recordings or profiles.
 
 ### Thermal trials

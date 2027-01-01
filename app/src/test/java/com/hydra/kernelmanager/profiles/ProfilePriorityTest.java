@@ -42,15 +42,17 @@ public class ProfilePriorityTest {
         assertFalse(disabled.delays(high,low,normal));
     }
 
-    @Test public void normalGraceSurvivesUnverifiedTransitionWithoutDelayingAssignedApps(){
+    @Test public void onlyVerifiedTargetsReceiveGrace(){
         TuningProfile high=p("Game","100"),low=p("Chat","60"),normal=p("Normal","100");
         ProfilePriority x=new ProfilePriority(true,Arrays.asList(high.id,low.id));
-        assertTrue(x.retainsTarget(high,normal,normal,false));
+        assertFalse(x.retainsTarget(high,normal,normal,false));
         assertFalse(x.retainsTarget(high,low,normal,false));
         assertTrue(x.retainsTarget(high,low,normal,true));
         assertFalse(x.retainsTarget(low,high,normal,true));
         RestorationGrace grace=new RestorationGrace();
-        assertEquals(5000L,grace.remaining(1000L,5,x.retainsTarget(high,normal,normal,false)));
+        assertEquals(0L,grace.remaining(1000L,5,x.retainsTarget(high,normal,normal,false)));
+        assertFalse(grace.pending());
+        assertEquals(5000L,grace.remaining(1000L,5,x.retainsTarget(high,normal,normal,true)));
         assertEquals(4000L,grace.remaining(2000L,5,x.retainsTarget(high,normal,normal,true)));
         assertEquals(0L,grace.remaining(2500L,5,x.retainsTarget(high,low,normal,false)));
     }

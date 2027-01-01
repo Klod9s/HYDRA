@@ -288,7 +288,7 @@ public final class RootController extends ViewModel {
         automaticCpuStale=false;
         automaticCpuDrift=false;
         automaticCpusetDrift=false;
-        automaticWaltConflict=false;
+        automaticWaltConflict=false;automaticWaltBlocked=false;
         automaticCpuUnchanged=false;
         batchItems=new java.util.ArrayList<>(items);
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
@@ -2382,8 +2382,35 @@ public final class RootController extends ViewModel {
         return applyGovernorTunable(snapshot,path,setting,expected,requested,false);
     }
 
+    enum WaltDispatch { READY, REPLAN, BLOCKED }
+    // Earlier batch steps may have refreshed this node since ProfilePlanner captured it.
+    // Never substitute a new expected value into a previously reviewed write.
+    static WaltDispatch automaticWaltDispatch(HardwareSnapshot snapshot,String path,
+            GovernorTunableTransaction.Setting setting,String expected,String requested){
+        HardwareSnapshot.Device device=CpusetTransaction.find(snapshot,path);
+        if(device==null || setting==null || !GovernorTunableTransaction.valid(setting,expected)
+                || !GovernorTunableTransaction.canRestore(snapshot,device,setting,requested))
+            return WaltDispatch.BLOCKED;
+        return expected.equals(device.value(setting.node)) ? WaltDispatch.READY : WaltDispatch.REPLAN;
+    }
+    private boolean automaticWaltBlocked;
+    public boolean hasAutomaticWaltBlock(){return automaticWaltBlocked;}
+
     boolean applyProfileTunable(HardwareSnapshot snapshot,String path,GovernorTunableTransaction.Setting setting,
             String expected,String requested) {
+        if(automaticMode && !bootMode && batchRunning && dispatching){
+            WaltDispatch decision=automaticWaltDispatch(snapshot,path,setting,expected,requested);
+            if(decision!=WaltDispatch.READY){
+                automaticWaltConflict=decision==WaltDispatch.REPLAN;
+                automaticWaltBlocked=decision==WaltDispatch.BLOCKED;
+                automaticPendingVerification=!pendingCpuTargets.isEmpty();
+                batchLog.append("WALT preflight ").append(decision).append(" ").append(path)
+                        .append('/').append(setting.node).append(" expected=").append(expected)
+                        .append(" observed=").append(batchValue(snapshot,path+"/"+setting.node))
+                        .append(" target=").append(requested).append('\n');
+                return false;
+            }
+        }
         return applyGovernorTunable(snapshot,path,setting,expected,requested,true);
     }
 

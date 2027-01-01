@@ -59,6 +59,7 @@ final class RootAutoProfileEngine {
         desired=next;
     }
     private String foreground;
+    private final WaltRecovery waltRecovery=new WaltRecovery();
     private int restorationSeconds=RestorationGrace.DEFAULT_SECONDS;
     private ProfilePriority priority=new ProfilePriority(false,Collections.emptyList());
     private final RestorationGrace restorationGrace=new RestorationGrace();
@@ -95,6 +96,7 @@ final class RootAutoProfileEngine {
     void configure(AutoProfileConfig config){
         if(finished || (stopping && recoveryBaseline==null))return;
         requested=config;
+        waltRecovery.reset();
         cancelRestoration();
         pausedTarget=null;staleRetries=0;
         transition.invalidate();
@@ -128,10 +130,9 @@ final class RootAutoProfileEngine {
     private void resolveForeground(boolean changed){
         if(finished || stopping || plan==null || loaded!=requested || foreground==null)return;
         boolean assigned=plan.isAssigned(foreground);
-        TuningProfile next=plan.forPackage(foreground);
-        // Normal grace starts on departure even during an in-flight transition.
-        // Retaining a target is not proof of application. Assigned-to-assigned
-        // rank delays still require a verified profile.
+        TuningProfile next=waltRecovery.resolve(foreground,plan.forPackage(foreground),plan.fallback);
+        // Leaving an unfinished application must invalidate its epoch immediately.
+        // The next preflight reads any writes that already reached the kernel.
         boolean retain=priority.retainsTarget(desired,next,plan.fallback,AutoProfilePlan.sameValues(applied,desired));
         boolean wasPending=restorationGrace.pending();
         long remaining=restorationGrace.remaining(android.os.SystemClock.uptimeMillis(),restorationSeconds,retain);
@@ -152,7 +153,7 @@ final class RootAutoProfileEngine {
         if(finished || stopping)return;
         cancelRestoration();
         if(foreground!=null && !inFlight){pausedTarget=null;staleRetries=0;}
-        foreground=null;
+        foreground=null;waltRecovery.reset();
         if(plan!=null)setDesired(plan.fallback);
         if(retryTarget!=null && !AutoProfilePlan.sameValues(retryTarget,desired))cancelPendingRetry();
         pump();
@@ -189,6 +190,18 @@ final class RootAutoProfileEngine {
         report("RETRYING "+target.name+" · "+reason);
         Log.i("HydraRootProfiles","Fresh profile preflight in "+delay+" ms (attempt "+staleRetries+")");
         main.postDelayed(retryLater,delay);
+    }
+    private void retryWalt(TuningProfile target,String reason){
+        applied=null;
+        if(!AutoProfilePlan.sameValues(target,desired)){reconcileObsolete();return;}
+        long delay=WaltRecovery.retryDelay(staleRetries);
+        if(delay>=0){scheduleRetry(target,delay,reason);return;}
+        if(!stopping && waltRecovery.fallback(foreground,target,plan.fallback)){
+            report("PAUSED "+target.name+" · WALT keeps changing; restoring Normal");
+            cancelRestoration();
+            setDesired(plan.fallback);
+            inFlight=false;pump();
+        }else pause(target,reason+"; retry budget exhausted");
     }
     private void retryCpuDrift(TuningProfile target,String reason){
         applied=null;
@@ -413,8 +426,11 @@ final class RootAutoProfileEngine {
                 if(root.hasAutomaticCpuDrift()){
                     retryCpuDrift(target,"CPU limit overridden after verified write");return;
                 }
+                if(readable && root.hasAutomaticWaltBlock()){
+                    pause(target,"WALT governor, access or supported values changed; review current settings");return;
+                }
                 if(readable && root.hasAutomaticWaltConflict()){
-                    retryCpuDrift(target,"WALT values changed coherently; replan required");return;
+                    retryWalt(target,"WALT values changed coherently; replan required");return;
                 }
                 if(readable && root.hasAutomaticCpusetDrift()){
                     retryCpuDrift(target,"Cpuset changed during or after transaction");return;
@@ -449,7 +465,7 @@ final class RootAutoProfileEngine {
                     retryCpuDrift(target,"Cpuset changed during final verification");return;
                 }
                 if(root.hasAutomaticWaltConflict()){
-                    retryCpuDrift(target,"WALT changed during final verification");return;
+                    retryWalt(target,"WALT changed during final verification");return;
                 }
                 fail("Profile verification failed; current values retained");return;
             }

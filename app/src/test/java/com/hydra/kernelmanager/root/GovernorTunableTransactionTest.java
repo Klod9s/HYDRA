@@ -207,6 +207,21 @@ public class GovernorTunableTransactionTest {
                 "SCHED\t"+PATH+"\tadaptive_high_freq\t"+current+"\n"+
                 "SCHED\t"+PATH+"\tadaptive_high_freq_writable\t"+writable+"\n");
     }
+    @Test public void automaticWaltDispatchReplansRefreshedPeersWithoutWritingStaleValues(){
+        assertEquals(RootController.WaltDispatch.READY,dispatch("1785600","walt","yes","1632000"));
+        assertEquals(RootController.WaltDispatch.REPLAN,dispatch("1401600","walt","yes","1632000"));
+        assertEquals(RootController.WaltDispatch.REPLAN,dispatch("1632000","walt","yes","1632000"));
+    }
+    private RootController.WaltDispatch dispatch(String current,String governor,String writable,String target){
+        return RootController.automaticWaltDispatch(adaptiveSnapshot(current,governor,writable),
+                PATH,ADAPTIVE_HIGH_FREQ,"1785600",target);
+    }
+    @Test public void automaticWaltDispatchDoesNotRetryUnsafeChanges(){
+        assertEquals(RootController.WaltDispatch.BLOCKED,dispatch("1401600","schedutil","yes","1632000"));
+        assertEquals(RootController.WaltDispatch.BLOCKED,dispatch("1632000","walt","no","1632000"));
+        assertEquals(RootController.WaltDispatch.BLOCKED,dispatch("1401600","walt","yes","3000000"));
+        assertEquals(RootController.WaltDispatch.BLOCKED,dispatch("bad","walt","yes","1632000"));
+    }
     @Test public void controllerRequiresCoherentFreshEvidenceAndTypedConflict(){
         Fake f=new Fake();f.nodes.put(PATH+"/adaptive_high_freq","1785600");
         SystemTuningTransaction.Result result=f.run(ADAPTIVE_HIGH_FREQ,"1632000","0");

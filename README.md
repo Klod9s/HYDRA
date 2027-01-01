@@ -63,7 +63,7 @@ When editing a profile, choose **Save edited settings** to keep its existing set
 
 ## App profiles
 
-When you open an assigned app, Hydra captures the original values of the settings it will manage and applies the compatible profile. Set a restoration delay to avoid switching back during brief interruptions. Use profile priority when assignments overlap.
+When you open an assigned app, Hydra captures the original values of the settings it will manage and applies the compatible profile. The restoration delay keeps a verified profile active during brief interruptions. If you leave while settings are still being applied, Hydra cancels remaining writes and checks the latest target immediately. If WALT values keep changing after two retries, Hydra attempts to restore Normal and waits for a new app transition before trying that assignment again. Use profile priority when assignments overlap.
 
 - Toggle automation with the **HYDRA Profiles** Quick Settings tile. Closing the interface leaves enabled automatic profiles running. Turn them off explicitly to request restoration.
 - Keep a CPU policy on WALT across assigned profiles if you use its WALT settings. Switching governors on that policy can remove controls needed to restore Normal.

@@ -72,7 +72,10 @@ public final class SessionFindings {
         CpuWorkload.Collector workload;
         double start=Double.NaN,aligned;
         boolean overflow;
-        void accept(OnyxCsv.Row r){
+        double previousPeakMs;
+        void accept(OnyxCsv.Row r,double rowPeakMs,int frameCount){
+            double priorPeakMs=previousPeakMs;
+            previousPeakMs=rowPeakMs;
             if(!Double.isFinite(start)){
                 start=r.seconds;
                 ArrayList<Integer> ids=new ArrayList<>();
@@ -118,7 +121,11 @@ public final class SessionFindings {
             boolean gpuFrequency=Double.isFinite(q0)&&Double.isFinite(q1);
             double t0=thermal(p);
             heat.interval(t0,t1,dt,(f0+f1)*.5);
-            gpuDemand.add(g0,q0,g1,q1,dt);
+            // An isolated reading spans two adjacent intervals. Check both for slow
+            // frames and require enough captured frames for the elapsed time.
+            if(frameCount<.8*f1*dt)previousPeakMs=0;
+            double peak=previousPeakMs>0&&priorPeakMs>0?Math.max(priorPeakMs,rowPeakMs):Double.NaN;
+            gpuDemand.addGpu(g0,q0,g1,q1,p.seconds,r.seconds,Math.min(f0,f1),peak);
             workload.accept(lastUsage,usage,lastFrequency,frequency,dt);
             boolean cpuValid=false,cpuBusy=false;
             Arrays.fill(lowClock,Double.NaN);Arrays.fill(busyClock,Double.NaN);

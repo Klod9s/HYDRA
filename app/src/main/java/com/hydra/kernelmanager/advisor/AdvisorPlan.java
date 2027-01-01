@@ -119,12 +119,13 @@ final class AdvisorPlan {
         }
     }
 
-    private static Exposure exposure(Item item,SessionStatistics stats,HardwareSnapshot hw,boolean battery,boolean early){
+    private Exposure exposure(Item item,SessionStatistics stats,HardwareSnapshot hw,boolean battery,boolean early){
         Exposure cost=new Exposure();
         if(item.limit==null||item.limit.clamp()||item.limit.direction!=SessionRecommendations.Direction.LOWER)return cost;
         double utilization=battery?.80:.65,duration=early?stats.thermal.earlyDuration:stats.session.durationSeconds;
         if(TuningProfile.page(item.key)==Page.GPU){
-            cost.add(early?stats.thermal.earlyGpu:stats.findings.gpuDemand,duration,item.limit.requested/1e6,utilization);
+            WorkloadDemand gpu=early?stats.thermal.earlyGpu:stats.findings.gpuDemand;
+            cost.add(optimize?gpu:gpu.gpuCapDemand(stats,battery),duration,item.limit.requested/1e6,utilization);
         }else{
             for(HardwareSnapshot.Device cpu:hw.cpu)if(item.key.equals(cpu.path+"/scaling_max_freq")){
                 List<Integer> cores=com.hydra.kernelmanager.hardware.SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));

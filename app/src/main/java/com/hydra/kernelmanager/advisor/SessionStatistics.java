@@ -224,6 +224,7 @@ public final class SessionStatistics {
             boolean gap=r.number(cGaps)>0;
             if(gap){gapRows++;frameBreak();}
             int before=frames.count;
+            double rowPeakMs=0;
             String encoded=r.text(cIntervals);
             if(!OnyxCsv.Row.missing(encoded))for(int start=0;start<encoded.length();){
                 int end=encoded.indexOf(';',start);if(end<0)end=encoded.length();
@@ -236,6 +237,7 @@ public final class SessionStatistics {
                     else if(ms>10000){longFrames++;frameBreak();}
                     else{
                         if(ms>frames.max)longestFrameSampleSeconds=r.seconds;
+                        rowPeakMs=Math.max(rowPeakMs,ms);
                         frames.add(ms);
                         if(frames.count<=MAX_FRAME_VALUES){
                             if(frames.count>frameValues.length)
@@ -272,7 +274,7 @@ public final class SessionStatistics {
                 }
             }
             if(frames.count<=MAX_FRAME_VALUES)pacing.accept(r.seconds,frameValues,before,frames.count,gap);
-            evidence.accept(r);
+            evidence.accept(r,rowPeakMs,frames.count-before);
             previous=r;
         }
     }

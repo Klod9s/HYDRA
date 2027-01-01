@@ -13,7 +13,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@7731365548f3f81c15d4c49c8f1d29101e02cdcf
       - uses: gradle/actions/setup-gradle@v4
       - run: bash gradlew --no-configuration-cache :app:testDebugUnitTest --tests '*.advisor.*' --tests '*GpuAdapterCatalogTest' --tests '*CpuFrequencyChoicesTest' --tests '*LegacyCpu*Test' --tests '*StandardGpu*Test' --tests '*GpuLimitTransactionTest'
       - if: always()

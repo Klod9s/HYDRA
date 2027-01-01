@@ -75,6 +75,6 @@ public final class SessionComparison {
                 &&!Arrays.asList("unknown","unavailable","n/a","-").contains(a.trim().toLowerCase(Locale.ROOT));
     }
     static double change(double baseline,double tuned){
-        return positive(baseline)&&Double.isFinite(tuned)&&tuned>=0?100*(tuned/baseline-1):Double.NaN;
+        return positive(baseline)&&Double.isFinite(tuned)&&tuned>=0?100*(tuned-baseline)/baseline:Double.NaN;
     }
 }

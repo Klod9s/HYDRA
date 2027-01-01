@@ -87,7 +87,7 @@ Mali, Samsung GPU, AMD and PowerVR drivers can expose a standard devfreq interfa
 
 Test limits manually first. App switching restores the effective limits seen when automation started. A thermal or vendor constraint can hide the underlying request. If the root helper dies, Hydra cannot confirm the same GPU identity across processes and refuses automatic recovery for these profiles. Check the current settings before restarting.
 
-**Apply on boot** is opt-in and runs once after unlock and a short delay. It uses the copy saved when you enable it. Select the profile again to include later edits.
+**Apply on boot** is opt-in. After unlock, HYDRA waits 60 seconds before checking and applying the profile. Allow notifications to see the countdown. Tap **Cancel** or turn off **Apply on boot** in Settings to stop the pending profile and disable it for future boots. Your saved selection stays available. ZRAM restoration has its own switch and keeps its 20-second delay. It uses the copy saved when you enable it. Select the profile again to include later edits.
 
 Both modes support eligible CPU, GPU, memory and storage controls, including verified legacy CPU paths, named cgroup v2 leaves, and per-policy WALT or schedutil settings. Keep the required governor active on policies with dependent tunables. Supported Extras include TCP, KSM/UKSM, workqueues, KGSL idle timer, display calibration, gestures and vibration.
 

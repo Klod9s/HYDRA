@@ -2,6 +2,7 @@
 
 ## Profiles
 
+- Apply on boot now waits 60 seconds after unlock. Tap **Cancel** in the countdown notification to turn it off. ZRAM restoration stays separate.
 - HYDRA shows unavailable settings when restrictions apply. **Review copy** saves compatible settings separately.
 - Open **Hardware diagnostics → View log → Profiles** to review matches, unavailable readings and possible overrides. HYDRA checks automatically before switching to different settings. History is local and includes up to 96 checks across profiles.
 - App and boot profiles support verified legacy CPU controls, standard devfreq governors and limits, named cgroup v2 controls and selected Extras. Test changes manually before enabling automation.

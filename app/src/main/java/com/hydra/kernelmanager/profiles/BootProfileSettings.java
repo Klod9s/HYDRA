@@ -11,6 +11,17 @@ import com.hydra.kernelmanager.root.CoreEditState;
 
 /** Local-only explicit consent, bound to a reviewed immutable profile and ROM. */
 public final class BootProfileSettings {
+    static final long PROFILE_DELAY_MS=60_000L;
+    private static final long ZRAM_DELAY_MS=20_000L;
+    static long remainingDelay(long start,long now,boolean zram){
+        return Math.max(0,(zram?ZRAM_DELAY_MS:PROFILE_DELAY_MS)-(now-start));
+    }
+    void observe(SharedPreferences.OnSharedPreferenceChangeListener listener){
+        prefs.registerOnSharedPreferenceChangeListener(listener);
+    }
+    void unobserve(SharedPreferences.OnSharedPreferenceChangeListener listener){
+        prefs.unregisterOnSharedPreferenceChangeListener(listener);
+    }
     private static final String PREFS="boot_profile_v1";
     private static final String APPLYING="applying_boot";
     private final Context app;

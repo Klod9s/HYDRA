@@ -2,7 +2,12 @@
 package com.hydra.kernelmanager.profiles;
 
 import android.app.*;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import androidx.core.content.ContextCompat;
 import android.os.*;
 import androidx.lifecycle.Observer;
 import com.hydra.kernelmanager.HydraApplication;
@@ -24,7 +29,28 @@ public final class BootProfileService extends Service {
     private int boot=-1;
     private boolean started,owned,connecting,operation,coresVerified;
     private volatile boolean finished,destroyed;
-    private final Runnable start=this::apply;
+    private final Runnable start=this::advance;
+    private long startedAt;
+    private boolean waiting,registered;
+    private PendingIntent cancel;
+    private final String cancelAction="com.hydra.kernelmanager.CANCEL_BOOT."+java.util.UUID.randomUUID();
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed=(prefs,key)->{
+        if(waiting&&!current())stopWaiting();
+    };
+    private final BroadcastReceiver receiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if(finished||destroyed)return;
+            if(Intent.ACTION_SCREEN_ON.equals(intent.getAction())){
+                // Handler delays pause in deep sleep. Recheck the elapsed deadline on wake.
+                advance();
+            }else if(waiting&&cancelAction.equals(intent.getAction())){
+                boolean disarm=current();
+                stopWaiting();
+                if(disarm&&!settings.disable())
+                    android.util.Log.e("HydraBoot","Cancelled this run but could not persist Off");
+            }
+        }
+    };
     private final Observer<RootController.State> connection=this::connected;
 
     @Override public IBinder onBind(Intent intent){return null;}
@@ -35,34 +61,96 @@ public final class BootProfileService extends Service {
         try{
             NotificationManager manager=getSystemService(NotificationManager.class);
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Apply on boot",NotificationManager.IMPORTANCE_LOW));
-            Intent open=new Intent(this,MainActivity.class);
-            Notification notification=new Notification.Builder(this,CHANNEL)
-                    .setSmallIcon(R.drawable.ic_hydra_tile).setContentTitle("HYDRA · Apply on boot")
-                    .setContentText("Checking boot settings").setOngoing(true)
-                    .setContentIntent(PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build();
-            if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-            else startForeground(NOTIFICATION,notification);
             zram=new ZramBootSettings(this);
             swap=zram.claim();
             profile=settings.claim();
             boot=settings.bootCount();
             if(profile==null&&swap==null){finish(null);return START_NOT_STICKY;}
-            // Let post-unlock framework and vendor startup work settle. No wakelock or alarm.
-            main.postDelayed(start,20000);
+            waiting=profile!=null;
+            startedAt=SystemClock.elapsedRealtime();
+            IntentFilter filter=new IntentFilter(Intent.ACTION_SCREEN_ON);
+            if(waiting){
+                filter.addAction(cancelAction);
+                cancel=PendingIntent.getBroadcast(this,0,new Intent(cancelAction).setPackage(getPackageName()),
+                        PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT);
+                settings.observe(changed);
+            }
+            ContextCompat.registerReceiver(this,receiver,filter,ContextCompat.RECEIVER_NOT_EXPORTED);
+            registered=true;
+            showProgress();
+            advance();
         }catch(RuntimeException ex){finish("Skipped: "+ex.getClass().getSimpleName());}
         return START_NOT_STICKY;
     }
-    private boolean current(){return !destroyed&&!finished&&settings.authorized(boot);}
+    private void showProgress(){
+        Notification.Builder builder=new Notification.Builder(this,CHANNEL)
+                .setSmallIcon(R.drawable.ic_hydra_tile).setContentTitle("HYDRA · Apply on boot")
+                .setOngoing(true).setOnlyAlertOnce(true)
+                .setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT));
+        if(Build.VERSION.SDK_INT>=31)builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        if(waiting){
+            builder.setContentText("Boot profile · Cancel turns off Apply on boot")
+                    .setWhen(System.currentTimeMillis()+BootProfileSettings.PROFILE_DELAY_MS)
+                    .setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true)
+                    .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(
+                            this,R.drawable.ic_cancel_rename),"Cancel",cancel).build());
+        }else builder.setContentText(profile==null?"Checking ZRAM settings":"Checking boot profile");
+        if(Build.VERSION.SDK_INT>=34)startForeground(NOTIFICATION,builder.build(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        else startForeground(NOTIFICATION,builder.build());
+    }
+    private void clearCountdown(){
+        waiting=false;
+        if(cancel!=null){
+            settings.unobserve(changed);
+            cancel.cancel();
+            cancel=null;
+        }
+    }
+    private void stopWaiting(){
+        clearCountdown();
+        profile=null;
+        if(swap==null)finish(null);
+        else showProgress();
+    }
+    private void advance(){
+        main.removeCallbacks(start);
+        if(finished||destroyed)return;
+        if(owned){
+            if(waiting&&BootProfileSettings.remainingDelay(startedAt,SystemClock.elapsedRealtime(),false)==0){
+                clearCountdown();
+                showProgress();
+            }
+            return;
+        }
+        long delay=BootProfileSettings.remainingDelay(startedAt,SystemClock.elapsedRealtime(),swap!=null);
+        if(delay>0){main.postDelayed(start,delay);return;}
+        if(swap==null&&waiting){
+            clearCountdown();
+            showProgress();
+        }
+        if(swap!=null&&waiting)
+            main.postDelayed(start,BootProfileSettings.remainingDelay(startedAt,SystemClock.elapsedRealtime(),false));
+        apply();
+    }
+    private boolean current(){return profile!=null&&!destroyed&&!finished&&settings.authorized(boot);}
     private boolean swapCurrent(){
         return !destroyed&&!finished&&swap!=null&&zram.authorized();
     }
+    private void skipStage(String reason){
+        if(swap!=null&&profile!=null){
+            zram.skipped(reason);
+            afterSwap();
+        }else finish(reason);
+    }
     private void apply(){
+        if(swap!=null&&!swapCurrent()){afterSwap();return;}
         if(!current()&&!swapCurrent()){finish("Skipped: authorization changed");return;}
         if(RestoreGate.busy()||new BackupStore(this).recoveryPending()||getPackageManager().isSafeMode()){
             finish("Skipped: recovery pending or safe mode");return;
         }
         root=((HydraApplication)getApplication()).rootController();
-        if(!root.beginBootMode()){finish("Skipped: root busy or app profiles running");return;}
+        if(!root.beginBootMode()){skipStage("Skipped: root busy or app profiles running");return;}
         owned=true;
         RootController.State state=root.state().getValue();
         if(state!=null&&state.connected){applySettings();return;}
@@ -74,10 +162,11 @@ public final class BootProfileService extends Service {
         if(!connecting||state==null||state.busy)return;
         connecting=false;root.state().removeObserver(connection);
         if(destroyed){release();return;}
-        if(!state.connected){finish("Failed: root not available");return;}
+        if(!state.connected){skipStage("Failed: root not available");return;}
         applySettings();
     }
     private void applySettings(){
+        if(swap==null){preflight();return;}
         if(!swapCurrent()){afterSwap();return;}
         operation=true;
         if(!zram.begin() || !root.changeSwap(null,swap,this::swapCurrent,result->{
@@ -93,7 +182,9 @@ public final class BootProfileService extends Service {
     private void afterSwap(){
         swap=null;
         if(profile==null){finish(null);return;}
-        preflight();
+        // Do not reserve root between the independent ZRAM and profile deadlines.
+        release();
+        advance();
     }
     private void preflight(){
         if(!current()){finish("Skipped: authorization changed");return;}
@@ -154,6 +245,7 @@ public final class BootProfileService extends Service {
     private void finish(String status){
         if(finished){release();return;}
         finished=true;main.removeCallbacks(start);
+        clearCountdown();
         if(status!=null&&swap!=null)zram.skipped(status);
         if(status!=null&&profile!=null){
             settings.status(status);
@@ -164,6 +256,8 @@ public final class BootProfileService extends Service {
     }
     @Override public void onDestroy(){
         destroyed=true;main.removeCallbacks(start);
+        clearCountdown();
+        if(registered)unregisterReceiver(receiver);
         if(root!=null&&connecting){connecting=false;root.state().removeObserver(connection);}
         // In-flight callbacks release the reservation only after the root worker stops.
         if(!finished){

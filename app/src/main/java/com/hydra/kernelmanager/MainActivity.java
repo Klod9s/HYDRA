@@ -106,7 +106,7 @@ public final class MainActivity extends AppCompatActivity {
     private final java.util.Set<androidx.appcompat.app.AlertDialog> activeDialogs=
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private boolean pendingAutomaticStart;
-    private static final int NOTIFICATION_PERMISSION=7410;
+    private static final int NOTIFICATION_PERMISSION=7410, BOOT_NOTIFICATION_PERMISSION=7411;
     private final java.util.LinkedHashMap<String, View> groupAnchors = new java.util.LinkedHashMap<>();
     private FloatingActionButton applyFab,restoreFab,cancelFab;
     private static final int TUNING_ACTION_DP = 60;
@@ -5641,7 +5641,7 @@ public final class MainActivity extends AppCompatActivity {
         boolean enabled=boot.enabled();
         boolean ready=!rootController.automaticMode()&&!AutoProfileService.isActive()&&!pendingAutomaticStart;
         LinearLayout body=panel("Apply on boot");
-        settingsInfo(body,"Runs once after unlock. HYDRA checks controls before applying them. Select the profile again after editing. To include an online CPU mask, first apply it on the CPU page and use a profile without CPU or scheduling settings.");
+        settingsInfo(body,"Runs once after a 60-second countdown following unlock. Cancel in the notification or switch this off to disarm the profile. ZRAM is separate. Select the profile again after editing. To include an online CPU mask, first apply it on the CPU page and use a profile without CPU or scheduling settings.");
         LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(roundedSurface(color(R.color.hydra_card),color(R.color.hydra_outline),6));
         row.setClipToOutline(true);
@@ -5741,7 +5741,7 @@ public final class MainActivity extends AppCompatActivity {
             cores.setPadding(dp(20),dp(8),dp(20),dp(8));
         }
         MaterialAlertDialogBuilder builder=new MaterialAlertDialogBuilder(this).setTitle("Apply "+profile.name+" on boot?")
-                .setMessage("Applies "+profile.values.size()+" saved settings after Android finishes booting and unlocks. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings."+
+                .setMessage("Applies "+profile.values.size()+" saved settings after a 60-second delay following unlock. Allow notifications to see the countdown and Cancel button. Root must already be granted. A bad setting can destabilize the device. Safe mode, a ROM change or a failed preflight skips the run. Disable this option before experimenting with new settings."+
                         (profile.values.keySet().stream().anyMatch(TuningProfile::standardGpuKey)?
                         "\n\nExperimental GPU settings depend on live driver support. Test them manually first.":""))
                 .setNegativeButton("Cancel",null).setPositiveButton("Enable",(dialog,which)->{
@@ -5750,6 +5750,9 @@ public final class MainActivity extends AppCompatActivity {
                         showNotice("CPU settings changed. Review the current cores first.",Toast.LENGTH_LONG);return;
                     }
                     if(!boot.enable(profile,cores.isChecked()?reviewed:null,rootController.coreEdits()))showNotice("Could not save boot authorization.", Toast.LENGTH_LONG);
+                    else if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                            !=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},BOOT_NOTIFICATION_PERMISSION);
                     renderPreservingPosition();
                 });
         if(!mask.isEmpty())builder.setView(cores);

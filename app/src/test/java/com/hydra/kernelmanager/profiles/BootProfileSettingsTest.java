@@ -5,6 +5,16 @@ import java.util.Collections;
 import java.util.Map;
 
 public class BootProfileSettingsTest {
+    @Test public void bootDeadlinesAreIndependentAndDoNotRestartAfterZram(){
+        long start=123456L;
+        assertEquals(20000L,BootProfileSettings.remainingDelay(start,start,true));
+        assertEquals(60000L,BootProfileSettings.remainingDelay(start,start,false));
+        assertEquals(0L,BootProfileSettings.remainingDelay(start,start+20000,true));
+        assertEquals(35000L,BootProfileSettings.remainingDelay(start,start+25000,false));
+        assertEquals(1L,BootProfileSettings.remainingDelay(start,start+59999,false));
+        assertEquals(0L,BootProfileSettings.remainingDelay(start,start+60000,false));
+        assertEquals(0L,BootProfileSettings.remainingDelay(start,start+90000,false));
+    }
     @Test public void onlyOneAttemptOnLaterBoot(){
         assertFalse(BootProfileSettings.mayClaim(10,-1,10));
         assertTrue(BootProfileSettings.mayClaim(10,-1,11));

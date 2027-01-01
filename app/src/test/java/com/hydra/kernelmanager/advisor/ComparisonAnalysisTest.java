@@ -243,4 +243,31 @@ public class ComparisonAnalysisTest {
     @Test public void exactWorstLowThresholdCountsAsRegression(){
         assertEquals(-10,SessionComparison.change(50,45),0);
     }
+
+    @Test public void legacyObservationsStayIsolatedAndClearRemovesBothVersions()throws Exception{
+        File dir=Files.createTempDirectory("legacy").toFile();
+        try{
+            Run a=run(650,60,5),b=run(600,60,4);
+            TrialHistory.remember(dir,a,b);
+            File legacy=new File(dir,"advisor-trials-v1.bin");
+            Files.move(new File(dir,"advisor-trials-v2.bin").toPath(),legacy.toPath());
+            try(RandomAccessFile out=new RandomAccessFile(legacy,"rw")){out.writeInt(1);}
+            assertTrue(TrialHistory.exists(dir));
+            assertEquals(0,TrialHistory.read(dir,NOW).size());
+            assertEquals(2,TrialHistory.remember(dir,run(650,60,5),run(550,60,3)).size());
+            TrialHistory.clear(dir);
+            assertFalse(TrialHistory.exists(dir));
+        }finally{TrialHistory.clear(dir);Files.delete(dir.toPath());}
+    }
+
+    @Test public void otherAppsExcludeRunsOutsideEitherSideOfTheMatch()throws Exception{
+        TrialHistory history=new TrialHistory();
+        Run a=run(650,54,5),b=run(600,60,4);
+        history.add(a);history.add(b);history.add(run(600,49,8));
+        Run anchor=new Run(session("other",60,5,0,0),record(650),NOW);
+        List<TrialHistory.Estimate[]> pairs=history.otherApps(anchor,a.settings,b.settings);
+        assertEquals(1,pairs.size());
+        assertEquals(1,pairs.get(0)[1].count);
+        assertEquals(4,pairs.get(0)[1].watts,0.001);
+    }
 }

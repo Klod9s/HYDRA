@@ -8,7 +8,7 @@ import java.util.function.ToDoubleFunction;
 
 /** Private, bounded observations. No raw traces, shell commands or writable profiles. */
 final class TrialHistory {
-    private static final int LIMIT=96, VERSION=1;
+    private static final int LIMIT=96, VERSION=2, MAX_BYTES=4*1024*1024;
     private static final long LIFETIME=90L*24*60*60*1000;
     private final Map<String,Run> runs=new LinkedHashMap<>();
 
@@ -44,7 +44,8 @@ final class TrialHistory {
             settings=Collections.unmodifiableMap(KernelRecord.settings(record.start));
         }
         boolean comparable(Run other){
-            return device.equals(other.device)&&source.equals(other.source)&&app.equals(other.app)
+            return reference>0&&other.reference>0&&Double.isFinite(reference)&&Double.isFinite(other.reference)
+                    &&device.equals(other.device)&&source.equals(other.source)&&app.equals(other.app)
                     &&SessionComparison.durationMatch(duration,other.duration)==SessionComparison.DurationMatch.HIGH
                     &&Math.min(reference,other.reference)>=.90*Math.max(reference,other.reference);
         }
@@ -94,8 +95,13 @@ final class TrialHistory {
     }
 
     Map<Map<String,String>,Estimate> estimates(Run anchor){
+        return estimates(anchor,null);
+    }
+
+    // Similarity is not transitive: a third run must match both sides, even after Swap.
+    Map<Map<String,String>,Estimate> estimates(Run anchor,Run other){
         Map<Map<String,String>,List<Run>> groups=new LinkedHashMap<>();
-        for(Run r:runs.values())if(anchor.comparable(r))
+        for(Run r:runs.values())if(anchor.comparable(r)&&(other==null||other.comparable(r)))
             groups.computeIfAbsent(r.settings,k->new ArrayList<>()).add(r);
         Map<Map<String,String>,Estimate> result=new LinkedHashMap<>();
         groups.forEach((settings,group)->result.put(settings,new Estimate(group)));
@@ -106,13 +112,26 @@ final class TrialHistory {
     // Never pool raw FPS or energy across games or assume a profile transfers.
     List<Estimate[]> otherApps(Run anchor,Map<String,String> from,Map<String,String> to){
         List<Estimate[]> pairs=new ArrayList<>();
+        if(from.equals(to))return pairs;
         Set<String> counted=new HashSet<>();
         for(Run r:runs.values()){
-            if(!r.device.equals(anchor.device)||r.app.equals(anchor.app)||!r.settings.equals(from)
-                    ||counted.contains(r.app))continue;
-            Map<Map<String,String>,Estimate> group=estimates(r);
-            if(group.containsKey(to)){
-                pairs.add(new Estimate[]{group.get(from),group.get(to)});
+            if(!r.device.equals(anchor.device)||r.app.equals(anchor.app)||counted.contains(r.app))continue;
+            // Anchor on the same observation even when the comparison is reversed.
+            boolean baseline=r.settings.equals(from);
+            if(!baseline&&!r.settings.equals(to))continue;
+            // Only build medians for the two relevant settings and a matched pair.
+            Run match=null;
+            for(Run trial:runs.values())if(r.comparable(trial)&&trial.settings.equals(baseline?to:from)){
+                match=trial;
+                break;
+            }
+            if(match!=null){
+                List<Run> left=new ArrayList<>(),right=new ArrayList<>();
+                for(Run trial:runs.values())if(r.comparable(trial)&&match.comparable(trial)){
+                    if(trial.settings.equals(from))left.add(trial);
+                    else if(trial.settings.equals(to))right.add(trial);
+                }
+                pairs.add(new Estimate[]{new Estimate(left),new Estimate(right)});
                 counted.add(r.app);
             }
         }
@@ -126,16 +145,20 @@ final class TrialHistory {
         while(runs.size()>LIMIT)runs.remove(runs.keySet().iterator().next());
     }
     int size(){return runs.size();}
-    private static File path(File dir){return new File(dir,"advisor-trials-v1.bin");}
-    static boolean exists(File dir){return path(dir).isFile();}
+    // V1 stored individual runs without their pairing, so rejected pairs cannot
+    // be separated from valid ones. Keep it out of analysis and honor Clear.
+    private static File legacy(File dir){return new File(dir,"advisor-trials-v1.bin");}
+    private static File path(File dir){return new File(dir,"advisor-trials-v2.bin");}
+    static boolean exists(File dir){return path(dir).isFile()||legacy(dir).isFile();}
     static synchronized void clear(File dir)throws IOException{
         Files.deleteIfExists(path(dir).toPath());
+        Files.deleteIfExists(legacy(dir).toPath());
     }
     static TrialHistory read(File dir,long now)throws IOException{
         File file=path(dir);
         TrialHistory history=new TrialHistory();
         if(!file.exists())return history;
-        if(file.length()>4*1024*1024)throw new IOException("History too large");
+        if(file.length()>MAX_BYTES)throw new IOException("History too large");
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
             int version=in.readInt(),n=in.readInt();
             if(version!=VERSION||n<0||n>LIMIT)throw new IOException("Invalid history");
@@ -147,6 +170,7 @@ final class TrialHistory {
         return history;
     }
     static synchronized TrialHistory remember(File dir,Run a,Run b)throws IOException{
+        if(!a.comparable(b)||a.id.equals(b.id))throw new IllegalArgumentException("Unmatched Advisor trial");
         TrialHistory history=read(dir,b.date);
         history.add(a);history.add(b);
         File temp=File.createTempFile("advisor-trials",".tmp",dir);
@@ -155,6 +179,7 @@ final class TrialHistory {
                 out.writeInt(VERSION);out.writeInt(history.size());
                 for(Run r:history.runs.values())r.write(out);
             }
+            if(temp.length()>MAX_BYTES)throw new IOException("History too large");
             Files.move(temp.toPath(),path(dir).toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
         }finally{Files.deleteIfExists(temp.toPath());}
         return history;

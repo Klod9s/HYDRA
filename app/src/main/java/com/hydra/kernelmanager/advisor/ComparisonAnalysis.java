@@ -41,7 +41,7 @@ final class ComparisonAnalysis {
         long now=System.currentTimeMillis();
         Run first=new Run(a,records.get(0),now),last=new Run(b,records.get(1),now);
         // Keep unmatched pairs available for inspecting settings without recording a trial.
-        if(SessionComparison.durationMatch(first.duration,last.duration)!=SessionComparison.DurationMatch.HIGH)
+        if(!first.comparable(last))
             return new ComparisonAnalysis(first,last,new TrialHistory(),false);
         try{return new ComparisonAnalysis(first,last,TrialHistory.remember(dir,first,last),true);}
         catch(IOException|SecurityException unavailable){
@@ -53,7 +53,7 @@ final class ComparisonAnalysis {
     ComparisonAnalysis(Run a,Run b,TrialHistory history,boolean saved){
         baseline=a;tuned=b;this.saved=saved;
         first=new Estimate(Collections.singletonList(a));last=new Estimate(Collections.singletonList(b));
-        model=history.estimates(b);
+        model=history.estimates(a,b);
         pairs=a.settings.equals(b.settings)?Collections.emptyList():history.otherApps(b,a.settings,b.settings);
     }
 
@@ -140,9 +140,9 @@ final class ComparisonAnalysis {
         }
         if(SessionComparison.durationMatch(baseline.duration,tuned.duration)!=SessionComparison.DurationMatch.HIGH)
             return new Decision("This pair is for review only. To suggest another change, Hydra needs runs that match in length by at least 80%.",false,notes);
-        if(!saved)notes.add("History unavailable. Using this pair only.");
         if(!baseline.comparable(tuned)||a==null||b==null)
-            return new Decision("Upper FPS ranges differ. Match the scene and FPS cap before another step.",false,notes);
+            return new Decision("Upper FPS ranges differ. This pair was not saved. Match the scene and FPS cap before another step.",false,notes);
+        if(!saved)notes.add("History unavailable. Using this pair only.");
         notes.add(model.size()+" measured configurations for this workload. Repeated runs use medians.");
         if(a.count>1)notes.add("Baseline median · "+measured(a));
         if(!same&&b.count>1)notes.add("Tuned median · "+measured(b));

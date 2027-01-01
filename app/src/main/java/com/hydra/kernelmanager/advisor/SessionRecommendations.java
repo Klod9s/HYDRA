@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.advisor;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.GpuAdapterCatalog;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.root.CpuLimitTransaction;
@@ -439,20 +440,20 @@ public final class SessionRecommendations {
             if(GpuLimitTransaction.PATH.equals(d.path))devfreq=d;
             if("/sys/class/kgsl/kgsl-3d0".equals(d.path))kgsl=d;
         }
+        // A working KGSL node alone does not identify which GPU supplied the recording.
+        GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(hardware).preferred;
+        if(candidate==null||candidate.unit!=GpuAdapterCatalog.Unit.HZ)
+            return result(Status.NO_SUPPORTED_TRIAL,"GPU identity, frequency units or discovery are incomplete or ambiguous.");
         GpuLimitTransaction.Capabilities caps=GpuLimitTransaction.inspect(devfreq);
         String gpuKey=GpuLimitTransaction.PATH+"/max_freq",gpuLabel="GPU";
         long current,vendorCeiling;
         List<Long> steps;
-        if(caps.canEdit(GpuLimitTransaction.Limit.MAX)){
+        if(caps.canEdit(GpuLimitTransaction.Limit.MAX)&&GpuLimitTransaction.PATH.equals(candidate.path)){
             current=caps.max;
             vendorCeiling=GpuLimitTransaction.warningCeiling(caps,GpuLimitTransaction.reportedCeiling(kgsl,caps));
             steps=caps.choices(GpuLimitTransaction.Limit.MAX);
         }else{
-            com.hydra.kernelmanager.hardware.GpuAdapterCatalog catalog=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.inspect(hardware);
-            com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Candidate candidate=catalog.preferred;
-            if(catalog.state!=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.State.CANDIDATE
-                    || candidate==null || candidate.adapter!=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ
-                    || candidate.unit!=com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Unit.HZ
+            if(candidate.adapter!=GpuAdapterCatalog.Adapter.STANDARD_DEVFREQ
                     || devfreq!=null || kgsl!=null || !TuningProfile.standardGpuKey(candidate.path+"/max_freq"))
                 return result(Status.NO_SUPPORTED_TRIAL,"No unambiguous GPU endpoint with supported units and writable limits.");
             gpuKey=candidate.path+"/max_freq";gpuLabel="GPU / "+candidate.driver;

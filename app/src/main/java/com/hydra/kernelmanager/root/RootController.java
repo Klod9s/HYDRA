@@ -296,8 +296,56 @@ public final class RootController extends ViewModel {
         batchCompletion=completion;
         batchRunning=true;
         state.setValue(new State("Applying…","Batch / Validating selected settings…",true,true,snapshot));
+        if(!automatic && batchItems.size()>1){
+            java.util.Map<String,String> limits=reviewedCpuLimits(snapshot,batchItems);
+            if(!limits.isEmpty()){
+                checkManualCpuLimits(current,limits);
+                return true;
+            }
+        }
         dispatchBatch(current);
         return true;
+    }
+
+    // Read both reviewed bounds once per standard policy, before any write.
+    // Legacy adapters retain their separate identity checks and transactions.
+    static java.util.Map<String,String> reviewedCpuLimits(HardwareSnapshot snapshot,java.util.List<BatchItem> items){
+        java.util.Map<String,String> limits=new java.util.LinkedHashMap<>();
+        for(BatchItem item:items){
+            if(!item.key.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/scaling_(min|max)_freq"))continue;
+            String base=item.key.substring(0,item.key.lastIndexOf('/'));
+            for(String node:new String[]{"/scaling_min_freq","/scaling_max_freq"}){
+                String key=base+node;
+                limits.putIfAbsent(key,batchValue(snapshot,key));
+            }
+        }
+        return limits;
+    }
+
+    private void checkManualCpuLimits(State reviewed,java.util.Map<String,String> limits){
+        worker.execute(()->{
+            RootSession.Result result;
+            try{
+                result=session.verifyBatchValues(reviewed.snapshot,limits);
+            }catch(RuntimeException failure){
+                session.close();
+                result=new RootSession.Result(RootSession.Status.ERROR,"CPU limit check failed.");
+            }
+            RootSession.Result checked=result;
+            mainHandler.post(()->{
+                if(!batchRunning || worker.isShutdown())return;
+                boolean connected=checked.status==RootSession.Status.CONNECTED;
+                if(connected && checked.snapshot==reviewed.snapshot){
+                    // A later change still has to pass the individual transaction.
+                    dispatchBatch(reviewed);
+                    return;
+                }
+                batchLog.append("CPU preflight stopped before any writes. Rescan and review the limits.\n")
+                        .append(checked.detail.replace("Final batch","CPU preflight")).append('\n');
+                finishBatch(new State(connected?"Rescan required":"Root disconnected",
+                        checked.detail,false,connected,null),false);
+            });
+        });
     }
     private long batchStart;
     private java.util.Map<String,HardwareSnapshot.Device> batchLegacyIdentities=java.util.Collections.emptyMap();

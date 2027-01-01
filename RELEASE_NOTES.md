@@ -17,6 +17,10 @@
 
 ## Advisor and settings
 
+- Advisor now learns only from runs with comparable durations and upper FPS. Swapping the two sessions keeps the same pool of matching history. Reanalyze matching recordings to rebuild trial history from older builds. Your recordings and profiles stay intact.
+- Advisor requires matching FPS and discharge readings for at least 80% of each run before crediting power savings. A 10% drop in Worst 1% FPS counts as a regression.
+- Advisor withholds GPU frequency trials when it cannot identify a single supported GPU. It checks the GPU again when you save a trial profile.
+- Browse ONYX groups in Advisor and use the group picker to view imports separately. Renaming a session in HYDRA leaves ONYX unchanged.
 - Advisor checks whether gameplay recovered after an uneven start. It preserves the original frame statistics and continues to screen for sustained stutters.
 - An isolated change in WALT scheduler boost can leave CPU maximum trials eligible. Related scheduler changes remain withheld.
 - Repeated storage explanations are grouped. Returning from a game refreshes recording history when the list is visible.

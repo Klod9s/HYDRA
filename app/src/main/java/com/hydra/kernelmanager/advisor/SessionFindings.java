@@ -48,6 +48,7 @@ public final class SessionFindings {
     private static final String[] SENSORS={"SoC Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)"};
 
     private static final class Window {
+        double lowestFps=Double.POSITIVE_INFINITY,gpuBusyFps,cpuBusyFps;
         double seconds,fps,gpuTime,gpuBusy,gpuLow,cpuTime,cpuBusyWithGpuHeadroom;
         double thermalTime,thermalSevere,thermalElevated,lowFreqTime,lowFreqSum,busyFreqTime,busyFreqSum;
         final double[] tempTime=new double[SENSORS.length],tempSum=new double[SENSORS.length];
@@ -158,7 +159,11 @@ public final class SessionFindings {
                 // Interpolate FPS over just the covered subinterval.
                 double from=f0+(f1-f0)*(at-(p.seconds-start))/dt;
                 double to=f0+(f1-f0)*(next-(p.seconds-start))/dt;
-                w.seconds+=part;w.fps+=(from+to)*.5*part;
+                double fpsTime=(from+to)*.5*part;
+                w.seconds+=part;w.fps+=fpsTime;
+                w.lowestFps=Math.min(w.lowestFps,fpsTime/part);
+                if(gpuBusy)w.gpuBusyFps+=fpsTime;
+                if(cpuBusy&&gpu&&g0<=70&&g1<=70)w.cpuBusyFps+=fpsTime;
                 if(w.coreEvidence==null)w.coreEvidence=new double[cores.length*4];
                 for(int i=0;i<cores.length;i++){
                     int k=i*4;
@@ -217,7 +222,9 @@ public final class SessionFindings {
                     stableGpuTime=0,stableGpuLow=0,severe=0,thermalTime=0,
                     stableFreqTime=0,stableFreqSum=0,slowFreqTime=0,slowFreqSum=0;
             double[] coreTotals=new double[cores.length*4];
+            int dips=0;
             for(Window w:usable){
+                if(w.lowestFps<=reference*.85)dips++;
                 total+=w.seconds;severe+=w.thermalSevere;thermalTime+=w.thermalTime;
                 if(w.average()>=reference*.90){
                     stable+=w.seconds;stableGpuTime+=w.gpuTime;stableGpuLow+=w.gpuLow;
@@ -225,10 +232,17 @@ public final class SessionFindings {
                     for(int i=0;i<cores.length;i++){int k=i*4;coreTotals[k]+=w.coreEvidence[k];coreTotals[k+1]+=w.coreEvidence[k+1];}
                 }
                 if(w.average()<=reference*.85){
-                    slow+=w.seconds;slowGpuTime+=w.gpuTime;slowGpuBusy+=w.gpuBusy;
-                    slowCpuTime+=w.cpuTime;slowCpuBusy+=w.cpuBusyWithGpuHeadroom;
-                    slowFreqTime+=w.busyFreqTime;slowFreqSum+=w.busyFreqSum;
-                    for(int i=0;i<cores.length;i++){int k=i*4;coreTotals[k+2]+=w.coreEvidence[k+2];coreTotals[k+3]+=w.coreEvidence[k+3];}
+                    slow+=w.seconds;slowGpuTime+=w.gpuTime;slowCpuTime+=w.cpuTime;
+                    // A fast, busy scene followed by an idle loading stall can share a
+                    // ten-second window. Require lower FPS during the busy intervals.
+                    if(w.gpuBusy>0&&w.gpuBusyFps<=w.gpuBusy*reference*.90){
+                        slowGpuBusy+=w.gpuBusy;
+                        slowFreqTime+=w.busyFreqTime;slowFreqSum+=w.busyFreqSum;
+                    }
+                    if(w.cpuBusyWithGpuHeadroom>0&&w.cpuBusyFps<=w.cpuBusyWithGpuHeadroom*reference*.90){
+                        slowCpuBusy+=w.cpuBusyWithGpuHeadroom;
+                        for(int i=0;i<cores.length;i++){int k=i*4;coreTotals[k+2]+=w.coreEvidence[k+2];coreTotals[k+3]+=w.coreEvidence[k+3];}
+                    }
                 }
             }
             if(stable/total>=.80){
@@ -262,7 +276,13 @@ public final class SessionFindings {
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs);
             boolean recovered=poorLow&&stats.pacingRecovered&&stable/total>=.80;
             boolean lateConcern=measuredFrames&&(stats.severeLatePacing||stats.lateGapStall);
-            boolean pacingBlocked=lateConcern||(poorLow&&!recovered);
+            // Three separate windows avoid treating a single dip across a boundary
+            // as a recurring problem. A full slow window also deserves a retest.
+            boolean unexplained=(slow>0||dips>=3)&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline;
+            if(unexplained&&stable/total>=.80)
+                out.add(new Finding(Kind.FPS_VARIATION,"FPS dips despite mostly stable gameplay",
+                        "The recording does not show sustained CPU or GPU pressure during the dips. Keep current limits and replay the same scene."));
+            boolean pacingBlocked=lateConcern||(poorLow&&!recovered)||unexplained;
             if(!pacingBlocked&&stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
                     &&!thermalPressure&&!thermalDecline&&!gpuPressure&&!cpuPressure){
                 out.add(new Finding(Kind.GPU_HEADROOM,"Potential GPU efficiency opportunity",
@@ -284,7 +304,7 @@ public final class SessionFindings {
                         "The slowest 1% of captured frames correspond to "+num(stats.onePercentLow)
                                 +" FPS, well below the captured average rate. The recording does not establish the cause."));
             }
-            if(slow>=20&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline){
+            if(unexplained&&stable/total<.80){
                 out.add(new Finding(Kind.LIMITATION_UNCLEAR,"Cause of slower periods unclear",
                         "The recorded signals do not establish a CPU, GPU or thermal explanation. Avoid guessing kernel changes."));
             }

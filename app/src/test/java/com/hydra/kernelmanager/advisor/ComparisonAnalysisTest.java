@@ -22,13 +22,16 @@ public class ComparisonAnalysisTest {
         return session(app,fps,watts,heat,frameMs,300);
     }
     private SessionStatistics session(String app,int fps,int watts,int heat,int frameMs,int seconds)throws IOException{
+        return workload(app,fps,watts,heat,frameMs,seconds,35);
+    }
+    private SessionStatistics workload(String app,int fps,int watts,int heat,int frameMs,int seconds,int load)throws IOException{
         StringBuilder csv=new StringBuilder("SESSION INFO\nDevice,Phone\nMeta Build fingerprint,build\nMeta Kernel,kernel\n")
                 .append("Meta HYDRA recording,").append(UUID.randomUUID()).append("\nPERFORMANCE READINGS\n")
                 .append("Time,Time (ms),App,FPS,FPS Source,Access Mode,Thermal Status,GPU Load (%),GPU Frequency (MHz),GPU Temperature (°C),")
                 .append("Power (W),Power Valid,Frame Intervals (ms)\n");
         String frames=frameMs==0?"":String.join(";",Collections.nCopies(fps,String.valueOf(frameMs)));
         for(int i=0;i<=seconds;i++)csv.append(i).append(',').append(i*1000).append(',').append(app).append(',').append(fps)
-                .append(",SF Counter,ROOT,").append(heat).append(",35,600,").append(35+watts).append(',').append(-watts).append(',')
+                .append(",SF Counter,ROOT,").append(heat).append(',').append(load).append(",600,").append(35+watts).append(',').append(-watts).append(',')
                 .append(watts==0?0:1).append(',').append(frames).append('\n');
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
     }
@@ -50,6 +53,31 @@ public class ComparisonAnalysisTest {
         return HardwareSnapshot.parse(prefix+"min_freq\t300000000\n"+prefix+"max_freq\t600000000\n"+
                 prefix+"available_frequencies\t300000000 450000000 550000000 600000000 650000000\n"+
                 prefix+"max_freq_writable\tyes\nGPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n");
+    }
+    @Test public void singleSessionShowsHistoryOnlyForSimilarWorkAndExactChange()throws Exception{
+        File dir=Files.createTempDirectory("context").toFile();
+        try{
+            SessionStatistics light=session("game",60,4,0,0);
+            long now=System.currentTimeMillis();
+            TrialHistory.remember(dir,new Run(light,record(600),now),
+                    new Run(session("game",56,5,0,0),record(450),now));
+            TrialContext matched=TrialContext.read(dir,light,record(600));
+            assertTrue(matched.note(KEY,"600000000","450000000",BALANCED).contains("Worse"));
+            assertNull(matched.note(KEY,"600000000","550000000",BALANCED));
+            assertNull(matched.note(KEY,"650000000","450000000",BALANCED));
+            for(SessionStatistics other:Arrays.asList(workload("game",60,4,0,0,300,88),
+                    session("other",60,4,0,0),session("game",120,4,0,0),session("game",60,4,2,0))){
+                assertNull(TrialContext.read(dir,other,record(600)).note(KEY,"600000000","450000000",BALANCED));
+            }
+            assertEquals(2,TrialHistory.read(dir,System.currentTimeMillis()).size());
+            assertSame(TrialContext.EMPTY,TrialContext.read(dir,light,KernelRecord.EMPTY));
+        }finally{TrialHistory.clear(dir);Files.delete(dir.toPath());}
+    }
+    @Test public void sameGameDifferentLoadCannotSupplyAnEarlierWinner()throws Exception{
+        Run changed=new Run(workload("game",60,2,0,0,300,90),record(550),NOW);
+        ComparisonAnalysis c=analysis(run(650,60,6),run(600,60,5),changed);
+        assertEquals(2,c.model.size());
+        assertTrue(c.decide(BATTERY,false).proceed);
     }
     @Test public void recordingCountersNeverBecomeProfileSettings()throws Exception{
         String value=KEY+"\t600000000\n";
@@ -250,7 +278,7 @@ public class ComparisonAnalysisTest {
             Run a=run(650,60,5),b=run(600,60,4);
             TrialHistory.remember(dir,a,b);
             File legacy=new File(dir,"advisor-trials-v1.bin");
-            Files.move(new File(dir,"advisor-trials-v2.bin").toPath(),legacy.toPath());
+            Files.move(new File(dir,"advisor-trials-v3.bin").toPath(),legacy.toPath());
             try(RandomAccessFile out=new RandomAccessFile(legacy,"rw")){out.writeInt(1);}
             assertTrue(TrialHistory.exists(dir));
             assertEquals(0,TrialHistory.read(dir,NOW).size());

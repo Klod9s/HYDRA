@@ -190,6 +190,23 @@ public class SessionRecommendationsTest {
             fail("Independent GPU ceiling must reject incompatible target");
         }catch(IllegalArgumentException expected){}
     }
+    @Test public void fastBusySceneAndIdleStallInSameWindowsDoNotJustifyBoosting()throws Exception{
+        SessionStatistics run=read(META,i->i<90?stable(i):i%10<=6?
+                "game,120,SF Counter,ROOT,98,600,30,0,-4,1":"game,30,SF Counter,ROOT,20,400,25,0,-4,1");
+        assertTrue(run.findings.slowSeconds>=20);
+        assertFalse(SessionRecommendations.has(run,SessionFindings.Kind.GPU_PRESSURE));
+        for(SessionRecommendations.Objective goal:SessionRecommendations.Objective.values())
+            assertTrue(new AdvisorPlan(run,LOCAL,KernelRecord.EMPTY,goal,supported()).items.isEmpty());
+    }
+    @Test public void recurringLightLoadDipsProtectCapsButAnIsolatedDipDoesNot()throws Exception{
+        SessionStatistics repeated=read(META,i->i==45||i==95||i==145?stable(i).replace("120,","70,"):stable(i));
+        SessionStatistics once=read(META,i->i==45?stable(i).replace("120,","70,"):stable(i));
+        assertTrue(SessionRecommendations.has(repeated,SessionFindings.Kind.FPS_VARIATION));
+        assertFalse(SessionRecommendations.has(once,SessionFindings.Kind.FPS_VARIATION));
+        assertNotNull(SessionRecommendations.assess(once,LOCAL,supported()).trial);
+        for(SessionRecommendations.Objective goal:SessionRecommendations.Objective.values())
+            assertTrue(new AdvisorPlan(repeated,LOCAL,KernelRecord.EMPTY,goal,supported()).items.isEmpty());
+    }
     @Test public void offersHigherStepOnlyForSaturatedSlowPeriodsNearCap()throws Exception{
         SessionRecommendations result=SessionRecommendations.assess(read(META,this::slow),LOCAL,supported());
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,result.status);
@@ -467,12 +484,12 @@ public class SessionRecommendationsTest {
         for(int i=0;i<=duration;i++){
             boolean busy=i>=40&&(i-40)%every<width;
             boolean next=i==41;
-            int fps=next&&event.equals("drop")?90:120;
+            int fps=next&&event.contains("drop")?90:120;
             csv.append(i).append(',').append(i*1000).append(",game,").append(fps)
                     .append(",SF Counter,ROOT,").append(busy?(event.equals("moderate")?75:95):50).append(",600,30,0,-4,1,");
-            if(!event.equals("missing")&&!(next&&event.equals("partial")))
+            if(!event.startsWith("fpsOnly")&&!event.equals("missing")&&!(next&&event.equals("partial")))
                 csv.append(next&&event.equals("hitch")?"25;"+frames:frames);
-            csv.append(next&&event.equals("gap")?",1\n":",0\n");
+            csv.append(next&&event.contains("gap")?",1\n":",0\n");
         }
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
     }
@@ -525,6 +542,28 @@ public class SessionRecommendationsTest {
         }
     }
 
+    @Test public void fpsOnlyRequiresLongCleanIsolatedPeaksAndSmallSteps()throws Exception{
+        SessionStatistics clean=gpuBursts(360,500,1,"fpsOnly");
+        for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
+                SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+            assertEquals("550000000",gpuCap(clean,goal));
+            assertEquals("keep",gpuCap(gpuBursts(180,500,1,"fpsOnly"),goal));
+            assertEquals("keep",gpuCap(gpuBursts(360,500,1,"fpsOnly-drop"),goal));
+            assertEquals("keep",gpuCap(gpuBursts(360,500,1,"fpsOnly-gap"),goal));
+            assertEquals("keep",gpuCap(gpuBursts(900,1000,2,"fpsOnly"),goal));
+            HardwareSnapshot sparse=hardware("300000000","600000000",
+                    "300000000 400000000 525000000 600000000",true,"600000000");
+            assertTrue(new AdvisorPlan(clean,LOCAL,KernelRecord.EMPTY,goal,sparse).items.isEmpty());
+            HardwareSnapshot fine=hardware("300000000","600000000",
+                    "300000000 400000000 550000000 600000000",true,"600000000");
+            assertTrue(new AdvisorPlan(clean,LOCAL,KernelRecord.EMPTY,goal,fine).items.get(0).limited());
+        }
+    }
+    @Test public void fasterUpdatesRequireHeadroomDuringDrops(){
+        assertTrue(KernelTrials.belowLimitDuringDrops(1200,2000000));
+        assertFalse(KernelTrials.belowLimitDuringDrops(1900,2000000));
+        assertFalse(KernelTrials.belowLimitDuringDrops(Double.NaN,2000000));
+    }
     @Test public void sustainedOrFrequentBusyGpuKeepsClockEvenWhenFramesAreSmooth()throws Exception{
         for(SessionStatistics stats:new SessionStatistics[]{gpuBursts(600,900,4,"smooth"),gpuBursts(360,20,1,"smooth")}){
             assertEquals("keep",gpuCap(stats,SessionRecommendations.Objective.BATTERY));

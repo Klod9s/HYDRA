@@ -49,12 +49,7 @@ final class KernelTrials {
         if(eligible.contains(Page.CPU)&&(has(s,CPU_PRESSURE)||has(s,CPU_HEADROOM)))pages.add(Page.GOVERNOR);
         if(goal==Objective.BATTERY&&pages.contains(Page.GOVERNOR))pages.add(Page.CPUSET);
         if(eligible.contains(Page.GPU))pages.add(Page.GPU);
-        // A capture gap alone cannot justify a memory or storage tuning trial.
-        boolean uneven=has(s,FRAME_PACING)&&(!s.lateGapStall||s.severeLatePacing||s.persistentPacing);
-        if(goal!=Objective.BATTERY&&(uneven||has(s,FPS_VARIATION))){
-            if(r.pressure("memory")>=1)pages.add(Page.MEMORY);
-            if(r.pressure("io")>=1)pages.add(Page.STORAGE);
-        }
+        // Device-wide pressure totals cannot tie swap or I/O to a game's slow frames.
         return pages;
     }
 
@@ -65,8 +60,6 @@ final class KernelTrials {
         if(pages.contains(Page.GOVERNOR)&&hw.loaded(Page.GOVERNOR))result.cpu(s,r,hw,goal);
         if(pages.contains(Page.CPUSET)&&hw.loaded(Page.CPU))result.mask(s,r,hw);
         if(pages.contains(Page.GPU)&&hw.loaded(Page.GPU))result.gpu(s,r,hw,goal);
-        if(pages.contains(Page.MEMORY)&&hw.loaded(Page.MEMORY))result.memory(r,hw,goal);
-        if(pages.contains(Page.STORAGE)&&hw.loaded(Page.STORAGE))result.storage(r,hw);
         return result;
     }
 
@@ -123,10 +116,14 @@ final class KernelTrials {
             if(!usablePolicy(s,cpu,cores,overlap)
                     ||!r.matches(path+"/scaling_min_freq",cpu.value("scaling_min_freq"))
                     ||!r.matches(path+"/scaling_max_freq",cpu.value("scaling_max_freq")))continue;
-            boolean busy=false,light=true;
+            boolean busy=false,light=true,belowCap=true;
+            long cap=number(cpu.value("scaling_max_freq"));
             for(int core:cores){
                 SessionFindings.CoreEvidence e=s.findings.cores.get(core);
-                if(e!=null&&e.slowBusyCoverage>=.60)busy=true;
+                if(e!=null&&e.slowBusyCoverage>=.60){
+                    busy=true;
+                    belowCap&=belowLimitDuringDrops(e.slowBusyMeanMhz,cap);
+                }
                 if(e==null||!(e.stableLowCoverage>=.90))light=false;
             }
             if(pressure ? !busy : !light)continue;
@@ -152,6 +149,9 @@ final class KernelTrials {
                     lightPolicy(s,r,hw,cpu,d,cores,goal,policy,walt);
                     continue;
                 }
+                // Sampled clocks cannot prove millisecond governor latency.
+                // A shorter update interval cannot raise a binding maximum.
+                if(!belowCap)continue;
                 String node=walt?"up_rate_limit_us":"rate_limit_us";
                 long rate=number(d.value(node));
                 if(rate<10000)continue;
@@ -160,7 +160,7 @@ final class KernelTrials {
                 long next=-1;
                 for(String choice:choices)if(number(choice)<rate)next=Math.max(next,number(choice));
                 if(next>=rate/2&&next>=5000)offer(r,hw,d.path+"/"+node,Long.toString(next),policy+" "+gov+" rate (µs)",
-                        "CPU pressure with a long update interval. Test faster response and compare power and temperature.");
+                        "Busy cores stayed below the cap during FPS drops. A long update interval may contribute, but sampled clocks cannot prove a delay. Check power limits and retest.");
             }
         }
     }
@@ -295,47 +295,6 @@ final class KernelTrials {
         }
     }
 
-    private void memory(KernelRecord r,HardwareSnapshot hw,Objective goal){
-        long in=r.delta("@pswpin"),out=r.delta("@pswpout");
-        String key="/proc/sys/vm/swappiness";
-        long swap=number(r.start.get(key));
-        if(!r.activeZram()||in<0||out<0){
-            notes.add("Memory stalls detected. Confirm active zRAM and swap activity before changing swappiness.");
-            return;
-        }
-        boolean churn=in>=r.elapsed/100 && out>=r.elapsed/100;
-        if(churn&&swap>=100&&swap<=200){
-            int count=options.size();
-            offer(r,hw,key,Long.toString(swap-(goal==Objective.PERFORMANCE?10:5)),"Swappiness",
-                    "Memory stalls and repeated swap-ins and swap-outs with active zRAM. Test less swapping. Check for app reloads and worse stalls.");
-            if(count==options.size())notes.add("Swap churn detected. Swappiness is unavailable, read-only or changed since the recording.");
-        }else notes.add("Memory stalls with active zRAM. Keep swappiness unchanged until repeated swap traffic is evident. Check background apps first.");
-    }
-
-    private void storage(KernelRecord r,HardwareSnapshot hw){
-        for(Device d:hw.storage){
-            if(!d.path.endsWith("/queue"))continue;
-            String base="@"+d.path.substring(0,d.path.lastIndexOf('/'));
-            long reads=r.delta(base+"/reads"),sectors=r.delta(base+"/sectors");
-            if(reads<1000||sectors<reads)continue;
-            String drive=base.substring(base.lastIndexOf('/')+1);
-            double meanKiB=sectors/(2.0*reads);
-            long ahead=number(d.value("read_ahead_kb"));
-            if(meanKiB<=32&&ahead>=512&&ahead<=4096){
-                long next=-1;
-                for(String value:SystemTuningTransaction.storageChoices(d,SystemTuningTransaction.Setting.READ_AHEAD))
-                    if(number(value)<ahead)next=Math.max(next,number(value));
-                if(next>=ahead/2)offer(r,hw,d.path+"/read_ahead_kb",Long.toString(next),drive+" read-ahead (KiB)",
-                        "I/O stalls and small average reads. Test less prefetching and compare load times. Sequential reads may slow down.");
-            }
-            SystemTuningTransaction.Scheduler scheduler=SystemTuningTransaction.scheduler(d.value("scheduler"));
-            if("none".equals(scheduler.current)&&scheduler.choices.contains("mq-deadline"))
-                offer(r,hw,d.path+"/scheduler","mq-deadline",drive+" scheduler",
-                        "I/O stalls during active reads. Compare latency with deadline scheduling. Throughput may fall.");
-        }
-        if(options.stream().noneMatch(o->TuningProfile.page(o.key)==Page.STORAGE))
-            notes.add("I/O stalls detected. Repeat the same loading sequence without background downloads before changing queues.");
-    }
     private static long number(String text){
         try{return Long.parseLong(text);}catch(NumberFormatException e){return -1;}
     }

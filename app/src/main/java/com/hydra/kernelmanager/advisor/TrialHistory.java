@@ -8,7 +8,7 @@ import java.util.function.ToDoubleFunction;
 
 /** Private, bounded observations. No raw traces, shell commands or writable profiles. */
 final class TrialHistory {
-    private static final int LIMIT=96, VERSION=2, MAX_BYTES=4*1024*1024;
+    private static final int LIMIT=96, VERSION=3, MAX_BYTES=4*1024*1024;
     private static final long LIFETIME=90L*24*60*60*1000;
     private final Map<String,Run> runs=new LinkedHashMap<>();
 
@@ -16,7 +16,9 @@ final class TrialHistory {
     static final List<String> SENSORS=Collections.unmodifiableList(Arrays.asList(
             "CPU Temperature","GPU Temperature","SoC sensor","Temperature"));
     static final class Run {
-        final String id,device,app,source;
+        final String id,device,app,source,display;
+        // Aggregate demand, not an inferred game preset. No individual frames or traces.
+        final double gpuTypical,gpuHigh,cpuHigh,thermalLevel;
         final long date;
         final boolean severe;
         final double duration,reference,fps,low,worst,watts,energy,hot;
@@ -45,13 +47,34 @@ final class TrialHistory {
                 temperatures[i]=m!=null&&m.coverage>=.80?m.average:Double.NaN;
             }
             settings=Collections.unmodifiableMap(KernelRecord.settings(record.start));
+            display=meta.getOrDefault("Meta Display at start","");
+            WorkloadDemand gpu=s.findings.gpuDemand;
+            boolean covered=gpu.coverage(duration)>=.90;
+            gpuTypical=covered?gpu.percentileMhz(.50):Double.NaN;
+            gpuHigh=covered?gpu.percentileMhz(.95):Double.NaN;
+            double busiest=Double.NaN;
+            for(WorkloadDemand cpu:s.findings.cpuDemand.values())if(cpu.coverage(duration)>=.90){
+                double high=cpu.percentileMhz(.95);
+                if(!Double.isFinite(busiest)||high>busiest)busiest=high;
+            }
+            cpuHigh=busiest;
+            SessionStatistics.Metric heat=s.metrics.get("Thermal Status");
+            thermalLevel=heat!=null&&heat.coverage>=.80?heat.average:Double.NaN;
         }
         boolean comparable(Run other){
             return SessionComparison.matchingFps(reference,other.reference)
                     &&device.equals(other.device)&&source.equals(other.source)&&app.equals(other.app)
                     &&SessionComparison.durationMatch(duration,other.duration)==SessionComparison.DurationMatch.HIGH;
         }
-        private Run(DataInputStream in)throws IOException{
+        private static boolean close(double a,double b){
+            return a>0&&b>0&&Double.isFinite(a)&&Double.isFinite(b)&&Math.min(a,b)>=.80*Math.max(a,b);
+        }
+        boolean similarLoad(Run other){
+            return display.equals(other.display)&&close(gpuTypical,other.gpuTypical)&&close(gpuHigh,other.gpuHigh)
+                    &&(Double.isNaN(cpuHigh)&&Double.isNaN(other.cpuHigh)||close(cpuHigh,other.cpuHigh))
+                    &&Math.abs(thermalLevel-other.thermalLevel)<=.5;
+        }
+        private Run(DataInputStream in,int version)throws IOException{
             id=in.readUTF();device=in.readUTF();app=in.readUTF();source=in.readUTF();date=in.readLong();severe=in.readBoolean();
             duration=in.readDouble();reference=in.readDouble();fps=in.readDouble();
             low=in.readDouble();worst=in.readDouble();watts=in.readDouble();energy=in.readDouble();hot=in.readDouble();
@@ -62,6 +85,11 @@ final class TrialHistory {
             Map<String,String> values=new TreeMap<>();
             for(int i=0;i<count;i++)values.put(in.readUTF(),in.readUTF());
             settings=Collections.unmodifiableMap(values);
+            display=version>=3?in.readUTF():"";
+            gpuTypical=version>=3?in.readDouble():Double.NaN;
+            gpuHigh=version>=3?in.readDouble():Double.NaN;
+            cpuHigh=version>=3?in.readDouble():Double.NaN;
+            thermalLevel=version>=3?in.readDouble():Double.NaN;
         }
         void write(DataOutputStream out)throws IOException{
             out.writeUTF(id);out.writeUTF(device);out.writeUTF(app);out.writeUTF(source);out.writeLong(date);out.writeBoolean(severe);
@@ -69,6 +97,8 @@ final class TrialHistory {
             for(double temperature:temperatures)out.writeDouble(temperature);
             out.writeInt(settings.size());
             for(Map.Entry<String,String> e:settings.entrySet()){out.writeUTF(e.getKey());out.writeUTF(e.getValue());}
+            out.writeUTF(display);
+            out.writeDouble(gpuTypical);out.writeDouble(gpuHigh);out.writeDouble(cpuHigh);out.writeDouble(thermalLevel);
         }
     }
 
@@ -103,7 +133,9 @@ final class TrialHistory {
     // Similarity is not transitive: a third run must match both sides, even after Swap.
     Map<Map<String,String>,Estimate> estimates(Run anchor,Run other){
         Map<Map<String,String>,List<Run>> groups=new LinkedHashMap<>();
-        for(Run r:runs.values())if(anchor.comparable(r)&&(other==null||other.comparable(r)))
+        for(Run r:runs.values())if(anchor.comparable(r)&&(other==null||other.comparable(r))
+                &&(r.id.equals(anchor.id)||other!=null&&r.id.equals(other.id)
+                ||anchor.similarLoad(r)&&(other==null||other.similarLoad(r))))
             groups.computeIfAbsent(r.settings,k->new ArrayList<>()).add(r);
         Map<Map<String,String>,Estimate> result=new LinkedHashMap<>();
         groups.forEach((settings,group)->result.put(settings,new Estimate(group)));
@@ -150,22 +182,24 @@ final class TrialHistory {
     // V1 stored individual runs without their pairing, so rejected pairs cannot
     // be separated from valid ones. Keep it out of analysis and honor Clear.
     private static File legacy(File dir){return new File(dir,"advisor-trials-v1.bin");}
-    private static File path(File dir){return new File(dir,"advisor-trials-v2.bin");}
-    static boolean exists(File dir){return path(dir).isFile()||legacy(dir).isFile();}
+    private static File previous(File dir){return new File(dir,"advisor-trials-v2.bin");}
+    private static File path(File dir){return new File(dir,"advisor-trials-v3.bin");}
+    static boolean exists(File dir){return path(dir).isFile()||previous(dir).isFile()||legacy(dir).isFile();}
     static synchronized void clear(File dir)throws IOException{
+        Files.deleteIfExists(previous(dir).toPath());
         Files.deleteIfExists(path(dir).toPath());
         Files.deleteIfExists(legacy(dir).toPath());
     }
     static TrialHistory read(File dir,long now)throws IOException{
-        File file=path(dir);
+        File file=path(dir).exists()?path(dir):previous(dir);
         TrialHistory history=new TrialHistory();
         if(!file.exists())return history;
         if(file.length()>MAX_BYTES)throw new IOException("History too large");
         try(DataInputStream in=new DataInputStream(new BufferedInputStream(new FileInputStream(file)))){
             int version=in.readInt(),n=in.readInt();
-            if(version!=VERSION||n<0||n>LIMIT)throw new IOException("Invalid history");
+            if((version!=VERSION&&version!=2)||n<0||n>LIMIT)throw new IOException("Invalid history");
             for(int i=0;i<n;i++){
-                Run r=new Run(in);
+                Run r=new Run(in,version);
                 if(r.date<=now&&now-r.date<LIFETIME)history.add(r);
             }
         }

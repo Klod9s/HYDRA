@@ -409,7 +409,8 @@ public class CpuRecommendationTest {
         assertFalse(KernelRecord.validId("../not-a-record"));
     }
     @Test public void activePerPolicyRatesAndDynamicGovernorAreSeparateTrials()throws Exception{
-        SessionStatistics stats=read(this::pressure);
+        SessionStatistics capped=read(this::pressure);
+        SessionStatistics stats=read(i->pressure(i).replace("98,2000","98,1600"));
         for(String governor:new String[]{"schedutil","walt","powersave"}){
             String path=ROOT+"0",node=governor.equals("walt")?"up_rate_limit_us":"rate_limit_us";
             String group=path+"/"+governor,field=path+"/scaling_governor";
@@ -421,6 +422,8 @@ public class CpuRecommendationTest {
             String raw=path+"/scaling_min_freq\t1000000\n"+path+"/scaling_max_freq\t2000000\n"
                     +"@"+path+"/governor_writable\tyes\n"+path+"/related_cpus\t0 1 2\n"+field+"\t"+governor+"\n"+group+"/"+node+"\t20000\n";
             KernelRecord r=boundaries(raw,"","");
+            KernelTrials atLimit=KernelTrials.assess(capped,LOCAL,r,PERFORMANCE,hw);
+            assertEquals(governor,governor.equals("powersave")?1:0,atLimit.options.size());
             KernelTrials trials=KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw);
             assertEquals(governor,1,trials.options.size());
             KernelTrials.Option trial=trials.options.get(0);
@@ -430,7 +433,7 @@ public class CpuRecommendationTest {
             assertTrue(KernelTrials.assess(stats,LOCAL,r,BATTERY,hw).options.isEmpty());
         }
     }
-    @Test public void memoryAndStorageRequireIndependentPressureAndTraffic()throws Exception{
+    @Test public void sessionWideSwapAndStorageTrafficCannotJustifyGameChanges()throws Exception{
         SessionStatistics stats=read(this::pressure);
         String vm="/proc/sys/vm",queue="/sys/block/sda/queue";
         String settings=vm+"/swappiness\t120\n"+queue+"/scheduler\t[none] mq-deadline\n"+queue+"/read_ahead_kb\t1024\n";
@@ -442,18 +445,20 @@ public class CpuRecommendationTest {
         String last="@memory\t3600000\n@io\t7200000\n@pswpin\t4000\n@pswpout\t5000\n@/dev/block/zram0/used_kb\t800\n@/sys/block/sda/reads\t5000\n@/sys/block/sda/sectors\t20000\n";
         KernelRecord r=boundaries(settings,first,last);
         KernelTrials trials=KernelTrials.assess(stats,LOCAL,r,BALANCED,hw);
-        assertEquals(3,trials.options.size());
-        Set<String> values=new HashSet<>();
-        for(KernelTrials.Option trial:trials.options)values.add(trial.after);
-        assertEquals(new HashSet<>(Arrays.asList("115","768","mq-deadline")),values);
-        assertTrue(KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw).options.stream().anyMatch(o->"110".equals(o.after)));
-        assertEquals(2,KernelTrials.assess(stats,LOCAL,boundaries(settings,first,last.replace("zram0","other")),BALANCED,hw).options.size());
+        assertTrue(trials.options.isEmpty());
+        assertTrue(KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw).options.isEmpty());
+        SessionStatistics idle=read(i->stable(i).replace("120,",i<90?"120,":"75,"));
+        for(SessionRecommendations.Objective goal:SessionRecommendations.Objective.values()){
+            assertTrue(KernelTrials.assess(idle,LOCAL,r,goal,hw).options.isEmpty());
+            assertTrue(new AdvisorPlan(idle,LOCAL,r,goal,hw).items.isEmpty());
+        }
         assertTrue(KernelTrials.assess(stats,LOCAL,boundaries(settings,first,first),BALANCED,hw).options.isEmpty());
         assertTrue(KernelTrials.assess(stats,null,r,BALANCED,hw).options.isEmpty());
         assertTrue(KernelTrials.assess(stats,LOCAL,r,BALANCED,HardwareSnapshot.parse(nodes.replace("yes","no"))).options.isEmpty());
         assertTrue(KernelTrials.assess(read(this::stable),LOCAL,r,BALANCED,hw).options.isEmpty());
         try{
-            trials.options.get(0).validate(HardwareSnapshot.parse(nodes.replace("120","100")),"Test","device");
+            new KernelTrials.Option(vm+"/swappiness","120","115","Swap","test")
+                    .validate(HardwareSnapshot.parse(nodes.replace("120","100")),"Test","device");
             fail();
         }catch(IllegalArgumentException expected){}
     }

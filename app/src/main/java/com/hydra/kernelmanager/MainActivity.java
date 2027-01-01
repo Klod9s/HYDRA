@@ -111,7 +111,6 @@ public final class MainActivity extends AppCompatActivity {
     private FloatingActionButton applyFab,restoreFab,cancelFab;
     private static final int TUNING_ACTION_DP = 60;
     private static final int TUNING_ICON_DP = 36;
-    private LinearLayout floatingActions;
     private RootController.State previousState;
     private int renderGeneration;
     private static final class TabViews {
@@ -233,6 +232,15 @@ public final class MainActivity extends AppCompatActivity {
         return body;
     }
 
+    private android.widget.FrameLayout.LayoutParams tuningActionParams(int edge) {
+        android.widget.FrameLayout.LayoutParams params =
+                new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|edge);
+        params.bottomMargin=dp(12);
+        params.setMarginStart(dp(edge==Gravity.START?16:8));
+        params.setMarginEnd(dp(edge==Gravity.END?16:8));
+        return params;
+    }
+
     private FloatingActionButton tuningAction() {
         FloatingActionButton button =
                 new FloatingActionButton(this);
@@ -347,17 +355,14 @@ public final class MainActivity extends AppCompatActivity {
         scroll.addView(content);
         android.widget.FrameLayout workspace=new android.widget.FrameLayout(this);
         workspace.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,-1));
-        floatingActions=new LinearLayout(this);
-        // The wrap-content row must leave room for the circular buttons' elevation shadows.
-        floatingActions.setClipChildren(false);
-        floatingActions.setClipToPadding(false);
-        floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
+        // Keep all three elevated buttons directly in the workspace. A tight
+        // intermediate row can crop their shadows even with clipChildren off.
         restoreFab=tuningAction();
         restoreFab.setImageResource(R.drawable.ic_restore_tuning);
         restoreFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
         restoreFab.setImageTintList(ColorStateList.valueOf(color(R.color.hydra_on_surface)));
         restoreFab.setOnClickListener(v->showRestoreReview());
-        floatingActions.addView(restoreFab,new LinearLayout.LayoutParams(-2,-2));
+        workspace.addView(restoreFab,tuningActionParams(Gravity.END));
         applyFab=tuningAction();
         applyFab.setImageResource(R.drawable.ic_apply_tuning);
         applyFab.setBackgroundTintList(ColorStateList.valueOf(color(signatureHeader
@@ -365,12 +370,7 @@ public final class MainActivity extends AppCompatActivity {
         applyFab.setImageTintList(ColorStateList.valueOf(signatureHeader
                 ? android.graphics.Color.WHITE : color(R.color.hydra_on_primary)));
         applyFab.setOnClickListener(v->showApplyReview());
-        LinearLayout.LayoutParams applyParams=new LinearLayout.LayoutParams(-2,-2);
-        applyParams.leftMargin=dp(10);
-        floatingActions.addView(applyFab,applyParams);
-        android.widget.FrameLayout.LayoutParams floatParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);
-        floatParams.setMargins(dp(8),0,dp(16),dp(12));
-        workspace.addView(floatingActions,floatParams);
+        workspace.addView(applyFab,tuningActionParams(Gravity.END));
         cancelFab=tuningAction();
         cancelFab.setImageResource(R.drawable.ic_cancel_rename);
         cancelFab.setBackgroundTintList(ColorStateList.valueOf(color(R.color.hydra_card)));
@@ -382,9 +382,7 @@ public final class MainActivity extends AppCompatActivity {
             if(editingProfile!=null)confirmExitProfileEditorButton();
             else confirmDiscardPendingEdits();
         });
-        android.widget.FrameLayout.LayoutParams exitParams=new android.widget.FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
-        exitParams.setMargins(dp(16),0,dp(8),dp(12));
-        workspace.addView(cancelFab,exitParams);
+        workspace.addView(cancelFab,tuningActionParams(Gravity.START));
         root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1f));
 
         addBarDivider(root);
@@ -837,7 +835,6 @@ public final class MainActivity extends AppCompatActivity {
         int restores=ready && !editing && corePending==0?rootController.restoreCandidates(state.snapshot).size():0;
         int coreRestores=ready && !editing && pendingCount==0?rootController.coreEdits().restoreCount(state.snapshot):0;
         restores+=coreRestores;
-        floatingActions.setVisibility(hardware?View.VISIBLE:View.GONE);
         // One left-side X: exit the profile editor or discard staged manual edits.
         // The two modes cannot overlap.
         cancelFab.setVisibility(hardware&&(editing||pendingCount>0)?View.VISIBLE:View.GONE);
@@ -846,8 +843,16 @@ public final class MainActivity extends AppCompatActivity {
         cancelFab.setTooltipText(cancelDescription);
         cancelFab.setEnabled(editing?(state==null||!state.busy):ready&&pendingCount>0);
         cancelFab.setAlpha(cancelFab.isEnabled()?1f:.52f);
-        applyFab.setVisibility(!editing && pendingCount==0?View.GONE:View.VISIBLE);
-        restoreFab.setVisibility(restores==0?View.GONE:View.VISIBLE);
+        boolean showApply=hardware && (editing || pendingCount>0);
+        applyFab.setVisibility(showApply?View.VISIBLE:View.GONE);
+        restoreFab.setVisibility(hardware && restores>0?View.VISIBLE:View.GONE);
+        int restoreEnd=dp(16)+(showApply?dp(TUNING_ACTION_DP)+dp(10):0);
+        android.widget.FrameLayout.LayoutParams restoreParams=
+                (android.widget.FrameLayout.LayoutParams)restoreFab.getLayoutParams();
+        if(restoreParams.getMarginEnd()!=restoreEnd){
+            restoreParams.setMarginEnd(restoreEnd);
+            restoreFab.setLayoutParams(restoreParams);
+        }
         boolean hasActions = hardware && (editing || pendingCount > 0 || restores > 0);
         content.setPadding(dp(16),dp(8),dp(16),dp(hasActions ? TUNING_ACTION_DP + 36 : 20));
         applyFab.setContentDescription(editing?"Review and save profile":"Apply pending settings ("+pendingCount+")");

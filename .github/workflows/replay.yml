@@ -1,0 +1,28 @@
+name: HYDRA switch sequence replay
+on:
+  push:
+    branches: ['validation/hydra-queues-replay-16b0ae42-1']
+permissions:
+  contents: read
+jobs:
+  companion:
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@7731365548f3f81c15d4c49c8f1d29101e02cdcf
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          bash gradlew --no-configuration-cache :app:assembleDebug :app:assembleDebugAndroidTest
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: bash gradlew --no-configuration-cache :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.hydra.kernelmanager.profiles.SwitchProbeTest
+      - run: find app/build/outputs/androidTest-results -name '*.xml' -exec grep -h '<testsuite ' {} + | grep -F 'SwitchProbeTest'

@@ -459,4 +459,16 @@ public class SessionRecommendationsTest {
             assertEquals(load+"% at "+mhz,load==45&&mhz==600,plan.items.stream().anyMatch(i->i.key.equals(path+"/governor")));
         }
     }
+
+    @Test public void demonstrateGpuLoad()throws Exception{
+        HardwareSnapshot hw=hardware("300000000","600000000",
+            "300000000 400000000 500000000 550000000 600000000",true,"600000000");
+        for(int peak:new int[]{50,75,96}){
+            SessionStatistics r=read(META,i->"game,120,SF Counter,ROOT,"+(i==80?peak:50)+",600,30,0,-4,1");
+            for(SessionRecommendations.Objective goal:SessionRecommendations.Objective.values()){
+                AdvisorPlan plan=new AdvisorPlan(r,LOCAL,KernelRecord.EMPTY,goal,hw);
+                System.out.println("DEMO 50% at 600 MHz peak="+peak+" goal="+goal+" cap="+(plan.items.isEmpty()?"keep":plan.items.get(0).after));
+            }
+        }
+    }
 }

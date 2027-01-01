@@ -112,9 +112,12 @@ final class AdvisorPlan {
     static final class Exposure {
         double above,missing;
         void add(WorkloadDemand demand,double duration,double mhz,double utilization){
+            add(demand,duration,mhz,utilization,1);
+        }
+        void add(WorkloadDemand demand,double duration,double mhz,double utilization,double aligned){
             if(demand==null){missing=1;return;}
             above+=demand.shareAbove(mhz*utilization);
-            missing+=1-demand.coverage(duration);
+            missing+=Math.max(0,aligned-demand.coverage(duration));
         }
         boolean fits(Exposure used,boolean battery){
             return missing+used.missing<=.20+1e-9&&above+used.above<=(battery?.05:.01)+1e-9;
@@ -125,14 +128,15 @@ final class AdvisorPlan {
         Exposure cost=new Exposure();
         if(item.limit==null||item.limit.clamp()||item.limit.direction!=SessionRecommendations.Direction.LOWER)return cost;
         double utilization=battery?.80:.65,duration=early?stats.thermal.earlyDuration:stats.session.durationSeconds;
+        double aligned=early?1:stats.findings.alignedCoverage;
         if(TuningProfile.page(item.key)==Page.GPU){
             WorkloadDemand gpu=early?stats.thermal.earlyGpu:stats.findings.gpuDemand;
-            cost.add(optimize?gpu:gpu.gpuCapDemand(stats,battery),duration,item.limit.requested/1e6,utilization);
+            cost.add(optimize?gpu:gpu.gpuCapDemand(stats,battery),duration,item.limit.requested/1e6,utilization,aligned);
         }else{
             for(HardwareSnapshot.Device cpu:hw.cpu)if(item.key.equals(cpu.path+"/scaling_max_freq")){
                 List<Integer> cores=com.hydra.kernelmanager.hardware.SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));
                 if(cores.isEmpty())break;
-                for(int core:cores)cost.add((early?stats.thermal.earlyCpu:stats.findings.cpuDemand).get(core),duration,item.limit.requested/1000.0,utilization);
+                for(int core:cores)cost.add((early?stats.thermal.earlyCpu:stats.findings.cpuDemand).get(core),duration,item.limit.requested/1000.0,utilization,aligned);
                 return cost;
             }
             cost.missing=1;
@@ -177,6 +181,9 @@ final class AdvisorPlan {
                 .thenComparingDouble(i->costs.get(i).missing));
         Set<String> domains=new HashSet<>();
         Exposure used=new Exposure(),earlyUsed=new Exposure();
+        // All regular CPU/GPU costs share this gap. Early thermal evidence
+        // has a different time base and keeps its independent coverage bound.
+        used.missing=1-stats.findings.alignedCoverage;
         boolean cpuTuned=false;
         for(Item item:ranked){
             Page page=TuningProfile.page(item.key);

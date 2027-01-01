@@ -155,18 +155,6 @@ public final class SessionRecommendations {
         for(SessionFindings.Finding finding:stats.findings.findings)if(finding.kind==kind)return true;
         return false;
     }
-    private static String pacingMessage(SessionStatistics stats){
-        if(stats.lateGapStall&&!stats.severeLatePacing)
-            return "A long frame interval coincided with a capture gap. Record another run before lowering CPU or GPU limits.";
-        long second=(long)stats.longestFrameSampleSeconds;
-        String when=Double.isFinite(stats.longestFrameSampleSeconds)&&second>=0?
-                String.format(Locale.US," near %d:%02d",second/60,second%60):"";
-        return String.format(Locale.US,
-                "Uneven frame pacing. The 1%% low was %.1f FPS and the longest frame took %.0f ms%s. "+
-                "Lower CPU or GPU limits could worsen stutters. If you just reduced a limit, compare this run with your previous settings.",
-                stats.onePercentLow,stats.longestFrameMs,when);
-    }
-
     private static boolean covered(SessionStatistics.Metric m){return m!=null&&m.coverage>=.80;}
     /** Power describes battery flow, not total device consumption. Eligibility is
      * based on gameplay evidence and thermal/hardware limits, not battery polarity. */
@@ -198,9 +186,9 @@ public final class SessionRecommendations {
             if(optimize){
                 if((objective!=Objective.BATTERY&&objective!=Objective.BALANCED)||!heat.eligible(stats))
                     return result(Status.NOT_ELIGIBLE,"Thermal trial needs sustained pressure and reliable gameplay readings.");
-                if(heat.slowdown(stats)||has(stats,SessionFindings.Kind.FRAME_PACING)
+                if(heat.slowdown(stats)
                         ||has(stats,SessionFindings.Kind.FPS_VARIATION)||!has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS))
-                    return result(Status.NOT_ELIGIBLE,"FPS or frame pacing may already be compromised.");
+                    return result(Status.NOT_ELIGIBLE,"FPS may already be compromised.");
             }else if(objective==Objective.PERFORMANCE){
                 if(heat.peak>=3)return result(Status.NOT_ELIGIBLE,ThermalEvidence.SEVERE);
                 if(heat.peak==2&&(!heat.reliable(stats)||heat.slowdown(stats)))
@@ -211,7 +199,6 @@ public final class SessionRecommendations {
                 &&!has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)
                 &&!has(stats,SessionFindings.Kind.CPU_PRESSURE)&&!has(stats,SessionFindings.Kind.GPU_PRESSURE)
                 &&!has(stats,SessionFindings.Kind.THERMAL_PRESSURE)&&!has(stats,SessionFindings.Kind.THERMAL_DEGRADATION)
-                &&!has(stats,SessionFindings.Kind.FRAME_PACING)
                 &&(has(stats,SessionFindings.Kind.FPS_VARIATION)||(stats.findings.slowSeconds>0&&!has(stats,SessionFindings.Kind.ISOLATED_HITCH))))
             return result(Status.NOT_ELIGIBLE,"FPS dropped without a clear CPU or GPU limit. Keep current settings and retest the same scene.");
         SessionRecommendations gpu=assessGpu(stats,local,hardware,objective,optimize,incremental);
@@ -220,7 +207,7 @@ public final class SessionRecommendations {
         boolean gpuPressure=has(stats,SessionFindings.Kind.GPU_PRESSURE);
         if(cpuPressure&&gpuPressure)return result(Status.NOT_ELIGIBLE,"Both CPU and GPU pressure appear in the recording. Isolate the workload before changing frequency limits.");
         boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
-                &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
+                &&!has(stats,SessionFindings.Kind.FPS_VARIATION);
         if(!optimize&&objective==Objective.BATTERY&&(cpuPressure||gpuPressure))
             return result(Status.NOT_ELIGIBLE,objective.label+" mode detected performance pressure. Lowering limits may worsen gameplay. Try reducing in-game graphics or FPS first.");
         if(objective==Objective.PERFORMANCE&&!cpuPressure&&!gpuPressure)
@@ -247,8 +234,6 @@ public final class SessionRecommendations {
                 && stats.session.durationSeconds>=120 && !has(stats,SessionFindings.Kind.INSUFFICIENT_DATA)
                 && !has(stats,SessionFindings.Kind.THERMAL_PRESSURE)
                 && !has(stats,SessionFindings.Kind.THERMAL_DEGRADATION)){
-            if(has(stats,SessionFindings.Kind.FRAME_PACING))
-                return result(Status.NOT_ELIGIBLE,pacingMessage(stats));
             if(!stable)
                 return result(Status.NOT_ELIGIBLE,"FPS varied too much to recommend lower CPU or GPU limits. Record comparable gameplay at a steady FPS target.");
         }
@@ -302,7 +287,7 @@ public final class SessionRecommendations {
         if(assess(stats,local,null,objective,optimize).status!=Status.CHECK_HARDWARE)return pages;
         boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);
         boolean stable=has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
-                &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
+                &&!has(stats,SessionFindings.Kind.FPS_VARIATION);
         if(assessCpu(stats,local,null,objective,stable,!optimize&&cpuPressure,optimize,false).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.CPU);
         if((optimize||!cpuPressure)&&assessGpu(stats,local,null,objective,optimize,false).status==Status.CHECK_HARDWARE)pages.add(HardwareSnapshot.Page.GPU);
         return pages;
@@ -443,7 +428,7 @@ public final class SessionRecommendations {
         boolean lower=objective!=Objective.PERFORMANCE&&has(stats,SessionFindings.Kind.STABLE_RELATIVE_FPS)
                 &&stats.findings.stableSeconds>=stats.session.durationSeconds*.70
                 &&!has(stats,SessionFindings.Kind.GPU_PRESSURE)
-                &&!has(stats,SessionFindings.Kind.FPS_VARIATION)&&!has(stats,SessionFindings.Kind.FRAME_PACING);
+                &&!has(stats,SessionFindings.Kind.FPS_VARIATION);
         boolean raise=has(stats,SessionFindings.Kind.GPU_PRESSURE)&&!lower;
         if(!lower&&!raise)return result(Status.NOT_ELIGIBLE,"No sufficiently supported frequency trial. Keep your current settings and collect another representative recording if needed.");
         if(local==null||!local.matches(stats.session.metadata))

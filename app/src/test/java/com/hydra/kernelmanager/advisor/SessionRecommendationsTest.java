@@ -37,10 +37,10 @@ public class SessionRecommendationsTest {
             assertEquals(1,s.invalidIntervals+s.longIntervals);
             assertTrue(s.severeLatePacing);
             assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
-            assertFalse(SessionRecommendations.has(s,SessionFindings.Kind.GPU_HEADROOM));
+            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.GPU_HEADROOM));
             for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
                     SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
-                assertTrue(SessionRecommendations.assess(s,LOCAL,supported(),goal).trials.isEmpty());
+                assertFalse(SessionRecommendations.assess(s,LOCAL,supported(),goal).trials.isEmpty());
             }
             SessionStatistics clean=pacingRun(300,false,0,-1,0,-1,extra);
             assertFalse(SessionRecommendations.has(clean,SessionFindings.Kind.FRAME_PACING));
@@ -87,7 +87,14 @@ public class SessionRecommendationsTest {
             }
             SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
             assertEquals(badSeconds<=16,SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
-            assertEquals(badSeconds<=16,SessionRecommendations.assess(s,LOCAL,supported()).trial!=null);
+            assertNotNull(SessionRecommendations.assess(s,LOCAL,supported()).trial);
+            if(badSeconds>16){
+                assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
+                String slow=csv.toString().replace(",105,",",70,");
+                SessionStatistics loss=SessionStatistics.read(new ByteArrayInputStream(slow.getBytes(StandardCharsets.UTF_8)));
+                assertTrue(SessionRecommendations.has(loss,SessionFindings.Kind.FPS_VARIATION));
+                assertNull(SessionRecommendations.assess(loss,LOCAL,supported()).trial);
+            }
         }
     }
     @Test public void mobileLegendsTimingAllowsReviewDespiteTwoUnrelatedCaptureGaps()throws Exception{
@@ -109,8 +116,8 @@ public class SessionRecommendationsTest {
     @Test public void gapOnLongIntervalRequestsRetestWithoutTreatingGapAloneAsAStall()throws Exception{
         SessionStatistics uncertain=pacingRun(300,false,0,100,441,100);
         SessionRecommendations result=SessionRecommendations.assess(uncertain,LOCAL,supported());
-        assertTrue(result.trials.isEmpty());
-        assertTrue(result.message,result.message.contains("capture gap"));
+        assertFalse(result.trials.isEmpty());
+        assertTrue(SessionRecommendations.has(uncertain,SessionFindings.Kind.FRAME_PACING));
         assertFalse(uncertain.severeLatePacing);
         assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,-1,0,100),LOCAL,supported()).trial);
     }
@@ -130,11 +137,11 @@ public class SessionRecommendationsTest {
         assertNotNull(SessionRecommendations.assess(s,LOCAL,supported()).trial);
     }
 
-    @Test public void repeatedOrLateHitchesStillBlockEfficiencyTrials()throws Exception{
+    @Test public void repeatedOrLateHitchesWarnWithoutBlockingStableFps()throws Exception{
         for(SessionStatistics s:new SessionStatistics[]{pacingRun(4,-1,false),pacingRun(10,-1,true),
                 pacingRun(0,179,false),pacingRun(0,-2,false)}){
             assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
-            assertTrue(SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
+            assertFalse(SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
         }
     }
     @Test public void advisorLabelsKeepTheOriginalObjectiveOrder(){
@@ -445,7 +452,7 @@ public class SessionRecommendationsTest {
         assertEquals("510000000",activeGpu.after);
     }
 
-    @Test public void stableAverageWithMidRunStallsExplainsWhyBothLimitsAreWithheld()throws Exception{
+    @Test public void stableAverageWithMidRunStallsStillChecksHardware()throws Exception{
         StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms)\n");
         for(int i=0;i<=185;i++){
             csv.append(i).append(',').append(577+i*1000).append(',').append(stable(i)).append(',');
@@ -459,10 +466,8 @@ public class SessionRecommendationsTest {
         for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
                 SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
             SessionRecommendations decision=SessionRecommendations.assess(s,LOCAL,supported(),goal);
-            assertTrue(decision.trials.isEmpty());
-            assertTrue(decision.message,decision.message.contains("1% low"));
-            assertTrue(decision.message,decision.message.contains("441 ms near 1:40"));
-            assertTrue(SessionRecommendations.pages(s,LOCAL,goal).isEmpty());
+            assertFalse(decision.trials.isEmpty());
+            assertTrue(SessionRecommendations.pages(s,LOCAL,goal).contains(HardwareSnapshot.Page.GPU));
         }
         // A second recording of the same game is evaluated independently.
         assertNotNull(SessionRecommendations.assess(read(META,this::stable),LOCAL,supported()).trial);
@@ -473,7 +478,7 @@ public class SessionRecommendationsTest {
             SessionStatistics s=pacingRun(0,late,true);
             assertFalse(s.pacingRecovered);
             assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
-            assertTrue(SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
+            assertFalse(SessionRecommendations.assess(s,LOCAL,supported()).trials.isEmpty());
         }
         // A gap by itself isn't evidence of a late hitch.
         assertFalse(SessionRecommendations.has(pacingRun(0,-1,true),SessionFindings.Kind.FRAME_PACING));

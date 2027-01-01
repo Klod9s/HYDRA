@@ -450,6 +450,8 @@ public final class RootController extends ViewModel {
     private volatile boolean automaticCpuStale;
     private volatile boolean automaticCpuDrift;
     private volatile boolean automaticCpuUnchanged;
+    private java.util.Map<String,String> launchDrift=java.util.Collections.emptyMap();
+    public java.util.Map<String,String> launchCpuDrift(){return launchDrift;}
     public boolean hasAutomaticCpuDrift(){return automaticCpuDrift;}
     private volatile boolean automaticCpusetDrift;
     public boolean hasAutomaticCpusetDrift(){return automaticCpusetDrift;}
@@ -607,7 +609,8 @@ public final class RootController extends ViewModel {
                     && RootSession.isCpuLimitDrift(item.key,item.requested,batchValue(completed.snapshot,item.key))){
                 automaticCpuDrift=true;
                 invalidateBatchHistory(item.key);
-                next=new State(completed.title,detail,false,true,HardwareSnapshot.empty());
+                // Automatic preflight checks CPU identity before reusing this template.
+                if(bootMode)next=new State(completed.title,detail,false,true,HardwareSnapshot.empty());
             }
             if(automaticMode && completed.connected &&
                     (automaticCpusetDrift || recoverableCpusetDrift(completed.snapshot,item.key,item.requested,detail))){
@@ -789,7 +792,7 @@ public final class RootController extends ViewModel {
         worker.execute(()->{
             RootSession.Result result;
             try {
-                result=batchLegacyIdentities.isEmpty()?session.verifyBatchValues(current.snapshot,expected,automatic):
+                result=batchLegacyIdentities.isEmpty()?session.verifyBatchValues(current.snapshot,expected,automatic,automaticBatchCurrent):
                         session.verifyLegacyBatch(current.snapshot,expected,batchLegacyIdentities);
             }
             catch (RuntimeException e) {
@@ -806,24 +809,28 @@ public final class RootController extends ViewModel {
                 automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
                 automaticCpusetDrift=automaticMode && connected && checked.cpusetDrift;
                 automaticWaltConflict=automaticMode && connected && checked.waltDrift;
-                // Preserve topology for WALT-only retry; CPU/cpuset drift still requires discovery.
-                // The batch itself remains failed.
-                HardwareSnapshot next=retrySnapshot(current.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict);
+                if(!bootMode&&automaticCpuDrift&&!checked.driftTargets.isEmpty()){
+                    pendingCpuTargets.putAll(checked.driftTargets);
+                    automaticPendingVerification=true;
+                }
+                if(checked==RootSession.OBSOLETE_CHECK)automaticSuperseded=true;
+                HardwareSnapshot next=bootMode&&automaticCpuDrift?HardwareSnapshot.empty():retrySnapshot(current.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict);
                 finishBatch(new State(connected?"Connected":"Root disconnected",checked.detail,false,connected,next),
                         checked.snapshot!=null && connected);
             });
         });
     }
 
-    /** A known WALT-only conflict invalidates values, not discovered topology.
+    /** An obsolete read or known CPU/WALT-only conflict invalidates values, not discovered topology.
      * This template is consumed by automatic profile preflight, which reads all
      * target nodes and dependencies again; failed reads still trigger discovery.
      * A failed verification never becomes successful by retaining this template.
      */
     static HardwareSnapshot retrySnapshot(HardwareSnapshot previous,RootSession.Result checked,
             boolean cpuDrift,boolean cpusetDrift,boolean waltDrift){
-        if(cpuDrift || cpusetDrift)return HardwareSnapshot.empty();
-        if(waltDrift && checked.status==RootSession.Status.CONNECTED && checked.waltDrift)
+        if(checked.status!=RootSession.Status.CONNECTED)return null;
+        if(cpusetDrift||checked.cpusetDrift)return HardwareSnapshot.empty();
+        if(checked==RootSession.OBSOLETE_CHECK || (cpuDrift&&checked.cpuLimitDrift) || (waltDrift&&checked.waltDrift))
             return previous==null?HardwareSnapshot.empty():previous;
         return checked.snapshot;
     }
@@ -1180,7 +1187,7 @@ public final class RootController extends ViewModel {
             HardwareSnapshot baseline=before.snapshot;
             try {
                 result=!stillCurrent.getAsBoolean()?cancelledPreflight():
-                        profile==null||!automaticMode?null:session.refreshProfileLive(baseline,profile);
+                        profile==null||!automaticMode?null:session.refreshProfileLive(baseline,profile,automaticCpuDrift&&!bootMode);
                 if(result!=null)android.util.Log.i("HydraPerf","Profile / "+result.detail);
                 else {
                     result=discoverProfilePages(baseline,pages,stillCurrent,(previous,page)->{
@@ -1238,7 +1245,7 @@ public final class RootController extends ViewModel {
         worker.execute(()->{
             RootSession.Result result;
             try {
-                result=session.verifyBatchValues(before.snapshot,expected,automatic);
+                result=session.verifyBatchValues(before.snapshot,expected,automatic,stillCurrent);
                 if(!bootMask.isEmpty() && result.status==RootSession.Status.CONNECTED && result.snapshot!=null){
                     // One fresh, read-only probe. Never reapply a mask overridden by the vendor.
                     result=RootSession.checkedBootMask(session.probeCoreControl(result.snapshot),bootMask);
@@ -1256,14 +1263,17 @@ public final class RootController extends ViewModel {
                 automaticCpuDrift=automaticMode && connected && checked.cpuLimitDrift;
                 automaticCpusetDrift=automaticMode && connected && checked.cpusetDrift;
                 automaticWaltConflict=automaticMode && connected && checked.waltDrift;
-                android.util.Log.i("HydraProfiles","App launch verification: "+(success?"passed":"failed")+" — "+checked.detail);
+                launchDrift=automaticCpuDrift?checked.driftTargets:java.util.Collections.emptyMap();
+                boolean obsolete=automatic && !stillCurrent.getAsBoolean();
+                String outcome=!connected?"disconnected":obsolete?"superseded":success?"passed":
+                        automaticWaltConflict?"WALT drift":automaticCpuDrift?"CPU drift":"failed";
+                android.util.Log.i("HydraProfiles","App launch verification: "+outcome+" — "+checked.detail);
                 if(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)for(String key:expected.keySet())invalidateBatchHistory(key);
                 // Final verification is read-only. An obsolete mismatch cannot
-                // be fatal; rediscover for the new target instead of using stale values.
-                boolean obsolete=automatic && !stillCurrent.getAsBoolean();
+                // be fatal. Unknown failures still force discovery.
+                HardwareSnapshot next=bootMode&&automaticCpuDrift?HardwareSnapshot.empty():retrySnapshot(before.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict);
                 state.setValue(new State(connected?"Connected":"Root disconnected",checked.detail,false,
-                        connected,obsolete && connected?HardwareSnapshot.empty():
-                                retrySnapshot(before.snapshot,checked,automaticCpuDrift,automaticCpusetDrift,automaticWaltConflict)));
+                        connected,obsolete && connected && next==null?HardwareSnapshot.empty():next));
                 completed.accept(success && !obsolete);
             });
         });

@@ -12,15 +12,52 @@ public class DirectQueueRefreshTest {
         Map<String,String> values=new HashMap<>();
         boolean writable=true,drift;
         int reads;
+        String[] blocks;
+        int lists;
+        boolean remove;
         public DirectGovernorDiscovery.Kind kind(String p){
+            if(p.endsWith("/queue") && values.containsKey(p+"/scheduler"))return DirectGovernorDiscovery.Kind.DIRECTORY;
             return values.containsKey(p)?DirectGovernorDiscovery.Kind.REGULAR:DirectGovernorDiscovery.Kind.MISSING;
         }
-        public String[] list(String p){throw new AssertionError();}
+        public String[] list(String p){
+            assertEquals("/sys/block",p);
+            return remove && ++lists>1 ? new String[0] : blocks;
+        }
         public String read(String p){
             if(p.endsWith("/scheduler") && ++reads==3 && drift)return "[bfq] none";
             return values.get(p);
         }
         public boolean writable(String p){return writable;}
+    }
+    @Test public void fullDiscoveryIncludesPermissionsAndExcludesVirtualQueues() throws Exception {
+        Nodes n=new Nodes();
+        n.blocks=new String[]{"sda","mmcblk0","nvme0n1","vda","loop0","dm-1","ram0","zram0"};
+        for(String name:n.blocks){
+            String q="/sys/block/"+name+"/queue";
+            n.values.put(q+"/scheduler","none [bfq]");
+            n.values.put(q+"/iosched/low_latency","1");
+            n.values.put(q+"/read_ahead_kb","128");
+        }
+        HardwareSnapshot scan=DirectQueueRefresh.scan(n);
+        assertEquals(8,scan.storage.size());
+        for(int i=0;i<4;i++){
+            String q="/sys/block/"+n.blocks[i]+"/queue";
+            HardwareSnapshot.Device d=SystemRestoreHistory.find(scan,q);
+            assertEquals("1",d.value("iosched/low_latency"));
+            assertEquals("yes",d.value("read_ahead_kb_writable"));
+            assertEquals("no",d.value("nr_requests_writable"));
+            assertEquals("bfq",SystemTuningTransaction.currentValue(d,SCHEDULER));
+        }
+    }
+    @Test public void unstableStorageRequiresFallback(){
+        for(int i=0;i<5;i++){
+            Nodes n=new Nodes();
+            n.blocks=new String[]{i==0?"../sda":"sda"};
+            if(i!=1)n.values.put("/sys/block/sda/queue/scheduler",i==2?"invalid":"none [bfq]");
+            n.remove=i==3;n.drift=i==4;
+            try{DirectQueueRefresh.scan(n);fail("Unsafe discovery accepted "+i);}
+            catch(java.io.IOException expected){}
+        }
     }
     @Test public void replacesOnlySelectedQueueAndDropsOldSchedulerFields() throws Exception {
         for(String block:new String[]{"sda","mmcblk0","nvme0n1","vda"}){

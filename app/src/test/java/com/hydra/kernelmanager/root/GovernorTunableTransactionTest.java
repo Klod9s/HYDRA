@@ -207,6 +207,20 @@ public class GovernorTunableTransactionTest {
                 "SCHED\t"+PATH+"\tadaptive_high_freq\t"+current+"\n"+
                 "SCHED\t"+PATH+"\tadaptive_high_freq_writable\t"+writable+"\n");
     }
+    @Test public void onlyCoherentPendingWaltTargetsCanContinueAfterPeerDrift(){
+        String key=PATH+"/adaptive_high_freq";
+        java.util.List<RootController.BatchItem> items=java.util.Arrays.asList(
+                new RootController.BatchItem("other","other","0",null),
+                new RootController.BatchItem(key,key,"0",null));
+        HardwareSnapshot ok=adaptiveSnapshot("0","walt","yes");
+        assertTrue(RootController.pendingWaltMatch(items,0,ok,PATH,ADAPTIVE_HIGH_FREQ));
+        assertFalse(RootController.pendingWaltMatch(items,1,ok,PATH,ADAPTIVE_HIGH_FREQ));
+        assertFalse(RootController.pendingWaltMatch(items,0,ok,PATH,ADAPTIVE_LOW_FREQ));
+        assertFalse(RootController.pendingWaltMatch(items,0,null,PATH,ADAPTIVE_HIGH_FREQ));
+        for(HardwareSnapshot bad:new HardwareSnapshot[]{adaptiveSnapshot("1632000","walt","yes"),
+                adaptiveSnapshot("0","schedutil","yes"),adaptiveSnapshot("0","walt","no")})
+            assertFalse(RootController.pendingWaltMatch(items,0,bad,PATH,ADAPTIVE_HIGH_FREQ));
+    }
     @Test public void automaticWaltDispatchReplansRefreshedPeersWithoutWritingStaleValues(){
         assertEquals(RootController.WaltDispatch.READY,dispatch("1785600","walt","yes","1632000"));
         assertEquals(RootController.WaltDispatch.REPLAN,dispatch("1401600","walt","yes","1632000"));

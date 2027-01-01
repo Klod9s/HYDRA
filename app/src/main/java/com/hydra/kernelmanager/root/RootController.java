@@ -2418,6 +2418,18 @@ public final class RootController extends ViewModel {
         if(requested.equals(device.value(setting.node)))return WaltDispatch.VERIFY_ONLY;
         return expected.equals(device.value(setting.node)) ? WaltDispatch.READY : WaltDispatch.REPLAN;
     }
+    // Only a later, explicitly planned item can absorb a peer change.
+    // Its own dispatch still performs live no-write verification and the final
+    // batch read-back still covers it. Unmanaged or earlier peers must replan.
+    static boolean pendingWaltMatch(java.util.List<BatchItem> items,int current,HardwareSnapshot next,
+            String path,GovernorTunableTransaction.Setting setting){
+        String key=path+"/"+setting.node;
+        for(int i=current+1;i<items.size();i++){
+            BatchItem item=items.get(i);
+            if(key.equals(item.key))return coherentWaltValue(next,path,setting,item.requested);
+        }
+        return false;
+    }
     private boolean automaticWaltBlocked;
     public boolean hasAutomaticWaltBlock(){return automaticWaltBlocked;}
 
@@ -2462,6 +2474,8 @@ public final class RootController extends ViewModel {
                             && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
         final boolean automatic=automaticMode && batchRunning;
         final java.util.function.BooleanSupplier stillCurrent=automatic?automaticBatchCurrent:()->true;
+        final java.util.List<BatchItem> planned=automatic && !bootMode?batchItems:null;
+        final int currentIndex=batchIndex;
         final java.util.Set<String> priorWaltKeys=new java.util.LinkedHashSet<>();
         if(manual)for(int i=0;i<batchIndex;i++){
             String key=batchItems.get(i).key;
@@ -2475,7 +2489,6 @@ public final class RootController extends ViewModel {
                 SystemTuningTransaction.Result result=session.applyGovernorTunable(path,setting,expected,requested,stillCurrent);
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
-                android.util.Log.i("HydraWaltWrite",detail);
                 RootSession.Result refreshed=automatic && (result.status==CpuLimitTransaction.Status.APPLIED
                         || (verifyOnly && result.status==CpuLimitTransaction.Status.UNCHANGED))
                         ?session.refreshVerifiedAutomaticGovernor(snapshot,path,setting,requested)
@@ -2515,7 +2528,7 @@ public final class RootController extends ViewModel {
                     }
                 }
                 if (next!=null && result.status==CpuLimitTransaction.Status.APPLIED) {
-                    boolean coherentPeers=true, changedPeer=false;
+                    boolean coherentPeers=true, changedPeer=false, allPending=true;
                     if (!ProfileLiveNodes.governorWriteStillValid(next,path,setting,requested)) {
                         schedulingRestoreHistory.invalidateAffected(path,SchedulingRestoreHistory.Field.of(setting));
                         detail+="\nTunable changed after verification.";
@@ -2531,7 +2544,11 @@ public final class RootController extends ViewModel {
                             android.util.Log.i("HydraWaltWrite","Peer drift after "+path+"/"+setting.node+
                                     " target="+requested+" peer="+previous.path+" before="+previous.value(setting.node)+
                                     " after="+(after==null?"unavailable":after.value(setting.node)));
-                            detail+="\nAnother policy changed or became unavailable: "+previous.path
+                            boolean matches=planned!=null && after!=null && stillCurrent.getAsBoolean()
+                                    && pendingWaltMatch(planned,currentIndex,next,previous.path,setting);
+                            allPending &= matches;
+                            if(matches)detail+="\nPeer matches pending target; verify before continuing: "+previous.path;
+                            else detail+="\nAnother policy changed or became unavailable: "+previous.path
                                     +" (restoration blocked for this field)";
                         }
                     }
@@ -2539,7 +2556,7 @@ public final class RootController extends ViewModel {
                         manualWaltVerifiedKey=path+"/"+setting.node;
                         if(changedPeer)detail+="\nCoherent manual WALT peer change; revalidate remaining selected settings.";
                     }
-                    if (automatic && connected && changedPeer && coherentPeers
+                    if (automatic && connected && changedPeer && !allPending && coherentPeers
                             && coherentWaltValue(next,path,setting,requested)) {
                         automaticWaltConflict=true;
                         detail+="\nCoherent WALT peer change; fresh profile replan required.";

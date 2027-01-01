@@ -14,6 +14,26 @@ public class SwitchBurstTest {
         b.changed(499600,true);
         assertEquals(0,b.remaining(499600));
     }
+    @Test public void rapidLauncherBouncesHaveABoundedDeadline(){
+        SwitchBurst b=new SwitchBurst();
+        b.changed(0,false);
+        b.changed(100,true);
+        assertEquals(0,b.remaining(100));
+        b.changed(250,false);
+        b.changed(400,true);
+        assertEquals(200,b.remaining(400));
+        b.changed(550,false);
+        b.changed(700,true);
+        assertEquals(150,b.remaining(700));
+        assertEquals(0,b.remaining(850));
+        b.changed(900,true);
+        assertEquals(0,b.remaining(900));
+        b.changed(1400,true);
+        assertEquals(0,b.remaining(1400));
+        b.changed(1500,true);
+        b.reset();
+        assertEquals(0,b.remaining(1500));
+    }
     @Test public void onlyLatestRapidTargetSettlesAndDuplicatesDoNotExtendDeadline(){
         SwitchBurst b=new SwitchBurst();
         b.changed(10,false);

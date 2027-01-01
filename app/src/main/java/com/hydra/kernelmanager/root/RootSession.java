@@ -682,9 +682,11 @@ public final class RootSession implements AutoCloseable {
         Result verified=verify(commandMs);
         if (verified.status!=Status.CONNECTED) return verified;
         if(directRoot() && !directReadDisabled &&
-                (page==HardwareSnapshot.Page.CPU || page==HardwareSnapshot.Page.GOVERNOR)){
+                (page==HardwareSnapshot.Page.CPU || page==HardwareSnapshot.Page.GOVERNOR || page==HardwareSnapshot.Page.STORAGE)){
             try{
-                HardwareSnapshot fresh=DirectGovernorDiscovery.scan(DirectGovernorDiscovery.FILES,
+                HardwareSnapshot fresh=page==HardwareSnapshot.Page.STORAGE
+                        ?DirectQueueRefresh.scan(DirectGovernorDiscovery.FILES)
+                        :DirectGovernorDiscovery.scan(DirectGovernorDiscovery.FILES,
                         page==HardwareSnapshot.Page.GOVERNOR);
                 HardwareSnapshot merged=previous.loadedPage(page,fresh);
                 return new Result(Status.CONNECTED,"Loaded "+page+": "+

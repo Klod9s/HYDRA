@@ -9,7 +9,8 @@ final class PacingWindows {
     private double start=Double.NaN,slowdownSum;
     private int index,first,valid,weak,poor,run;
     private final double[] recentHitches=new double[5];
-    private int lateHitches;
+    private int lateHitches,severeCount;
+    private boolean clustered;
     private boolean broken,openingBurst,severeLate,lateGapStall,repeated;
 
     void accept(double seconds,double[] frames,int before,int count,boolean gap){
@@ -35,8 +36,9 @@ final class PacingWindows {
             if(frames[i]<50)continue;
             int slot=lateHitches++%recentHitches.length;
             recentHitches[slot]=seconds;
-            if(frames[i]>=SEVERE_MS || (lateHitches>=recentHitches.length
-                    && seconds-recentHitches[lateHitches%recentHitches.length]<=10))severeLate=true;
+            if(frames[i]>=SEVERE_MS){severeCount++;severeLate=true;}
+            if(lateHitches>=recentHitches.length
+                    && seconds-recentHitches[lateHitches%recentHitches.length]<=10)clustered=severeLate=true;
         }
     }
 
@@ -61,6 +63,12 @@ final class PacingWindows {
 
     boolean severeLate(){return severeLate;}
     boolean lateGapStall(){return lateGapStall;}
+
+    // Only a single stall in a long, well-covered run can be advisory.
+    boolean isolated(double duration){
+        return duration>=600 && severeCount==1 && !clustered && !persistent()
+                && !openingBurst && valid*10>=.95*(duration-10) && weak<=1;
+    }
 
     boolean persistent(){
         // Three consecutive poor windows, or degraded pacing across much of the run.

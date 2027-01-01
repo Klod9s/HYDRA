@@ -47,6 +47,20 @@ public class SessionRecommendationsTest {
         }
     }
 
+    @Test public void isolatedLongFrameKeepsMeasuredLowAndAllowsEvaluation()throws Exception{
+        SessionStatistics s=pacingRun(1008,false,0,1006,266,-1);
+        assertEquals(266,s.longestFrameMs,0);
+        assertTrue(s.severeLatePacing);
+        assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
+        for(SessionRecommendations.Objective o:new SessionRecommendations.Objective[]{
+                SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED})
+            assertNotNull(SessionRecommendations.assess(s,LOCAL,supported(),o).trial);
+        for(SessionStatistics blocked:new SessionStatistics[]{
+                pacingRun(1008,false,0,1006,266,55),pacingRun(1008,false,0,1006,266,-1,"160;"),
+                pacingRun(1008,false,0,1006,550,-1),pacingRun(1008,false,0,1006,266,-1,"51;51;51;51;51;")})
+            assertTrue(SessionRecommendations.has(blocked,SessionFindings.Kind.FRAME_PACING));
+    }
+
     @Test public void oneSevereLateHitchBlocksEfficiencyEvenWithStrongFiveMinuteLow()throws Exception{
         for(int gap:new int[]{-1,55,140}){
             SessionStatistics s=pacingRun(300,false,0,100,441,gap);

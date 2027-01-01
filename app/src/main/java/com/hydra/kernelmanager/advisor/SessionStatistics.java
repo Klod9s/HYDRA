@@ -40,7 +40,7 @@ public final class SessionStatistics {
     public final String fpsSource,accessMode;
     final boolean pacingWarning;
     final double longestFrameMs,longestFrameSampleSeconds;
-    final boolean pacingRecovered,persistentPacing,severeLatePacing,lateGapStall;
+    final boolean isolatedHitch,pacingRecovered,persistentPacing,severeLatePacing,lateGapStall;
     public final double positivePowerSeconds,longestPositivePowerRun;
     public final boolean sustainedPositivePower;
     public final List<String> warnings;
@@ -86,6 +86,10 @@ public final class SessionStatistics {
         }else{
             onePercentLow=worstOnePercentLow=Double.NaN;
         }
+        isolatedHitch=c.pacing.isolated(session.durationSeconds) && longestFrameMs<500
+                && session.invalidRows==0 && preciseSamples==session.samples
+                && gapRows==0 && invalidIntervals==0 && longIntervals==0
+                && onePercentLow>=.90*(1000/averageFrameMs);
         persistentPacing=c.pacing.persistent();
         severeLatePacing=c.pacing.severeLate();
         lateGapStall=c.pacing.lateGapStall();

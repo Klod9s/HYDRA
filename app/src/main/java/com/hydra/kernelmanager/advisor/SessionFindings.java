@@ -48,6 +48,7 @@ public final class SessionFindings {
     private static final String[] SENSORS={"SoC Temperature (°C)","CPU Temperature (°C)","GPU Temperature (°C)"};
 
     private static final class Window {
+        boolean lowestAtStall;
         double lowestFps=Double.POSITIVE_INFINITY,gpuBusyFps,cpuBusyFps;
         double seconds,fps,gpuTime,gpuBusy,gpuLow,cpuTime,cpuBusyWithGpuHeadroom;
         double thermalTime,thermalSevere,thermalElevated,lowFreqTime,lowFreqSum,busyFreqTime,busyFreqSum;
@@ -161,7 +162,11 @@ public final class SessionFindings {
                 double to=f0+(f1-f0)*(next-(p.seconds-start))/dt;
                 double fpsTime=(from+to)*.5*part;
                 w.seconds+=part;w.fps+=fpsTime;
-                w.lowestFps=Math.min(w.lowestFps,fpsTime/part);
+                boolean atStall=priorPeakMs>=100 || rowPeakMs>=100;
+                if(fpsTime/part<w.lowestFps){
+                    w.lowestFps=fpsTime/part;
+                    w.lowestAtStall=atStall;
+                }else if(fpsTime/part==w.lowestFps)w.lowestAtStall&=atStall;
                 if(gpuBusy)w.gpuBusyFps+=fpsTime;
                 if(cpuBusy&&gpu&&g0<=70&&g1<=70)w.cpuBusyFps+=fpsTime;
                 if(w.coreEvidence==null)w.coreEvidence=new double[cores.length*4];
@@ -222,9 +227,12 @@ public final class SessionFindings {
                     stableGpuTime=0,stableGpuLow=0,severe=0,thermalTime=0,
                     stableFreqTime=0,stableFreqSum=0,slowFreqTime=0,slowFreqSum=0;
             double[] coreTotals=new double[cores.length*4];
-            int dips=0;
+            int dips=0,stallDips=0;
             for(Window w:usable){
-                if(w.lowestFps<=reference*.85)dips++;
+                if(w.lowestFps<=reference*.85){
+                    dips++;
+                    if(w.lowestAtStall)stallDips++;
+                }
                 total+=w.seconds;severe+=w.thermalSevere;thermalTime+=w.thermalTime;
                 if(w.average()>=reference*.90){
                     stable+=w.seconds;stableGpuTime+=w.gpuTime;stableGpuLow+=w.gpuLow;
@@ -275,8 +283,12 @@ public final class SessionFindings {
                     &&(stats.gapRows==0||stats.persistentPacing)
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs);
             boolean recovered=poorLow&&stats.pacingRecovered&&stable/total>=.80;
-            boolean isolated=measuredFrames&&stats.isolatedHitch&&slow==0&&dips<3&&stable/total>=.95;
-        boolean lateConcern=measuredFrames&&!isolated&&(stats.severeLatePacing||stats.lateGapStall);
+            // A sparse, measured hitch can also appear in the FPS trace. Only
+            // discount dips that align with those same stalls, once per stall.
+            boolean rare=measuredFrames&&stats.isolatedHitch&&slow==0&&stable/total>=.95;
+            if(rare)dips-=Math.min(stallDips,stats.stallCount);
+            boolean isolated=rare&&dips<3;
+            boolean lateConcern=measuredFrames&&!isolated&&(stats.severeLatePacing||stats.lateGapStall);
             // Three separate windows avoid treating a single dip across a boundary
             // as a recurring problem. A full slow window also deserves a retest.
             boolean unexplained=(slow>0||dips>=3)&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline;
@@ -292,9 +304,10 @@ public final class SessionFindings {
                                 +"power savings and FPS retention are not yet verified."));
             }
             if(isolated){
-            out.add(new Finding(Kind.ISOLATED_HITCH,"One isolated long frame",
-                    "One frame took "+Math.round(stats.longestFrameMs)+" ms. Overall pacing was steady. Retest the same scene before keeping lower limits."));
-        }else if(lateConcern){
+                String title=stats.stallCount==1?"One isolated long frame":stats.stallCount+" widely spaced long frames";
+                out.add(new Finding(Kind.ISOLATED_HITCH,title,
+                        "The longest frame took "+Math.round(stats.longestFrameMs)+" ms. Overall pacing was steady. Retest the same scene before keeping lower limits."));
+            }else if(lateConcern){
                 if(stats.severeLatePacing)
                     out.add(new Finding(Kind.FRAME_PACING,"Uneven frames after the first 10 seconds",
                             "A long frame or cluster of slow frames occurred later in the recording. Lowering CPU or GPU limits could make stutters worse."));

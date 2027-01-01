@@ -1683,11 +1683,11 @@ public final class RootSession implements AutoCloseable {
         return verifyBatchValues(snapshot,expected,false);
     }
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic) {
-        return verifyBatchValues(snapshot,expected,automatic,()->true);
+        return verifyBatchValues(snapshot,expected,automatic,()->true,automatic);
     }
     static final Result OBSOLETE_CHECK=new Result(Status.CONNECTED,"Obsolete profile read-back cancelled.");
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic,
-                                          java.util.function.BooleanSupplier current) {
+                                          java.util.function.BooleanSupplier current,boolean allowMixed) {
         if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>MAX_VERIFICATION_NODES)
             return new Result(Status.CONNECTED,"Invalid final batch verification request.");
         if (process==null || !process.isAlive()) {
@@ -1736,8 +1736,10 @@ public final class RootSession implements AutoCloseable {
             if(automatic&&!current.getAsBoolean())return OBSOLETE_CHECK;
             if(mismatches.length()>0){
                 if(automatic&&cpuOnly)return cpuDriftResult(mismatches.toString(),expected,observed);
-                if(automatic && coherentFinalWaltDrift(snapshot,expected,observed))
-                    return new Result(Status.CONNECTED,mismatches+"; coherent final WALT drift, fresh replan required.",null,false,false,true);
+                if(automatic){
+                    Result conflict=finalWaltConflict(snapshot,expected,observed,mismatches.toString(),allowMixed);
+                    if(conflict!=null)return conflict;
+                }
                 // Read-only recovery classification: require matching configured and
                 // effective masks and re-discover live leaf/access/topology before retry.
                 if(automatic && !cpuOnly && !finalCpusetConflictGroups(expected,observed).isEmpty()){
@@ -1825,28 +1827,53 @@ public final class RootSession implements AutoCloseable {
         }
     }
 
-    // All mismatches must be known WALT attributes, valid on the active policy.
-    // Never classify missing nodes, changed governors or unrelated failures as recoverable.
     static boolean coherentFinalWaltDrift(HardwareSnapshot snapshot,java.util.Map<String,String> expected,
             java.util.Map<String,String> observed){
-        if(snapshot==null || expected==null || observed==null || !observed.keySet().containsAll(expected.keySet()))return false;
+        return finalWaltConflict(snapshot,expected,observed,"",false)!=null;
+    }
+
+    // Classify complete read-backs only. A mixed conflict needs both the CPU
+    // settle barrier and the bounded WALT budget. It never verifies a profile.
+    static Result finalWaltConflict(HardwareSnapshot snapshot,java.util.Map<String,String> expected,
+            java.util.Map<String,String> observed,String detail,boolean allowMixed){
+        if(snapshot==null || expected==null || observed==null || !observed.keySet().containsAll(expected.keySet()))return null;
         boolean changed=false;
+        java.util.Map<String,String> limits=new java.util.LinkedHashMap<>();
         for(java.util.Map.Entry<String,String> entry:expected.entrySet()){
             String key=entry.getKey(),actual=observed.get(key);
             if(java.util.Objects.equals(entry.getValue(),actual))continue;
             int split=key.lastIndexOf('/');
-            if(split<=0)return false;
+            if(split<=0)return null;
             String path=key.substring(0,split);
+            if(allowMixed && isCpuLimitDrift(key,entry.getValue(),actual)){
+                if(!plausibleLimit(snapshot,path,entry.getValue(),actual))return null;
+                limits.put(key,entry.getValue());
+                continue;
+            }
             GovernorTunableTransaction.Setting setting=GovernorTunableTransaction.fromNode(key.substring(split+1));
-            if(!GovernorTunableTransaction.supported(path) || setting==null)return false;
+            if(!GovernorTunableTransaction.supported(path) || setting==null)return null;
             String governor=GovernorTunableTransaction.policyPath(path)+"/scaling_governor";
-            if(!"walt".equals(expected.get(governor)) || !"walt".equals(observed.get(governor)))return false;
+            if(!"walt".equals(expected.get(governor)) || !"walt".equals(observed.get(governor)))return null;
             HardwareSnapshot.Device device=CpusetTransaction.find(snapshot,path);
             if(!GovernorTunableTransaction.canRestore(snapshot,device,setting,entry.getValue())
-                    || !GovernorTunableTransaction.canRestore(snapshot,device,setting,actual))return false;
+                    || !GovernorTunableTransaction.canRestore(snapshot,device,setting,actual))return null;
             changed=true;
         }
-        return changed;
+        if(!changed)return null;
+        boolean mixed=!limits.isEmpty();
+        return new Result(Status.CONNECTED,detail+(mixed?"; CPU and WALT drift":"; coherent final WALT drift")
+                +", fresh replan required.",null,mixed,false,true,java.util.Collections.unmodifiableMap(limits));
+    }
+
+    private static boolean plausibleLimit(HardwareSnapshot snapshot,String path,String requested,String observed){
+        for(HardwareSnapshot.Device d:snapshot.cpu)if(path.equals(d.path)){
+            try{
+                long min=Long.parseLong(d.value("cpuinfo_min_freq")),max=Long.parseLong(d.value("cpuinfo_max_freq"));
+                long target=Long.parseLong(requested),live=Long.parseLong(observed);
+                return min>0 && min<=target && target<=max && min<=live && live<=max;
+            }catch(NumberFormatException unavailable){return false;}
+        }
+        return false;
     }
 
     // Only paired cpuset mismatches are eligible. A mixed CPU/GPU/etc. failure

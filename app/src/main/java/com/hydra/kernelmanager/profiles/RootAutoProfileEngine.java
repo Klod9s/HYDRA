@@ -430,7 +430,9 @@ final class RootAutoProfileEngine {
                     if(!pendingCpu.accept(pending)){
                         pause(target,"CPU limits repeatedly changed; pending phase budget exhausted");return;
                     }
-                    waitForPendingCpu(target,pendingCpu.nextDelay());return;
+                    if(root.hasAutomaticWaltConflict())retryWalt(target,"CPU and WALT changed; recheck live values");
+                    else waitForPendingCpu(target,pendingCpu.nextDelay());
+                    return;
                 }
                 if(readable && root.hasAutomaticCpuUnchangedConflict()){
                     long delay=ProfileRetryPolicy.unchangedDelay(staleRetries);
@@ -487,7 +489,9 @@ final class RootAutoProfileEngine {
                     if(!pendingCpu.accept(drift)){
                         pause(target,"CPU limits repeatedly changed during final verification");return;
                     }
-                    waitForPendingCpu(target,pendingCpu.nextDelay());return;
+                    if(root.hasAutomaticWaltConflict())retryWalt(target,"CPU and WALT changed; recheck live values");
+                    else waitForPendingCpu(target,pendingCpu.nextDelay());
+                    return;
                 }
                 if(root.hasAutomaticCpusetDrift()){
                     retryCpuDrift(target,"Cpuset changed during final verification");return;

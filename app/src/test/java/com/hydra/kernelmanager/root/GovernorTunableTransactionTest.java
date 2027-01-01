@@ -338,4 +338,27 @@ public class GovernorTunableTransactionTest {
         assertEquals(2,f.writes);
     }
 
+
+    @Test public void restorePeerAtOriginalCanOnlyVerifyWithoutWriting(){
+        SchedulingRestoreHistory.Field field=SchedulingRestoreHistory.Field.ADAPTIVE_HIGH_FREQ;
+        CpuRestoreHistory.Entry reviewed=new CpuRestoreHistory.Entry("0","1785600",false);
+        CpuRestoreHistory.Entry changed=new CpuRestoreHistory.Entry("0","1785600",true);
+        HardwareSnapshot original=adaptiveSnapshot("0","walt","yes");
+        assertTrue(RootController.alreadyRestoredWalt(original,PATH,field,reviewed,changed));
+        assertFalse(RootController.alreadyRestoredWalt(original,PATH,field,changed,changed));
+        assertFalse(RootController.alreadyRestoredWalt(original,PATH,field,reviewed,null));
+        assertFalse(RootController.alreadyRestoredWalt(original,PATH,field,reviewed,new CpuRestoreHistory.Entry("0","1632000",true)));
+        for(HardwareSnapshot unsafe:new HardwareSnapshot[]{adaptiveSnapshot("1632000","walt","yes"),
+                adaptiveSnapshot("0","walt","no"),adaptiveSnapshot("0","schedutil","yes")})
+            assertFalse(RootController.alreadyRestoredWalt(unsafe,PATH,field,reviewed,changed));
+        Fake f=new Fake();
+        f.nodes.put(PATH+"/adaptive_high_freq","0");
+        assertEquals(UNCHANGED,f.run(ADAPTIVE_HIGH_FREQ,"0","0").status);
+        f.nodes.put(PATH+"/adaptive_high_freq","1632000");
+        assertEquals(REJECTED,f.run(ADAPTIVE_HIGH_FREQ,"0","0").status);
+        f.denied=true;
+        f.nodes.put(PATH+"/adaptive_high_freq","0");
+        assertEquals(REJECTED,f.run(ADAPTIVE_HIGH_FREQ,"0","0").status);
+        assertEquals(0,f.writes);
+    }
 }

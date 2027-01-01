@@ -235,13 +235,13 @@ public final class RootController extends ViewModel {
 
     /** Reject missing prerequisites before clearing drafts or dispatching any kernel writes. */
     public boolean runRestoreBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items) {
-        return runBatch(snapshot,items);
+        return runBatchInternal(snapshot,items,null,false,false,true,()->true);
     }
 
     /** Completion is delivered once, after final verification, on the main thread. */
     public boolean runBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,false,false,()->true);
+        return runBatchInternal(snapshot,items,completion,false,false,false,()->true);
     }
 
     /** Explicit manual profile apply only. Never relax restore, staged edits or app-launch verification. */
@@ -250,7 +250,7 @@ public final class RootController extends ViewModel {
     }
     public boolean runManualProfileBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
                                          java.util.function.Consumer<Boolean> completion){
-        return runBatchInternal(snapshot,items,completion,false,true,()->true);
+        return runBatchInternal(snapshot,items,completion,false,true,false,()->true);
     }
 
     public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
@@ -259,11 +259,11 @@ public final class RootController extends ViewModel {
     }
     public boolean runAutomaticBatch(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
             java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<Boolean> completion) {
-        return runBatchInternal(snapshot,items,completion,true,false,stillCurrent);
+        return runBatchInternal(snapshot,items,completion,true,false,false,stillCurrent);
     }
 
     private boolean runBatchInternal(HardwareSnapshot snapshot,java.util.List<BatchItem> items,
-            java.util.function.Consumer<Boolean> completion,boolean automatic,boolean allowConstraintSkip,java.util.function.BooleanSupplier stillCurrent) {
+            java.util.function.Consumer<Boolean> completion,boolean automatic,boolean allowConstraintSkip,boolean restore,java.util.function.BooleanSupplier stillCurrent) {
         if (automaticMode!=automatic || hasPendingCoreEdits()) return false;
         State current=state.getValue();
         if (batchRunning || current==null || current.busy || !current.connected || worker.isShutdown()
@@ -279,7 +279,7 @@ public final class RootController extends ViewModel {
         if(legacy==null)return false;
         batchLegacyIdentities=legacy;
         automaticBatchCurrent=stillCurrent;
-        manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
+        restoreBatch=restore;manualProfileBatch=allowConstraintSkip;manualCpuConstraintKey=null;
         manualWaltRetryKey=null;manualWaltVerifiedKey=null;manualWaltRetries=0;
         skippedManualTargets.clear();constrainedCpuTargets.clear();
         pendingCpuTargets.clear();automaticPendingVerification=false;automaticCpuPendingStep=false;
@@ -382,7 +382,7 @@ public final class RootController extends ViewModel {
         }
         return identities;
     }
-    private volatile boolean manualProfileBatch;
+    private volatile boolean manualProfileBatch,restoreBatch;
     private volatile String manualWaltRetryKey,manualWaltVerifiedKey,verifiedWaltUnchangedKey;
     private int manualWaltRetries;
     private static final int MAX_MANUAL_WALT_REPLANS=3;
@@ -792,7 +792,7 @@ public final class RootController extends ViewModel {
         worker.execute(()->{
             RootSession.Result result;
             try {
-                result=batchLegacyIdentities.isEmpty()?session.verifyBatchValues(current.snapshot,expected,automatic,automaticBatchCurrent):
+                result=batchLegacyIdentities.isEmpty()?session.verifyBatchValues(current.snapshot,expected,automatic,automaticBatchCurrent,!bootMode):
                         session.verifyLegacyBatch(current.snapshot,expected,batchLegacyIdentities);
             }
             catch (RuntimeException e) {
@@ -881,7 +881,7 @@ public final class RootController extends ViewModel {
         if(partial)android.util.Log.w("HydraPerf",detail);
         batchRunning=false; batchItems=null; batchLog=null;
         batchLegacyIdentities=java.util.Collections.emptyMap();
-        manualProfileBatch=false;manualCpuConstraintKey=null;manualWaltRetryKey=null;manualWaltVerifiedKey=null;
+        restoreBatch=false;manualProfileBatch=false;manualCpuConstraintKey=null;manualWaltRetryKey=null;manualWaltVerifiedKey=null;
         manualWaltRetries=0;skippedManualTargets.clear();constrainedCpuTargets.clear();
         diagnosticLog.add(detail);
         String notice = current.gpuNotice;
@@ -1245,7 +1245,7 @@ public final class RootController extends ViewModel {
         worker.execute(()->{
             RootSession.Result result;
             try {
-                result=session.verifyBatchValues(before.snapshot,expected,automatic,stillCurrent);
+                result=session.verifyBatchValues(before.snapshot,expected,automatic,stillCurrent,!bootMode);
                 if(!bootMask.isEmpty() && result.status==RootSession.Status.CONNECTED && result.snapshot!=null){
                     // One fresh, read-only probe. Never reapply a mask overridden by the vendor.
                     result=RootSession.checkedBootMask(session.probeCoreControl(result.snapshot),bootMask);
@@ -1266,6 +1266,7 @@ public final class RootController extends ViewModel {
                 launchDrift=automaticCpuDrift?checked.driftTargets:java.util.Collections.emptyMap();
                 boolean obsolete=automatic && !stillCurrent.getAsBoolean();
                 String outcome=!connected?"disconnected":obsolete?"superseded":success?"passed":
+                        automaticWaltConflict&&automaticCpuDrift?"CPU and WALT drift":
                         automaticWaltConflict?"WALT drift":automaticCpuDrift?"CPU drift":"failed";
                 android.util.Log.i("HydraProfiles","App launch verification: "+outcome+" — "+checked.detail);
                 if(automaticCpuDrift || automaticCpusetDrift || automaticWaltConflict)for(String key:expected.keySet())invalidateBatchHistory(key);
@@ -2318,6 +2319,15 @@ public final class RootController extends ViewModel {
         return schedulingRestoreHistory.get(path,field);
     }
 
+    // A preceding restore can reset another WALT value. Recognition of the
+    // original allows only a no-write check, never ownership of a new value.
+    static boolean alreadyRestoredWalt(HardwareSnapshot snapshot,String path,SchedulingRestoreHistory.Field field,
+            CpuRestoreHistory.Entry reviewed,CpuRestoreHistory.Entry current){
+        return field!=null && field.walt!=null && reviewed!=null && !reviewed.uncertain && current!=null
+                && reviewed.original.equals(current.original) && reviewed.lastApplied.equals(current.lastApplied)
+                && coherentWaltValue(snapshot,path,field.walt,reviewed.original);
+    }
+
     public boolean restoreSchedulingValue(HardwareSnapshot snapshot,String path,SchedulingRestoreHistory.Field field,
             CpuRestoreHistory.Entry expectedEntry) {
         State current=currentState();
@@ -2326,8 +2336,15 @@ public final class RootController extends ViewModel {
             return false;
         CpuRestoreHistory.Entry entry=schedulingRestoreHistory.get(path,field);
         HardwareSnapshot.Device group=CpusetTransaction.find(snapshot,path);
-        if (entry==null || entry!=expectedEntry || !SchedulingRestoreHistory.eligible(snapshot,group,field,entry))
+        if(restoreBatch && dispatching && alreadyRestoredWalt(snapshot,path,field,expectedEntry,entry))
+            return applyGovernorTunable(snapshot,path,field.walt,entry.original,entry.original,true);
+        if (entry==null || entry!=expectedEntry || !SchedulingRestoreHistory.eligible(snapshot,group,field,entry)){
+            if(restoreBatch && dispatching && field.walt!=null)
+                batchLog.append("Restore stopped: WALT ownership, access or compatibility changed at ")
+                        .append(path).append('/').append(field.node).append(" observed=")
+                        .append(SchedulingRestoreHistory.current(group,field)).append('\n');
             return false;
+        }
         if (field==SchedulingRestoreHistory.Field.CPUSET)
             return applyCpuset(snapshot,path,entry.lastApplied,entry.original);
         if (field.clamp!=null)
@@ -2528,7 +2545,7 @@ public final class RootController extends ViewModel {
             String expected,String requested,boolean restoring) {
         State current=currentState();
         final boolean manual=manualProfileBatch && batchRunning && dispatching && !automaticMode && restoring;
-        final boolean verifyOnly=automaticMode && !bootMode && batchRunning && dispatching && restoring
+        final boolean verifyOnly=(automaticMode || restoreBatch) && !bootMode && batchRunning && dispatching && restoring
                 && java.util.Objects.equals(expected,requested);
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !GovernorTunableTransaction.supported(path)
@@ -2541,7 +2558,7 @@ public final class RootController extends ViewModel {
                             && GovernorTunableTransaction.canRestore(snapshot,d,setting,requested)))) return false;
         final boolean automatic=automaticMode && batchRunning;
         final java.util.function.BooleanSupplier stillCurrent=automatic?automaticBatchCurrent:()->true;
-        final java.util.List<BatchItem> planned=automatic && !bootMode?batchItems:null;
+        final java.util.List<BatchItem> planned=(automatic || restoreBatch) && !bootMode?batchItems:null;
         final int currentIndex=batchIndex;
         final java.util.Set<String> priorWaltKeys=new java.util.LinkedHashSet<>();
         if(manual)for(int i=0;i<batchIndex;i++){

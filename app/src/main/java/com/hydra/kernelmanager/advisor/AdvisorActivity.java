@@ -1490,7 +1490,9 @@ public final class AdvisorActivity extends AppCompatActivity {
             description(result,message);
         }
         void checklist(List<AdvisorPlan.Item> items){
-            if(SessionRecommendations.has(stats,SessionFindings.Kind.ISOLATED_HITCH))
+            if(SessionRecommendations.has(stats,SessionFindings.Kind.FRAME_PACING))
+                description(result,"Uneven frame pacing. Retest after changes.");
+            else if(SessionRecommendations.has(stats,SessionFindings.Kind.ISOLATED_HITCH))
                 description(result,"Brief stutters detected. Retest after changes.");
             if(optimize)description(result,"One step lower may reduce heat. Retest under the same conditions and restore limits if FPS or pacing worsens.");
             else if(peakStatus==2&&items.stream().anyMatch(i->i.limit!=null&&i.limit.direction==SessionRecommendations.Direction.RAISE)){

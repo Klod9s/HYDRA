@@ -308,8 +308,7 @@ public final class SessionFindings {
             if(unexplained&&stable/total>=.80)
                 out.add(new Finding(Kind.FPS_VARIATION,"FPS dips despite mostly stable gameplay",
                         "The recording does not show sustained CPU or GPU pressure during the dips. Keep current limits and replay the same scene."));
-            boolean pacingBlocked=lateConcern||(poorLow&&!recovered)||unexplained;
-            if(!pacingBlocked&&stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
+            if(!unexplained&&stable/total>=.80&&stableGpuTime/stable>=.80&&stableGpuLow/stable>=.80
                     &&!thermalPressure&&!thermalDecline&&!gpuPressure&&!cpuPressure){
                 out.add(new Finding(Kind.GPU_HEADROOM,"Potential GPU efficiency opportunity",
                         "GPU usage stayed at or below 60% for "+pct(stableGpuLow/stable)
@@ -324,7 +323,7 @@ public final class SessionFindings {
                     out.add(new Finding(Kind.FRAME_PACING,"Uneven frames after the first 10 seconds",
                             "A long frame or cluster of slow frames occurred later in the recording. Lowering CPU or GPU limits could make stutters worse."));
                 else out.add(new Finding(Kind.FRAME_PACING,"Frame timing uncertain",
-                        "A long interval coincided with a capture gap. Record another run before lowering CPU or GPU limits."));
+                        "A long interval coincided with a capture gap. The actual frame duration is uncertain. Retest after changes."));
             }else if(recovered){
                 out.add(new Finding(Kind.PACING_RECOVERED,"Frame pacing improved after the start",
                         "The first 10 seconds had uneven frames. Later gameplay was steadier. The reported 1% low includes the full recording."));
@@ -347,7 +346,7 @@ public final class SessionFindings {
             }
             // Surface CPU efficiency evidence even when no CPU slowdown was detected.
             // Per-core headroom is not yet a safe shared-policy adjustment.
-            if(!pacingBlocked && stable/total>=.80 && !cpuPressure && !gpuPressure && !thermalPressure && !thermalDecline){
+            if(!unexplained && stable/total>=.80 && !cpuPressure && !gpuPressure && !thermalPressure && !thermalDecline){
                 List<String> lowCores=new ArrayList<>();
                 int observed=0;
                 for(Map.Entry<Integer,CoreEvidence> item:evidence.entrySet()){

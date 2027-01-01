@@ -478,13 +478,22 @@ final class RootAutoProfileEngine {
             }
             if(!success){
                 if(root.hasAutomaticCpuDrift()){
-                    retryCpuDrift(target,"CPU limit overridden during final verification");return;
+                    Map<String,String> drift=root.launchCpuDrift();
+                    if(drift.isEmpty()){retryCpuDrift(target,"CPU limit changed during final verification");return;}
+                    if(!AutoProfilePlan.sameValues(pendingProfile,target)){
+                        clearPendingCpu();pendingProfile=target;
+                    }
+                    applied=null;
+                    if(!pendingCpu.accept(drift)){
+                        pause(target,"CPU limits repeatedly changed during final verification");return;
+                    }
+                    waitForPendingCpu(target,pendingCpu.nextDelay());return;
                 }
                 if(root.hasAutomaticCpusetDrift()){
                     retryCpuDrift(target,"Cpuset changed during final verification");return;
                 }
                 if(root.hasAutomaticWaltConflict()){
-                    retryWalt(target,"WALT changed during final verification");return;
+                    retryWalt(target,"WALT read-back changed; recheck live policy values");return;
                 }
                 fail("Profile verification failed; current values retained");return;
             }

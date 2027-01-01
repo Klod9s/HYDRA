@@ -29,6 +29,7 @@ public final class RootSession implements AutoCloseable {
         public final HardwareSnapshot snapshot;
         // Read-back completed, with only valid CPU frequency limit mismatches.
         final boolean cpuLimitDrift;
+        final java.util.Map<String,String> driftTargets;
         final boolean cpusetDrift;
         final boolean waltDrift;
         Result(Status status, String detail) { this(status, detail, null); }
@@ -42,6 +43,11 @@ public final class RootSession implements AutoCloseable {
             this(status,detail,snapshot,cpuLimitDrift,cpusetDrift,false);
         }
         Result(Status status,String detail,HardwareSnapshot snapshot,boolean cpuLimitDrift,boolean cpusetDrift,boolean waltDrift){
+            this(status,detail,snapshot,cpuLimitDrift,cpusetDrift,waltDrift,java.util.Collections.emptyMap());
+        }
+        private Result(Status status,String detail,HardwareSnapshot snapshot,boolean cpuLimitDrift,boolean cpusetDrift,
+                       boolean waltDrift,java.util.Map<String,String> driftTargets){
+            this.driftTargets=driftTargets;
             this.status=status;this.detail=detail;this.snapshot=snapshot;
             this.cpuLimitDrift=cpuLimitDrift;this.cpusetDrift=cpusetDrift;this.waltDrift=waltDrift;
         }
@@ -1665,6 +1671,11 @@ public final class RootSession implements AutoCloseable {
         return verifyBatchValues(snapshot,expected,false);
     }
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic) {
+        return verifyBatchValues(snapshot,expected,automatic,()->true);
+    }
+    static final Result OBSOLETE_CHECK=new Result(Status.CONNECTED,"Obsolete profile read-back cancelled.");
+    synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic,
+                                          java.util.function.BooleanSupplier current) {
         if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>MAX_VERIFICATION_NODES)
             return new Result(Status.CONNECTED,"Invalid final batch verification request.");
         if (process==null || !process.isAlive()) {
@@ -1678,6 +1689,7 @@ public final class RootSession implements AutoCloseable {
         boolean cpuOnly=true;
         java.util.Map<String,String> observed=new java.util.LinkedHashMap<>();
         try {
+            if(automatic&&!current.getAsBoolean())return OBSOLETE_CHECK;
             // Extras use catalog IDs, not raw kernel paths (Doze uses a command).
             if(keys.stream().anyMatch(key->com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null)){
                 Result fresh=refreshExtras(snapshot,expected.keySet());
@@ -1695,6 +1707,7 @@ public final class RootSession implements AutoCloseable {
             int verifiedCount=keys.size();
             keys.removeIf(key->com.hydra.kernelmanager.hardware.ExtraControls.forKey(key)!=null);
             for (int i=0;i<keys.size();i+=16) {
+                if(automatic&&!current.getAsBoolean())return OBSOLETE_CHECK;
                 String[] paths=keys.subList(i,Math.min(i+16,keys.size())).toArray(new String[0]);
                 String[] values=readTransactionNodes(paths);
                 for (int j=0;j<paths.length;j++) {
@@ -1708,7 +1721,9 @@ public final class RootSession implements AutoCloseable {
                     }
                 }
             }
+            if(automatic&&!current.getAsBoolean())return OBSOLETE_CHECK;
             if(mismatches.length()>0){
+                if(automatic&&cpuOnly)return cpuDriftResult(mismatches.toString(),expected,observed);
                 if(automatic && coherentFinalWaltDrift(snapshot,expected,observed))
                     return new Result(Status.CONNECTED,mismatches+"; coherent final WALT drift, fresh replan required.",null,false,false,true);
                 // Read-only recovery classification: require matching configured and
@@ -1858,6 +1873,16 @@ public final class RootSession implements AutoCloseable {
                     || !actual.equals(CpusetTransaction.normalize(now.value("effective_cpus"))))return false;
         }
         return true;
+    }
+    static Result cpuDriftResult(String detail,java.util.Map<String,String> expected,java.util.Map<String,String> observed){
+        java.util.Map<String,String> targets=new java.util.LinkedHashMap<>();
+        for(String key:expected.keySet()){
+            String value=expected.get(key),actual=observed.get(key);
+            if(java.util.Objects.equals(value,actual))continue;
+            if(!isCpuLimitDrift(key,value,actual))return new Result(Status.CONNECTED,detail);
+            targets.put(key,value);
+        }
+        return new Result(Status.CONNECTED,detail,null,!targets.isEmpty(),false,false,java.util.Collections.unmodifiableMap(targets));
     }
     static boolean isCpuLimitDrift(String path,String expected,String actual) {
         if(path==null || !path.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/scaling_(min|max)_freq")

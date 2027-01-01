@@ -191,12 +191,12 @@ public class CpuRecommendationTest {
             fail("Target below current minimum must reject profile");
         }catch(IllegalArgumentException expected){}
     }
-    private SessionStatistics steadyWithFrames(boolean hitch)throws Exception{
+    private SessionStatistics steadyWithFrames(int period)throws Exception{
         StringBuilder csv=new StringBuilder(HEADER.trim()).append(",GPU Frequency (MHz),Frame Intervals (ms)\n");
         for(int i=0;i<=300;i++){
             csv.append(i).append(',').append(i*1000).append(',')
                     .append("game,120,SF Counter,ROOT,45,30,1700,25,1700,25,1400,0,-4,1,600,");
-            boolean slow=hitch&&i==145;
+            boolean slow=period>0&&i>10&&(i-145)%period==0;
             if(slow)csv.append("266;");
             for(int j=0;j<(slow?88:120);j++)csv.append("8.33;");
             csv.append('\n');
@@ -205,9 +205,10 @@ public class CpuRecommendationTest {
     }
 
     @Test public void pacingNoticeDoesNotChangeVisibleCpuOrGpuTrials()throws Exception{
-        SessionStatistics clean=steadyWithFrames(false),warned=steadyWithFrames(true);
+        SessionStatistics clean=steadyWithFrames(0),warned=steadyWithFrames(301),uneven=steadyWithFrames(10);
         assertFalse(SessionRecommendations.has(clean,SessionFindings.Kind.ISOLATED_HITCH));
         assertTrue(SessionRecommendations.has(warned,SessionFindings.Kind.ISOLATED_HITCH));
+        assertTrue(SessionRecommendations.has(uneven,SessionFindings.Kind.FRAME_PACING));
         // The adjacent CPU step is above the recorded peak. Forcing it would
         // hide the CPU trial even though a useful lower step is supported.
         String path=GpuLimitTransaction.PATH;
@@ -220,6 +221,10 @@ public class CpuRecommendationTest {
         for(SessionRecommendations.Objective goal:Arrays.asList(BATTERY,BALANCED)){
             AdvisorPlan baseline=new AdvisorPlan(clean,LOCAL,KernelRecord.EMPTY,goal,hw);
             AdvisorPlan actual=new AdvisorPlan(warned,LOCAL,KernelRecord.EMPTY,goal,hw);
+            AdvisorPlan repeated=new AdvisorPlan(uneven,LOCAL,KernelRecord.EMPTY,goal,hw);
+            assertEquals(baseline.items.size(),repeated.items.size());
+            for(AdvisorPlan.Item original:baseline.items)
+                assertTrue(original.key,repeated.items.stream().anyMatch(original::sameTrial));
             assertEquals(2,baseline.items.size());
             assertEquals(2,actual.items.size());
             for(AdvisorPlan.Item original:baseline.items)

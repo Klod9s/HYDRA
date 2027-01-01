@@ -153,6 +153,20 @@ public class SignatureStyleInstrumentedTest {
                 assertEquals(1,found.size());
                 TextView title=(TextView)found.get(0);
                 assertEquals(Appearance.signatureTheme(context),title.getCompoundDrawablesRelative()[0]!=null);
+                found.clear();
+                page.findViewsWithText(found,"Show Advisor guide",View.FIND_VIEWS_WITH_TEXT);
+                assertEquals(1,found.size());
+                View toggle=found.get(0);
+                int collapsed=page.getMeasuredHeight();
+                for(boolean open:new boolean[]{true,false}){
+                    assertTrue(toggle.performClick());
+                    page.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                    page.layout(0,0,width,page.getMeasuredHeight());
+                    if(open)assertTrue(page.getMeasuredHeight()>collapsed);
+                    else assertEquals(collapsed,page.getMeasuredHeight());
+                    assertEquals(open?"Hide Advisor guide":"Show Advisor guide",((TextView)toggle).getText().toString());
+                }
             }
         });
     }

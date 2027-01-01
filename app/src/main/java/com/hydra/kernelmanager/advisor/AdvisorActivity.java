@@ -123,17 +123,13 @@ public final class AdvisorActivity extends AppCompatActivity {
         TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         historyActions=new LinearLayout(this);historyActions.setGravity(Gravity.CENTER_VERTICAL);
-        if(Appearance.signatureTheme(this)){
-            ImageButton importButton=headerIcon(R.drawable.ic_import,"Import",this::pick);
-            refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",this::loadHistory);
-            historyActions.addView(importButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-            historyActions.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        }else{
-            historyActions.addView(headerText("Import",this::pick));
-            refreshButton=headerText("Refresh",this::loadHistory);
-            historyActions.addView(refreshButton);
-        }
+        ImageButton importButton=headerIcon(R.drawable.ic_import,"Import",this::pick);
+        refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",this::loadHistory);
+        historyActions.addView(importButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        historyActions.addView(refreshButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
         header.addView(historyActions);
+        ImageButton info=headerIcon(R.drawable.ic_nav_about,"How Advisor works",this::showGuide);
+        header.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));
         historyActions.setVisibility(View.GONE);
         root.addView(header);
         line(root);
@@ -246,6 +242,42 @@ public final class AdvisorActivity extends AppCompatActivity {
         return t;
     }
     private void line(LinearLayout parent){View line=new View(this);line.setBackgroundColor(color(R.color.hydra_outline));parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));}
+    private void showGuide(){
+        ScrollView guide=new ScrollView(this);
+        LinearLayout steps=column();
+        steps.setPadding(dp(24),dp(12),dp(24),dp(8));
+        guide.addView(steps);
+        description(steps,"Advisor checks what your CPU and GPU were doing when FPS changed. It suggests settings to try and explains why. Analyzing a session never changes your device.");
+        guideTopic(steps, "Record a typical game",
+                "Use ONYX to record at least two minutes of gameplay. Skip menus and loading screens. Record individual frames to catch short stutters. Original ONYX sessions can include kernel settings from the start and end of your run. Imported CSV files lack those snapshots.");
+        guideTopic(steps, "Choose a goal",
+                "Eco looks for ways to save power. Balanced can lower limits or raise them when performance suffers. Performance looks for limits worth raising.");
+        guideTopic(steps, "When a lower limit makes sense",
+                "If a game holds 60 FPS and the GPU usually runs at half load, a lower maximum may be enough. Advisor uses the FPS you recorded, so 30 FPS can be steady too. Brief spikes matter more if frames slow down at the same time.");
+        guideTopic(steps, "When a higher limit might help",
+                "A drop in FPS alone cannot tell you why a game slowed down. Advisor checks whether a busy CPU core or GPU repeatedly ran near its limit during drops. If both look overloaded, it can be hard to tell which one to change.");
+        guideTopic(steps, "How Advisor picks a value",
+                "Advisor checks usage and clock speeds together, including every core that shares a CPU limit. It picks a frequency your device supports and leaves room for bursts. If a busy core already runs near its limit, making its governor raise the clock faster may do little.");
+        guideTopic(steps, "Why a setting stays unchanged",
+                "Heat, missing readings or a locked setting can make a change risky or impossible to verify. Open Evidence and withheld changes for details. A warning about uneven frames can still leave other suggestions available.");
+        guideTopic(steps, "Try one change",
+                "Expand a suggestion to see the evidence. Save to profile keeps it for later. Apply to current settings changes compatible settings after you confirm.");
+        guideTopic(steps, "Check the result",
+                "Repeat the same scene with the same graphics settings and FPS cap. Unplug to compare battery use. In Compare sessions, select the original and tuned runs, then tap Analyze to review FPS, frame lows, heat and power.");
+        guideTopic(steps, "What history means",
+                "Advisor can show how a similar change worked before. It cannot see your in-game graphics settings. History notes do not change the value suggested for a single session.");
+        showDialog(new MaterialAlertDialogBuilder(this).setTitle("How Advisor works")
+                .setView(guide).setPositiveButton("Close",null).create());
+    }
+
+    private void guideTopic(LinearLayout steps,String title,String message){
+        TextView label=text(title,15,R.color.hydra_on_surface,true);
+        label.setPadding(0,dp(12),0,0);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(label,true);
+        steps.addView(label);
+        description(steps,message);
+    }
+
     private ImageButton headerIcon(int icon,String description,Runnable action){
         ImageButton button=new ImageButton(this);
         button.setImageResource(icon);button.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -409,13 +441,6 @@ public final class AdvisorActivity extends AppCompatActivity {
         refreshPins();
     }
 
-    private TextView headerText(String label,Runnable action){
-        TextView t=text(label,12,R.color.hydra_on_surface,true);t.setTextColor(SignatureStyle.accent(this));
-        t.setGravity(Gravity.CENTER);t.setMinHeight(dp(44));t.setPadding(dp(10),0,dp(10),0);t.setFocusable(true);
-        android.util.TypedValue value=new android.util.TypedValue();
-        if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,value,true))t.setBackgroundResource(value.resourceId);
-        t.setOnClickListener(v->{if(!busy)action.run();});return t;
-    }
     private int contrastInk(int fill){return androidx.core.graphics.ColorUtils.calculateLuminance(fill)>.35?0xff101010:0xffffffff;}
     private int compareColor(){
         if(!Appearance.signatureTheme(this))return androidx.core.graphics.ColorUtils.calculateLuminance(color(R.color.hydra_surface))>.5?0xff686868:0xffb0b0b0;

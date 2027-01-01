@@ -445,4 +445,18 @@ public class SessionRecommendationsTest {
                     "Trial","local",java.util.Collections.singletonList(original),hw));
         }
     }
+
+    @Test public void efficiencyGovernorNeedsMeasuredHeadroomAndPlausibleClocks()throws Exception{
+        String path=GpuLimitTransaction.PATH,gpu="GPU\t"+path+"\t";
+        String fields=gpu+"min_freq\t400000000\n"+gpu+"max_freq\t600000000\n"
+                +gpu+"available_frequencies\t400000000 550000000 600000000\n"+gpu+"governor\tperformance\n"
+                +gpu+"available_governors\tperformance msm-adreno-tz\n"+gpu+"governor_writable\tyes\n";
+        String raw=path+"/min_freq\t400000000\n"+path+"/max_freq\t600000000\n"+path+"/governor\tperformance\n";
+        KernelRecord pair=new KernelRecord(raw+"@elapsed\t0",raw+"@elapsed\t180000",raw,180);
+        for(int load:new int[]{45,98})for(int mhz:new int[]{600,900}){
+            SessionStatistics run=read(META,i->"game,120,SF Counter,ROOT,"+load+","+mhz+",30,0,-4,1");
+            AdvisorPlan plan=new AdvisorPlan(run,LOCAL,pair,SessionRecommendations.Objective.BATTERY,HardwareSnapshot.parse(fields));
+            assertEquals(load+"% at "+mhz,load==45&&mhz==600,plan.items.stream().anyMatch(i->i.key.equals(path+"/governor")));
+        }
+    }
 }

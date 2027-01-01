@@ -34,6 +34,8 @@ jobs:
           disable-animations: true
           script: |
             adb install -r -t onyx-test/app/build/outputs/apk/debug/app-debug.apk
+            adb shell run-as com.onyx.perfmonitor mkdir -p files
+            printf 'SESSION INFO\nDevice,Emulator\nAndroid,15\nMode,ROOT\nPERFORMANCE READINGS\nTime,Time (ms),App,FPS,FPS Source,Access Mode\n0,0,example.game,60,SF Counter,ROOT\n1,1000,example.game,60,SF Counter,ROOT\n' | adb shell -T run-as com.onyx.perfmonitor tee files/session_2026-12-31_10-00-00.csv
             bash gradlew --no-configuration-cache :app:connectedDebugAndroidTest
       - if: always()
         run: |

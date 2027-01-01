@@ -1,0 +1,54 @@
+name: Boot countdown reboot test
+on:
+  push:
+    branches: ['validation/boot-rehearsal-cbcd8377']
+permissions:
+  contents: read
+jobs:
+  companion:
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@7731365548f3f81c15d4c49c8f1d29101e02cdcf
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          bash gradlew --no-configuration-cache :app:assembleDebug :app:assembleDebugAndroidTest
+          sudo chmod 666 /dev/kvm
+          cat > /tmp/check-boot <<'EOF'
+          set -eo pipefail
+          adb install -r -g -t app/build/outputs/apk/debug/app-debug.apk
+          adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          run_case() {
+            adb shell am instrument -w -e fixture emulator-only -e class "com.hydra.kernelmanager.profiles.CountdownEmulatorTest#$1" com.hydra.kernelmanager.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/result
+            grep -q 'OK (1 test)' /tmp/result
+          }
+          run_case arm
+          adb reboot
+          sleep 5
+          timeout 120 adb wait-for-device
+          for i in $(seq 1 100); do
+            if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+            sleep 1
+          done
+          adb shell wm dismiss-keyguard
+          for i in $(seq 1 35); do
+            if adb shell dumpsys activity services com.hydra.kernelmanager | grep BootProfileService; then break; fi
+            sleep 1
+          done
+          adb shell input keyevent 223
+          sleep 5
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          run_case verifyCountdown
+          EOF
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          disable-animations: true
+          script: bash /tmp/check-boot

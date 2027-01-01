@@ -55,29 +55,57 @@ public class SessionRecommendationsTest {
         for(SessionRecommendations.Objective o:new SessionRecommendations.Objective[]{
                 SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED})
             assertNotNull(SessionRecommendations.assess(s,LOCAL,supported(),o).trial);
-        for(SessionStatistics blocked:new SessionStatistics[]{
-                pacingRun(1008,false,0,1006,266,55),pacingRun(1008,false,0,1006,266,-1,"160;"),
-                pacingRun(1008,false,0,1006,550,-1),pacingRun(1008,false,0,1006,266,-1,"51;51;51;51;51;")})
-            assertTrue(SessionRecommendations.has(blocked,SessionFindings.Kind.FRAME_PACING));
     }
 
-    @Test public void oneSevereLateHitchBlocksEfficiencyEvenWithStrongFiveMinuteLow()throws Exception{
-        for(int gap:new int[]{-1,55,140}){
-            SessionStatistics s=pacingRun(300,false,0,100,441,gap);
-            assertTrue(s.onePercentLow>.70*(1000/s.averageFrameMs));
-            assertEquals(441,s.longestFrameMs,0);
-            assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.FRAME_PACING));
-            assertFalse(SessionRecommendations.has(s,SessionFindings.Kind.GPU_HEADROOM));
-            for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
-                    SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
-                SessionRecommendations result=SessionRecommendations.assess(s,LOCAL,supported(),goal);
-                assertTrue(result.trials.isEmpty());
-                assertTrue(result.message,result.message.contains("441 ms near 1:40"));
-                assertTrue(SessionRecommendations.pages(s,LOCAL,goal).isEmpty());
+    @Test public void fiveMinuteHitchUsesTheGamesOwnCadence()throws Exception{
+        for(int fps:new int[]{30,60,90,120,144}){
+            StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
+            for(int i=0;i<=300;i++){
+                csv.append(i).append(',').append(1000*i).append(',').append(stable(i).replace("120,",fps+",")).append(',');
+                int stall=i==155?266:0;
+                if(stall>0)csv.append(stall).append(';');
+                for(int j=0;j<fps-Math.round(stall*fps/1000.);j++)csv.append(1000./fps).append(';');
+                csv.append(",0\n");
             }
+            SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+            assertTrue("fps="+fps,SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
+            assertNotNull(SessionRecommendations.assess(s,LOCAL,supported()).trial);
         }
     }
 
+    @Test public void gapsAwayFromHitchesAndSparseDipsStillAllowSmallTrials()throws Exception{
+        for(int step:new int[]{1,2})for(int badSeconds:new int[]{14,16,24}){
+            StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
+            for(int i=0;i<=400;i+=step){
+                boolean gap=i==60;
+                boolean stall=i>=100&&i<100+badSeconds&&i%(2*step)==0;
+                boolean dip=i>=100&&i<100+badSeconds;
+                csv.append(i).append(',').append(i*1000).append(',').append(dip?stable(i).replace("120,","105,"):stable(i)).append(',');
+                if(stall)csv.append("101;");
+                for(int j=0;j<(step*120-(stall?12:0));j++)csv.append("8.33;");
+                csv.append(gap?",2\n":",0\n");
+            }
+            SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+            assertEquals(badSeconds<=16,SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
+            assertEquals(badSeconds<=16,SessionRecommendations.assess(s,LOCAL,supported()).trial!=null);
+        }
+    }
+    @Test public void mobileLegendsTimingAllowsReviewDespiteTwoUnrelatedCaptureGaps()throws Exception{
+        StringBuilder csv=new StringBuilder(META).append(HEADER.trim()).append(",Frame Intervals (ms),Frame Capture Gaps\n");
+        for(int i=0;i<=1009;i++){
+            boolean hitch=i==1006;
+            csv.append(i).append(',').append(i*1000).append(',').append(hitch?stable(i).replace("120,","56.1,"):stable(i)).append(',');
+            if(hitch)csv.append("266.42;");
+            for(int j=0;j<(hitch?89:i%12==0?90:120);j++)csv.append("8.326;");
+            csv.append(i==362||i==908?",2\n":",0\n");
+        }
+        SessionStatistics s=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+        assertEquals(2,s.gapRows);
+        assertTrue(SessionRecommendations.has(s,SessionFindings.Kind.ISOLATED_HITCH));
+        for(SessionRecommendations.Objective o:new SessionRecommendations.Objective[]{
+                SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED})
+            assertNotNull(SessionRecommendations.assess(s,LOCAL,supported(),o).trial);
+    }
     @Test public void gapOnLongIntervalRequestsRetestWithoutTreatingGapAloneAsAStall()throws Exception{
         SessionStatistics uncertain=pacingRun(300,false,0,100,441,100);
         SessionRecommendations result=SessionRecommendations.assess(uncertain,LOCAL,supported());
@@ -90,7 +118,7 @@ public class SessionRecommendationsTest {
     @Test public void lateThresholdExcludesStartupAndIsolatedShorterFrames()throws Exception{
         assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,9,441,-1),LOCAL,supported()).trial);
         assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,100,99,-1),LOCAL,supported()).trial);
-        assertTrue(SessionRecommendations.assess(pacingRun(300,false,0,10,100,-1),LOCAL,supported()).trials.isEmpty());
+        assertNotNull(SessionRecommendations.assess(pacingRun(300,false,0,10,100,-1),LOCAL,supported()).trial);
     }
 
     @Test public void startupHitchesCanRecoverWithoutEditingTheOverallLow()throws Exception{

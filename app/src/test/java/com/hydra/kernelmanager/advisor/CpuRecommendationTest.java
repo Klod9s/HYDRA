@@ -270,6 +270,25 @@ public class CpuRecommendationTest {
         assertNull(SessionRecommendations.assess(s,LOCAL,supported(),BATTERY).trial);
         assertEquals(SessionRecommendations.Status.TRIAL_AVAILABLE,SessionRecommendations.assess(s,LOCAL,supported(),BALANCED).status);
     }
+    @Test public void commonMissingTimeCountsOnceButSeparateCoreGapsStillAccumulate()throws Exception{
+        HardwareSnapshot hw=HardwareSnapshot.parse(policy(0,"0 1 2","1000000","2000000","1000000 1800000 2000000"));
+        for(boolean common:new boolean[]{true,false}){
+            SessionStatistics s=read(i->{
+                String line=stable(i).replace(",70,1800,",",20,1400,");
+                if(common)return i>=30&&i<44?line.replace("120,","-,"):line;
+                if(i>=30&&i<44)return line.replace(",30,",",-,");
+                if(i>=80&&i<94)return line.replace(",25,",",-,");
+                if(i>=130&&i<144)return line.replace(",20,",",-,");
+                return line;
+            });
+            for(WorkloadDemand d:s.findings.cpuDemand.values())
+                assertEquals(165./180,d.coverage(180),.001);
+            AdvisorPlan plan=new AdvisorPlan(s,LOCAL,KernelRecord.EMPTY,BALANCED,hw);
+            assertEquals(common?1:0,plan.frequencies.trials.size());
+            assertEquals(common?1:0,plan.items.size());
+        }
+    }
+
     @Test public void missingOrBusySiblingBlocksSharedPolicyReduction()throws Exception{
         SessionStatistics missing=read(i->stable(i).replace(",25,"+(i%10==0?2000:1400)+",",",25,,"));
         SessionStatistics busy=read(i->stable(i).replace(",25,",",85,"));

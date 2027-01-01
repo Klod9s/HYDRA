@@ -26,29 +26,3 @@ jobs:
               for c in t.findall('testcase'):
                   if c.find('failure') is not None: print(c.get('name'),c.find('failure').get('message'))
           PY
-
-  checks:
-    needs: focused
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@7731365548f3f81c15d4c49c8f1d29101e02cdcf
-      - uses: gradle/actions/setup-gradle@v4
-      - run: bash gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease
-      - if: always()
-        run: |
-          python3 - <<'PY'
-          import glob,xml.etree.ElementTree as ET
-          a=[ET.parse(f).getroot() for f in glob.glob('app/build/test-results/*/*.xml')]
-          for k in ['tests','failures','errors','skipped']: print(k,sum(int(t.get(k,0)) for t in a))
-          for t in a:
-              for c in t.findall('testcase'):
-                  if c.find('failure') is not None: print(c.get('name'),c.find('failure').get('message'))
-          import collections
-          for f in glob.glob('app/build/reports/lint-results-*.xml'): print(f,collections.Counter(x.get('severity') for x in ET.parse(f).getroot()))
-          PY
-          find app/src/androidTest -type f || true

@@ -270,4 +270,21 @@ public class ComparisonAnalysisTest {
         assertEquals(1,pairs.get(0)[1].count);
         assertEquals(4,pairs.get(0)[1].watts,0.001);
     }
+
+    @Test public void lowerWattsWithoutMatchedFpsCannotWinATrial()throws Exception{
+        StringBuilder csv=new StringBuilder("SESSION INFO\nDevice,Phone\nMeta Build fingerprint,build\nMeta Kernel,kernel\n")
+                .append("Meta HYDRA recording,").append(UUID.randomUUID()).append("\nPERFORMANCE READINGS\n")
+                .append("Time,Time (ms),App,FPS,FPS Source,Access Mode,Thermal Status,GPU Load (%),GPU Frequency (MHz),")
+                .append("Power (W),Power Valid,Frame Capture Gaps\n");
+        // Both have 260 seconds of coverage, but only 220 seconds overlap.
+        for(int i=0;i<=300;i++)csv.append(i).append(',').append(i*1000)
+                .append(",game,60,SF Counter,ROOT,0,35,600,-3,").append(i<=260?1:0).append(',').append(i<40?1:0).append('\n');
+        SessionStatistics b=SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
+        SessionStatistics a=session("game",60,5,0,0);
+        assertTrue(SessionRecommendations.canEvaluateDischarge(b));
+        assertTrue(SessionComparison.assess(a,b).performanceComparable);
+        assertFalse(SessionComparison.assess(a,b).powerComparable);
+        ComparisonAnalysis c=analysis(new Run(a,record(650),NOW),new Run(b,record(600),NOW));
+        assertTrue(c.decide(BATTERY,false).summary.contains("No clear winner"));
+    }
 }

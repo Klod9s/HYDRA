@@ -7,7 +7,7 @@ import java.util.*;
 public final class SessionFindings {
     public enum Kind {
         INSUFFICIENT_DATA, STABLE_RELATIVE_FPS, FPS_VARIATION, GPU_PRESSURE, CPU_PRESSURE,
-        GPU_HEADROOM, CPU_HEADROOM, CPU_EVIDENCE_LIMITED, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, PACING_RECOVERED, LIMITATION_UNCLEAR
+        GPU_HEADROOM, CPU_HEADROOM, CPU_EVIDENCE_LIMITED, THERMAL_PRESSURE, THERMAL_DEGRADATION, FRAME_PACING, ISOLATED_HITCH, PACING_RECOVERED, LIMITATION_UNCLEAR
     }
     public static final class Finding {
         public final Kind kind;
@@ -275,7 +275,8 @@ public final class SessionFindings {
                     &&(stats.gapRows==0||stats.persistentPacing)
                     &&stats.onePercentLow<.70*(1000/stats.averageFrameMs);
             boolean recovered=poorLow&&stats.pacingRecovered&&stable/total>=.80;
-            boolean lateConcern=measuredFrames&&(stats.severeLatePacing||stats.lateGapStall);
+            boolean isolated=measuredFrames&&stats.isolatedHitch&&slow==0&&dips<3&&stable/total>=.95;
+        boolean lateConcern=measuredFrames&&!isolated&&(stats.severeLatePacing||stats.lateGapStall);
             // Three separate windows avoid treating a single dip across a boundary
             // as a recurring problem. A full slow window also deserves a retest.
             boolean unexplained=(slow>0||dips>=3)&&!gpuPressure&&!cpuPressure&&!thermalPressure&&!thermalDecline;
@@ -290,7 +291,10 @@ public final class SessionFindings {
                                 +" of relatively stable FPS time. A small controlled tuning trial may be worth investigating; "
                                 +"power savings and FPS retention are not yet verified."));
             }
-            if(lateConcern){
+            if(isolated){
+            out.add(new Finding(Kind.ISOLATED_HITCH,"One isolated long frame",
+                    "One frame took "+Math.round(stats.longestFrameMs)+" ms. Overall pacing was steady. Retest the same scene before keeping lower limits."));
+        }else if(lateConcern){
                 if(stats.severeLatePacing)
                     out.add(new Finding(Kind.FRAME_PACING,"Uneven frames after the first 10 seconds",
                             "A long frame or cluster of slow frames occurred later in the recording. Lowering CPU or GPU limits could make stutters worse."));

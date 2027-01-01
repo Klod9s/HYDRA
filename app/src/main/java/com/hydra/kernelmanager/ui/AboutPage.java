@@ -122,43 +122,6 @@ public final class AboutPage extends LinearLayout {
     }
 
     private void details() {
-        LinearLayout guide = card();
-        guide.addView(section("How Advisor works"));
-        copy(guide, "Advisor checks what your CPU and GPU were doing when FPS changed. It suggests settings to try and explains why. Analyzing a session never changes your device.");
-        LinearLayout steps = new LinearLayout(getContext());
-        steps.setOrientation(VERTICAL);
-        steps.setVisibility(GONE);
-        tip(steps, "Record a typical game",
-                "Use ONYX to record at least two minutes of gameplay. Skip menus and loading screens. Record individual frames to catch short stutters. Original ONYX sessions can include kernel settings from the start and end of your run. Imported CSV files lack those snapshots.");
-        tip(steps, "Choose a goal",
-                "Eco looks for ways to save power. Balanced can lower limits or raise them when performance suffers. Performance looks for limits worth raising.");
-        tip(steps, "When a lower limit makes sense",
-                "If a game holds 60 FPS and the GPU usually runs at half load, a lower maximum may be enough. Advisor uses the FPS you recorded, so 30 FPS can be steady too. Brief spikes matter more if frames slow down at the same time.");
-        tip(steps, "When a higher limit might help",
-                "A drop in FPS alone cannot tell you why a game slowed down. Advisor checks whether a busy CPU core or GPU repeatedly ran near its limit during drops. If both look overloaded, it can be hard to tell which one to change.");
-        tip(steps, "How Advisor picks a value",
-                "Advisor checks usage and clock speeds together, including every core that shares a CPU limit. It picks a frequency your device supports and leaves room for bursts. If a busy core already runs near its limit, making its governor raise the clock faster may do little.");
-        tip(steps, "Why a setting stays unchanged",
-                "Heat, missing readings or a locked setting can make a change risky or impossible to verify. Open Evidence and withheld changes for details. A warning about uneven frames can still leave other suggestions available.");
-        tip(steps, "Try one change",
-                "Expand a suggestion to see the evidence. Save to profile keeps it for later. Apply to current settings changes compatible settings after you confirm.");
-        tip(steps, "Check the result",
-                "Repeat the same scene with the same graphics settings and FPS cap. Unplug to compare battery use. In Compare sessions, select the original and tuned runs, then tap Analyze to review FPS, frame lows, heat and power.");
-        tip(steps, "What history means",
-                "Advisor can show how a similar change worked before. It cannot see your in-game graphics settings. History notes do not change the value suggested for a single session.");
-        MaterialButton learn = button("Show Advisor guide", false, null);
-        learn.setIconTint(ColorStateList.valueOf(secondary));
-        learn.setIconGravity(MaterialButton.ICON_GRAVITY_END);
-        learn.setIconResource(R.drawable.ic_dropdown);
-        learn.setOnClickListener(v -> {
-            boolean open = steps.getVisibility() == GONE;
-            steps.setVisibility(open ? VISIBLE : GONE);
-            learn.setText(open ? "Hide Advisor guide" : "Show Advisor guide");
-            learn.setIconResource(open ? R.drawable.ic_dropdown_up : R.drawable.ic_dropdown);
-        });
-        guide.addView(learn, width(10));
-        guide.addView(steps, width(0));
-
         LinearLayout credits = card();
         credits.addView(section("Credits & acknowledgments"));
         copy(credits, "HYDRA’s theme and release checks are adapted from Klod9s’ ION and ONYX.");
@@ -171,22 +134,6 @@ public final class AboutPage extends LinearLayout {
         credits.addView(notices, width(8));
         copy(credits, "© 2026 Klod9s. GNU GPL v3 or later. Provided without warranty.");
         credits.addView(button("View license", false, () -> open(PROJECT + "/blob/main/LICENSE")), width(10));
-    }
-
-    private void tip(LinearLayout card, String title, String message) {
-        LinearLayout line = row();
-        View dot = new View(getContext());
-        dot.setBackground(SignatureStyle.surface(getContext(), accent, 0, 4));
-        LayoutParams mark = new LayoutParams(dp(7), dp(7));
-        mark.gravity = Gravity.TOP;
-        mark.topMargin = dp(7);
-        line.addView(dot, mark);
-        LinearLayout body = new LinearLayout(getContext());
-        body.setOrientation(VERTICAL);
-        body.addView(text(title, 14, primary, true));
-        body.addView(text(message, 12, secondary, false));
-        line.addView(body, weight(10));
-        card.addView(line, width(10));
     }
 
     private void open(String url) {
@@ -257,10 +204,15 @@ public final class AboutPage extends LinearLayout {
         button.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
         button.setCornerRadius(dp(SignatureStyle.corner(getContext(), 6, filled ? 12 : 24)));
         button.setStrokeColor(ColorStateList.valueOf(outline));
-        button.setStrokeWidth(filled ? 0 : dp(1));
+        boolean light = Appearance.currentTheme(getContext()) == Appearance.Theme.LIGHT;
+        button.setStrokeWidth(filled || light ? 0 : dp(1));
+        if (light) {
+            button.setStateListAnimator(null);
+            button.setElevation(0);
+        }
         button.setBackgroundTintList(ColorStateList.valueOf(filled ? accent : Color.TRANSPARENT));
         button.setTextColor(filled ? color(R.color.hydra_on_primary) : primary);
-        if (action != null) button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(v -> action.run());
         return button;
     }
 

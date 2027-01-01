@@ -122,8 +122,10 @@ public final class AdvisorActivity extends AppCompatActivity {
         header.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title=text("Advisor",20,R.color.hydra_on_surface,true);
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton info=headerIcon(R.drawable.ic_advisor_info,"How Advisor works",this::showAdvisorGuide);
+        header.addView(info,new LinearLayout.LayoutParams(dp(48),dp(48)));
         historyActions=new LinearLayout(this);historyActions.setGravity(Gravity.CENTER_VERTICAL);
-        if(Appearance.signatureTheme(this)){
+        if(Appearance.signatureTheme(this) || getResources().getConfiguration().screenWidthDp < 360 || getResources().getConfiguration().fontScale > 1.2f){
             ImageButton importButton=headerIcon(R.drawable.ic_import,"Import",this::pick);
             refreshButton=headerIcon(R.drawable.ic_refresh,"Refresh",this::loadHistory);
             historyActions.addView(importButton,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -246,6 +248,40 @@ public final class AdvisorActivity extends AppCompatActivity {
         return t;
     }
     private void line(LinearLayout parent){View line=new View(this);line.setBackgroundColor(color(R.color.hydra_outline));parent.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));}
+    private void showAdvisorGuide() {
+        android.text.SpannableStringBuilder guide = new android.text.SpannableStringBuilder(
+                "Advisor checks what your CPU and GPU were doing when FPS changed. It suggests settings to try and explains why. Analyzing a session never changes your device.");
+        guideSection(guide, "Record a typical game",
+                "Use ONYX to record at least two minutes of gameplay. Skip menus and loading screens. Record individual frames to catch short stutters. Original ONYX sessions can include kernel settings from the start and end of your run. Imported CSV files lack those snapshots.");
+        guideSection(guide, "Choose a goal",
+                "Eco looks for ways to save power. Balanced can lower limits or raise them when performance suffers. Performance looks for limits worth raising.");
+        guideSection(guide, "When a lower limit makes sense",
+                "If a game holds 60 FPS and the GPU usually runs at half load, a lower maximum may be enough. Advisor uses the FPS you recorded, so 30 FPS can be steady too. Brief spikes matter more if frames slow down at the same time.");
+        guideSection(guide, "When a higher limit might help",
+                "A drop in FPS alone cannot tell you why a game slowed down. Advisor checks whether a busy CPU core or GPU repeatedly ran near its limit during drops. If both look overloaded, it can be hard to tell which one to change.");
+        guideSection(guide, "How Advisor picks a value",
+                "Advisor checks usage and clock speeds together, including every core that shares a CPU limit. It picks a frequency your device supports and leaves room for bursts. If a busy core already runs near its limit, making its governor raise the clock faster may do little.");
+        guideSection(guide, "Why a setting stays unchanged",
+                "Heat, missing readings or a locked setting can make a change risky or impossible to verify. Open Evidence and withheld changes for details. A warning about uneven frames can still leave other suggestions available.");
+        guideSection(guide, "Try one change",
+                "Expand a suggestion to see the evidence. Save to profile keeps it for later. Apply to current settings changes compatible settings after you confirm.");
+        guideSection(guide, "Check the result",
+                "Repeat the same scene with the same graphics settings and FPS cap. Unplug to compare battery use. In Compare sessions, select the original and tuned runs, then tap Analyze to review FPS, frame lows, heat and power.");
+        guideSection(guide, "What history means",
+                "Advisor can show how a similar change worked before. It cannot see your in-game graphics settings. History notes do not change the value suggested for a single session.");
+        showDialog(new MaterialAlertDialogBuilder(this).setTitle("How Advisor works")
+                .setMessage(guide).setPositiveButton("Close", null).create());
+    }
+
+    private static void guideSection(android.text.SpannableStringBuilder guide, String title, String body) {
+        guide.append("\n\n");
+        int start = guide.length();
+        guide.append(title);
+        guide.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                start, guide.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        guide.append("\n").append(body);
+    }
+
     private ImageButton headerIcon(int icon,String description,Runnable action){
         ImageButton button=new ImageButton(this);
         button.setImageResource(icon);button.setScaleType(ImageView.ScaleType.FIT_CENTER);

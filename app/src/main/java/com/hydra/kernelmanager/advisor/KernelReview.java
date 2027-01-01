@@ -97,18 +97,18 @@ final class KernelReview {
         else if(!record.activeZram())missing.add("Swappiness: Active zRAM could not be verified at both boundaries.");
         else if(memory>=1&&(record.delta("@pswpin")<0||record.delta("@pswpout")<0))
             missing.add("Swappiness: Swap counters are missing or reset.");
-        else report(vm,"Swappiness",memory<1?String.format(Locale.US,"Memory stalls %.2f%%, below the 1%% trial threshold.",memory)
+        else report(vm,"Swappiness",memory<1?String.format(Locale.US,"Memory stalls %.2f%%, below 1%%.",memory)
                 :objective==Objective.BATTERY?"Eco mode avoids changes to system-wide swap behavior."
-                :"No supported reduction met the swap traffic and frame stability checks.");
+                :"Device-wide swap counters cannot show whether swapping caused the frame drops.");
         if(record.activeZram())keep.add("zRAM: Usage is diagnostic. This session cannot establish a better size or compression algorithm.");
         else missing.add("zRAM: No matching active swap device.");
         if(!Double.isFinite(io)){missing.add("Storage: I/O pressure counters unavailable.");return;}
         Set<String> drives=new TreeSet<>();
         for(String key:record.keys())if(key.endsWith("/queue/scheduler")||key.endsWith("/queue/read_ahead_kb"))drives.add(key.substring(0,key.lastIndexOf('/')));
         if(drives.isEmpty())missing.add("Storage: No recorded block queue.");
-        String reason=io<1?String.format(Locale.US,"I/O stalls %.2f%%, below the 1%% trial threshold.",io)
+        String reason=io<1?String.format(Locale.US,"I/O stalls %.2f%%, below 1%%.",io)
                     :objective==Objective.BATTERY?"Eco mode keeps queue settings unchanged."
-                    :"No supported change met the read traffic and frame stability checks.";
+                    :"Device-wide I/O totals cannot link storage activity to individual frame drops.";
         Set<String> grouped=new LinkedHashSet<>();
         for(String path:drives){
             String base=path.substring(0,path.lastIndexOf('/'));

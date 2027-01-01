@@ -1082,7 +1082,8 @@ public final class AdvisorActivity extends AppCompatActivity {
                 SessionStatistics stats=SessionStatistics.read(in);
                 KernelRecord record=allowLocalSnapshots&&localEntry==null&&localIdentity().matches(stats.session.metadata)
                         ?guardedRootRead(()->RecordingProvider.load(getApplicationContext(),stats),KernelRecord.EMPTY):KernelRecord.EMPTY;
-                post(()->renderPreview(name,source,stats,localEntry,record));
+                TrialContext context=TrialContext.read(getNoBackupFilesDir(),stats,record);
+                post(()->renderPreview(name,source,stats,localEntry,record,context));
             }catch(Exception e){post(()->{renderHistory();showError(message(e));});}
         });
     }
@@ -1112,7 +1113,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         }catch(android.content.pm.PackageManager.NameNotFoundException|SecurityException ignored){}
         return packageName;
     }
-    private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry,KernelRecord record){
+    private void renderPreview(String name,String source,SessionStatistics stats,ImportedSessionStore.Entry localEntry,KernelRecord record,TrialContext context){
         OnyxCsv.Summary s=stats.session;
         detail=true;content.removeAllViews();scroll.scrollTo(0,0);
         LinearLayout p=panel("Session overview");
@@ -1126,7 +1127,9 @@ public final class AdvisorActivity extends AppCompatActivity {
         SessionStatistics.Metric batteryTemp=stats.metrics.get("Temperature (°C)");
         summaryMetric(summary,"Battery temp",batteryTemp==null?Double.NaN:batteryTemp.average,"°C");
         p.addView(summary);
-        new RecommendationView(panel("Recommendations"),stats,record,null,appName).start();
+        RecommendationView recommendations=new RecommendationView(panel("Recommendations"),stats,record,null,appName);
+        recommendations.context=context;
+        recommendations.start();
         LinearLayout findings=column();
         for(int i=0;i<stats.findings.findings.size();i++){
             SessionFindings.Finding finding=stats.findings.findings.get(i);
@@ -1250,6 +1253,7 @@ public final class AdvisorActivity extends AppCompatActivity {
     private final class RecommendationView {
         final LinearLayout panel,result,objectives,thermalHeader,evidenceHost;
         final ComparisonAnalysis learning;
+        TrialContext context=TrialContext.EMPTY;
         final String appName;
         final LinearLayout learnedResult;
         final int peakStatus;
@@ -1356,6 +1360,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 learnedResult.removeAllViews();
                 ComparisonAnalysis.Decision decision=learning.decide(advisorObjective,optimize);
                 description(learnedResult,decision.summary);
+                description(learnedResult,TrialContext.NOTICE);
                 LinearLayout evidence=comparisonDetails(learnedResult,"Trial history");
                 for(String note:decision.notes)description(evidence,note);
                 description(evidence,"Only analyzed runs are stored locally. Compare the same scene and settings to verify the result.");
@@ -1372,6 +1377,10 @@ public final class AdvisorActivity extends AppCompatActivity {
                 return;
             }
             SessionRecommendations preliminary=SessionRecommendations.assess(stats,identity,null,advisorObjective,optimize);
+            if(!optimize&&record.comparable()&&(record.pressure("memory")>=1||record.pressure("io")>=1)
+                    &&(SessionRecommendations.has(stats,SessionFindings.Kind.FPS_VARIATION)
+                    ||SessionRecommendations.has(stats,SessionFindings.Kind.FRAME_PACING)))
+                description(result,"Device-wide memory or storage stalls were recorded. Their timing is unknown. Keep swap and storage settings unchanged.");
             if(record.present()&&!record.comparable()){
                 unavailableResults(record.summary());return;
             }
@@ -1488,6 +1497,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             }
             List<AdvisorPlan.Item> selected=new ArrayList<>();
             List<CheckBox> boxes=new ArrayList<>();
+            boolean hasHistoryNote=false;
             LinearLayout header=new LinearLayout(AdvisorActivity.this);
             header.setGravity(Gravity.CENTER_VERTICAL);
             TextView count=text("",14,R.color.hydra_on_surface,true);
@@ -1500,14 +1510,20 @@ public final class AdvisorActivity extends AppCompatActivity {
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 CheckBox box=new CheckBox(AdvisorActivity.this);
                 box.setButtonTintList(SignatureStyle.choiceTint(AdvisorActivity.this));
-                String title=item.optionalGpuCap()?item.label+" · Optional":item.label;
+                String title=item.limited()?item.label+" · FPS only":item.optionalGpuCap()?item.label+" · Optional":item.label;
                 box.setContentDescription(title+", "+item.transition());
-                box.setChecked(!item.optionalGpuCap());boxes.add(box);
+                box.setChecked(!item.optionalGpuCap()&&!item.limited());boxes.add(box);
                 row.addView(box,new LinearLayout.LayoutParams(dp(44),dp(52)));
                 LinearLayout label=column();
                 label.setPadding(0,dp(8),0,dp(8));
                 label.addView(text(title,14,R.color.hydra_on_surface,true));
                 label.addView(text(item.transition(),13,R.color.hydra_muted,false));
+                String note=optimize?null:context.note(item.key,item.before,item.after,advisorObjective);
+                if(note!=null){
+                    hasHistoryNote=true;
+                    label.addView(text(note,12,R.color.hydra_muted,false));
+                    box.setContentDescription(title+", "+item.transition()+", "+note);
+                }
                 label.setOnClickListener(v->box.toggle());
                 row.addView(label,new LinearLayout.LayoutParams(0,-2,1f));
                 LinearLayout detail=column();detail.setVisibility(View.GONE);
@@ -1522,6 +1538,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 result.addView(row);result.addView(detail);
             }
             if(items.size()==1)header.setVisibility(View.GONE);
+            if(hasHistoryNote)description(result,TrialContext.NOTICE);
             MaterialButton save=button("Save to profile",()->chooseProfile(new ArrayList<>(selected),advisorObjective));
             MaterialButton apply=button("Apply to current settings",()->review(selected,advisorObjective,null,true,""));
             TextView hint=text("CPU limits changed. Restore the recorded limits to apply directly.",13,R.color.hydra_muted,false);

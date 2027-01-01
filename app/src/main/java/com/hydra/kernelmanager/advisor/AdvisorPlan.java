@@ -46,6 +46,7 @@ final class AdvisorPlan {
             return limit.direction==other.limit.direction&&limit.targetLabel.equals(other.limit.targetLabel)
                     &&limit.expected==other.limit.expected;
         }
+        boolean limited(){return limit!=null&&limit.confidence==SessionRecommendations.Confidence.LIMITED;}
         boolean optionalGpuCap(){
             return limit!=null&&limit.unusedHeadroom&&limit.direction==SessionRecommendations.Direction.LOWER
                     &&TuningProfile.page(key)==Page.GPU;
@@ -57,7 +58,8 @@ final class AdvisorPlan {
             return from+" → "+to;
         }
         String details(){
-            String context=limit==null?"Experimental":limit.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
+            String context=limit==null?"Experimental":limited()?"Limited evidence · FPS only":
+                    limit.confidence==SessionRecommendations.Confidence.STRONG_EVIDENCE?
                     "Strong evidence":"Moderate evidence";
             if(limit!=null&&!limit.clamp())context+=" · "+limit.targetLabel;
             return context+"\n\n"+reason+"\n\n"+key;

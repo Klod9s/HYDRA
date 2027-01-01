@@ -214,7 +214,6 @@ public final class SessionRecommendations {
                 &&!has(stats,SessionFindings.Kind.FRAME_PACING)
                 &&(has(stats,SessionFindings.Kind.FPS_VARIATION)||(stats.findings.slowSeconds>0&&!has(stats,SessionFindings.Kind.ISOLATED_HITCH))))
             return result(Status.NOT_ELIGIBLE,"FPS dropped without a clear CPU or GPU limit. Keep current settings and retest the same scene.");
-        if(stats!=null&&has(stats,SessionFindings.Kind.ISOLATED_HITCH))incremental=true;
         SessionRecommendations gpu=assessGpu(stats,local,hardware,objective,optimize,incremental);
         if(stats==null)return gpu;
         boolean cpuPressure=has(stats,SessionFindings.Kind.CPU_PRESSURE);

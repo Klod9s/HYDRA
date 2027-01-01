@@ -414,10 +414,12 @@ public class CpuRecommendationTest {
             String path=ROOT+"0",node=governor.equals("walt")?"up_rate_limit_us":"rate_limit_us";
             String group=path+"/"+governor,field=path+"/scaling_governor";
             String cpu="CPU\t"+path+"\t",dir="SCHED\t"+group+"\t";
-            String fields=cpu+"related_cpus\t0 1 2\n"+cpu+"scaling_driver\tqcom\n"+cpu+"scaling_governor\t"+governor+"\n"
+            String fields=cpu+"scaling_min_freq\t1000000\n"+cpu+"scaling_max_freq\t2000000\n"
+                    +cpu+"related_cpus\t0 1 2\n"+cpu+"scaling_driver\tqcom\n"+cpu+"scaling_governor\t"+governor+"\n"
                     +cpu+"scaling_available_governors\tpowersave schedutil walt\n"+dir+node+"\t20000\n"+dir+node+"_writable\tyes\n";
             HardwareSnapshot hw=HardwareSnapshot.parse(fields);
-            String raw="@"+path+"/governor_writable\tyes\n"+path+"/related_cpus\t0 1 2\n"+field+"\t"+governor+"\n"+group+"/"+node+"\t20000\n";
+            String raw=path+"/scaling_min_freq\t1000000\n"+path+"/scaling_max_freq\t2000000\n"
+                    +"@"+path+"/governor_writable\tyes\n"+path+"/related_cpus\t0 1 2\n"+field+"\t"+governor+"\n"+group+"/"+node+"\t20000\n";
             KernelRecord r=boundaries(raw,"","");
             KernelTrials trials=KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw);
             assertEquals(governor,1,trials.options.size());
@@ -737,5 +739,22 @@ public class CpuRecommendationTest {
         KernelReview review=new KernelReview(r,BALANCED,plan.frequencies,plan.extra,null,hw);
         assertEquals(1,review.missing.stream().filter(x->x.contains("top-app/cpus")&&x.contains("0-7 → 0-5 → 0-7")).count());
         assertFalse(review.missing.toString().contains("related setting changed"));
+    }
+
+    @Test public void governorRequiresConsistentUnlockedPolicyAndClocks()throws Exception{
+        String p=ROOT+"0",c="CPU\t"+p+"\t";
+        SessionStatistics s=read(this::pressure);
+        for(String test:new String[]{"ordinary","locked","overlap","peakMismatch","stale"}){
+            String max=test.equals("peakMismatch")?"1600000":"2000000";
+            String min=test.equals("locked")?max:"1000000";
+            String fields=policy(0,"0 1 2",min,max,"1000000 1600000 1800000 2000000 2200000")
+                    +c+"scaling_governor\tpowersave\n"+c+"scaling_available_governors\tpowersave schedutil walt\n"
+                    +c+"scaling_driver\tqcom\n";
+            if(test.equals("overlap"))fields+=policy(1,"0 1","1000000","2000000","1000000 2000000");
+            String raw="@"+p+"/governor_writable\tyes\n"+p+"/related_cpus\t0 1 2\n"+p+"/scaling_governor\tpowersave\n"
+                    +p+"/scaling_min_freq\t"+min+"\n"+p+"/scaling_max_freq\t"+(test.equals("stale")?"2200000":max)+"\n";
+            AdvisorPlan plan=new AdvisorPlan(s,LOCAL,boundaries(raw,"",""),PERFORMANCE,HardwareSnapshot.parse(fields));
+            assertEquals(test,test.equals("ordinary"),plan.items.stream().anyMatch(i->i.key.equals(p+"/scaling_governor")));
+        }
     }
 }

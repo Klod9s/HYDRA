@@ -17,6 +17,8 @@
 
 ## Advisor and settings
 
+- Governor suggestions now check CPU policy overlap, locked clocks and recorded peaks. GPU efficiency suggestions require measured headroom.
+- Compare keeps the measured differences visible and reports an inconclusive verdict when upper FPS ranges differ by more than 10%.
 - Advisor now learns only from runs with comparable durations and upper FPS. Swapping the two sessions keeps the same pool of matching history. Reanalyze matching recordings to rebuild trial history from older builds. Your recordings and profiles stay intact.
 - Advisor requires matching FPS and discharge readings for at least 80% of each run before crediting power savings. A 10% drop in Worst 1% FPS counts as a regression.
 - Advisor withholds GPU frequency trials when it cannot identify a single supported GPU. It checks the GPU again when you save a trial profile.

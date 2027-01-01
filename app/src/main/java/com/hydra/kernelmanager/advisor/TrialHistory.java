@@ -47,10 +47,9 @@ final class TrialHistory {
             settings=Collections.unmodifiableMap(KernelRecord.settings(record.start));
         }
         boolean comparable(Run other){
-            return reference>0&&other.reference>0&&Double.isFinite(reference)&&Double.isFinite(other.reference)
+            return SessionComparison.matchingFps(reference,other.reference)
                     &&device.equals(other.device)&&source.equals(other.source)&&app.equals(other.app)
-                    &&SessionComparison.durationMatch(duration,other.duration)==SessionComparison.DurationMatch.HIGH
-                    &&Math.min(reference,other.reference)>=.90*Math.max(reference,other.reference);
+                    &&SessionComparison.durationMatch(duration,other.duration)==SessionComparison.DurationMatch.HIGH;
         }
         private Run(DataInputStream in)throws IOException{
             id=in.readUTF();device=in.readUTF();app=in.readUTF();source=in.readUTF();date=in.readLong();severe=in.readBoolean();

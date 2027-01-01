@@ -21,6 +21,9 @@ final class TuningVerdict {
         List<String> notes=new ArrayList<>();
         if(!c.performanceComparable)
             return new TuningVerdict(Status.INCONCLUSIVE,"Inconclusive","Session comparability checks did not pass.",notes);
+        if(!SessionComparison.matchingFps(baseline.findings.referenceFps,tuned.findings.referenceFps))
+            return new TuningVerdict(Status.INCONCLUSIVE,"Inconclusive",
+                    "Upper FPS ranges do not match. Repeat the same scene with the same FPS cap before choosing a winner.",notes);
         double fps=c.fpsChange,low=c.lowChange,worst=c.worstLowChange;
         boolean pacing=hasPacing(c,baseline,tuned);
         boolean thermal=thermalAvailable(baseline)&&thermalAvailable(tuned);

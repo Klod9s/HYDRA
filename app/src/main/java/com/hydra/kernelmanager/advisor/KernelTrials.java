@@ -86,15 +86,43 @@ final class KernelTrials {
         catch(IllegalArgumentException unsupported){unavailable.put(key,label+": Read-only or incompatible with the current hardware.");}
     }
 
+    // A governor cannot resolve a locked range or a contradictory clock trace.
+    static Set<Integer> overlappingCores(HardwareSnapshot hw){
+        Set<Integer> seen=new HashSet<>(),overlap=new HashSet<>();
+        for(Device cpu:hw.cpu)for(int core:SchedulingPresentation.policyCpuList(cpu.value("related_cpus")))
+            if(!seen.add(core))overlap.add(core);
+        return overlap;
+    }
+
+    static boolean usablePolicy(SessionStatistics stats,Device cpu,List<Integer> cores,Set<Integer> overlap){
+        long min=number(cpu.value("scaling_min_freq")),max=number(cpu.value("scaling_max_freq"));
+        if(min<=0||max<=min||cores.isEmpty())return false;
+        for(int core:cores){
+            SessionStatistics.Metric clock=stats.cpuFrequency.get(core);
+            if(overlap.contains(core)||clock==null||!(clock.coverage>=.80&&clock.max>0&&clock.max*1000<=max*1.02))
+                return false;
+        }
+        return true;
+    }
+
+    static boolean usableGpu(SessionStatistics stats,GpuAdapterCatalog.Candidate gpu,boolean pressure){
+        SessionStatistics.Metric clock=stats.metrics.get("GPU Frequency (MHz)");
+        return gpu.min>0&&gpu.max>gpu.min&&clock!=null&&clock.max>0&&clock.max*1e6<=gpu.max*1.02
+                &&(pressure||has(stats,GPU_HEADROOM));
+    }
+
     private void cpu(SessionStatistics s,KernelRecord r,HardwareSnapshot hw,Objective goal){
         boolean pressure=has(s,CPU_PRESSURE);
         if(pressure&&"0".equals(r.start.get("/sys/devices/system/cpu/cpufreq/boost")))
             notes.add("Global CPU boost was disabled at both boundaries. Compare against the device default before raising clocks. Boost may increase heat.");
+        Set<Integer> overlap=overlappingCores(hw);
         for(Device cpu:hw.cpu){
             String path=cpu.path,gov=cpu.value("scaling_governor");
             if(!r.matches(path+"/scaling_governor",gov)||!r.matches(path+"/related_cpus",cpu.value("related_cpus")))continue;
             List<Integer> cores=SchedulingPresentation.policyCpuList(cpu.value("related_cpus"));
-            if(cores.isEmpty())continue;
+            if(!usablePolicy(s,cpu,cores,overlap)
+                    ||!r.matches(path+"/scaling_min_freq",cpu.value("scaling_min_freq"))
+                    ||!r.matches(path+"/scaling_max_freq",cpu.value("scaling_max_freq")))continue;
             boolean busy=false,light=true;
             for(int core:cores){
                 SessionFindings.CoreEvidence e=s.findings.cores.get(core);
@@ -249,6 +277,7 @@ final class KernelTrials {
                 notes.add("GPU scaling is locked at one frequency. Review the minimum and maximum together before testing a governor.");
                 return;
             }
+            if(!usableGpu(s,gpu,pressure))return;
             if(!pressure&&goal==Objective.BATTERY)gpuFloor(s,r,hw,gpu);
             if(!(pressure?"powersave":"performance").equals(d.value("governor")))return;
             List<String> choices=CpuGovernorTransaction.available(d.value("available_governors"));

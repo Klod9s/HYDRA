@@ -36,7 +36,7 @@ final class SchedulingAdvice {
             GpuAdapterCatalog.Candidate adapter = GpuAdapterCatalog.inspect(hw).preferred;
             for (Device gpu : hw.gpu) {
                 if (adapter == null || !gpu.path.equals(adapter.path)) continue;
-                if (fixed(gpu.value("governor"), gpuPressure)) {
+                if (fixed(gpu.value("governor"), gpuPressure) && KernelTrials.usableGpu(stats, adapter, gpuPressure)) {
                     advice.checks.add("GPU governor · " + gpu.value("governor")
                             + " is active now. Compare the device default under the same scene before changing GPU limits.");
                     break;
@@ -44,8 +44,10 @@ final class SchedulingAdvice {
             }
         }
         if (!eligible.contains(Page.CPU) || !hw.loaded(Page.CPU)) return advice;
+        Set<Integer> overlap = KernelTrials.overlappingCores(hw);
         for (Device cpu : hw.cpu) {
-            if (fixed(cpu.value("scaling_governor"), pressure)) {
+            if (fixed(cpu.value("scaling_governor"), pressure) && KernelTrials.usablePolicy(stats, cpu,
+                    SchedulingPresentation.policyCpuList(cpu.value("related_cpus")), overlap)) {
                 advice.checks.add("CPU governor · " + cpu.value("scaling_governor") + " is active on "
                         + cpu.value("related_cpus") + ". Retest with the device default before adjusting caps.");
             }

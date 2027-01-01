@@ -104,4 +104,17 @@ public class TuningVerdictTest {
         assertEquals(REGRESSION,c.verdict.status);
         assertEquals(PERFORMANCE_IMPROVED,SessionComparison.assess(clustered,spread).verdict.status);
     }
+
+    @Test public void differentFpsRangesKeepDeltasButDoNotDeclareAWinner()throws Exception{
+        SessionStatistics a=stable(60,-4),b=stable(120,-4);
+        for(SessionComparison c:new SessionComparison[]{SessionComparison.assess(a,b),SessionComparison.assess(b,a)}){
+            assertTrue(c.performanceComparable);
+            assertTrue(Double.isFinite(c.fpsChange));
+            assertEquals(INCONCLUSIVE,c.verdict.status);
+            assertTrue(c.verdict.detail.contains("FPS"));
+        }
+        assertTrue(SessionComparison.matchingFps(90,100));
+        assertFalse(SessionComparison.matchingFps(89.99,100));
+        assertFalse(SessionComparison.matchingFps(Double.NaN,100));
+    }
 }

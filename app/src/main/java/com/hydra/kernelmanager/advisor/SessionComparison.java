@@ -13,6 +13,9 @@ public final class SessionComparison {
         double ratio=Math.min(first,second)/Math.max(first,second);
         return ratio>=.80?DurationMatch.HIGH:ratio>=.50?DurationMatch.MODERATE:DurationMatch.LOW;
     }
+    static boolean matchingFps(double a,double b){
+        return a>0&&b>0&&Double.isFinite(a)&&Double.isFinite(b)&&Math.min(a,b)>=.90*Math.max(a,b);
+    }
     final DurationMatch durationMatch;
     final TuningVerdict verdict;
     final CpuWorkloadComparison cpuWorkload;

@@ -1086,17 +1086,38 @@ public final class RootController extends ViewModel {
     /** Fresh read-only preflight of only the pages used by a profile. */
     public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
             java.util.function.Consumer<HardwareSnapshot> completed) {
-        if (profile==null) return false;
-        return prepareProfilePages(profile.pages(),profile,completed);
+        return prepareProfile(profile,()->true,completed);
+    }
+    public boolean prepareProfile(com.hydra.kernelmanager.profiles.TuningProfile profile,
+            java.util.function.BooleanSupplier stillCurrent,java.util.function.Consumer<HardwareSnapshot> completed) {
+        if (profile==null || stillCurrent==null) return false;
+        return prepareProfilePages(profile.pages(),profile,stillCurrent,completed);
     }
 
     /** Read selected categories for creating a profile, even on a fresh launch. */
     public boolean prepareProfilePages(java.util.Set<HardwareSnapshot.Page> requested,
             java.util.function.Consumer<HardwareSnapshot> completed) {
-        return prepareProfilePages(requested,null,completed);
+        return prepareProfilePages(requested,null,()->true,completed);
+    }
+    // Finish the current read, but never start another page for a superseded target.
+    // A null snapshot preserves the previous complete state and keeps partial reads out of planning.
+    static RootSession.Result discoverProfilePages(HardwareSnapshot baseline,
+            Iterable<HardwareSnapshot.Page> pages,java.util.function.BooleanSupplier stillCurrent,
+            java.util.function.BiFunction<HardwareSnapshot,HardwareSnapshot.Page,RootSession.Result> discover){
+        RootSession.Result result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
+        for(HardwareSnapshot.Page page:pages){
+            if(!stillCurrent.getAsBoolean())return cancelledPreflight();
+            result=discover.apply(result.snapshot,page);
+            if(result.snapshot==null || result.status!=RootSession.Status.CONNECTED)return result;
+        }
+        return stillCurrent.getAsBoolean()?result:cancelledPreflight();
+    }
+    private static RootSession.Result cancelledPreflight(){
+        return new RootSession.Result(RootSession.Status.CONNECTED,"Obsolete profile discovery cancelled.");
     }
     private boolean prepareProfilePages(java.util.Set<HardwareSnapshot.Page> requested,
-            com.hydra.kernelmanager.profiles.TuningProfile profile,java.util.function.Consumer<HardwareSnapshot> completed){
+            com.hydra.kernelmanager.profiles.TuningProfile profile,java.util.function.BooleanSupplier stillCurrent,
+            java.util.function.Consumer<HardwareSnapshot> completed){
         if (requested==null || requested.isEmpty() || requested.contains(null)) return false;
         final java.util.EnumSet<HardwareSnapshot.Page> pages=java.util.EnumSet.copyOf(requested);
         if (pages.contains(HardwareSnapshot.Page.ADVANCED) || pages.contains(HardwareSnapshot.Page.ZRAM))
@@ -1110,16 +1131,17 @@ public final class RootController extends ViewModel {
             RootSession.Result result;
             HardwareSnapshot baseline=before.snapshot;
             try {
-                result=profile==null||!automaticMode?null:session.refreshProfileLive(baseline,profile);
+                result=!stillCurrent.getAsBoolean()?cancelledPreflight():
+                        profile==null||!automaticMode?null:session.refreshProfileLive(baseline,profile);
                 if(result!=null)android.util.Log.i("HydraPerf","Profile / "+result.detail);
                 else {
-                    result=new RootSession.Result(RootSession.Status.CONNECTED,"Profile ready.",baseline);
-                    for (HardwareSnapshot.Page page:pages) {
-                        result=session.discoverPage(baseline,page);
+                    result=discoverProfilePages(baseline,pages,stillCurrent,(previous,page)->{
+                        RootSession.Result read=session.discoverPage(previous,page);
+                        android.util.Log.i("HydraPerf","Profile / "+read.detail);
+                        return read;
+                    });
+                    if(result.status==RootSession.Status.CONNECTED && result.snapshot==null)
                         android.util.Log.i("HydraPerf","Profile / "+result.detail);
-                        if (result.snapshot==null || result.status!=RootSession.Status.CONNECTED) break;
-                        baseline=result.snapshot;
-                    }
                 }
                 if(!automaticMode && profile!=null && result.status==RootSession.Status.CONNECTED && result.snapshot!=null){
                     result=session.refreshManualWaltProfile(result.snapshot,profile);
@@ -2382,7 +2404,7 @@ public final class RootController extends ViewModel {
         return applyGovernorTunable(snapshot,path,setting,expected,requested,false);
     }
 
-    enum WaltDispatch { READY, REPLAN, BLOCKED }
+    enum WaltDispatch { READY, VERIFY_ONLY, REPLAN, BLOCKED }
     // Earlier batch steps may have refreshed this node since ProfilePlanner captured it.
     // Never substitute a new expected value into a previously reviewed write.
     static WaltDispatch automaticWaltDispatch(HardwareSnapshot snapshot,String path,
@@ -2391,6 +2413,7 @@ public final class RootController extends ViewModel {
         if(device==null || setting==null || !GovernorTunableTransaction.valid(setting,expected)
                 || !GovernorTunableTransaction.canRestore(snapshot,device,setting,requested))
             return WaltDispatch.BLOCKED;
+        if(requested.equals(device.value(setting.node)))return WaltDispatch.VERIFY_ONLY;
         return expected.equals(device.value(setting.node)) ? WaltDispatch.READY : WaltDispatch.REPLAN;
     }
     private boolean automaticWaltBlocked;
@@ -2400,6 +2423,10 @@ public final class RootController extends ViewModel {
             String expected,String requested) {
         if(automaticMode && !bootMode && batchRunning && dispatching){
             WaltDispatch decision=automaticWaltDispatch(snapshot,path,setting,expected,requested);
+            // Equal expected and requested values force the typed transaction down its
+            // no-write path. If live state drifted again, it must reject or replan.
+            if(decision==WaltDispatch.VERIFY_ONLY)
+                return applyGovernorTunable(snapshot,path,setting,requested,requested,true);
             if(decision!=WaltDispatch.READY){
                 automaticWaltConflict=decision==WaltDispatch.REPLAN;
                 automaticWaltBlocked=decision==WaltDispatch.BLOCKED;
@@ -2418,10 +2445,12 @@ public final class RootController extends ViewModel {
             String expected,String requested,boolean restoring) {
         State current=currentState();
         final boolean manual=manualProfileBatch && batchRunning && dispatching && !automaticMode && restoring;
+        final boolean verifyOnly=automaticMode && !bootMode && batchRunning && dispatching && restoring
+                && java.util.Objects.equals(expected,requested);
         if (current==null || current.busy || !current.connected || worker.isShutdown()
                 || snapshot==null || current.snapshot!=snapshot || !GovernorTunableTransaction.supported(path)
                 || !GovernorTunableTransaction.valid(setting,expected) || !GovernorTunableTransaction.valid(setting,requested)
-                || (!manual && expected.equals(requested))) return false;
+                || (!manual && !verifyOnly && expected.equals(requested))) return false;
         HardwareSnapshot.Device d=CpusetTransaction.find(snapshot,path);
         if (d==null || !expected.equals(d.value(setting.node))
                 || !(GovernorTunableTransaction.choices(snapshot,d,setting).contains(requested)
@@ -2443,7 +2472,8 @@ public final class RootController extends ViewModel {
                 schedulingRestoreHistory.record(path,SchedulingRestoreHistory.Field.of(setting),result);
                 String detail=prefix+result.status+" — "+result.detail;
                 android.util.Log.i("HydraWaltWrite",detail);
-                RootSession.Result refreshed=automatic && result.status==CpuLimitTransaction.Status.APPLIED
+                RootSession.Result refreshed=automatic && (result.status==CpuLimitTransaction.Status.APPLIED
+                        || (verifyOnly && result.status==CpuLimitTransaction.Status.UNCHANGED))
                         ?session.refreshVerifiedAutomaticGovernor(snapshot,path,setting,requested)
                         :automatic?session.refresh(snapshot,"WALT_TUNABLE",null):session.refreshManualWalt(snapshot,path,setting,priorWaltKeys);
                 detail += "\n"+refreshed.detail+"\nTotal operation: "+java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-operationStart)

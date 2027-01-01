@@ -210,7 +210,23 @@ public class GovernorTunableTransactionTest {
     @Test public void automaticWaltDispatchReplansRefreshedPeersWithoutWritingStaleValues(){
         assertEquals(RootController.WaltDispatch.READY,dispatch("1785600","walt","yes","1632000"));
         assertEquals(RootController.WaltDispatch.REPLAN,dispatch("1401600","walt","yes","1632000"));
-        assertEquals(RootController.WaltDispatch.REPLAN,dispatch("1632000","walt","yes","1632000"));
+        assertEquals(RootController.WaltDispatch.VERIFY_ONLY,dispatch("1632000","walt","yes","1632000"));
+    }
+    @Test public void automaticWaltVerificationNeverWritesEvenIfValueChangesAgain(){
+        Fake f=new Fake();
+        String key=PATH+"/adaptive_high_freq";
+        f.nodes.put(key,"1632000");
+        assertEquals(UNCHANGED,f.run(ADAPTIVE_HIGH_FREQ,"1632000","1632000").status);
+        f.nodes.put(key,"1785600");
+        SystemTuningTransaction.Result drift=f.run(ADAPTIVE_HIGH_FREQ,"1632000","1632000");
+        assertTrue(RootController.recoverableWaltStale(adaptiveSnapshot("1785600","walt","yes"),
+                PATH,ADAPTIVE_HIGH_FREQ,"1632000","1632000",drift));
+        f.nodes.put(key,"1632000");
+        f.denied=true;
+        assertEquals(REJECTED,f.run(ADAPTIVE_HIGH_FREQ,"1632000","1632000").status);
+        f.denied=false;
+        assertEquals(REJECTED,GovernorTunableTransaction.run(f,PATH,ADAPTIVE_HIGH_FREQ,"1632000","1632000",()->false).status);
+        assertEquals(0,f.writes);
     }
     private RootController.WaltDispatch dispatch(String current,String governor,String writable,String target){
         return RootController.automaticWaltDispatch(adaptiveSnapshot(current,governor,writable),

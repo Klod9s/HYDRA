@@ -257,7 +257,7 @@ final class RootAutoProfileEngine {
         TuningProfile target=desired;
         long epoch=transition.capture();
         inFlight=true;report("APPLYING "+target.name);
-        if(!root.prepareProfile(target,snapshot->preflight(target,epoch,snapshot))){
+        if(!root.prepareProfile(target,()->transition.current(epoch),snapshot->preflight(target,epoch,snapshot))){
             inFlight=false;fail("Profile discovery rejected");
         }
     }

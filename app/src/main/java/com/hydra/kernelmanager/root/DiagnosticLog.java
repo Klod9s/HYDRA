@@ -14,7 +14,13 @@ final class DiagnosticLog {
     synchronized void add(String detail){
         if(detail==null||detail.trim().isEmpty())return;
         String value=detail.trim();
-        if(value.length()>MAX_ENTRY_CHARS)value=value.substring(0,MAX_ENTRY_CHARS)+" … [truncated]";
+        if(value.length()>MAX_ENTRY_CHARS){
+            // Batch failures and final read-back details follow the individual operations.
+            String marker="\n… [truncated] …\n";
+            int head=value.startsWith("Batch / ")?MAX_ENTRY_CHARS/4:MAX_ENTRY_CHARS-marker.length();
+            int tail=MAX_ENTRY_CHARS-head-marker.length();
+            value=value.substring(0,head)+marker+value.substring(value.length()-tail);
+        }
         String entry=new SimpleDateFormat("HH:mm:ss",Locale.US).format(new Date())+"  "+value;
         entries.addLast(entry);chars+=entry.length()+2;
         while(entries.size()>MAX_ENTRIES||chars>MAX_TOTAL_CHARS)chars-=entries.removeFirst().length()+2;

@@ -348,6 +348,9 @@ public final class MainActivity extends AppCompatActivity {
         android.widget.FrameLayout workspace=new android.widget.FrameLayout(this);
         workspace.addView(scroll,new android.widget.FrameLayout.LayoutParams(-1,-1));
         floatingActions=new LinearLayout(this);
+        // The wrap-content row must leave room for the circular buttons' elevation shadows.
+        floatingActions.setClipChildren(false);
+        floatingActions.setClipToPadding(false);
         floatingActions.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
         restoreFab=tuningAction();
         restoreFab.setImageResource(R.drawable.ic_restore_tuning);
@@ -748,7 +751,6 @@ public final class MainActivity extends AppCompatActivity {
         if(editingProfile!=null){
             LinearLayout banner=panel("Editing · "+editingProfile.name);
             banner.addView(label("Profile draft only. Current kernel settings will not be changed. Apply to review and save.",13,R.color.hydra_muted,false));
-            choice(banner,"Exit editor",false,()->confirmExitProfileEditor(()->selectNavigation(HOME)));
         }
         switch (selected) {
             case CPU:

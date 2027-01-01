@@ -13,6 +13,19 @@ public class DiagnosticLogTest {
         log.clear();
         assertEquals("No operations logged in this app session.",log.report());
     }
+    @Test public void longBatchKeepsSummaryAndStopReason(){
+        DiagnosticLog log=new DiagnosticLog();
+        StringBuilder detail=new StringBuilder("Batch / STOPPED — 8/11 settings verified individually.\n");
+        for(int i=0;i<100;i++)detail.append("Individual write verified.\n");
+        detail.append("Not started: stale or incompatible setting.\nBatch total: 7200 ms.");
+        log.add(detail.toString());
+        String report=log.report();
+        assertTrue(report.contains("Batch / STOPPED — 8/11"));
+        assertTrue(report.contains("[truncated]"));
+        assertTrue(report.contains("Not started: stale or incompatible setting."));
+        assertTrue(report.endsWith("Batch total: 7200 ms."));
+        assertTrue(report.length()<=DiagnosticLog.MAX_ENTRY_CHARS+10);
+    }
     @Test public void largeReportsRemainBounded(){
         DiagnosticLog log=new DiagnosticLog();
         StringBuilder detail=new StringBuilder();

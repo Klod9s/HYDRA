@@ -30,14 +30,15 @@ public class ThermalAdvisorTest {
     private SessionStatistics stable(int seconds,int hot)throws IOException{
         return read(seconds,i->i>=seconds-hot?"3":"0",i->LIGHT_LOAD);
     }
-    private HardwareSnapshot hardware(){
+    private HardwareSnapshot hardware(){return HardwareSnapshot.parse(hardwareText());}
+    private String hardwareText(){
         String cpu="CPU\t"+CPU+"\t",gpu="GPU\t"+GPU+"\t";
-        return HardwareSnapshot.parse(cpu+"related_cpus\t0 1\n"+cpu+"scaling_min_freq\t500000\n"+
+        return cpu+"related_cpus\t0 1\n"+cpu+"scaling_min_freq\t500000\n"+
                 cpu+"scaling_max_freq\t2000000\n"+cpu+"cpuinfo_min_freq\t500000\n"+cpu+"cpuinfo_max_freq\t2200000\n"+
                 cpu+"scaling_available_frequencies\t500000 1500000 1800000 2000000 2200000\n"+
                 cpu+"scaling_max_freq_writable\tyes\n"+gpu+"min_freq\t300000000\n"+gpu+"max_freq\t600000000\n"+
                 gpu+"available_frequencies\t300000000 450000000 550000000 600000000 650000000\n"+
-                gpu+"max_freq_writable\tyes\nGPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n");
+                gpu+"max_freq_writable\tyes\nGPU\t/sys/class/kgsl/kgsl-3d0\tmax_gpuclk\t600000000\n";
     }
     private AdvisorPlan thermal(SessionStatistics s){
         return new AdvisorPlan(s,LOCAL,KernelRecord.EMPTY,BATTERY,hardware(),true);
@@ -132,5 +133,21 @@ public class ThermalAdvisorTest {
         KernelRecord changed=new KernelRecord(GPU+"/max_freq\t600000000\n@elapsed\t0",
                 GPU+"/max_freq\t550000000\n@elapsed\t300000",GPU+"/max_freq\t550000000",300);
         assertTrue(new AdvisorPlan(stable(300,60),LOCAL,changed,BALANCED,hardware(),true).items.isEmpty());
+    }
+
+    @Test public void splitClustersUseIndependentStepsAndOverlapOnlyVetoesCpu()throws Exception{
+        SessionStatistics stats=stable(300,60);
+        String data=hardwareText();
+        String second=data.substring(0,data.indexOf("GPU")).replace("policy0","policy1")
+                .replace("0 1\n","1\n").replace("1800000","1900000");
+        HardwareSnapshot split=HardwareSnapshot.parse(data.replace("0 1\n","0\n")+second);
+        Map<String,String> caps=new HashMap<>();
+        for(AdvisorPlan.Item item:new AdvisorPlan(stats,LOCAL,KernelRecord.EMPTY,BATTERY,split,true).items)
+            caps.put(item.key,item.after);
+        assertEquals("1800000",caps.get(CPU+"/scaling_max_freq"));
+        assertEquals("1900000",caps.get(CPU.replace("policy0","policy1")+"/scaling_max_freq"));
+        AdvisorPlan overlap=new AdvisorPlan(stats,LOCAL,KernelRecord.EMPTY,BATTERY,HardwareSnapshot.parse(data+second),true);
+        assertEquals(1,overlap.items.size());
+        assertEquals(GPU+"/max_freq",overlap.items.get(0).key);
     }
 }

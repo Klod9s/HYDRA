@@ -2,6 +2,7 @@
 package com.hydra.kernelmanager.advisor;
 
 import com.hydra.kernelmanager.hardware.HardwareSnapshot;
+import com.hydra.kernelmanager.hardware.GpuAdapterCatalog;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.profiles.TuningProfile;
 import com.hydra.kernelmanager.profiles.ProfileDraft;
@@ -56,6 +57,9 @@ final class AdvisorTrialProfile {
                 if(policy==null||!label.equals(item.targetLabel)||"no".equals(policy.value("scaling_max_freq_writable")))
                     throw new IllegalArgumentException(item.targetLabel+": policy topology or write support changed");
             }else if(page==HardwareSnapshot.Page.GPU&&item.key.equals(GpuLimitTransaction.PATH+"/max_freq")){
+                GpuAdapterCatalog.Candidate candidate=GpuAdapterCatalog.inspect(snapshot).preferred;
+                if(candidate==null||!GpuLimitTransaction.PATH.equals(candidate.path))
+                    throw new IllegalArgumentException("GPU identity changed or is ambiguous. Review again.");
                 HardwareSnapshot.Device devfreq=null,kgsl=null;
                 for(HardwareSnapshot.Device d:snapshot.gpu){
                     if(d.path.equals(GpuLimitTransaction.PATH))devfreq=d;
@@ -67,8 +71,7 @@ final class AdvisorTrialProfile {
                         ||(ceiling>0&&item.requested>ceiling))
                     throw new IllegalArgumentException(item.targetLabel+": target no longer meets GPU bounds");
             }else if(TuningProfile.standardGpuKey(item.key)&&item.key.endsWith("/max_freq")){
-                com.hydra.kernelmanager.hardware.GpuAdapterCatalog.Candidate c=
-                        com.hydra.kernelmanager.hardware.GpuAdapterCatalog.inspect(snapshot).preferred;
+                GpuAdapterCatalog.Candidate c=GpuAdapterCatalog.inspect(snapshot).preferred;
                 if(c==null||!item.key.equals(c.path+"/max_freq")||!("GPU / "+c.driver).equals(item.targetLabel)
                         ||!com.hydra.kernelmanager.root.StandardGpuTransaction.choices(snapshot,
                             com.hydra.kernelmanager.root.StandardGpuTransaction.Field.MAX).contains(requested))

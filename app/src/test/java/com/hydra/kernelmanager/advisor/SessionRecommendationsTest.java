@@ -467,12 +467,12 @@ public class SessionRecommendationsTest {
         for(int i=0;i<=duration;i++){
             boolean busy=i>=40&&(i-40)%every<width;
             boolean next=i==41;
-            int fps=next&&event.equals("drop")?90:120;
+            int fps=next&&event.contains("drop")?90:120;
             csv.append(i).append(',').append(i*1000).append(",game,").append(fps)
                     .append(",SF Counter,ROOT,").append(busy?(event.equals("moderate")?75:95):50).append(",600,30,0,-4,1,");
-            if(!event.equals("missing")&&!(next&&event.equals("partial")))
+            if(!event.startsWith("fpsOnly")&&!event.equals("missing")&&!(next&&event.equals("partial")))
                 csv.append(next&&event.equals("hitch")?"25;"+frames:frames);
-            csv.append(next&&event.equals("gap")?",1\n":",0\n");
+            csv.append(next&&event.contains("gap")?",1\n":",0\n");
         }
         return SessionStatistics.read(new ByteArrayInputStream(csv.toString().getBytes(StandardCharsets.UTF_8)));
     }
@@ -525,6 +525,28 @@ public class SessionRecommendationsTest {
         }
     }
 
+    @Test public void fpsOnlyRequiresLongCleanIsolatedPeaksAndSmallSteps()throws Exception{
+        SessionStatistics clean=gpuBursts(360,500,1,"fpsOnly");
+        for(SessionRecommendations.Objective goal:new SessionRecommendations.Objective[]{
+                SessionRecommendations.Objective.BATTERY,SessionRecommendations.Objective.BALANCED}){
+            assertEquals("550000000",gpuCap(clean,goal));
+            assertEquals("keep",gpuCap(gpuBursts(180,500,1,"fpsOnly"),goal));
+            assertEquals("keep",gpuCap(gpuBursts(360,500,1,"fpsOnly-drop"),goal));
+            assertEquals("keep",gpuCap(gpuBursts(360,500,1,"fpsOnly-gap"),goal));
+            assertEquals("keep",gpuCap(gpuBursts(900,1000,2,"fpsOnly"),goal));
+            HardwareSnapshot sparse=hardware("300000000","600000000",
+                    "300000000 400000000 525000000 600000000",true,"600000000");
+            assertTrue(new AdvisorPlan(clean,LOCAL,KernelRecord.EMPTY,goal,sparse).items.isEmpty());
+            HardwareSnapshot fine=hardware("300000000","600000000",
+                    "300000000 400000000 550000000 600000000",true,"600000000");
+            assertTrue(new AdvisorPlan(clean,LOCAL,KernelRecord.EMPTY,goal,fine).items.get(0).limited());
+        }
+    }
+    @Test public void fasterUpdatesRequireHeadroomDuringDrops(){
+        assertTrue(KernelTrials.belowLimitDuringDrops(1200,2000000));
+        assertFalse(KernelTrials.belowLimitDuringDrops(1900,2000000));
+        assertFalse(KernelTrials.belowLimitDuringDrops(Double.NaN,2000000));
+    }
     @Test public void sustainedOrFrequentBusyGpuKeepsClockEvenWhenFramesAreSmooth()throws Exception{
         for(SessionStatistics stats:new SessionStatistics[]{gpuBursts(600,900,4,"smooth"),gpuBursts(360,20,1,"smooth")}){
             assertEquals("keep",gpuCap(stats,SessionRecommendations.Objective.BATTERY));

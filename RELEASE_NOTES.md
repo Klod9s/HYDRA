@@ -18,6 +18,10 @@
 
 ## Advisor and settings
 
+- Advisor shows past results beside matching suggestions without changing the recommended value. HYDRA cannot see in-game graphics settings. Retest with the same preset and scene.
+- Without individual frame data, long steady recordings with rare isolated GPU peaks can qualify for a small, optional **FPS only** trial.
+- Advisor skips faster CPU governor update suggestions when busy cores already run near their limit.
+
 - Eco and Balanced can now suggest a small GPU cap reduction after rare, brief spikes when FPS and frame times stay steady. Sustained load, frequent bursts and nearby stutters still protect the busy clock.
 - Governor suggestions now check CPU policy overlap, locked clocks and recorded peaks. GPU efficiency suggestions require measured headroom.
 - Compare keeps the measured differences visible and reports an inconclusive verdict when upper FPS ranges differ by more than 10%.

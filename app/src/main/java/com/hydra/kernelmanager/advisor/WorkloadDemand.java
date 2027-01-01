@@ -32,6 +32,7 @@ final class WorkloadDemand {
     // Only the regular GPU maximum may use this alternate histogram. Keep
     // the original upper-bound histogram for thermal trials and GPU floors.
     private WorkloadDemand burstDemand;
+    private boolean consecutiveHigh;
     private double burstTime,slowestFps=Double.POSITIVE_INFINITY,longestFrame;
     void addGpu(double u0,double f0,double u1,double f1,double start,double end,double fps,double peakMs){
         double dt=end-start;
@@ -40,7 +41,8 @@ final class WorkloadDemand {
         // until 90% would count a 75% spike twice but a 95% spike once.
         boolean high0=u0>65,high1=u1>65;
         if(high0||high1){
-            if(burstTime==0&&Double.isFinite(peakMs))burstDemand=snapshot();
+            if(burstTime==0)burstDemand=snapshot();
+            consecutiveHigh|=high0&&high1;
             burstTime+=high0&&high1?dt:dt*.5;
             slowestFps=Math.min(slowestFps,fps);
             longestFrame=Math.max(longestFrame,peakMs);
@@ -53,16 +55,28 @@ final class WorkloadDemand {
             }else burstDemand.bin(Math.max(u0*f0,u1*f1),dt);
         }
         addTimed(u0,f0,u1,f1,start,end);
-        if(sustainedClock>0||!Double.isFinite(longestFrame))burstDemand=null;
+        if(sustainedClock>0)burstDemand=null;
     }
     WorkloadDemand gpuCapDemand(SessionStatistics stats,boolean battery){
         double reference=stats.findings.referenceFps;
         if(burstDemand==null||burstTime>=observed*(battery?.03:.01)-1e-9
                 ||stats.gapRows>0||stats.unpairedSteps>0||stats.invalidIntervals>0||stats.longIntervals>0
-                ||stats.frameLimitReached||!Double.isFinite(stats.onePercentLow)
+                ||stats.frameLimitReached)return this;
+        if(stats.frameCount==0){
+            // FPS can hide individual hitches. Only isolated samples with a complete,
+            // long, steady trace may qualify. Never rescue partial frame captures.
+            SessionStatistics.Metric fps=stats.metrics.get("FPS");
+            if(consecutiveHigh||busyClock<=0||observed<300||burstTime>=observed*(battery?.005:.0035)-1e-9
+                    ||stats.session.invalidRows!=0||stats.preciseSamples!=stats.session.samples
+                    ||stats.appFpsSamples!=stats.session.samples||stats.mixedApps||stats.mixedFpsSources
+                    ||stats.pacingWarning||coverage(stats.session.durationSeconds)<.99
+                    ||!(fps.coverage==1&&fps.min>=reference*.95&&fps.max<=reference*1.05
+                    &&slowestFps>=reference*.98))return this;
+        }else if(!Double.isFinite(stats.onePercentLow)
                 ||!(slowestFps>=reference*.90&&longestFrame>0&&longestFrame*reference<=1500))return this;
         return burstDemand;
     }
+    double percentileMhz(double fraction){return required(fraction,1,0);}
     double busyClockMhz(){return busyClock;}
 
     void addCpu(double u0,double f0,double u1,double f1,double start,double end){

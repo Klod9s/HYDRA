@@ -123,10 +123,14 @@ final class KernelTrials {
             if(!usablePolicy(s,cpu,cores,overlap)
                     ||!r.matches(path+"/scaling_min_freq",cpu.value("scaling_min_freq"))
                     ||!r.matches(path+"/scaling_max_freq",cpu.value("scaling_max_freq")))continue;
-            boolean busy=false,light=true;
+            boolean busy=false,light=true,belowCap=true;
+            long cap=number(cpu.value("scaling_max_freq"));
             for(int core:cores){
                 SessionFindings.CoreEvidence e=s.findings.cores.get(core);
-                if(e!=null&&e.slowBusyCoverage>=.60)busy=true;
+                if(e!=null&&e.slowBusyCoverage>=.60){
+                    busy=true;
+                    belowCap&=belowLimitDuringDrops(e.slowBusyMeanMhz,cap);
+                }
                 if(e==null||!(e.stableLowCoverage>=.90))light=false;
             }
             if(pressure ? !busy : !light)continue;
@@ -152,6 +156,9 @@ final class KernelTrials {
                     lightPolicy(s,r,hw,cpu,d,cores,goal,policy,walt);
                     continue;
                 }
+                // Sampled clocks cannot prove millisecond governor latency.
+                // A shorter update interval cannot raise a binding maximum.
+                if(!belowCap)continue;
                 String node=walt?"up_rate_limit_us":"rate_limit_us";
                 long rate=number(d.value(node));
                 if(rate<10000)continue;
@@ -160,7 +167,7 @@ final class KernelTrials {
                 long next=-1;
                 for(String choice:choices)if(number(choice)<rate)next=Math.max(next,number(choice));
                 if(next>=rate/2&&next>=5000)offer(r,hw,d.path+"/"+node,Long.toString(next),policy+" "+gov+" rate (µs)",
-                        "CPU pressure with a long update interval. Test faster response and compare power and temperature.");
+                        "Busy cores stayed below the cap during FPS drops. A long update interval may contribute, but sampled clocks cannot prove a delay. Check power limits and retest.");
             }
         }
     }
@@ -335,6 +342,9 @@ final class KernelTrials {
         }
         if(options.stream().noneMatch(o->TuningProfile.page(o.key)==Page.STORAGE))
             notes.add("I/O stalls detected. Repeat the same loading sequence without background downloads before changing queues.");
+    }
+    static boolean belowLimitDuringDrops(double mhz,long capKhz){
+        return mhz>0&&mhz*1000<capKhz*.95;
     }
     private static long number(String text){
         try{return Long.parseLong(text);}catch(NumberFormatException e){return -1;}

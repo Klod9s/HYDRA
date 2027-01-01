@@ -38,6 +38,7 @@ public final class SessionStatistics {
     public final boolean mixedApps,mixedFpsSources,frameLimitReached;
     /** Single recorded measurement identity; empty means unavailable or mixed. */
     public final String fpsSource,accessMode;
+    final boolean pacingWarning;
     final double longestFrameMs,longestFrameSampleSeconds;
     final boolean pacingRecovered,persistentPacing,severeLatePacing,lateGapStall;
     public final double positivePowerSeconds,longestPositivePowerRun;
@@ -50,6 +51,7 @@ public final class SessionStatistics {
         metrics=freeze(c.metrics,session.samples);
         cpuUsage=freeze(c.cpu,session.samples);cpuFrequency=freeze(c.freq,session.samples);
         preciseSamples=c.precise;chargingSamples=c.charging;frameSamples=c.frameRows;
+        pacingWarning=c.pacingWarning;
         frameCount=c.frames.count;invalidIntervals=c.invalidFrames;gapRows=c.gapRows;
         longIntervals=c.longFrames;unpairedSteps=c.skippedSteps;knownAppSamples=c.knownApps;appFpsSamples=c.appFps;
         mixedApps=c.apps.size()>1;mixedFpsSources=c.sources.size()>1;
@@ -141,7 +143,7 @@ public final class SessionStatistics {
         final Map<Integer,Accumulator> cpu=new TreeMap<>(),freq=new TreeMap<>();
         int[] cpuIdx=new int[0],freqIdx=new int[0];
         Accumulator[] cpuAcc=new Accumulator[0],freqAcc=new Accumulator[0];
-        int cApp=-1,cFpsSource=-1,cFps=-1,cPower=-1,cPowerValid=-1,cGpuLoad=-1,cGpuFreq=-1,
+        int cHitches=-1,cApp=-1,cFpsSource=-1,cFps=-1,cPower=-1,cPowerValid=-1,cGpuLoad=-1,cGpuFreq=-1,
                 cRam=-1,cBattery=-1,cTemp=-1,cCpuTemp=-1,cGpuTemp=-1,cSocSource=-1,cSocTemp=-1,
                 cThermal=-1,cCooling=-1,cAvgFrame=-1,cStdFrame=-1,cGaps=-1,cIntervals=-1;
         final Map<String,Integer> apps=new HashMap<>();
@@ -152,7 +154,7 @@ public final class SessionStatistics {
         final BitSet frameBreaks=new BitSet();
         final PacingWindows pacing=new PacingWindows();
         double[] frameValues=new double[1024];
-        boolean frameIdentityUnknown,initialized;
+        boolean frameIdentityUnknown,initialized,pacingWarning;
         int precise,charging,frameRows,invalidFrames,gapRows,longFrames,skippedSteps,knownApps,appFps;
         double powerTime,pairTime,joules,pairJoules,estimatedFrames,positiveTime,positiveRun,longestPositive;
         OnyxCsv.Row previous;
@@ -178,6 +180,7 @@ public final class SessionStatistics {
                 cSocTemp=r.columnIndex("SoC Temperature (°C)");cThermal=r.columnIndex("Thermal Status");
                 cCooling=r.columnIndex("Cooling Device Active");cAvgFrame=r.columnIndex("Average Frame Time (ms)");
                 cStdFrame=r.columnIndex("Frame Time Std Dev (ms)");cGaps=r.columnIndex("Frame Capture Gaps");
+                cHitches=r.columnIndex("Hitch Count (sampled window)");
                 cIntervals=r.columnIndex("Frame Intervals (ms)");
                 List<Integer> ci=new ArrayList<>(),fi=new ArrayList<>();
                 List<Accumulator> ca=new ArrayList<>(),fa=new ArrayList<>();
@@ -226,6 +229,8 @@ public final class SessionStatistics {
             int before=frames.count;
             double rowPeakMs=0;
             String encoded=r.text(cIntervals);
+            if(!OnyxCsv.Row.missing(encoded)||r.number(cHitches)>0
+                    ||r.number(cStdFrame)*fps>250||r.number(cAvgFrame)*fps>1200)pacingWarning=true;
             if(!OnyxCsv.Row.missing(encoded))for(int start=0;start<encoded.length();){
                 int end=encoded.indexOf(';',start);if(end<0)end=encoded.length();
                 int limit=end;

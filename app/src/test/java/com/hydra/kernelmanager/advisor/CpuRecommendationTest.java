@@ -409,7 +409,8 @@ public class CpuRecommendationTest {
         assertFalse(KernelRecord.validId("../not-a-record"));
     }
     @Test public void activePerPolicyRatesAndDynamicGovernorAreSeparateTrials()throws Exception{
-        SessionStatistics stats=read(this::pressure);
+        SessionStatistics capped=read(this::pressure);
+        SessionStatistics stats=read(i->pressure(i).replace("98,2000","98,1600"));
         for(String governor:new String[]{"schedutil","walt","powersave"}){
             String path=ROOT+"0",node=governor.equals("walt")?"up_rate_limit_us":"rate_limit_us";
             String group=path+"/"+governor,field=path+"/scaling_governor";
@@ -421,6 +422,8 @@ public class CpuRecommendationTest {
             String raw=path+"/scaling_min_freq\t1000000\n"+path+"/scaling_max_freq\t2000000\n"
                     +"@"+path+"/governor_writable\tyes\n"+path+"/related_cpus\t0 1 2\n"+field+"\t"+governor+"\n"+group+"/"+node+"\t20000\n";
             KernelRecord r=boundaries(raw,"","");
+            KernelTrials atLimit=KernelTrials.assess(capped,LOCAL,r,PERFORMANCE,hw);
+            assertEquals(governor,governor.equals("powersave")?1:0,atLimit.options.size());
             KernelTrials trials=KernelTrials.assess(stats,LOCAL,r,PERFORMANCE,hw);
             assertEquals(governor,1,trials.options.size());
             KernelTrials.Option trial=trials.options.get(0);

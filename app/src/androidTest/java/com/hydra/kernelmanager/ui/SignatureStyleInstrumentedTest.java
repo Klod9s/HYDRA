@@ -154,18 +154,19 @@ public class SignatureStyleInstrumentedTest {
                 TextView title=(TextView)found.get(0);
                 assertEquals(Appearance.signatureTheme(context),title.getCompoundDrawablesRelative()[0]!=null);
                 found.clear();
-                page.findViewsWithText(found,"Show Advisor guide",View.FIND_VIEWS_WITH_TEXT);
-                assertEquals(1,found.size());
-                View toggle=found.get(0);
-                int collapsed=page.getMeasuredHeight();
-                for(boolean open:new boolean[]{true,false}){
-                    assertTrue(toggle.performClick());
-                    page.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
-                            View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
-                    page.layout(0,0,width,page.getMeasuredHeight());
-                    if(open)assertTrue(page.getMeasuredHeight()>collapsed);
-                    else assertEquals(collapsed,page.getMeasuredHeight());
-                    assertEquals(open?"Hide Advisor guide":"Show Advisor guide",((TextView)toggle).getText().toString());
+                page.findViewsWithText(found,"How Advisor works",View.FIND_VIEWS_WITH_TEXT);
+                assertTrue(found.isEmpty());
+                for(String label:new String[]{"GITHUB","REPORT ISSUE","Check for updates","Third-party notices","View license"}){
+                    found.clear();
+                    page.findViewsWithText(found,label,View.FIND_VIEWS_WITH_TEXT);
+                    int buttons=0;
+                    for(View v:found){
+                        if(!(v instanceof MaterialButton) || !label.contentEquals(((MaterialButton)v).getText()))continue;
+                        buttons++;
+                        if(Appearance.currentTheme(context)==Appearance.Theme.LIGHT)
+                            assertEquals(label,0,((MaterialButton)v).getStrokeWidth());
+                    }
+                    assertEquals(label,1,buttons);
                 }
             }
         });

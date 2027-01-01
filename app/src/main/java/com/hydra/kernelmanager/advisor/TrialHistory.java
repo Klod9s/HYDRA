@@ -34,7 +34,10 @@ final class TrialHistory {
             boolean frames=s.frameSamples>=s.session.samples*.80&&s.gapRows==0&&s.invalidIntervals==0&&s.longIntervals==0;
             low=frames?s.onePercentLow:Double.NaN;
             worst=frames?s.worstOnePercentLow:Double.NaN;
-            watts=SessionRecommendations.canEvaluateDischarge(s)?s.averageDischargeWatts:Double.NaN;
+            // Keep medians aligned with SessionComparison: watts alone cannot
+            // establish savings when the workload and discharge barely overlap.
+            watts=SessionRecommendations.canEvaluateDischarge(s)&&Double.isFinite(s.fpsPerWatt)
+                    &&s.fpsPerWatt>0?s.averageDischargeWatts:Double.NaN;
             energy=watts>0&&s.fpsPerWatt>0?1000/s.fpsPerWatt:Double.NaN;
             hot=s.thermal.reliable(s)?100*s.thermal.hot/duration:Double.NaN;
             for(int i=0;i<temperatures.length;i++){

@@ -40,6 +40,15 @@ public class KernelGuideTest {
                 "Global boost","Policy boost","CPU core control","Rate limit","Thermal profiles"})check(label,false);
     }
 
+    @Test public void vendorReportsExplainReadOnlyValues() {
+        for(String name:new String[]{"GPU scaling (DVFS)","GPU scaling (DVFS v2)","Mali frequency hints"}) {
+            KernelGuide.Entry guide=check(name,true);
+            assertTrue(guide.recommendation.contains("read-only"));
+            if(name.startsWith("GPU"))assertTrue(guide.description.contains("operating point"));
+        }
+        assertTrue(check("GPU scaling (DVFS v2)",true).description.contains("working table"));
+    }
+
     @Test public void safeAndContextualRecommendations() {
         assertTrue(check("SELinux",false).recommendation.contains("Enforcing"));
         assertTrue(check("Rotational storage",false).recommendation.contains("0 for flash"));

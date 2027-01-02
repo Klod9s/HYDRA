@@ -2384,8 +2384,8 @@ public final class MainActivity extends AppCompatActivity {
                 List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
                 if(reuseCard(title,signature))continue;
                 LinearLayout body=boundPanel(title,signature);
-                metric(body,"Access","Read-only");
-                body.addView(label("These vendor hints are separate from frequency limits. Open Details to see raw driver values.",12,R.color.hydra_muted,false));
+                metric(body,"Mali frequency hints","Read-only");
+                body.addView(label("Open Details for the driver’s raw hints. These are separate from frequency limits.",12,R.color.hydra_muted,false));
                 details(body,list);
                 continue;
             }
@@ -2395,9 +2395,9 @@ public final class MainActivity extends AppCompatActivity {
                 List<Object> signature=cardSignature(rootController.state().getValue().snapshot,list);
                 if(reuseCard(title,signature))continue;
                 LinearLayout body=boundPanel(title,signature);
-                metric(body,"Access","Read-only");
+                metric(body,vendor.path.endsWith("v2")?"GPU scaling (DVFS v2)":"GPU scaling (DVFS)","Read-only");
                 metric(body,"Interface",vendor.path);
-                body.addView(label("Vendor status and OPP samples are available in Details. Units and tuning semantics are unverified.",12,R.color.hydra_muted,false));
+                body.addView(label("Open Details for a sample of the driver report. Units can vary by kernel.",12,R.color.hydra_muted,false));
                 details(body,list);
                 continue;
             }

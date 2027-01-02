@@ -198,4 +198,56 @@ public class BatchVerificationTest {
         assertTrue(r.blocked.contains(lo));
         assertTrue(r.changes.isEmpty());
     }
+
+    private static final String CPU="/sys/devices/system/cpu/cpufreq/policy";
+    private static HardwareSnapshot policies(String driver,int[][] limits){
+        StringBuilder data=new StringBuilder();
+        for(int[] p:limits){
+            String prefix="CPU\t"+CPU+p[0]+"\t";
+            data.append(prefix+"scaling_driver\t"+driver+"\n"+prefix+"related_cpus\t"+p[0]+"\n"
+                    +prefix+"scaling_governor\tschedutil\n"+prefix+"cpuinfo_min_freq\t480000\n"
+                    +prefix+"cpuinfo_max_freq\t3052800\n"+prefix+"scaling_min_freq\t"+p[1]+"\n"
+                    +prefix+"scaling_max_freq\t"+p[2]+"\n"+prefix+"scaling_available_frequencies\t480000 672000 1190400 1497600 1804800 2112000 2438400 3052800\n");
+        }
+        HardwareSnapshot raw=HardwareSnapshot.parse(data.toString());
+        return raw.loadedPage(HardwareSnapshot.Page.CPU,raw);
+    }
+    private static RootController.BatchItem bound(int id,String side,int target){
+        return new RootController.BatchItem(CPU+id+"/scaling_"+side+"_freq",side,Integer.toString(target),null);
+    }
+    @Test public void honorBoostAndReleasePreserveTargetsAcrossPolicies(){
+        int[][] normal={{7,480000,2112000},{2,614400,2131200},{0,672000,1804800},{5,499200,2131200}};
+        int[][] boost={{7,1363200,3052800},{2,1497600,2956800},{0,1344000,2035200},{5,1497600,2956800}};
+        int[][] release={{7,480000,2438400},{2,614400,2956800},{0,672000,2035200},{5,499200,2899200}};
+        for(String driver:new String[]{"qcom-cpufreq-hw","cpufreq-dt","mtk-cpufreq"}){
+            java.util.List<RootController.BatchItem> selected=new java.util.ArrayList<>();
+            for(int[] p:normal){
+                selected.add(bound(p[0],"min",672000));
+                selected.add(bound(p[0],"max",1804800));
+            }
+            for(int[][] live:new int[][][]{boost,release}){
+                java.util.List<RootController.BatchItem> plan=ProfilePlanner.replanManualCpu(
+                        policies(driver,live==boost?normal:boost),policies(driver,live),selected);
+                assertNotNull(plan);
+                for(int i=0;i<8;i++){
+                    assertEquals(selected.get(i).key,plan.get(i).key);
+                    assertEquals(selected.get(i).requested,plan.get(i).requested);
+                }
+            }
+        }
+    }
+
+    @Test public void rangeMovesReorderOnlyTheSelectedPair(){
+        HardwareSnapshot old=policies("driver",new int[][]{{7,480000,3052800}});
+        HardwareSnapshot low=policies("driver",new int[][]{{7,480000,1190400}});
+        HardwareSnapshot high=policies("driver",new int[][]{{7,2112000,3052800}});
+        RootController.BatchItem min=bound(7,"min",1497600),max=bound(7,"max",1804800);
+        assertEquals(max.key,ProfilePlanner.replanManualCpu(old,low,java.util.Arrays.asList(min,max)).get(0).key);
+        assertEquals(min.key,ProfilePlanner.replanManualCpu(old,high,java.util.Arrays.asList(max,min)).get(0).key);
+        assertNull(ProfilePlanner.replanManualCpu(old,high,java.util.Arrays.asList(max)));
+        assertNull(ProfilePlanner.replanManualCpu(old,low,java.util.Arrays.asList(min)));
+        assertNull(ProfilePlanner.replanManualCpu(old,low,java.util.Arrays.asList(bound(7,"max",1700000))));
+        assertNull(ProfilePlanner.replanManualCpu(old,policies("other",new int[][]{{7,480000,1190400}}),
+                java.util.Arrays.asList(min,max)));
+    }
 }

@@ -323,18 +323,31 @@ public final class RootController extends ViewModel {
     }
 
     private void checkManualCpuLimits(State reviewed,java.util.Map<String,String> limits){
+        final boolean restoring=restoreBatch;
+        final java.util.List<BatchItem> selected=new java.util.ArrayList<>(batchItems);
         worker.execute(()->{
             RootSession.Result result;
+            java.util.List<BatchItem> updated=null;
             try{
-                result=session.verifyBatchValues(reviewed.snapshot,limits);
+                result=session.manualCpuPreflight(reviewed.snapshot,limits,selected,restoring);
+                if(!restoring && result.status==RootSession.Status.CONNECTED && result.snapshot!=null
+                        && result.snapshot!=reviewed.snapshot)
+                    updated=ProfilePlanner.replanManualCpu(reviewed.snapshot,result.snapshot,selected);
             }catch(RuntimeException failure){
                 session.close();
                 result=new RootSession.Result(RootSession.Status.ERROR,"CPU limit check failed.");
             }
             RootSession.Result checked=result;
+            java.util.List<BatchItem> replanned=updated;
             mainHandler.post(()->{
                 if(!batchRunning || worker.isShutdown())return;
                 boolean connected=checked.status==RootSession.Status.CONNECTED;
+                if(connected && replanned!=null){
+                    batchItems=replanned;
+                    batchLog.append("CPU preflight: refreshed stable limits and revalidated selected targets once.\n");
+                    dispatchBatch(new State(reviewed.title,reviewed.detail,false,true,checked.snapshot,reviewed.gpuNotice));
+                    return;
+                }
                 if(connected && checked.snapshot==reviewed.snapshot){
                     // A later change still has to pass the individual transaction.
                     dispatchBatch(reviewed);

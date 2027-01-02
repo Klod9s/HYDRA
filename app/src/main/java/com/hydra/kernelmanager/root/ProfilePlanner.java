@@ -293,6 +293,47 @@ public final class ProfilePlanner {
         return existing==null || existing.equals(value);
     }
 
+    // Rebuild only standard CPU limit actions. Preserve every unrelated slot and target.
+    static List<RootController.BatchItem> replanManualCpu(HardwareSnapshot before,HardwareSnapshot fresh,
+            List<RootController.BatchItem> items){
+        List<RootController.BatchItem> result=new ArrayList<>(items);
+        Map<String,Integer> slots=new HashMap<>();
+        for(int i=0;i<items.size();i++){
+            String key=items.get(i).key;
+            if(TuningProfile.legacyCpuKey(key))return null;
+            if(cpuLimitKey(key))slots.put(key,i);
+        }
+        Map<String,String> planned=new HashMap<>();
+        for(int i=0;i<result.size();i++){
+            RootController.BatchItem item=result.get(i);
+            if(!slots.containsKey(item.key))continue;
+            String path=item.key.substring(0,item.key.lastIndexOf('/'));
+            HardwareSnapshot.Device d=find(fresh.cpu,path);
+            if(d==null || !RootSession.sameCpuPolicy(before,path,number(d.value("cpuinfo_min_freq")),
+                    number(d.value("cpuinfo_max_freq")),d.value("related_cpus"),d.value("scaling_driver"))
+                    || !Objects.equals(batchGovernor(before,path),batchGovernor(fresh,path)))return null;
+            String opposite=cpuOpposite(item.key);
+            boolean lower=item.key.endsWith("/scaling_min_freq");
+            long bound=number(RootController.batchValue(fresh,opposite));
+            Integer other=slots.get(opposite);
+            if(other!=null && other>i && (lower?number(item.requested)>bound:number(item.requested)<bound)){
+                Collections.swap(result,i,other);
+                slots.put(item.key,other);
+                slots.put(opposite,i);
+                item=result.get(i);
+            }
+            Target step=target(fresh,item.key,item.requested,planned.get(cpuOpposite(item.key)),false);
+            if(step==null)return null;
+            result.set(i,step.item());
+            planned.put(item.key,item.requested);
+        }
+        return !slots.isEmpty() && selectionProblem(fresh,result)==null?result:null;
+    }
+
+    private static String batchGovernor(HardwareSnapshot snapshot,String path){
+        return RootController.batchValue(snapshot,path+"/scaling_governor");
+    }
+
     private static boolean cpuLimitKey(String key) {
         return !TuningProfile.legacyCpuKey(key) && TuningProfile.page(key)==HardwareSnapshot.Page.CPU &&
                 (key.endsWith("/scaling_min_freq") || key.endsWith("/scaling_max_freq"));

@@ -1688,6 +1688,38 @@ public final class RootSession implements AutoCloseable {
     static final Result OBSOLETE_CHECK=new Result(Status.CONNECTED,"Obsolete profile read-back cancelled.");
     synchronized Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic,
                                           java.util.function.BooleanSupplier current,boolean allowMixed) {
+        return verifyBatchValues(snapshot,expected,automatic,current,allowMixed,null);
+    }
+
+    synchronized Result manualCpuPreflight(HardwareSnapshot snapshot,java.util.Map<String,String> limits,
+            java.util.List<RootController.BatchItem> items,boolean restore) {
+        java.util.Map<String,String> observed=new java.util.LinkedHashMap<>();
+        Result initial=verifyBatchValues(snapshot,limits,false,()->true,false,observed);
+        if(restore || initial.status!=Status.CONNECTED || !initial.cpuLimitDrift
+                || !observed.keySet().equals(limits.keySet()))return initial;
+        // A single CPU page refresh must confirm the exact pair seen at preflight.
+        Result fresh=discoverPage(snapshot,HardwareSnapshot.Page.CPU);
+        if(fresh.status!=Status.CONNECTED || fresh.snapshot==null)return fresh;
+        if(!observed.equals(RootController.reviewedCpuLimits(fresh.snapshot,items)))
+            return new Result(Status.CONNECTED,initial.detail+" CPU limits moved again during refresh.");
+        StringBuilder access=new StringBuilder();
+        for(RootController.BatchItem item:items)if(observed.containsKey(item.key)){
+            if(!item.key.matches("/sys/devices/system/cpu/cpufreq/policy(0|[1-9][0-9]{0,5})/scaling_(min|max)_freq"))return initial;
+            if(access.length()>0)access.append(" && ");
+            access.append("test -w '").append(item.key).append("'");
+        }
+        try{
+            if(access.length()==0 || transactionCommand(access.toString()).code!=0)
+                return new Result(Status.CONNECTED,"CPU limit write access unavailable.");
+        }catch(IOException ex){
+            close();
+            return new Result(Status.DISCONNECTED,"CPU access check failed.");
+        }
+        return fresh;
+    }
+
+    private Result verifyBatchValues(HardwareSnapshot snapshot,java.util.Map<String,String> expected,boolean automatic,
+            java.util.function.BooleanSupplier current,boolean allowMixed,java.util.Map<String,String> preflight) {
         if (snapshot==null || expected==null || expected.isEmpty() || expected.size()>MAX_VERIFICATION_NODES)
             return new Result(Status.CONNECTED,"Invalid final batch verification request.");
         if (process==null || !process.isAlive()) {
@@ -1735,6 +1767,7 @@ public final class RootSession implements AutoCloseable {
             }
             if(automatic&&!current.getAsBoolean())return OBSOLETE_CHECK;
             if(mismatches.length()>0){
+                if(preflight!=null && cpuOnly)preflight.putAll(observed);
                 if(automatic&&cpuOnly)return cpuDriftResult(mismatches.toString(),expected,observed);
                 if(automatic){
                     Result conflict=finalWaltConflict(snapshot,expected,observed,mismatches.toString(),allowMixed);

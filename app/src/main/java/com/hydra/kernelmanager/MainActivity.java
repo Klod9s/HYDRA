@@ -10,6 +10,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import com.hydra.kernelmanager.hardware.HardwarePresentation;
 import com.hydra.kernelmanager.hardware.GpuAdapterCatalog;
+import com.hydra.kernelmanager.hardware.VendorGpuReport;
 import com.hydra.kernelmanager.hardware.SchedulingPresentation;
 import com.hydra.kernelmanager.hardware.SchedutilCatalog;
 import com.hydra.kernelmanager.hardware.CpuFrequencyChoices;
@@ -1892,6 +1893,8 @@ public final class MainActivity extends AppCompatActivity {
         StringBuilder message=new StringBuilder();
         for(HardwareSnapshot.Device device:devices){
             if(message.length()>0)message.append("\n\n");
+            String vendor = VendorGpuReport.describe(device);
+            if (!vendor.isEmpty()) message.append(vendor).append("\n\nRaw details\n");
             message.append(device.path);
             for(Map.Entry<String,String> field:device.fields.entrySet())
                 message.append('\n').append(field.getKey()).append(": ").append(field.getValue());
@@ -4120,6 +4123,8 @@ public final class MainActivity extends AppCompatActivity {
         appendSupportSection(out,"HYDRA SESSION LOG",rootController.diagnosticLog(),32768);
         appendSupportSection(out,"LIFECYCLE LOG",com.hydra.kernelmanager.root.SupportDiagnostics.report(),32768);
         HardwareSnapshot snapshot=state==null?null:state.snapshot;
+        String gpuReport = VendorGpuReport.export(snapshot);
+        if (!gpuReport.isEmpty()) appendSupportSection(out,"GPU INTERFACES",gpuReport,12000);
         appendSupportSection(out,"KNOWN HARDWARE AND COMPATIBILITY",
                 snapshot==null?"No hardware snapshot available. Root may be unavailable or discovery failed."
                         :HardwarePresentation.diagnostic(snapshot),60000);

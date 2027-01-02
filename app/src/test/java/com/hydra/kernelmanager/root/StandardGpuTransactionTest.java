@@ -16,12 +16,15 @@ public class StandardGpuTransactionTest {
     private static final String TABLE="200000000 400000000 600000000 800000000";
     private static String row(String p,String k,String v){return "GPU\t"+p+"\t"+k+"\t"+v+"\n";}
     private static HardwareSnapshot snapshot(String min,String max,String governor,String driver,String real,String table,boolean writable){
+        return snapshot(min,max,governor,driver,real,table,writable,"");
+    }
+    private static HardwareSnapshot snapshot(String min,String max,String governor,String driver,String real,String table,boolean writable,String reports){
         String w=writable?"yes":"no";
         return HardwareSnapshot.parse(row(PATH,"interface","devfreq")+row(PATH,"canonical_path",real)
                 +row(PATH,"driver",driver)+row(PATH,"min_freq",min)+row(PATH,"max_freq",max)
                 +row(PATH,"available_frequencies",table)+row(PATH,"governor",governor)
                 +row(PATH,"available_governors","simple_ondemand performance powersave")
-                +row(PATH,"min_freq_writable",w)+row(PATH,"max_freq_writable",w)+row(PATH,"governor_writable",w));
+                +row(PATH,"min_freq_writable",w)+row(PATH,"max_freq_writable",w)+row(PATH,"governor_writable",w),reports);
     }
     private static HardwareSnapshot normal(){return snapshot("200000000","800000000","simple_ondemand","mali",REAL,TABLE,true);}
     private static class Fake implements StandardGpuTransaction.Io{
@@ -262,5 +265,50 @@ public class StandardGpuTransactionTest {
         assertFalse(new StandardGpuTransaction.Undo(s,MIN,"123").available(s));
         assertFalse(new StandardGpuTransaction.Undo(s,MAX,"800000000").available(s));
         assertFalse(undo.available(null));
+    }
+
+    @Test public void vendorControlsNeverReachTransportOrProfileCapture(){
+        for(String path:new String[]{"/proc/gpufreq/gpufreq_opp_max_freq","/proc/gpufreq/gpufreq_opp_freq",
+                "/proc/gpufreqv2/limit_table","/proc/gpufreqv2/fix_target_opp_index",
+                "/sys/kernel/ged/hal/custom_upbound_gpu_freq","/sys/kernel/ged/hal/custom_boost_gpu_freq"}){
+            try{
+                StandardGpuTransaction.guardedWriteCommand(normal(),MAX,path,"600000000");
+                fail(path);
+            }catch(IllegalArgumentException expected){}
+            HardwareSnapshot vendor=HardwareSnapshot.parse(row(path,"interface","mediatek_proc")
+                    +row(path,"max_freq_writable","yes")+row(path,"max_freq","800000000"));
+            Fake io=new Fake();
+            assertEquals(REJECTED,StandardGpuTransaction.run(io,vendor,MAX,"600000000",false).status);
+            assertEquals(0,io.discoveries+io.probes+io.writes);
+            assertFalse(ProfilePlanner.capture(vendor).containsKey(path));
+        }
+    }
+
+    @Test public void randomizedSwitchesWithVendorReportsHaveBoundedIoAndNoFallback(){
+        String[] drivers={"mali","mali_kbase","panfrost","panthor","sgpu","exynos-amdgpu","amdgpu","pvrsrvkm"};
+        Random random=new Random(6895);
+        for(int i=0;i<1000;i++){
+            String driver=drivers[random.nextInt(drivers.length)];
+            String reports=row("/proc/gpufreqv2","interface","mediatek_proc")
+                    +row("/proc/gpufreqv2","gpu_working_opp_table_present","yes")
+                    +row("/proc/gpufreqv2","gpu_working_opp_table_line_1","[00] freq: "+random.nextInt(1500000))
+                    +row("/proc/gpufreq","interface","mediatek_proc");
+            HardwareSnapshot before=snapshot("200000000","800000000","simple_ondemand",driver,REAL,TABLE,true,reports);
+            HardwareSnapshot after=snapshot("200000000","600000000","simple_ondemand",driver,REAL,TABLE,true,reports);
+            HardwareSnapshot missing=HardwareSnapshot.parse(reports);
+            int mode=i%5;
+            boolean restoring=mode==0;
+            HardwareSnapshot start=restoring?after:before;
+            String target=restoring?"800000000":"600000000";
+            Fake io=new Fake(start,mode==2?missing:start,mode==3?start:restoring?before:after);
+            io.failWrite=mode==4;
+            assertTrue(StandardGpuTransaction.automaticLimit(start,PATH,MAX));
+            StandardGpuTransaction.Result result=StandardGpuTransaction.run(io,start,MAX,target,false);
+            assertEquals(mode<2?APPLIED:mode==2?REJECTED:UNCERTAIN,result.status);
+            assertEquals(mode==2?0:1,io.writes);
+            assertEquals(mode==2||mode==4?2:3,io.discoveries);
+            assertEquals(1,io.probes);
+            if(io.writes>0)assertEquals(REAL+"/max_freq",io.path);
+        }
     }
 }

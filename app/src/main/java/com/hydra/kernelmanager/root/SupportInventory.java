@@ -11,6 +11,11 @@ final class SupportInventory {
         {"CPU policies","/sys/devices/system/cpu/cpufreq/policy*/* /sys/devices/system/cpu/cpufreq/* /sys/devices/system/cpu/cpu[0-9]*/cpufreq"},
         {"CPU governor parameters","/sys/devices/system/cpu/cpufreq/policy*/walt/* /sys/devices/system/cpu/cpufreq/policy*/schedutil/* /sys/devices/system/cpu/cpufreq/walt/* /sys/devices/system/cpu/cpufreq/schedutil/*"},
         {"GPU devfreq","/sys/class/devfreq/* /sys/class/devfreq/*/governor /sys/class/devfreq/*/available_frequencies /sys/class/devfreq/*/min_freq /sys/class/devfreq/*/max_freq"},
+        // Metadata only. Separate quota so a large KGSL or GED directory cannot hide these.
+        {"MediaTek GPU limits (read-only in HYDRA, access flags only)",
+                "/proc/gpufreq/gpufreq_opp_max_freq /proc/gpufreq/gpufreq_opp_freq " +
+                "/proc/gpufreqv2/limit_table /proc/gpufreqv2/fix_target_opp_index " +
+                "/sys/kernel/ged/hal/custom_upbound_gpu_freq /sys/kernel/ged/hal/custom_boost_gpu_freq"},
         {"GPU vendor interfaces","/sys/class/kgsl/* /sys/class/kgsl/kgsl-3d0/* /sys/class/kgsl/kgsl-3d0/devfreq/* /sys/kernel/gpu/* /sys/kernel/ged/* /sys/kernel/ged/hal/* /proc/gpufreq* /proc/gpufreq*/* /proc/ged/*"},
         {"Thermal","/sys/class/thermal/thermal_zone* /sys/class/thermal/cooling_device* /sys/class/thermal/thermal_message/*"},
         {"Scheduling","/proc/sys/kernel/sched* /dev/cpuset/* /dev/cpuctl/* /sys/fs/cgroup/*/cpu.uclamp.*"},

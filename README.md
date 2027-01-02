@@ -224,6 +224,12 @@ Open **Settings → About HYDRA** to check for a newer release or review release
 
 The Internet permission lets Hydra request public release metadata from GitHub. Version comparison happens locally. The request includes no device readings, profiles, diagnostics or installed version. Leaving About cancels the request. **View release** opens GitHub in your browser. Hydra never downloads or installs an APK automatically.
 
+## MediaTek and Mali diagnostics
+
+Open **GPU → ⓘ** on a MediaTek or Mali hints card. Legacy DVFS and DVFS v2 reports show sampled operating points by their original index. The working and signed reference tables are separate. Explicit MHz, kHz and Hz values are shown in Hz. Unlabelled values stay raw. Samples can omit steps and do not establish which speeds are safe or available.
+
+Full diagnostics list detected limit, lock and hint interfaces and access flags. A writable flag alone never enables tuning. Vendor controls remain read-only, including voltage and thermal controls. Standard GPU controls still require independent devfreq validation. For compatibility reports, include the phone model, ROM, kernel and a reviewed diagnostics export. No manual kernel writes are needed.
+
 ## Hardware diagnostics
 
 Open **Home → Hardware diagnostics → Collect full diagnostics → Export TXT**. For a full scan, grant root access and turn off automatic profiles first. The report covers device and chipset details, the ROM, detected kernel controls, recent operations, boot profile status and companion status.

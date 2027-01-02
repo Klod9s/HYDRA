@@ -1,78 +1,47 @@
 # HYDRA v1.2.0 (build 49)
 
-## Profiles
+Changes since [v1.0.0](https://github.com/Klod9s/HYDRA/releases/tag/v1.0.0), including the work from build 48.
 
-- Apply on boot now waits 60 seconds after unlock. Tap **Cancel** in the countdown notification to turn it off. ZRAM restoration stays separate.
-- HYDRA shows unavailable settings when restrictions apply. **Review copy** saves compatible settings separately.
-- Open **Hardware diagnostics → View log → Profiles** to review matches, unavailable readings and possible overrides. HYDRA checks automatically before switching to different settings. History is local and includes up to 96 checks across profiles.
-- App and boot profiles support verified legacy CPU controls, standard devfreq governors and limits, named cgroup v2 controls and selected Extras. Test changes manually before enabling automation.
-- Apply on boot also supports eligible Doze and charging settings. A separate opt-in can repeat a manually tested CPU core selection with a compatible profile.
+## Advisor
 
-## Hardware
+- Review CPU, GPU, governor and scheduling suggestions in one checklist. Expand a suggestion to see the evidence and risks. Tap ⓘ in Advisor for the full guide.
+- Choose **Eco** (formerly Battery), **Balanced** or **Performance**. Eco and Balanced also offer **Optimize for thermals** when a recording shows sustained heat and enough headroom.
+- Advisor checks whether high CPU or GPU demand actually overlaps FPS drops. It considers shared CPU limits, brief spikes, sustained load and available frequency steps. Device-wide memory and storage activity stays diagnostic only.
+- Uneven frame pacing now shows a warning. A low 1% result alone won't block advice. Sustained FPS loss, thermal pressure and unreliable readings can still rule out a change.
+- Rare, brief GPU spikes can qualify for a smaller reduction. Without individual frames, a long, steady run may qualify for an optional **FPS only** trial, unchecked by default.
+- Advisor checks GPU identity, locked clocks, overlapping CPU policies and governor availability. When a game profile has ended, compatible recommendations can use the limits recorded during play.
+- A change to WALT scheduler boost alone can leave CPU maximum trials eligible. Advisor still checks related scheduler settings separately.
+- Review changes before applying them, or save them to a new or existing profile. Recent CPU constraints and similar past trials can add notes without changing single-session suggestions.
 
-- The GPU picker shows every frequency step and labels blocked choices. Lowering the maximum no longer hides higher steps when KGSL mirrors that setting.
+## ONYX and Compare Sessions
 
-- The GPU page identifies supported driver families and explains why some interfaces stay read-only. Restore the previous displayed minimum, maximum or governor after a verified manual devfreq change while the snapshot is still current.
-- Supported Qualcomm devices gain a KGSL idle timer under **System → Extras**. Driver rounding can prevent verification.
-- MediaTek vendor reports and Mali performance hints remain read-only. Support varies by kernel and device.
+- Browse ONYX groups and local imports together or separately. Renaming a session in HYDRA leaves ONYX unchanged.
+- Swipe left or hold to pin the baseline, then pin the tuned recording to open Compare. Swap the runs or tap **Analyze** under Verdict for a follow-up trial.
+- Review kernel settings captured at the start and end of supported ONYX recordings. Faster history loading and frame processing help with long sessions.
+- Updated 1% low calculations and gap-aware Worst 1% comparisons. A 10% drop in Worst 1% FPS counts as a regression.
+- Compare shows differences for unequal recordings and flags low confidence. Upper FPS ranges more than 10% apart give an inconclusive verdict. Power savings require paired FPS and discharge readings for at least 80% of each run.
+- Advisor learns from comparable runs locally. Reanalyze matching pairs to rebuild older trial history. Saved recordings and profiles stay intact.
 
-## Advisor and settings
+## Profiles, Apply and Restore
 
-- Advisor checks that high utilization overlaps slow gameplay. Repeated unexplained drops can prevent a lower frequency suggestion. Device-wide memory and storage stalls are diagnostic only.
+- Store up to **128 profiles** with **256 settings each**, up from 32 profiles and 64 settings. Review unavailable settings and save a compatible copy without changing the original.
+- Rapid app switches cancel obsolete work and combine overlapping requests. A verified profile keeps its restoration delay. Leaving mid-apply cancels pending writes.
+- Improved recovery when CPU limits and WALT settings change together. Faster storage discovery and verification reduce repeated work on supported devices.
+- Manual Apply rechecks changed CPU limits once before writing and adjusts the order of paired changes when needed. If a minimum stays unchanged, a compatible maximum can still proceed, and vice versa.
+- Restore verifies eligible settings already back at their original values without rewriting them. The hardware log separates unchanged limits from skipped dependencies. Copy either log tab for troubleshooting.
+- The Profiles log keeps up to 96 local checks for possible overrides. A mismatch shows what changed, but cannot identify the process responsible.
+- **Apply on boot** waits 60 seconds after unlock. **Cancel** disarms future boot application and keeps your profile selection. ZRAM has its own switch and 20-second delay.
 
-- Advisor shows past results beside matching suggestions without changing the recommended value. HYDRA cannot see in-game graphics settings. Retest with the same preset and scene.
-- Without individual frame data, long steady recordings with rare isolated GPU peaks can qualify for a small, optional **FPS only** trial.
-- Advisor skips faster CPU governor update suggestions when busy cores already run near their limit.
+## Hardware and interface
 
-- Eco and Balanced can now suggest a small GPU cap reduction after rare, brief spikes when FPS and frame times stay steady. Sustained load, frequent bursts and nearby stutters still protect the busy clock.
-- Governor suggestions now check CPU policy overlap, locked clocks and recorded peaks. GPU efficiency suggestions require measured headroom.
-- Compare keeps the measured differences visible and reports an inconclusive verdict when upper FPS ranges differ by more than 10%.
-- Advisor now learns only from runs with comparable durations and upper FPS. Swapping the two sessions keeps the same pool of matching history. Reanalyze matching recordings to rebuild trial history from older builds. Your recordings and profiles stay intact.
-- Advisor requires matching FPS and discharge readings for at least 80% of each run before crediting power savings. A 10% drop in Worst 1% FPS counts as a regression.
-- Advisor withholds GPU frequency trials when it cannot identify a single supported GPU. It checks the GPU again when you save a trial profile.
-- Browse ONYX groups in Advisor and use the group picker to view imports separately. Renaming a session in HYDRA leaves ONYX unchanged.
-- Advisor checks whether gameplay recovered after an uneven start. It preserves the original frame statistics and continues to screen for sustained stutters.
-- An isolated change in WALT scheduler boost can leave CPU maximum trials eligible. Related scheduler changes remain withheld.
-- Repeated storage explanations are grouped. Returning from a game refreshes recording history when the list is visible.
-- Review backup details on demand and turn saved ZRAM restoration on or off independently of your boot profile.
-
-## Earlier release
-
-# HYDRA v1.1.0 (build 48)
-
-HYDRA is a free, open-source kernel manager for rooted Android devices, focused on clear controls, verified tuning and efficient background operation.
-
-## Profile and restore changes
-
-- On supported KGSL devices, HYDRA can restore a higher GPU range by raising the maximum first and checking the new ceiling before changing the minimum.
-- Automatic profiles and Apply on boot check GPU limits before the first write.
-- HYDRA checks for conflicting WALT settings and governor changes on the same CPU policy, including settings inherited from Normal.
-- Apply and Restore check paired limits in execution order. You can correct conflicting edits before anything is written.
-- Uclamp accepts percentages to two decimal places on supported groups. Saving a profile also checks utilization limits and dirty ratios.
-- Automatic profile refresh and final verification read only the relevant Extras controls when supported.
-- Backup restore runs in the background. HYDRA blocks competing settings changes and automatic profile starts while it saves and verifies the restored data.
-- The profile editor explains which current settings it includes. Saved and edited Extras are preserved.
-
-## Features
-
-- Modern monochrome interface with dedicated CPU, GPU, System, Profiles and Advisor tools.
-- CPU frequency limits, governors, supported WALT/schedutil tunables, cpusets, utilization clamps, core online/offline controls and CPU boost.
-- GPU frequency and governor controls on supported interfaces; experimental non-KGSL support where eligible.
-- Memory, protected ZRAM configuration, storage schedulers, read-ahead, scheduler tunables and supported network/power extras.
-- Staged Apply and Restore with verified read-back, capability checks and explicit uncertain-result reporting.
-- Save, compare, import and export profiles; assign them to apps with configurable priorities and restoration delays.
-- Quick Settings toggle for automatic profiles and separately authorized apply-on-boot for eligible settings.
-- Local backup and restore, performance session analysis and comparison.
-- Optional ONYX companion integration: protected read-only session access and shared foreground detection with automatic independent fallback.
-- Event-driven foreground monitoring, cached hardware discovery, batched root reads and targeted refreshes.
-- Expanded hardware diagnostics: device/SoC and ROM details, known control access summaries, bounded read-only kernel path inventory, recent lifecycle events, boot and companion status, and basic export without a working root connection.
+- Expand setting labels for built-in explanations. Choose **HYDRA**, **Light** or **Dark**, with optional logo animation. Updated Apply, Discard and Restore controls, backup previews and light-mode styling.
+- Expanded support for verified legacy CPU controls, standard devfreq GPU limits and governors, named cgroup v2 controls and eligible app and boot settings. Availability depends on your kernel.
+- Boot profiles can include eligible Doze and charging controls. A separate opt-in covers previously tested CPU core selections. Supported uclamp controls accept percentages to two decimal places.
+- The GPU picker shows blocked steps and explains read-only interfaces. Improved KGSL limit restoration and added a KGSL idle timer on supported devices. MediaTek vendor reports and Mali performance hints remain read-only.
+- Manage ZRAM swap, size and compression on supported devices. Restore saved settings independently after reboot. Backup restoration runs in the background and blocks conflicting edits.
 
 ## Requirements and safety
 
-Android 8.0+ and working root access. ONYX is optional. Different signing certificates require Android 12+ and mutual explicit trust. Kernel interfaces vary by device, ROM and chipset; unsupported controls may be unavailable. Power-efficient workqueues may be restricted by the kernel.
+Android 8.0+ and root are required for tuning. [ONYX](https://github.com/Klod9s/ONYX) is optional. Back up your profiles and test changes manually before enabling automation. Kernel settings affect the whole device. A stopped batch can leave verified changes active. Check **Home → Hardware diagnostics → View log** and review current values before retrying.
 
-Kernel tuning is device-wide. Review changes, verify read-back and test profiles before enabling apply-on-boot. Keep SELinux Enforcing for routine use. Restore is limited to eligible tracked originals; abrupt termination can leave settings changed.
-
-Rooted full diagnostics and shared foreground detection with ONYX Root, Shizuku and WADB passed development-device tests. Basic diagnostics without root remain to be verified on-device. No controlled battery-saving percentage is claimed.
-
-[ONYX](https://github.com/Klod9s/ONYX) · [README](README.md) · [Companion signing](COMPANION_SIGNING.md)
+[README](README.md) · [Companion signing](COMPANION_SIGNING.md) · [Full comparison](https://github.com/Klod9s/HYDRA/compare/v1.0.0...43dbfd113ad936ae6533cb8ad0d7dbd0b9ef593c)

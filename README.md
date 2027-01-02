@@ -22,11 +22,14 @@ Pair Hydra with [ONYX Performance Monitor](https://github.com/Klod9s/ONYX) to se
 
 ## What's new in 1.2.0
 
-- **Hardware log → Profiles** shows possible overrides and saved-setting checks.
-- **Compatibility** checks assignments before saving and explains which controls a profile can use. You can create a separate compatible copy.
-- **GPU controls** identify supported driver families, explain read-only interfaces and offer one-step restore for verified manual devfreq changes.
-- **Advisor** distinguishes early frame drops followed by recovery from sustained stuttering. It can still evaluate CPU maximums when only WALT scheduler boost changed.
-- **Settings** includes a separate ZRAM boot toggle and a shorter backup preview with expandable details.
+- Expand a kernel setting to learn what it does. Choose **HYDRA**, **Light** or **Dark** in Settings.
+- **Advisor** checks when CPU and GPU load coincide with frame drops. Review suggestions together, try thermal optimization when eligible, and compare recordings to check the result.
+- Browse ONYX groups alongside imports. Pin two sessions to compare them.
+- Save up to **128 profiles** with **256 settings each**. Use **Review copy** to keep a compatible subset without editing the original.
+- Improved CPU and WALT conflict recovery, rapid switching, storage discovery, GPU compatibility and Restore. Copy the Operations or Profiles log to troubleshoot a change.
+- Cancel a boot profile during its 60-second countdown. ZRAM restoration stays independent.
+
+See the [full changes since v1.0.0](RELEASE_NOTES.md).
 
 ## Features
 
@@ -62,6 +65,10 @@ Available controls depend on the kernel, ROM, hardware and root permissions.
 When editing a profile, choose **Save edited settings** to keep its existing settings and your edits. **Include current settings** also brings in supported live CPU, GPU, scheduling, memory and storage values. Only saved or edited Extras are included. Saving a profile leaves the running kernel unchanged.
 
 ## App profiles
+
+**Manual Apply.** If CPU limits have changed since review, HYDRA can refresh them once before a batch starts. It checks CPU identity, supported values and the order of paired limits. If the limits keep moving, rescan and review them. During manual profile application, an unchanged CPU limit can still allow a compatible opposite limit to proceed.
+
+**Partial results.** Check **Home → Hardware diagnostics → View log → Operations** for requested and effective values and skipped dependencies. A stopped batch does not automatically roll back earlier writes. Use **Copy log** on either tab to share the selected report. Review it for private information first.
 
 When you open an assigned app, Hydra captures the original values of the settings it will manage and applies the compatible profile. The restoration delay keeps a verified profile active during brief interruptions. If you leave while settings are still being applied, Hydra cancels remaining writes and checks the latest target immediately. If WALT values keep changing after two retries, Hydra attempts to restore Normal and waits for a new app transition before trying that assignment again. Use profile priority when assignments overlap.
 
@@ -127,10 +134,12 @@ When automatic profiles and eligible ONYX monitoring are both active, ONYX can r
 
 ## Using Advisor
 
+Tap ⓘ in the Advisor header for **How Advisor works**. The history picker includes ONYX groups and local imports. Renaming a session in HYDRA does not rename it in ONYX.
+
 | Goal | What to do |
 | :-- | :-- |
 | Review a session | Open a recording to inspect performance, frame pacing, power and thermal evidence. Advisor can suggest changes for supported controls when enough evidence is available. |
-| Compare two runs | Choose **Compare sessions**, then select the baseline and tuned runs. Use the swap button to reverse them. Expand **Verdict details** for thresholds and missing evidence. |
+| Compare two runs | Swipe left or hold a session to pin it as the baseline. Pin the tuned run to open Compare automatically. Use the swap button to reverse them. Expand **Verdict details** for thresholds and missing evidence. |
 
 For a fair comparison, record at least two minutes of active gameplay per run. Avoid menus and loading screens. Keep the app, scene, graphics settings, FPS cap, measurement source, access mode and starting temperature consistent. Run unplugged for power comparisons.
 
@@ -140,7 +149,9 @@ For a fair comparison, record at least two minutes of active gameplay per run. A
 
 CPU and GPU trials share one list. Expand a row for the reasoning behind it. **Evidence and withheld changes** sits above **Findings** and explains why other settings stayed unchanged.
 
-After the first 10 seconds, Advisor checks valid frame data for a single frame lasting at least 100 ms or five frames lasting at least 50 ms each within any 10-second period. Either condition stops Advisor from suggesting lower CPU or GPU limits, even when the overall 1% low looks good. If a long interval coincides with a capture gap, record another run to check whether the game actually stuttered.
+Uneven frame pacing and poor 1% lows trigger a warning. The warning alone does not change suggested values, selection or eligibility. Advisor still checks sustained FPS loss, load during slow periods, heat and measurement quality. Retest with the same scene and graphics settings.
+
+**Recent device constraints.** If the kernel accepted a manual CPU limit but the effective value stayed unchanged through a second check, Advisor can show a note beside the same suggested limit. This leaves the value, checkbox and Apply action unchanged. Notes stay in memory for up to 30 minutes and can clear sooner when HYDRA observes the target in effect.
 
 - **Save to profile** creates a new profile or updates a compatible one after review. Advisor and **Compare → Analyze** suggest the app’s display name and the first available number, such as `MLBB 1` or `MLBB 2`. You can edit the suggestion. Updating a profile keeps its name. Saving leaves the running kernel unchanged.
 - **Apply to current settings** is available for compatible live selections. Hydra rechecks the hardware and the selected changes before applying them.
@@ -159,7 +170,7 @@ HYDRA cannot detect a game's graphics preset. Match graphics, FPS cap and scene 
 
 ### Analyze a comparison
 
-Choose **Compare sessions**, select a baseline and a tuned recording, then tap **Analyze** under Verdict. Pick Eco, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
+Pin the baseline and tuned recordings, then tap **Analyze** under Verdict. Pick Eco, Balanced or Performance. Advisor checks how FPS, frame lows, battery use and time under thermal pressure changed. A missing power reading leaves savings unverified. Missing frame data limits conclusions about pacing.
 
 Use original local ONYX recordings with stable HYDRA start and stop snapshots, comparable gameplay and reliable Android thermal readings. Imported comparisons remain read-only. For a follow-up, keep the tuned settings active. Advisor checks the current hardware and offers at most one supported change. A frequency trial moves one supported step. Review and approve it, replay the scene, then compare the previous tuned run with the new recording. Review any recorded settings included with the change before saving a new profile.
 

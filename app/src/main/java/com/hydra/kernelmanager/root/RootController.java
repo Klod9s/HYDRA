@@ -511,6 +511,15 @@ public final class RootController extends ViewModel {
     private java.util.function.Consumer<Boolean> batchCompletion;
     private Runnable batchProgressListener;
     public void setBatchProgressListener(Runnable listener){batchProgressListener=listener;}
+    private void logManualConstraint(String message){
+        batchLog.append(message).append('\n');
+        diagnosticLog.add(message);
+    }
+
+    static String constraintSummary(int unchanged,int skipped){
+        return "CPU limits unchanged: "+unchanged+". Dependent settings skipped: "+skipped+". See Operations for details.";
+    }
+
     private void dispatchBatch(State current) {
         if(automaticMode && !automaticBatchCurrent.getAsBoolean()){
             automaticSuperseded=true;
@@ -525,11 +534,12 @@ public final class RootController extends ViewModel {
             batchLog.append("Deferred dependent setting: ").append(batchItems.get(batchIndex).key).append('\n');
             batchIndex++;
         }
-        while(manualProfileBatch && batchIndex<batchItems.size() &&
-                PendingCpuBatch.defer(batchItems.get(batchIndex).key,constrainedCpuTargets)){
-            String key=batchItems.get(batchIndex).key;
-            skippedManualTargets.add(key);
-            batchLog.append("Skipped dependent setting: ").append(key).append('\n');
+        while(manualProfileBatch && batchIndex<batchItems.size() && !constrainedCpuTargets.isEmpty()){
+            BatchItem next=batchItems.get(batchIndex);
+            String reason=ProfilePlanner.manualDependencyReason(current.snapshot,next,constrainedCpuTargets);
+            if(reason==null)break;
+            skippedManualTargets.add(next.key);
+            logManualConstraint("Skipped "+next.key+" requested="+next.requested+" — "+reason);
             batchIndex++;
         }
         if (batchIndex>=batchItems.size()) {
@@ -581,7 +591,8 @@ public final class RootController extends ViewModel {
         if(manualProfileBatch && completed.connected && completed.snapshot!=null &&
                 item.key.equals(manualCpuConstraintKey)){
             constrainedCpuTargets.add(item.key);skippedManualTargets.add(item.key);
-            batchLog.append("Skipped unchanged effective CPU limit: ").append(item.key).append('\n');
+            logManualConstraint("CPU limit unchanged: "+item.key+" requested="+item.requested
+                    +" observed="+batchValue(completed.snapshot,item.key)+" kHz after refresh. Cause unknown.");
             batchIndex++;dispatchBatch(completed);return;
         }
         if(manualProfileBatch && completed.connected && completed.snapshot!=null
@@ -883,7 +894,7 @@ public final class RootController extends ViewModel {
         boolean partial=success && manualProfileBatch && !skippedManualTargets.isEmpty();
         String outcome=partial?(batchApplied==0?"NOT APPLIED":"PARTIALLY APPLIED"):success?"APPLIED":automaticPendingVerification?"PENDING":"STOPPED";
         String detail="Batch / "+outcome+" — "+batchApplied+"/"+count
-                +" settings verified individually. "+(partial?"Effective CPU limit unchanged; "+skippedManualTargets.size()+" setting(s) skipped due to possible device constraint or dependency.":success?"Verified read-back passed.":automaticPendingVerification?"Waiting for effective CPU limits; dependent settings deferred.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
+                +" settings verified individually. "+(partial?constraintSummary(constrainedCpuTargets.size(),skippedManualTargets.size()-constrainedCpuTargets.size()):success?"Verified read-back passed.":automaticPendingVerification?"Waiting for effective CPU limits; dependent settings deferred.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
                 +"\n\n"+batchLog;
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";

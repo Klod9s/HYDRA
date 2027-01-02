@@ -334,6 +334,24 @@ public final class ProfilePlanner {
         return RootController.batchValue(snapshot,path+"/scaling_governor");
     }
 
+    // Only a confirmed, unchanged manual limit can release its opposite bound.
+    // A null reason permits ordinary dispatch, which still validates live hardware.
+    static String manualDependencyReason(HardwareSnapshot snapshot,RootController.BatchItem item,Set<String> constrained){
+        if(!PendingCpuBatch.defer(item.key,constrained))return null;
+        if(!cpuLimitKey(item.key) || !constrained.contains(cpuOpposite(item.key)))
+            return "depends on a constrained CPU policy";
+        String opposite=cpuOpposite(item.key);
+        long effective=number(RootController.batchValue(snapshot,opposite));
+        long requested=number(item.requested);
+        if(effective<=0 || requested<=0)return "CPU limit unavailable";
+        boolean min=item.key.endsWith("/scaling_min_freq");
+        if(min?requested>effective:requested<effective)
+            return (min?"above effective MAX ":"below effective MIN ")+effective+" kHz";
+        if(target(snapshot,item.key,item.requested)==null)
+            return "target unavailable in the refreshed CPU policy";
+        return null;
+    }
+
     private static boolean cpuLimitKey(String key) {
         return !TuningProfile.legacyCpuKey(key) && TuningProfile.page(key)==HardwareSnapshot.Page.CPU &&
                 (key.endsWith("/scaling_min_freq") || key.endsWith("/scaling_max_freq"));

@@ -250,4 +250,34 @@ public class BatchVerificationTest {
         assertNull(ProfilePlanner.replanManualCpu(old,policies("other",new int[][]{{7,480000,1190400}}),
                 java.util.Arrays.asList(min,max)));
     }
+
+    @Test public void unchangedFloorStillAllowsSupportedMaximum(){
+        for(String driver:new String[]{"qcom-cpufreq-hw","mtk-cpufreq","cpufreq-dt"}){
+            HardwareSnapshot live=policies(driver,new int[][]{{0,672000,1804800}});
+            java.util.Set<String> floor=java.util.Collections.singleton(bound(0,"min",364800).key);
+            assertNull(ProfilePlanner.manualDependencyReason(live,bound(0,"max",1190400),floor));
+            assertNull(ProfilePlanner.manualDependencyReason(live,bound(0,"max",672000),floor));
+            assertEquals("below effective MIN 672000 kHz",
+                    ProfilePlanner.manualDependencyReason(live,bound(0,"max",480000),floor));
+            assertNotNull(ProfilePlanner.manualDependencyReason(live,bound(0,"max",1234000),floor));
+            assertNotNull(ProfilePlanner.manualDependencyReason(null,bound(0,"max",1190400),floor));
+            assertTrue(PendingCpuBatch.defer(bound(0,"max",1190400).key,floor));
+        }
+    }
+
+    @Test public void unchangedCeilingStillAllowsSupportedMinimumButKeepsOtherDependencies(){
+        HardwareSnapshot live=policies("driver",new int[][]{{7,480000,1497600}});
+        java.util.Set<String> ceiling=java.util.Collections.singleton(bound(7,"max",2112000).key);
+        assertNull(ProfilePlanner.manualDependencyReason(live,bound(7,"min",1190400),ceiling));
+        assertEquals("above effective MAX 1497600 kHz",
+                ProfilePlanner.manualDependencyReason(live,bound(7,"min",1804800),ceiling));
+        assertNotNull(ProfilePlanner.manualDependencyReason(live,new RootController.BatchItem(
+                CPU+"7/scaling_governor","Governor","performance",null),ceiling));
+        assertNull(ProfilePlanner.manualDependencyReason(live,bound(0,"max",1804800),ceiling));
+    }
+
+    @Test public void constraintCountsSeparateAttemptsFromSkippedSteps(){
+        assertTrue(RootController.constraintSummary(1,0).contains("Dependent settings skipped: 0"));
+        assertTrue(RootController.constraintSummary(2,3).contains("CPU limits unchanged: 2"));
+    }
 }

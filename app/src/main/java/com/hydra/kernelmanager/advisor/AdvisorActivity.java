@@ -327,6 +327,21 @@ public final class AdvisorActivity extends AppCompatActivity {
     private void description(LinearLayout p,String s){
         TextView t=text(s,13,R.color.hydra_muted,false);t.setPadding(0,dp(5),0,dp(5));p.addView(t);
     }
+    static TextView markWarning(TextView label){
+        android.content.Context context=label.getContext();
+        android.graphics.drawable.Drawable icon=androidx.core.content.ContextCompat.getDrawable(
+                context,R.drawable.ic_advisor_warning).mutate();
+        boolean light=Appearance.currentTheme(context)==Appearance.Theme.LIGHT;
+        icon.setTint(light?0xff997000:0xffffd54f);
+        label.setCompoundDrawablesRelativeWithIntrinsicBounds(icon,null,null,null);
+        label.setCompoundDrawablePadding(Math.round(8*context.getResources().getDisplayMetrics().density));
+        return label;
+    }
+    private void warningLine(LinearLayout parent,String message){
+        TextView label=markWarning(text(message,13,R.color.hydra_muted,false));
+        label.setPadding(0,dp(5),0,dp(5));
+        parent.addView(label);
+    }
     private String size(long bytes){return String.format(Locale.US,"%.1f KB",bytes/1024.0);}
     private String status(){
         if(availability==null)return "ONYX status unavailable";
@@ -805,7 +820,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             TextView notice=text(warning,13,R.color.hydra_on_surface,true);
             notice.setTextColor(comparisonInk(Tone.UNCERTAIN));
             notice.setPadding(0,dp(4),0,0);
-            card.addView(notice);
+            card.addView(markWarning(notice));
         }
         String summary=ComparisonDisplay.summary(c,first,second);
         description(card,summary);
@@ -1266,7 +1281,7 @@ public final class AdvisorActivity extends AppCompatActivity {
         description(quality,"Identified dominant app: "+percent(stats.dominantAppCoverage)+" of samples");
         description(quality,"App-specific FPS: "+percent(stats.appFpsSamples/(double)s.samples));
         if(stats.warnings.isEmpty())description(quality,"No basic data-quality warnings detected.");
-        else for(String warning:stats.warnings)description(quality,"• "+warning);
+        else for(String warning:stats.warnings)warningLine(quality,warning);
         description(quality,"Advisor suggestions are experimental. No kernel settings are changed.");
         if(localEntry!=null)content.addView(button("Delete imported session",()->confirmDelete(localEntry)));
     }
@@ -1416,7 +1431,7 @@ public final class AdvisorActivity extends AppCompatActivity {
             if(!optimize&&record.comparable()&&(record.pressure("memory")>=1||record.pressure("io")>=1)
                     &&(SessionRecommendations.has(stats,SessionFindings.Kind.FPS_VARIATION)
                     ||SessionRecommendations.has(stats,SessionFindings.Kind.FRAME_PACING)))
-                description(result,"Device-wide memory or storage stalls were recorded. Their timing is unknown. Keep swap and storage settings unchanged.");
+                warningLine(result,"Device-wide memory or storage stalls were recorded. Their timing is unknown. Keep swap and storage settings unchanged.");
             if(record.present()&&!record.comparable()){
                 unavailableResults(record.summary());return;
             }
@@ -1527,12 +1542,12 @@ public final class AdvisorActivity extends AppCompatActivity {
         }
         void checklist(List<AdvisorPlan.Item> items){
             if(SessionRecommendations.has(stats,SessionFindings.Kind.FRAME_PACING))
-                description(result,"Uneven frame pacing. Retest after changes.");
+                warningLine(result,"Uneven frame pacing. Retest after changes.");
             else if(SessionRecommendations.has(stats,SessionFindings.Kind.ISOLATED_HITCH))
-                description(result,"Brief stutters detected. Retest after changes.");
+                warningLine(result,"Brief stutters detected. Retest after changes.");
             if(optimize)description(result,"One step lower may reduce heat. Retest under the same conditions and restore limits if FPS or pacing worsens.");
             else if(peakStatus==2&&items.stream().anyMatch(i->i.limit!=null&&i.limit.direction==SessionRecommendations.Direction.RAISE)){
-                result.addView(text("Limited thermal headroom",14,R.color.hydra_on_surface,true));
+                result.addView(markWarning(text("Limited thermal headroom",14,R.color.hydra_on_surface,true)));
                 description(result,"Higher clocks may increase heat and trigger earlier throttling, reducing sustained performance.");
             }
             List<AdvisorPlan.Item> selected=new ArrayList<>();
@@ -1566,7 +1581,7 @@ public final class AdvisorActivity extends AppCompatActivity {
                 }
                 String constraint=controller.cpuConstraintWarning(checked,item.key,item.after);
                 if(constraint!=null){
-                    label.addView(text(constraint,12,R.color.hydra_muted,false));
+                    label.addView(markWarning(text(constraint,12,R.color.hydra_muted,false)));
                     box.setContentDescription(box.getContentDescription()+", "+constraint);
                 }
                 label.setOnClickListener(v->box.toggle());

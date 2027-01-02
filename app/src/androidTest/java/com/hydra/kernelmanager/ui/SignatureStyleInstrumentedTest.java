@@ -156,15 +156,20 @@ public class SignatureStyleInstrumentedTest {
                 found.clear();
                 page.findViewsWithText(found,"How Advisor works",View.FIND_VIEWS_WITH_TEXT);
                 assertTrue(found.isEmpty());
-                for(String label:new String[]{"GITHUB","REPORT ISSUE","Check for updates","Third-party notices","View license"}){
+                for(String label:new String[]{"BUY ME A COFFEE","GITHUB","REPORT ISSUE","Check for updates","Third-party notices","View license"}){
                     found.clear();
                     page.findViewsWithText(found,label,View.FIND_VIEWS_WITH_TEXT);
                     int buttons=0;
                     for(View v:found){
                         if(!(v instanceof MaterialButton) || !label.contentEquals(((MaterialButton)v).getText()))continue;
                         buttons++;
-                        if(Appearance.currentTheme(context)==Appearance.Theme.LIGHT)
-                            assertEquals(label,0,((MaterialButton)v).getStrokeWidth());
+                        if(Appearance.currentTheme(context)==Appearance.Theme.LIGHT){
+                            MaterialButton action=(MaterialButton)v;
+                            assertEquals(label,Math.round(context.getResources().getDisplayMetrics().density),action.getStrokeWidth());
+                            assertEquals(label,Color.TRANSPARENT,action.getBackgroundTintList().getDefaultColor());
+                            assertEquals(label,0f,action.getElevation(),0f);
+                            org.junit.Assert.assertNull(action.getStateListAnimator());
+                        }
                     }
                     assertEquals(label,1,buttons);
                 }

@@ -28,6 +28,7 @@ import java.util.function.Consumer;
 public final class AboutPage extends LinearLayout {
     private static final String PROJECT = "https://github.com/Klod9s/HYDRA";
     private final Consumer<String> notice;
+    private final boolean light;
     private final int primary, secondary, accent, heading, outline;
     private final String installed;
     private final Updates updates;
@@ -37,7 +38,8 @@ public final class AboutPage extends LinearLayout {
         this.notice = notice;
         setOrientation(VERTICAL);
         primary = color(R.color.hydra_on_surface);
-        secondary = color(R.color.hydra_muted);
+        light = Appearance.currentTheme(context) == Appearance.Theme.LIGHT;
+        secondary = light ? 0xff92a1ae : color(R.color.hydra_muted);
         accent = SignatureStyle.accent(context);
         heading = Appearance.signatureTheme(context) ? color(R.color.hydra_signature_heading) : primary;
         outline = color(R.color.hydra_outline);
@@ -73,7 +75,7 @@ public final class AboutPage extends LinearLayout {
         LinearLayout title = row();
         title.addView(section("HYDRA Kernel Manager"), weight(0));
         TextView badge = text(display(installed), 11, accent, true);
-        badge.setBackground(SignatureStyle.surface(getContext(), SignatureStyle.control(getContext()), accent, 50));
+        badge.setBackground(SignatureStyle.surface(getContext(), light ? Color.TRANSPARENT : SignatureStyle.control(getContext()), accent, 50));
         badge.setPadding(dp(10), dp(4), dp(10), dp(4));
         title.addView(badge);
         card.addView(title, width(0));
@@ -88,7 +90,8 @@ public final class AboutPage extends LinearLayout {
         LinearLayout box = new LinearLayout(getContext());
         box.setOrientation(VERTICAL);
         box.setPadding(dp(12), dp(10), dp(12), dp(10));
-        box.setBackground(SignatureStyle.surface(getContext(), ColorUtils.setAlphaComponent(primary, 13), 0, 10));
+        box.setBackground(SignatureStyle.surface(getContext(),
+                light ? Color.TRANSPARENT : ColorUtils.setAlphaComponent(primary, 13), light ? outline : 0, 10));
         box.addView(text(label, 11, heading, true));
         box.addView(text(value, 14, primary, true));
         return box;
@@ -97,7 +100,7 @@ public final class AboutPage extends LinearLayout {
     private void support() {
         LinearLayout card = card();
         card.addView(section("Support development"));
-        copy(card, "HYDRA is free and open source. If it helps you tune your device, consider supporting development.");
+        copy(card, "HYDRA is free, ad-free and open source. If it helps you tune your device, consider supporting the project.");
         MaterialButton coffee = button("BUY ME A COFFEE", true, () -> open("https://buymeacoffee.com/klod9s"));
         MaterialButton github = button("GITHUB", false, () -> open(PROJECT));
         if (Appearance.signatureTheme(getContext())) {
@@ -110,7 +113,7 @@ public final class AboutPage extends LinearLayout {
         LinearLayout links = row();
         links.addView(github, weight(0));
         links.addView(button("REPORT ISSUE", false, () -> open(PROJECT + "/issues/new")), weight(8));
-        card.addView(links, width(6));
+        card.addView(links, width(light ? 4 : 6));
     }
 
     private void supportIcon(MaterialButton button, int icon) {
@@ -186,7 +189,10 @@ public final class AboutPage extends LinearLayout {
 
     private TextView section(String value) {
         TextView view = text(value, 15, primary, true);
-        SignatureStyle.section(view);
+        if (light) {
+            view.setAllCaps(true);
+            view.setTextSize(13);
+        } else SignatureStyle.section(view);
         return view;
     }
 
@@ -204,14 +210,18 @@ public final class AboutPage extends LinearLayout {
         button.setPaddingRelative(dp(8), dp(6), dp(8), dp(6));
         button.setCornerRadius(dp(SignatureStyle.corner(getContext(), 6, filled ? 12 : 24)));
         button.setStrokeColor(ColorStateList.valueOf(outline));
-        boolean light = Appearance.currentTheme(getContext()) == Appearance.Theme.LIGHT;
-        button.setStrokeWidth(filled || light ? 0 : dp(1));
+        boolean solid = filled && !light;
+        button.setStrokeWidth(solid ? 0 : dp(1));
         if (light) {
+            button.setInsetTop(dp(2));
+            button.setInsetBottom(dp(2));
+            button.setLetterSpacing(0);
+            button.setTypeface(Typeface.DEFAULT_BOLD);
             button.setStateListAnimator(null);
             button.setElevation(0);
         }
-        button.setBackgroundTintList(ColorStateList.valueOf(filled ? accent : Color.TRANSPARENT));
-        button.setTextColor(filled ? color(R.color.hydra_on_primary) : primary);
+        button.setBackgroundTintList(ColorStateList.valueOf(solid ? accent : Color.TRANSPARENT));
+        button.setTextColor(solid ? color(R.color.hydra_on_primary) : primary);
         button.setOnClickListener(v -> action.run());
         return button;
     }
@@ -233,8 +243,10 @@ public final class AboutPage extends LinearLayout {
         Updates() {
             LinearLayout card = card();
             TextView title = text("App updates", 15, primary, true);
-            title.setCompoundDrawablesRelative(SignatureStyle.icon(getContext(), R.drawable.ic_download, 20, accent), null, null, null);
-            title.setCompoundDrawablePadding(dp(10));
+            if (!light) {
+                title.setCompoundDrawablesRelative(SignatureStyle.icon(getContext(), R.drawable.ic_download, 20, accent), null, null, null);
+                title.setCompoundDrawablePadding(dp(10));
+            }
             card.addView(title);
             status.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
             card.addView(status, width(5));
@@ -254,7 +266,18 @@ public final class AboutPage extends LinearLayout {
             auto.setText("Automatically check for updates");
             auto.setTextSize(13);
             auto.setTextColor(primary);
-            auto.setThumbTintList(SignatureStyle.choiceTint(getContext()));
+            if (light) {
+                android.graphics.drawable.GradientDrawable thumb = SignatureStyle.surface(getContext(), Color.WHITE, 0, 9);
+                thumb.setSize(dp(16), dp(16));
+                auto.setThumbDrawable(thumb);
+                android.graphics.drawable.GradientDrawable track = SignatureStyle.surface(getContext(), outline, 0, 9);
+                track.setSize(dp(32), dp(16));
+                auto.setTrackDrawable(track);
+                auto.setSwitchMinWidth(dp(32));
+                auto.setThumbTintList(new ColorStateList(
+                        new int[][]{{android.R.attr.state_checked}, {}},
+                        new int[]{accent, color(R.color.hydra_muted)}));
+            } else auto.setThumbTintList(SignatureStyle.choiceTint(getContext()));
             auto.setTrackTintList(ColorStateList.valueOf(outline));
             auto.setSwitchPadding(dp(10));
             auto.setMinHeight(dp(48));
@@ -265,7 +288,7 @@ public final class AboutPage extends LinearLayout {
                 else if (automatic) cancel();
             });
             card.addView(auto, width(8));
-            card.addView(text("Checks GitHub when you open About, at most once every 6 hours after a successful check. No background checks.", 11, secondary, false), width(0));
+            card.addView(text("Checks when About is opened, at most every 6 hours after a successful check. No background checks.", 11, secondary, false), width(0));
             check = button("Check for updates", false, () -> check(true));
             card.addView(check, width(10));
             String tag = prefs.getString(prefix + "tag", "");
@@ -283,7 +306,7 @@ public final class AboutPage extends LinearLayout {
             boolean valid = ReleaseVersion.parse(installed) != null;
             boolean busy = request != null;
             String message = prefs.contains(prefix + "success")
-                    ? "You're up to date as of the last check." : "Check GitHub for a newer version of HYDRA.";
+                    ? "You're up to date as of the last check." : "Check GitHub for a newer version.";
             if (!valid) message = "Can't compare this installed version.";
             if (update != null) message = "A newer version of HYDRA is available.";
             if (failed) message = "Couldn't check GitHub. Check your connection and try again.";

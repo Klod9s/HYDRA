@@ -205,9 +205,9 @@ public class BatchVerificationTest {
         for(int[] p:limits){
             String prefix="CPU\t"+CPU+p[0]+"\t";
             data.append(prefix+"scaling_driver\t"+driver+"\n"+prefix+"related_cpus\t"+p[0]+"\n"
-                    +prefix+"scaling_governor\tschedutil\n"+prefix+"cpuinfo_min_freq\t480000\n"
+                    +prefix+"scaling_governor\tschedutil\n"+prefix+"cpuinfo_min_freq\t364800\n"
                     +prefix+"cpuinfo_max_freq\t3052800\n"+prefix+"scaling_min_freq\t"+p[1]+"\n"
-                    +prefix+"scaling_max_freq\t"+p[2]+"\n"+prefix+"scaling_available_frequencies\t480000 672000 1190400 1497600 1804800 2112000 2438400 3052800\n");
+                    +prefix+"scaling_max_freq\t"+p[2]+"\n"+prefix+"scaling_available_frequencies\t364800 480000 672000 1190400 1497600 1804800 2112000 2438400 3052800\n");
         }
         HardwareSnapshot raw=HardwareSnapshot.parse(data.toString());
         return raw.loadedPage(HardwareSnapshot.Page.CPU,raw);
@@ -279,5 +279,59 @@ public class BatchVerificationTest {
     @Test public void constraintCountsSeparateAttemptsFromSkippedSteps(){
         assertTrue(RootController.constraintSummary(1,0).contains("Dependent settings skipped: 0"));
         assertTrue(RootController.constraintSummary(2,3).contains("CPU limits unchanged: 2"));
+    }
+
+    private CpuLimitTransaction.Result heldLimit(boolean accepted,CpuLimitTransaction.Limit side){
+        return CpuLimitTransaction.run(new CpuLimitTransaction.Io(){
+            public String read(String path){
+                if(path.endsWith("/cpuinfo_min_freq"))return "364800";
+                if(path.endsWith("/cpuinfo_max_freq"))return "2035200";
+                if(path.endsWith("/scaling_available_frequencies"))return "364800 672000 1574400 1804800 2035200";
+                if(path.endsWith("/scaling_min_freq"))return "672000";
+                if(path.endsWith("/scaling_max_freq"))return "1804800";
+                return null;
+            }
+            public boolean write(String path,long value){return accepted;}
+        },0,side,side==CpuLimitTransaction.Limit.MIN?672000:1804800,
+                side==CpuLimitTransaction.Limit.MIN?364800:1574400,false);
+    }
+
+    @Test public void recentWarningMatchesPolicySideAndExactTargetOnly(){
+        for(String driver:new String[]{"qcom-cpufreq-hw","cpufreq-dt","mtk-cpufreq"}){
+            HardwareSnapshot live=policies(driver,new int[][]{{0,672000,1804800}});
+            CpuConstraintNotes notes=new CpuConstraintNotes();
+            String key=CPU+"0/scaling_min_freq";
+            String message=notes.record(live,key,heldLimit(true,CpuLimitTransaction.Limit.MIN),0);
+            assertTrue(message.contains("364.8 MHz"));
+            assertTrue(message.contains("672 MHz"));
+            assertNull(notes.warning(live,CPU+"2/scaling_min_freq","364800",1));
+            assertNull(notes.warning(live,CPU+"0/scaling_max_freq","364800",1));
+            assertNull(notes.warning(live,key,"556800",1));
+            assertTrue(notes.warning(live,key,"364800",1).contains("temporary"));
+            assertNull(notes.warning(live,key,"364800",CpuConstraintNotes.WINDOW_MS));
+        }
+    }
+
+    @Test public void rejectedCommandAndInconsistentRefreshNeverImplyConstraint(){
+        CpuConstraintNotes notes=new CpuConstraintNotes();
+        HardwareSnapshot live=policies("driver",new int[][]{{0,672000,1804800}});
+        String key=CPU+"0/scaling_max_freq";
+        assertNull(notes.record(live,key,heldLimit(false,CpuLimitTransaction.Limit.MAX),0));
+        assertNull(notes.record(policies("driver",new int[][]{{0,480000,1804800}}),
+                key,heldLimit(true,CpuLimitTransaction.Limit.MAX),0));
+        assertNull(notes.warning(live,key,"1574400",1));
+    }
+
+    @Test public void observedSuccessAndDriverReplacementClearRecentWarning(){
+        CpuConstraintNotes notes=new CpuConstraintNotes();
+        HardwareSnapshot live=policies("driver",new int[][]{{0,672000,1804800}});
+        String key=CPU+"0/scaling_max_freq";
+        for(HardwareSnapshot changed:new HardwareSnapshot[]{policies("other",new int[][]{{0,672000,1804800}}),
+                policies("driver",new int[][]{{0,672000,1574400}})}){
+            assertNotNull(notes.record(live,key,heldLimit(true,CpuLimitTransaction.Limit.MAX),0));
+            assertNotNull(notes.warning(live,key,"1574400",1));
+            assertNull(notes.warning(changed,key,"1574400",2));
+            assertNull(notes.warning(live,key,"1574400",3));
+        }
     }
 }

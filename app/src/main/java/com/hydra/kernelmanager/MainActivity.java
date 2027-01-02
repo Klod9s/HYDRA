@@ -895,6 +895,8 @@ public final class MainActivity extends AppCompatActivity {
                 String message=state.detail.startsWith("Batch / ")?state.detail.split("\\n",2)[0]:applied ? (warning?"Applied — refresh to verify":"Settings applied")
                         :state.detail.contains(": UNCHANGED")?"No change needed":"Not applied or outcome uncertain — refresh hardware";
                 if(state.gpuNotice!=null)showNotice(state.gpuNotice,Toast.LENGTH_LONG);
+                else if(state.cpuNotice!=null)showNotice(state.cpuNotice+
+                        (state.detail.startsWith("Batch / ")?" Check Operations for batch results.":""),Toast.LENGTH_LONG);
                 else if(state.detail.startsWith("ZRAM / ")&&!applied&&!isFinishing()&&!isDestroyed()){
                     trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Check ZRAM")
                             .setMessage(state.detail.split("\\n",2)[0]).setPositiveButton("OK",null).show());

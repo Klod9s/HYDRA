@@ -12,7 +12,7 @@ import java.util.concurrent.Executors;
 /** Process-scoped root owner shared by the UI and optional profile service. */
 public final class RootController extends ViewModel {
     public static final class State {
-        public final String title, detail, gpuNotice;
+        public final String title, detail, gpuNotice, cpuNotice;
         public final boolean busy, connected;
         public final HardwareSnapshot snapshot;
         State(String title, String detail, boolean busy, boolean connected) {
@@ -22,10 +22,20 @@ public final class RootController extends ViewModel {
             this(title, detail, busy, connected, snapshot, null);
         }
         State(String title, String detail, boolean busy, boolean connected, HardwareSnapshot snapshot, String gpuNotice) {
+            this(title,detail,busy,connected,snapshot,gpuNotice,null);
+        }
+        State(String title,String detail,boolean busy,boolean connected,HardwareSnapshot snapshot,String gpuNotice,String cpuNotice){
+            this.cpuNotice=cpuNotice;
             this.gpuNotice = gpuNotice;
             this.title = title; this.detail = detail; this.busy = busy; this.connected = connected;
             this.snapshot = snapshot;
         }
+    }
+
+    private final CpuConstraintNotes cpuNotes=new CpuConstraintNotes();
+    private String batchCpuNotice;
+    public String cpuConstraintWarning(HardwareSnapshot snapshot,String key,String target){
+        return cpuNotes.warning(snapshot,key,target,android.os.SystemClock.elapsedRealtime());
     }
 
     private final RootSession session = new RootSession();
@@ -291,6 +301,7 @@ public final class RootController extends ViewModel {
         automaticWaltConflict=false;automaticWaltBlocked=false;
         automaticCpuUnchanged=false;
         batchItems=new java.util.ArrayList<>(items);
+        batchCpuNotice=null;
         batchIndex=0; batchApplied=0; batchLog=new StringBuilder(); batchStart=System.nanoTime();
         clearStaged();
         batchCompletion=completion;
@@ -575,6 +586,7 @@ public final class RootController extends ViewModel {
         if (!batchRunning || worker.isShutdown()) return;
         BatchItem item=batchItems.get(batchIndex);
         batchLog.append(item.description).append('\n').append(completed.detail).append("\n\n");
+        if(completed.cpuNotice!=null && batchCpuNotice==null)batchCpuNotice=completed.cpuNotice;
         String detail=completed.detail;
         // Each item verifies its live target and refreshes only the affected scope.
         boolean success=completed.connected && completed.snapshot!=null && (isVerifiedBatchDetail(detail) || ((automaticMode && automaticCpuUnchanged || item.key.equals(verifiedManualCpuKey) || item.key.equals(verifiedWaltUnchangedKey)) && detail.split("\\n",2)[0].contains(": UNCHANGED — ")))
@@ -895,7 +907,7 @@ public final class RootController extends ViewModel {
         String outcome=partial?(batchApplied==0?"NOT APPLIED":"PARTIALLY APPLIED"):success?"APPLIED":automaticPendingVerification?"PENDING":"STOPPED";
         String detail="Batch / "+outcome+" — "+batchApplied+"/"+count
                 +" settings verified individually. "+(partial?constraintSummary(constrainedCpuTargets.size(),skippedManualTargets.size()-constrainedCpuTargets.size()):success?"Verified read-back passed.":automaticPendingVerification?"Waiting for effective CPU limits; dependent settings deferred.":"Review logs; execution stopped or final read-back failed. No automatic rollback.")
-                +"\n\n"+batchLog;
+                +(batchCpuNotice==null?"":"\n"+batchCpuNotice)+"\n\n"+batchLog;
         long elapsed=java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-batchStart);
         detail+="\nBatch total: "+elapsed+" ms.";
         android.util.Log.i("HydraPerf","Batch "+batchApplied+"/"+count+" in "+elapsed+" ms");
@@ -910,7 +922,7 @@ public final class RootController extends ViewModel {
         diagnosticLog.add(detail);
         String notice = current.gpuNotice;
         if (notice != null && count > 1) notice += " Batch stopped. " + batchApplied + "/" + count + " verified.";
-        state.setValue(new State(current.title,detail,false,current.connected,current.snapshot,notice));
+        state.setValue(new State(current.title,detail,false,current.connected,current.snapshot,notice,batchCpuNotice));
         if (completion!=null) completion.accept(success && !partial && current.connected && current.snapshot!=null);
     }
 
@@ -1590,13 +1602,14 @@ public final class RootController extends ViewModel {
                         }
                     }
                 }
-                if(!automatic && manualProfileBatch && connected && snapshot!=null){
+                String cpuNotice=null;
+                if(!automatic && connected && snapshot!=null){
                     String base=GovernorTunableTransaction.ROOT+"policy"+policy;
                     String target=base+"/"+limit.node;
-                    String companion=base+"/"+(limit==CpuLimitTransaction.Limit.MIN?"scaling_max_freq":"scaling_min_freq");
-                    if(verifiedUnchangedCpuConstraint(result,batchValue(snapshot,target),batchValue(snapshot,companion))){
-                        manualCpuConstraintKey=target;
-                        detail+="\nEffective limit unchanged after targeted refresh; independent profile settings may continue.";
+                    cpuNotice=cpuNotes.record(snapshot,target,result,android.os.SystemClock.elapsedRealtime());
+                    if(cpuNotice!=null){
+                        if(manualProfileBatch)manualCpuConstraintKey=target;
+                        detail=prefix+cpuNotice+"\n"+detail.substring(prefix.length());
                     }
                 }
                 if(automatic && result.acceptedPending){
@@ -1633,7 +1646,7 @@ public final class RootController extends ViewModel {
                     detail += "\nScan hardware manually before making another change.";
                 }
                 publish(new State(connected ? "Connected" : "Root disconnected",
-                        detail, false, connected, snapshot));
+                        detail, false, connected, snapshot,null,cpuNotice));
             } catch (RuntimeException e) {
                 restoreHistory.invalidate(policy, field);
                 session.close();
@@ -1683,6 +1696,7 @@ public final class RootController extends ViewModel {
         worker.execute(()->{
             try{
                 CpuLimitTransaction.Status status;
+                CpuLimitTransaction.Result frequency=null;
                 String message;
                 if(governor){
                     CpuGovernorTransaction.Result r=session.legacyCpuGovernor(snapshot,path,expected,requested);
@@ -1691,6 +1705,7 @@ public final class RootController extends ViewModel {
                     CpuLimitTransaction.Result r=session.legacyCpuLimit(snapshot,path,"scaling_min_freq".equals(node)
                             ?CpuLimitTransaction.Limit.MIN:CpuLimitTransaction.Limit.MAX,from,to);
                     status=r.status;message=r.detail;
+                    frequency=r;
                     if(status==CpuLimitTransaction.Status.UNCHANGED)verifiedManualCpuKey=path+"/"+node;
                 }
                 String detail=prefix+status+" — "+message;
@@ -1705,9 +1720,12 @@ public final class RootController extends ViewModel {
                 }
                 if(status==CpuLimitTransaction.Status.UNCERTAIN)fresh=null;
                 detail+="\n"+refreshed.detail;
+                String cpuNotice=frequency!=null && connected && fresh!=null
+                        ?cpuNotes.record(fresh,path+"/"+node,frequency,android.os.SystemClock.elapsedRealtime()):null;
+                if(cpuNotice!=null)detail=prefix+cpuNotice+"\n"+detail.substring(prefix.length());
                 android.util.Log.i("HydraLegacyCpu",detail);
                 reconcileHistory(fresh);
-                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,fresh));
+                publish(new State(connected?"Connected":"Root disconnected",detail,false,connected,fresh,null,cpuNotice));
             }catch(RuntimeException e){
                 session.close();
                 publish(new State("Root error",prefix+"Outcome unknown; reconnect and scan.",false,false,null));

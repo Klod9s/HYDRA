@@ -1564,6 +1564,11 @@ public final class AdvisorActivity extends AppCompatActivity {
                     label.addView(text(note,12,R.color.hydra_muted,false));
                     box.setContentDescription(title+", "+item.transition()+", "+note);
                 }
+                String constraint=controller.cpuConstraintWarning(checked,item.key,item.after);
+                if(constraint!=null){
+                    label.addView(text(constraint,12,R.color.hydra_muted,false));
+                    box.setContentDescription(box.getContentDescription()+", "+constraint);
+                }
                 label.setOnClickListener(v->box.toggle());
                 row.addView(label,new LinearLayout.LayoutParams(0,-2,1f));
                 LinearLayout detail=column();detail.setVisibility(View.GONE);
@@ -1810,10 +1815,15 @@ public final class AdvisorActivity extends AppCompatActivity {
                                 dialog.dismiss();
                                 renderHistory();
                                 if(success)showNotice("Applied and verified", Toast.LENGTH_SHORT);
-                                else trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this)
-                                        .setTitle("Could not verify all changes")
-                                        .setMessage("Some settings may have changed. Check Home and restore them if needed.")
-                                        .setPositiveButton("OK",null).show());
+                                else {
+                                    RootController.State outcome=controller.state().getValue();
+                                    String reason=outcome==null?null:outcome.cpuNotice;
+                                    trackAlert(new MaterialAlertDialogBuilder(AdvisorActivity.this)
+                                            .setTitle("Could not verify all changes")
+                                            .setMessage((reason==null?"":reason+"\n\n")+
+                                                    "Some settings may have changed. Check Home and restore them if needed.")
+                                            .setPositiveButton("OK",null).show());
+                                }
                             }))actionError(dialog,status,"Settings changed. Refresh and try again.",true);
                             return;
                         }

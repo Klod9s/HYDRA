@@ -180,6 +180,23 @@ public class RootSessionTest {
         }
     }
 
+    @Test public void extendedGpuCollectionIsExplicitAndLimitedToDetectedInterfaces() throws Exception {
+        FakeShell shell=new FakeShell("0",false);
+        try(RootSession session=new RootSession(()->shell,1000,1000)){
+            assertEquals(RootSession.Status.CONNECTED,session.connect().status);
+            assertEquals(0,shell.gpuReads);
+            assertTrue(session.supportInventory().detail.contains("/proc/gpufreqv2 [missing or inaccessible]"));
+            assertEquals(0,shell.gpuReads);
+            shell.gpuSources="V2\nGED\nUNRECOGNIZED";
+            RootSession.Result report=session.supportInventory();
+            assertEquals(RootSession.Status.CONNECTED,report.status);
+            assertTrue(report.detail.contains("thermal ceiling=5"));
+            assertEquals(ManualGpuDiagnostics.Source.V2.count()+ManualGpuDiagnostics.Source.GED.count(),shell.gpuReads);
+            assertTrue(report.detail.contains("/proc/gpufreq [missing or inaccessible]"));
+            assertFalse(com.hydra.kernelmanager.hardware.DiscoveryCommands.GPU.contains("limit_table"));
+        }
+    }
+
     private static final class FakeShell extends Process {
         private static final Pattern MARKER = Pattern.compile("__HYDRA_[a-f0-9]+__:");
         private final PipedInputStream input = new PipedInputStream(8192);
@@ -189,6 +206,8 @@ public class RootSessionTest {
         int commands;
         int failSupportAfter=-1,supportSections,extraCommands;
         String extraReply;
+        String gpuSources="";
+        int gpuReads;
 
         FakeShell(String uid, boolean stall) throws IOException {
             output = new PipedOutputStream(input);
@@ -208,6 +227,11 @@ public class RootSessionTest {
                     else if(request.startsWith("n=0; extra=0; for pass in ")){
                         if(supportSections++==failSupportAfter)throw new IOException("support transport interrupted");
                         reply="/sys/example | file | read=yes write=no";
+                    }
+                    else if(request.startsWith(ManualGpuDiagnostics.probe()+"\n"))reply=gpuSources;
+                    else if(request.startsWith("( export LC_ALL=C; for node in ")){
+                        gpuReads++;
+                        reply=request.contains("limit_table;")?"[limit_table]\nthermal ceiling=5":"driver data";
                     }
                     else if(extraReply!=null && request.contains("tcp_window_scaling") && !request.contains("tcp_sack")){
                         extraCommands++;reply=extraReply;

@@ -211,11 +211,34 @@ public final class RootSession implements AutoCloseable {
                 report.append(reply.output);
                 if(reply.code!=0)report.append("[section query failed: ").append(reply.code).append("]\n");
             }
+            appendManualGpuDiagnostics(report);
             return new Result(Status.CONNECTED,report.toString());
         }catch(Failure e){
             Result failure=fail(e);
             report.append("\n[Inventory interrupted] ").append(failure.detail);
             return new Result(failure.status,report.toString());
+        }
+    }
+
+    private void appendManualGpuDiagnostics(StringBuilder report) throws Failure {
+        report.append("\n[MANUAL GPU DIAGNOSTICS]\nRaw driver values at collection time. ")
+                .append("Indices and units are driver-specific. Access does not establish support.\n");
+        Reply probe=execute(ManualGpuDiagnostics.probe(),5000);
+        if(probe.code!=0){
+            report.append("[GPU interface probe failed]\n");
+            return;
+        }
+        java.util.List<String> available=java.util.Arrays.asList(probe.output.split("\\n"));
+        for(ManualGpuDiagnostics.Source source:ManualGpuDiagnostics.Source.values()){
+            if(!available.contains(source.name())){
+                report.append(source.directory).append(" [missing or inaccessible]\n");
+                continue;
+            }
+            for(int i=0;i<source.count();i++){
+                Reply reply=execute(source.command(i),5000);
+                report.append(reply.output);
+                if(reply.code!=0)report.append("[GPU query failed: ").append(reply.code).append("]\n");
+            }
         }
     }
 

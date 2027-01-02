@@ -3944,7 +3944,7 @@ public final class MainActivity extends AppCompatActivity {
             RootController.State latest=rootController.state().getValue();
             if(latest!=null&&latest.busy)return;
             trackAlert(new MaterialAlertDialogBuilder(this).setTitle("Export diagnostics?")
-                    .setMessage("Includes device and ROM details, detected kernel paths, access checks and recent operation logs. Review the file before sharing; profile or app names may appear in logs. No serial number or account information is intentionally collected.")
+                    .setMessage("Includes device and ROM details, detected kernel paths, GPU driver reports, access checks and recent operation logs. Review the file before sharing; profile or app names may appear in logs. No serial number or account information is intentionally collected.")
                     .setNegativeButton("Cancel",null)
                     .setPositiveButton("Export",(d,w)->exportSupportReport()).show());
         });
@@ -4128,7 +4128,7 @@ public final class MainActivity extends AppCompatActivity {
         appendSupportSection(out,"KNOWN HARDWARE AND COMPATIBILITY",
                 snapshot==null?"No hardware snapshot available. Root may be unavailable or discovery failed."
                         :HardwarePresentation.diagnostic(snapshot),60000);
-        appendSupportSection(out,"ADVANCED PATH INVENTORY",rootController.supportInventory(),60000);
+        appendSupportSection(out,"ADVANCED PATH INVENTORY",rootController.supportInventory(),393216);
         return out.toString();
     }
 

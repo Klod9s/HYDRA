@@ -228,6 +228,10 @@ The Internet permission lets Hydra request public release metadata from GitHub. 
 
 Open **GPU → ⓘ** on a MediaTek or Mali hints card. Legacy DVFS and DVFS v2 reports show sampled operating points by their original index. The working and signed reference tables are separate. Explicit MHz, kHz and Hz values are shown in Hz. Unlabelled values stay raw. Samples can omit steps and do not establish which speeds are safe or available.
 
+For a MediaTek compatibility report, stop automatic profiles, connect root and use **Home → Hardware diagnostics → Collect full diagnostics**. Wait for completion, then **Export TXT** and review the single file before sharing. Export alone uses cached results. Repeat collection after a reboot or kernel change.
+
+Only manual collection reads the extended GPU reports. Look for **MANUAL GPU DIAGNOSTICS** in the TXT. It includes the exposed legacy or v2 operating point tables, separate GPU and stack tables where present, status, limiter priorities and active bounds when reported, GED and Mali values. Large reports are capped at 15,000 bytes per file and small fields at 512 bytes. Missing, failed, empty and truncated reads are marked. Driver values are a snapshot and cannot prove write or restore behavior.
+
 Full diagnostics list detected limit, lock and hint interfaces and access flags. A writable flag alone never enables tuning. Vendor controls remain read-only, including voltage and thermal controls. Standard GPU controls still require independent devfreq validation. For compatibility reports, include the phone model, ROM, kernel and a reviewed diagnostics export. No manual kernel writes are needed.
 
 ## Hardware diagnostics
